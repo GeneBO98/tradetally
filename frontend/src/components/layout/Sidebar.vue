@@ -376,6 +376,21 @@
       </template>
     </a>
 
+    <!-- Install PWA button (shown when browser supports beforeinstallprompt) -->
+    <button
+      v-if="canInstall"
+      type="button"
+      @click="handleInstallApp"
+      class="nav-item group/nav w-full text-left"
+      :class="isCollapsed ? 'justify-center px-0' : ''"
+      :title="isCollapsed ? 'Install App' : ''"
+    >
+      <ArrowDownTrayIcon
+        class="h-5 w-5 shrink-0 text-primary-700 transition-colors group-hover/nav:text-primary-800 dark:text-primary-400 dark:group-hover/nav:text-primary-300"
+      />
+      <span v-if="!isCollapsed" class="flex-1 font-medium text-primary-700 dark:text-primary-300">Install App</span>
+    </button>
+
     <!-- Footer icon row -->
     <div
       class="border-t border-gray-200/80 dark:border-gray-800/60"
@@ -411,6 +426,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useUiPreferencesStore } from '@/stores/uiPreferences'
 import { useRegistrationMode } from '@/composables/useRegistrationMode'
 import { useSidebar } from '@/composables/useSidebar'
+import { usePwaInstall } from '@/composables/usePwaInstall'
 import {
   HomeIcon,
   ChartBarSquareIcon,
@@ -423,6 +439,7 @@ import {
   BanknotesIcon,
   UserGroupIcon,
   ArrowUpTrayIcon,
+  ArrowDownTrayIcon,
   ShieldCheckIcon,
   ChevronRightIcon,
   ChevronUpDownIcon,
@@ -448,6 +465,12 @@ const authStore = useAuthStore()
 const uiPreferencesStore = useUiPreferencesStore()
 const { isBillingEnabled } = useRegistrationMode()
 const { drawerOpen, collapsed, closeDrawer, toggleCollapsed, expandSidebar } = useSidebar()
+const { canInstall, promptInstall } = usePwaInstall()
+
+async function handleInstallApp() {
+  await promptInstall()
+  closeDrawer()
+}
 
 const sidebarRef = ref(null)
 const userBlockRef = ref(null)

@@ -55,6 +55,11 @@ const isIOSNonSafari = ref(false)
 
 function detectIOSNonSafari() {
   if (typeof navigator === 'undefined') return false
+  const isStandalone = (typeof window !== 'undefined'
+    && typeof window.matchMedia === 'function'
+    && window.matchMedia('(display-mode: standalone)').matches)
+    || navigator.standalone === true
+  if (isStandalone) return false
   const ua = navigator.userAgent
   const isIOS = /iPhone|iPad|iPod/.test(ua)
   if (!isIOS) return false

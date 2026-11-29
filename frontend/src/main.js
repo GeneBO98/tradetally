@@ -5,10 +5,12 @@ import router from './router'
 import './assets/main.css'
 import { useAuthStore } from './stores/auth'
 import { useAnalytics } from './composables/useAnalytics'
+import { initPwaInstall } from './composables/usePwaInstall'
 import { initializeGrowthBook, updateGrowthBookContext } from './services/growthbook'
 import { installDialogBehavior } from './lib/dialogBehavior'
 
 const app = createApp(App)
+initPwaInstall()
 const AUTH_BOOTSTRAP_TIMEOUT_MS = 4000
 const GROWTHBOOK_BOOTSTRAP_TIMEOUT_MS = 1500
 
@@ -142,6 +144,13 @@ async function bootstrap() {
     // Initialize analytics after the app has painted.
     const analytics = useAnalytics()
     analytics.initialize()
+
+    // Register service worker for PWA installability and static shell caching
+    if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch((error) => {
+        console.warn('[PWA] Service worker registration failed:', error)
+      })
+    }
 
     // Load PromoteKit affiliate tracking only after the main app is interactive.
     const promoteKitId = import.meta.env.VITE_PROMOTEKIT_ID
