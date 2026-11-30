@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 
-const { api, setSessionAuthToken, router } = vi.hoisted(() => ({
+const { api, setSessionAuthToken, setLoggedOut, router } = vi.hoisted(() => ({
   api: {
     defaults: {
       headers: {
@@ -12,6 +12,7 @@ const { api, setSessionAuthToken, router } = vi.hoisted(() => ({
     post: vi.fn()
   },
   setSessionAuthToken: vi.fn(),
+  setLoggedOut: vi.fn(),
   router: {
     push: vi.fn()
   }
@@ -19,7 +20,8 @@ const { api, setSessionAuthToken, router } = vi.hoisted(() => ({
 
 vi.mock('@/services/api', () => ({
   default: api,
-  setSessionAuthToken
+  setSessionAuthToken,
+  setLoggedOut
 }))
 
 vi.mock('@/router', () => ({
@@ -33,6 +35,7 @@ describe('auth store', () => {
     api.get.mockReset()
     api.post.mockReset()
     setSessionAuthToken.mockReset()
+    setLoggedOut.mockReset()
     router.push.mockReset()
     localStorage.clear()
   })
@@ -142,5 +145,32 @@ describe('auth store', () => {
     expect(api.get).toHaveBeenCalled()
     expect(store.isAuthenticated).toBe(false)
     expect(store.user).toBe(null)
+  })
+  it('marks the session ended before calling logout so its 401 cannot hard-redirect', async () => {
+    // Deleting an account ends the session first, so /auth/logout answers 401.
+    api.post.mockImplementationOnce(() => {
+      expect(setLoggedOut).toHaveBeenLastCalledWith(true)
+      return Promise.reject({ response: { status: 401 } })
+    })
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { useAuthStore } = await import('./auth')
+    const store = useAuthStore()
+
+    await store.logout()
+
+    expect(api.post).toHaveBeenCalledWith('/auth/logout')
+    expect(router.push).toHaveBeenCalledWith({ name: 'login' })
+  })
+
+  it('clears the logged-out mark when a session starts again', async () => {
+    api.post.mockResolvedValueOnce({ data: { token: 'jwt-token' } })
+    api.get.mockResolvedValueOnce({ data: { user: { id: 'user-1' } } })
+    api.get.mockResolvedValue({ data: {} })
+    const { useAuthStore } = await import('./auth')
+    const store = useAuthStore()
+
+    await store.login({ email: 'a@b.c', password: 'pw' })
+
+    expect(setLoggedOut).toHaveBeenCalledWith(false)
   })
 })
