@@ -1,6 +1,15 @@
 import axios from 'axios'
 
 let sessionAuthToken = null
+// Set while the user is logging out or logged out. A 401 then is expected
+// (the session was just ended, or the account deleted) and must not
+// hard-navigate to /login: that aborts the router's navigation to home and
+// surfaced as "Unable to preload CSS for HomeView" (Nov 20 and 27 2026).
+let loggedOut = false
+
+export function setLoggedOut(value) {
+  loggedOut = value
+}
 
 function getCookie(name) {
   const cookieEntry = document.cookie
@@ -97,13 +106,18 @@ api.interceptors.response.use(
       const isAuthPage = currentPath.includes('/login') || currentPath.includes('/register') || currentPath.includes('/forgot-password') || currentPath.includes('/reset-password')
       const isLoginRequest = error.config?.url?.includes('/auth/login')
 
-      if (!isAuthPage && !isLoginRequest && !error.config?.skipAuthRedirect) {
+      if (!isAuthPage && !isLoginRequest && !error.config?.skipAuthRedirect && !loggedOut) {
         // Clear the JS-readable csrf_token cookie so the synchronous "has session"
         // hint in the auth store doesn't bounce us back to /dashboard in a loop.
         document.cookie = 'csrf_token=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/'
         document.cookie = `csrf_token=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/; domain=${window.location.hostname}`
         sessionAuthToken = null
-        window.location.href = '/login'
+        // Return to this page after signing in again; an expired session on a
+        // long-open tab otherwise lands the user on the dashboard.
+        const returnTo = `${currentPath}${window.location.search}${window.location.hash}`
+        window.location.href = currentPath === '/'
+          ? '/login'
+          : `/login?redirect=${encodeURIComponent(returnTo)}`
       }
     }
 

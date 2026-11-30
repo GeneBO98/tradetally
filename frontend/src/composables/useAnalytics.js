@@ -1,4 +1,5 @@
 import { ref } from 'vue'
+import { filterPostHogException } from '@/utils/posthogExceptionFilter'
 
 const isInitialized = ref(false)
 const isEnabled = ref(false)
@@ -96,6 +97,10 @@ export function useAnalytics() {
         return
       }
 
+      // The init below runs from an inline script, so it reaches the module's
+      // exception filter through a window global.
+      window.__ttPostHogBeforeSend = filterPostHogException
+
       // Load PostHog script dynamically using textContent (safe from XSS)
       const script = document.createElement('script')
       script.textContent = [
@@ -104,6 +109,7 @@ export function useAnalytics() {
         '  api_host: ' + JSON.stringify(host) + ',',
         '  person_profiles: "identified_only",',
         '  capture_exceptions: true,',
+        '  before_send: window.__ttPostHogBeforeSend,',
         '  opt_out_capturing_by_default: true',
         '})'
       ].join('\n')
