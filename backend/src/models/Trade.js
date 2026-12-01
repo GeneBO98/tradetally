@@ -12,6 +12,7 @@ const { getPublicTradeSqlColumns } = require('../utils/publicTrade');
 const BrokerTradeExclusions = require('../services/brokerTradeExclusions');
 const AppError = require('../utils/AppError');
 const { convertExcursionInputs } = require('../utils/excursionUnits');
+const memoryCache = require('../utils/cache');
 /**
  * Round a numeric value to fit database precision
  * DECIMAL(20, 8) allows up to 12 integer digits and 8 decimal places
@@ -3272,7 +3273,8 @@ const { fxUsd: fxUsdTrade } = require('../utils/tradeFx');
 
     const whereBody = `
         WHERE user_id = $1
-          AND EXTRACT(YEAR FROM trade_date) = $2
+          AND trade_date >= make_date($2::int, 1, 1)
+          AND trade_date < make_date($2::int + 1, 1, 1)
           AND exit_price IS NOT NULL
           AND pnl IS NOT NULL${reportingAccountCondition}${extraFilter}`;
 
@@ -3461,6 +3463,10 @@ const { fxUsd: fxUsdTrade } = require('../utils/tradeFx');
   }
 
   static async getSymbolList(userId) {
+    const cacheKey = `trade_filter_symbols_${userId}`;
+    const cached = memoryCache.get(cacheKey);
+    if (cached) return cached;
+
     const query = `
       SELECT DISTINCT symbol
       FROM trades
@@ -3468,10 +3474,16 @@ const { fxUsd: fxUsdTrade } = require('../utils/tradeFx');
       ORDER BY symbol
     `;
     const result = await db.query(query, [userId]);
-    return result.rows.map(row => row.symbol);
+    const symbols = result.rows.map(row => row.symbol);
+    memoryCache.set(cacheKey, symbols, 60 * 1000);
+    return symbols;
   }
 
   static async getStrategyList(userId) {
+    const cacheKey = `trade_filter_strategies_${userId}`;
+    const cached = memoryCache.get(cacheKey);
+    if (cached) return cached;
+
     // Return each strategy with how many trades use it, most-used first, so
     // dropdowns can surface the strategies the user actually relies on.
     const query = `
@@ -3491,10 +3503,15 @@ const { fxUsd: fxUsdTrade } = require('../utils/tradeFx');
       ORDER BY count DESC, name ASC
     `;
     const result = await db.query(query, [userId]);
+    memoryCache.set(cacheKey, result.rows, 60 * 1000);
     return result.rows;
   }
 
   static async getSetupList(userId) {
+    const cacheKey = `trade_filter_setups_${userId}`;
+    const cached = memoryCache.get(cacheKey);
+    if (cached) return cached;
+
     const query = `
       SELECT setup AS name, COUNT(*)::int AS count
       FROM trades
@@ -3503,10 +3520,15 @@ const { fxUsd: fxUsdTrade } = require('../utils/tradeFx');
       ORDER BY count DESC, setup ASC
     `;
     const result = await db.query(query, [userId]);
+    memoryCache.set(cacheKey, result.rows, 60 * 1000);
     return result.rows;
   }
 
   static async getBrokerList(userId) {
+    const cacheKey = `trade_filter_brokers_${userId}`;
+    const cached = memoryCache.get(cacheKey);
+    if (cached) return cached;
+
     const query = `
       SELECT DISTINCT broker
       FROM trades
@@ -3514,7 +3536,9 @@ const { fxUsd: fxUsdTrade } = require('../utils/tradeFx');
       ORDER BY broker
     `;
     const result = await db.query(query, [userId]);
-    return result.rows.map(row => row.broker);
+    const brokers = result.rows.map(row => row.broker);
+    memoryCache.set(cacheKey, brokers, 60 * 1000);
+    return brokers;
   }
 
   static async getAccountList(userId) {

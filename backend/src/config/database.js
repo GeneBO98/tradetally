@@ -23,6 +23,8 @@ const poolConfig = {
   max: poolSize,
   idleTimeoutMillis: 30000,
   connectionTimeoutMillis: connectionTimeout,
+  keepAlive: true,
+  keepAliveInitialDelayMillis: 10000,
   // Allow statement timeout to prevent hanging queries
   statement_timeout: parseInt(process.env.DB_STATEMENT_TIMEOUT || '30000', 10),
 };

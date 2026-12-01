@@ -806,8 +806,7 @@ function changeYear(direction) {
   // Save to localStorage and update URL for back button support
   localStorage.setItem('calendar_year', currentYear.value.toString())
   router.replace({ query: { ...route.query, year: currentYear.value } })
-
-  fetchCalendarData()
+  // watch(currentYear) triggers fetchCalendarData() automatically
 }
 
 function changeMonth(direction) {
@@ -822,7 +821,7 @@ function changeMonth(direction) {
     currentYear.value = newYear
     localStorage.setItem('calendar_year', currentYear.value.toString())
     router.replace({ query: { ...route.query, year: currentYear.value } })
-    fetchCalendarData()
+    // watch(currentYear) triggers fetchCalendarData() automatically
   } else {
     localStorage.setItem('calendar_expanded_month', expandedMonth.value.toISOString())
     localStorage.setItem('calendar_expanded_year', currentYear.value.toString())
@@ -851,7 +850,33 @@ function navigateToTrade(tradeId) {
   router.push(`/trades/${tradeId}`)
 }
 
+const CALENDAR_CACHE_TTL_MS = 60 * 1000
+const calendarYearCache = new Map()
+const calendarDayCache = new Map()
+let calendarFetchSeq = 0
+let dayFetchSeq = 0
+
+function getCalendarCacheKey(year) {
+  const uid = authStore.user?.id
+  if (!uid) return null
+  return `${uid}|${selectedAccount.value || 'all'}|${year}`
+}
+
+function getDayCacheKey(dateKey) {
+  const uid = authStore.user?.id
+  if (!uid) return null
+  return `${uid}|${selectedAccount.value || 'all'}|${dateKey}`
+}
+
 async function fetchCalendarData() {
+  const seq = ++calendarFetchSeq
+  const yearKey = getCalendarCacheKey(currentYear.value)
+  const cachedYear = yearKey ? calendarYearCache.get(yearKey) : null
+  if (cachedYear && Date.now() - cachedYear.fetchedAt < CALENDAR_CACHE_TTL_MS) {
+    calendarData.value = new Map(cachedYear.data)
+    initialLoading.value = false
+  }
+
   loading.value = true
   try {
     const params = {
@@ -862,6 +887,7 @@ async function fetchCalendarData() {
       params.accounts = selectedAccount.value
     }
     const response = await api.get('/analytics/calendar', { params })
+    if (seq !== calendarFetchSeq) return
     
     // Convert array to Map for O(1) lookup
     const dataMap = new Map()
@@ -878,6 +904,9 @@ async function fetchCalendarData() {
       }
     }
     calendarData.value = dataMap
+    if (yearKey) {
+      calendarYearCache.set(yearKey, { data: new Map(dataMap), fetchedAt: Date.now() })
+    }
 
     // First visit with no explicit year choice: an empty current year greets
     // the user with twelve blank months. Anchor to the most recent year that
@@ -886,8 +915,10 @@ async function fetchCalendarData() {
   } catch (error) {
     console.error('Failed to fetch calendar data:', error)
   } finally {
-    loading.value = false
-    initialLoading.value = false
+    if (seq === calendarFetchSeq) {
+      loading.value = false
+      initialLoading.value = false
+    }
   }
 }
 
@@ -910,23 +941,33 @@ async function anchorToLatestTradeYear() {
     const lastTradeYear = lastTradeDate ? parseInt(String(lastTradeDate).slice(0, 4)) : null
 
     if (lastTradeYear && lastTradeYear !== currentYear.value) {
+      // watch(currentYear) triggers fetchCalendarData() automatically
       currentYear.value = lastTradeYear
-      await fetchCalendarData()
     }
   } catch (error) {
     console.error('Failed to anchor calendar to latest trade year:', error)
   }
 }
 
-// Fetch trades for a specific date (lazy loading for modal)
+// Fetch trades for a specific date (cached + stale-response guarded)
 async function fetchTradesForDate(date) {
   if (!date) return []
-  
-  // Check if we already have trades for this date
+
   const year = date.getFullYear()
   const month = String(date.getMonth() + 1).padStart(2, '0')
   const day = String(date.getDate()).padStart(2, '0')
   const dateKey = `${year}-${month}-${day}`
+  const seq = ++dayFetchSeq
+
+  const dayKey = getDayCacheKey(dateKey)
+  const cachedDay = dayKey ? calendarDayCache.get(dayKey) : null
+  if (cachedDay && Date.now() - cachedDay.fetchedAt < CALENDAR_CACHE_TTL_MS) {
+    dayContributions.value = cachedDay.contributions
+    return dayContributions.value
+  }
+
+  // Clear previous day's contributions immediately so stale trades never flash
+  dayContributions.value = []
 
   // Fetch execution-level contributions for this date (matches calendar P&L)
   try {
@@ -935,11 +976,19 @@ async function fetchTradesForDate(date) {
       params.accounts = selectedAccount.value
     }
     const response = await api.get('/analytics/calendar/day', { params })
-    dayContributions.value = response.data.contributions || []
+    if (seq !== dayFetchSeq) return []
+    const contributions = response.data.contributions || []
+    dayContributions.value = contributions
+    if (dayKey) {
+      if (calendarDayCache.size > 100) calendarDayCache.clear()
+      calendarDayCache.set(dayKey, { contributions, fetchedAt: Date.now() })
+    }
     return dayContributions.value
   } catch (error) {
-    console.error('Failed to fetch day contributions:', error)
-    dayContributions.value = []
+    if (seq === dayFetchSeq) {
+      console.error('Failed to fetch day contributions:', error)
+      dayContributions.value = []
+    }
     return []
   }
 }

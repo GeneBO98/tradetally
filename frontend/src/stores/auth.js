@@ -222,11 +222,17 @@ export const useAuthStore = defineStore('auth', () => {
       }
       markAuthenticated(token.value)
 
-      // Hydrate cross-device UI preferences from the server. Awaited so any
-      // component that mounts after this point (NavBar, view filters, etc.)
-      // reads the freshly-synced localStorage values.
+      // Hydrate cross-device UI preferences from the /auth/me settings payload
+      // directly when present so app boot/login doesn't pay a second sequential
+      // GET /settings round-trip. Falls back to GET /settings only if absent.
       try {
-        await useUiPreferencesStore().init()
+        const preloadedUiPrefs =
+          settings.ui_preferences !== undefined
+            ? settings.ui_preferences
+            : settings.uiPreferences !== undefined
+              ? settings.uiPreferences
+              : undefined
+        await useUiPreferencesStore().init(preloadedUiPrefs)
       } catch (prefsErr) {
         console.warn('[AUTH] UI preference hydration failed:', prefsErr?.message)
       }

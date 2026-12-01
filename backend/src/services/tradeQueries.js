@@ -780,16 +780,6 @@ class TradeQueries {
           MAX(cumulative_pnl) OVER (ORDER BY trade_date) as running_max,
           cumulative_pnl - MAX(cumulative_pnl) OVER (ORDER BY trade_date) as drawdown
         FROM cumulative_daily_pnl
-      ),
-      drawdown_debug AS (
-        SELECT MIN(drawdown) as min_drawdown FROM drawdown_calc
-      ),
-      individual_trades AS (
-        SELECT
-          trade_pnl,
-          ROW_NUMBER() OVER (ORDER BY trade_pnl DESC) as best_rank,
-          ROW_NUMBER() OVER (ORDER BY trade_pnl ASC) as worst_rank
-        FROM completed_trades
       )
       SELECT
         ts.total_trades,
@@ -842,8 +832,6 @@ class TradeQueries {
           COUNT(*) as dd_count
         FROM drawdown_calc
       ) dd ON true
-      LEFT JOIN drawdown_debug ddb ON true
-      LEFT JOIN individual_trades it ON true
     `;
 
     const [

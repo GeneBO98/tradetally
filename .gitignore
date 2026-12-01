@@ -71,6 +71,7 @@ update.log
 pids/
 
 # Local data, uploads, backups
+benchmarks/results/
 backend/tmp/
 tmp/
 temp/

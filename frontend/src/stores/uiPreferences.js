@@ -120,31 +120,38 @@ export const useUiPreferencesStore = defineStore('uiPreferences', () => {
     await flushInFlight
   }
 
-  async function init() {
+  function applyRemotePreferences(remote) {
+    const source = remote && typeof remote === 'object' ? remote : {}
+    // Server wins: hydrate localStorage from server values.
+    for (const key of SYNCED_KEYS) {
+      if (Object.prototype.hasOwnProperty.call(source, key)) {
+        const value = source[key]
+        if (value === null || value === undefined) {
+          localStorage.removeItem(key)
+        } else {
+          writeLocal(key, value)
+        }
+      }
+    }
+
+    // Apply dark mode immediately so the DOM matches before NavBar mounts.
+    applyDarkModeFromStorage()
+    initialized.value = true
+  }
+
+  async function init(preloadedRemote = undefined) {
     if (initialized.value) return
+    if (preloadedRemote !== undefined) {
+      applyRemotePreferences(preloadedRemote)
+      return
+    }
     if (initInFlight) return initInFlight
 
     initInFlight = (async () => {
       try {
         const response = await api.get('/settings')
-        const remote = response.data?.settings?.uiPreferences || {}
-
-        // Server wins: hydrate localStorage from server values.
-        for (const key of SYNCED_KEYS) {
-          if (Object.prototype.hasOwnProperty.call(remote, key)) {
-            const value = remote[key]
-            if (value === null || value === undefined) {
-              localStorage.removeItem(key)
-            } else {
-              writeLocal(key, value)
-            }
-          }
-        }
-
-        // Apply dark mode immediately so the DOM matches before NavBar mounts.
-        applyDarkModeFromStorage()
-
-        initialized.value = true
+        const remote = response.data?.settings?.uiPreferences || response.data?.settings?.ui_preferences || {}
+        applyRemotePreferences(remote)
       } catch (err) {
         console.warn('[UI PREFS] Failed to load remote preferences, continuing with local values:', err?.response?.status || err?.message)
         // Still mark as initialized so subsequent writes attempt to sync.

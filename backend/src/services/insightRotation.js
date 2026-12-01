@@ -126,10 +126,13 @@ async function applyToSummary(userId, payload, { record = true, now = Date.now()
 
     // Only the leading rotated insight ages. Charging every carousel item
     // would retire them all on the same day; charging the lead lets the next
-    // observation take over once it goes stale.
+    // observation take over once it goes stale. Write asynchronously so cached
+    // dashboard responses aren't blocked by an impression DB write.
     const lead = rotated.find(isRotated);
     if (record && lead) {
-      await recordImpressions(userId, [lead.key]);
+      recordImpressions(userId, [lead.key]).catch((err) => {
+        console.warn('[AI] failed to record insight impression:', err.message);
+      });
     }
 
     return { ...payload, summary: rotated[0] || null, summaries: rotated };

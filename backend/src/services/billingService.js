@@ -8,7 +8,24 @@ const EmailService = require('./emailService');
 // Conditionally load Stripe only if billing is enabled
 let stripe = null;
 
+// Short-lived in-memory cache for Stripe subscription details so dashboard/billing
+// loads don't block on a live Stripe HTTPS round-trip every navigation.
+// Invalidated immediately whenever createOrUpdateSubscription runs (webhooks,
+// cancel, reactivate, checkout).
+const SUBSCRIPTION_DETAILS_CACHE_TTL_MS = 60 * 1000;
+const subscriptionDetailsCache = new Map();
+const pendingSubscriptionDetails = new Map();
+
 class BillingService {
+  static invalidateSubscriptionCache(userId = null) {
+    if (userId) {
+      subscriptionDetailsCache.delete(String(userId));
+      pendingSubscriptionDetails.delete(String(userId));
+      return;
+    }
+    subscriptionDetailsCache.clear();
+    pendingSubscriptionDetails.clear();
+  }
   static BILLING_PRICE_SETTING_KEYS = [
     'stripe_price_id_monthly',
     'stripe_price_id_monthly_b',
@@ -444,57 +461,95 @@ class BillingService {
     };
   }
 
-  // Get subscription details
-  static async getSubscriptionDetails(userId) {
-    const subscription = await User.getSubscription(userId);
+  // Get subscription details (cached with short TTL + in-flight dedup)
+  static async getSubscriptionDetails(userId, { bypassCache = false } = {}) {
+    const cacheKey = String(userId);
+    const now = Date.now();
 
-    if (!subscription || !subscription.stripe_subscription_id) {
-      return null;
+    if (!bypassCache) {
+      const cached = subscriptionDetailsCache.get(cacheKey);
+      if (cached && cached.expiresAt > now) {
+        return cached.value;
+      }
+      if (cached) {
+        subscriptionDetailsCache.delete(cacheKey);
+      }
+      if (pendingSubscriptionDetails.has(cacheKey)) {
+        return pendingSubscriptionDetails.get(cacheKey);
+      }
     }
 
-    const billingAvailable = await this.isBillingAvailable();
-    if (!billingAvailable) {
-      // Return basic info from database if Stripe not available
-      return {
-        id: subscription.stripe_subscription_id,
-        status: subscription.status,
-        current_period_start: subscription.current_period_start,
-        current_period_end: subscription.current_period_end,
-        cancel_at_period_end: subscription.cancel_at_period_end,
-        stripe_unavailable: true
-      };
+    const fetchPromise = (async () => {
+      const subscription = await User.getSubscription(userId);
+
+      if (!subscription || !subscription.stripe_subscription_id) {
+        return null;
+      }
+
+      const billingAvailable = await this.isBillingAvailable();
+      if (!billingAvailable) {
+        // Return basic info from database if Stripe not available
+        return {
+          id: subscription.stripe_subscription_id,
+          status: subscription.status,
+          current_period_start: subscription.current_period_start,
+          current_period_end: subscription.current_period_end,
+          cancel_at_period_end: subscription.cancel_at_period_end,
+          stripe_unavailable: true
+        };
+      }
+
+      try {
+        const stripeSubscription = await stripe.subscriptions.retrieve(
+          subscription.stripe_subscription_id
+        );
+
+        return {
+          id: stripeSubscription.id,
+          status: stripeSubscription.status,
+          current_period_start: new Date(stripeSubscription.current_period_start * 1000),
+          current_period_end: new Date(stripeSubscription.current_period_end * 1000),
+          cancel_at_period_end: stripeSubscription.cancel_at_period_end,
+          items: stripeSubscription.items.data.map(item => ({
+            price_id: item.price.id,
+            product_name: item.price.nickname || 'Pro Plan',
+            amount: item.price.unit_amount,
+            currency: item.price.currency,
+            interval: item.price.recurring?.interval
+          }))
+        };
+      } catch (error) {
+        console.error('Error fetching Stripe subscription:', error);
+        // Return database info as fallback
+        return {
+          id: subscription.stripe_subscription_id,
+          status: subscription.status,
+          current_period_start: subscription.current_period_start,
+          current_period_end: subscription.current_period_end,
+          cancel_at_period_end: subscription.cancel_at_period_end,
+          error: 'Unable to fetch latest details from Stripe'
+        };
+      }
+    })();
+
+    if (!bypassCache) {
+      pendingSubscriptionDetails.set(cacheKey, fetchPromise);
     }
 
     try {
-      const stripeSubscription = await stripe.subscriptions.retrieve(
-        subscription.stripe_subscription_id
-      );
-
-      return {
-        id: stripeSubscription.id,
-        status: stripeSubscription.status,
-        current_period_start: new Date(stripeSubscription.current_period_start * 1000),
-        current_period_end: new Date(stripeSubscription.current_period_end * 1000),
-        cancel_at_period_end: stripeSubscription.cancel_at_period_end,
-        items: stripeSubscription.items.data.map(item => ({
-          price_id: item.price.id,
-          product_name: item.price.nickname || 'Pro Plan',
-          amount: item.price.unit_amount,
-          currency: item.price.currency,
-          interval: item.price.recurring?.interval
-        }))
-      };
-    } catch (error) {
-      console.error('Error fetching Stripe subscription:', error);
-      // Return database info as fallback
-      return {
-        id: subscription.stripe_subscription_id,
-        status: subscription.status,
-        current_period_start: subscription.current_period_start,
-        current_period_end: subscription.current_period_end,
-        cancel_at_period_end: subscription.cancel_at_period_end,
-        error: 'Unable to fetch latest details from Stripe'
-      };
+      const details = await fetchPromise;
+      // Don't cache transient Stripe error fallbacks
+      if (!details?.error) {
+        subscriptionDetailsCache.set(cacheKey, {
+          value: details,
+          expiresAt: Date.now() + SUBSCRIPTION_DETAILS_CACHE_TTL_MS
+        });
+      }
+      return details;
+    } finally {
+      if (pendingSubscriptionDetails.get(cacheKey) === fetchPromise) {
+        pendingSubscriptionDetails.delete(cacheKey);
+      }
     }
   }
 
@@ -808,6 +863,7 @@ class BillingService {
 
     const result = await db.query(query, values);
     tierCache.invalidate(userId);
+    this.invalidateSubscriptionCache(userId);
     return result.rows[0];
   }
 

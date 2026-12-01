@@ -188,7 +188,7 @@
             </button>
           </div>
           <div class="p-5">
-            <TradeFilters @filter="handleFilter" />
+            <TradeFilters :auto-apply-on-mount="false" @filter="handleFilter" />
           </div>
         </div>
       </div>
@@ -1556,11 +1556,11 @@ const isAllSelected = computed(() => {
 })
 
 // Watch for pagination changes and refetch trades only
-// Analytics don't need to be refetched on pagination since they represent totals across ALL filtered data
+// Analytics and total count don't need to be refetched on pagination since they represent totals across ALL filtered data
 watch(
   () => tradesStore.pagination.page,
   () => {
-    tradesStore.fetchTrades()
+    tradesStore.fetchTrades({ suppressAnalytics: true, skipCountFetch: true })
   }
 )
 
@@ -1717,7 +1717,6 @@ function handleFilter(filters) {
   )
   tradesStore.setFilters(filters)
   tradesStore.fetchTrades() // fetchTrades now includes analytics in parallel
-  loadAllocationFeature()
   // Close the filters modal after applying — but skip the auto-emit fired by
   // TradeFilters' onMounted (issue #327: modal flashed open then closed).
   if (showFiltersModal.value && !ignoreNextFilterClose.value) {
@@ -1824,8 +1823,13 @@ async function executeBulkAddTags() {
 
 async function loadAllocationFeature() {
   try {
-    const settingsResponse = await api.get('/settings')
-    allocationEnabled.value = settingsResponse.data?.settings?.tradeAllocationsEnabled === true
+    const cachedSettings = authStore.user?.settings
+    if (cachedSettings && (cachedSettings.trade_allocations_enabled !== undefined || cachedSettings.tradeAllocationsEnabled !== undefined)) {
+      allocationEnabled.value = (cachedSettings.trade_allocations_enabled ?? cachedSettings.tradeAllocationsEnabled) === true
+    } else {
+      const settingsResponse = await api.get('/settings')
+      allocationEnabled.value = settingsResponse.data?.settings?.tradeAllocationsEnabled === true
+    }
     if (!allocationEnabled.value) return
     const groupsResponse = await api.get('/trade-allocations/groups')
     allocationGroups.value = groupsResponse.data.groups || []

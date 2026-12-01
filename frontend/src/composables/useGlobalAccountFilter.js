@@ -13,6 +13,9 @@ const selectedAccount = ref(null)
 const accounts = ref([])
 const loading = ref(false)
 const initialized = ref(false)
+const hasFetched = ref(false)
+let lastFetchedAt = 0
+const ACCOUNTS_FRESH_MS = 30 * 1000
 
 function normalizeStoredAccount(value) {
   if (value == null) return null
@@ -104,6 +107,9 @@ export function useGlobalAccountFilter() {
   async function fetchAccounts(options = {}) {
     if (loading.value) return
     const force = options.force === true
+    if (!force && hasFetched.value && Date.now() - lastFetchedAt < ACCOUNTS_FRESH_MS) {
+      return
+    }
     loading.value = true
     try {
       const [tradeAccountsResult, managedAccountsResult] = await Promise.allSettled([
@@ -144,6 +150,10 @@ export function useGlobalAccountFilter() {
       })
 
       const hasAccountData = tradeAccountsResult.status === 'fulfilled' || managedAccountsResult.status === 'fulfilled'
+      if (hasAccountData) {
+        hasFetched.value = true
+        lastFetchedAt = Date.now()
+      }
 
       // Validate stored selection still exists (allow special UNSORTED_ACCOUNT value)
       if (hasAccountData && selectedAccount.value && selectedAccount.value !== UNSORTED_ACCOUNT && !accounts.value.some(account => account.value === selectedAccount.value)) {

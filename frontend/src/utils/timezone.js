@@ -95,6 +95,21 @@ export function getTimezoneLabel(timezone) {
  * @param {boolean} options.hour12 - Use 12-hour format with AM/PM (default: false, i.e. 24-hour military)
  * @returns {string} Formatted datetime string
  */
+const dateTimeFormatterCache = new Map()
+
+function getCachedDateTimeFormatter(locale, key, options) {
+  const cacheKey = `${locale}|${key}`
+  let formatter = dateTimeFormatterCache.get(cacheKey)
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(locale, options)
+    if (dateTimeFormatterCache.size > 120) {
+      dateTimeFormatterCache.clear()
+    }
+    dateTimeFormatterCache.set(cacheKey, formatter)
+  }
+  return formatter
+}
+
 export function formatDateTimeInTimezone(utcDateTime, timezone = 'UTC', options = {}) {
   if (!utcDateTime) return 'N/A'
 
@@ -105,28 +120,25 @@ export function formatDateTimeInTimezone(utcDateTime, timezone = 'UTC', options 
     const date = new Date(utcDateTime)
     if (isNaN(date.getTime())) return 'Invalid Date'
 
-    // Build format options
-    const formatOptions = {
-      timeZone: timezone
-    }
-
-    if (includeDate) {
-      formatOptions.year = 'numeric'
-      formatOptions.month = 'short'
-      formatOptions.day = '2-digit'
-    }
-
-    if (includeTime) {
-      formatOptions.hour = '2-digit'
-      formatOptions.minute = '2-digit'
-      formatOptions.hour12 = hour12
-
-      if (includeSeconds) {
-        formatOptions.second = '2-digit'
+    const key = `${timezone}|${includeDate ? 1 : 0}|${includeTime ? 1 : 0}|${includeSeconds ? 1 : 0}|${hour12 ? 1 : 0}`
+    let formatter = dateTimeFormatterCache.get(`en-US|${key}`)
+    if (!formatter) {
+      const formatOptions = { timeZone: timezone }
+      if (includeDate) {
+        formatOptions.year = 'numeric'
+        formatOptions.month = 'short'
+        formatOptions.day = '2-digit'
       }
+      if (includeTime) {
+        formatOptions.hour = '2-digit'
+        formatOptions.minute = '2-digit'
+        formatOptions.hour12 = hour12
+        if (includeSeconds) {
+          formatOptions.second = '2-digit'
+        }
+      }
+      formatter = getCachedDateTimeFormatter('en-US', key, formatOptions)
     }
-
-    const formatter = new Intl.DateTimeFormat('en-US', formatOptions)
     return formatter.format(date)
   } catch (error) {
     console.error('[TIMEZONE] Error formatting datetime:', error, { utcDateTime, timezone })

@@ -114,15 +114,15 @@ class Account {
       SELECT
         ua.*,
         fp.name AS fee_profile_name,
-        (
-          SELECT COUNT(*)
-          FROM trades t
-          WHERE t.user_id = $1
-            AND t.account_identifier = ua.account_identifier
-            AND ua.account_identifier IS NOT NULL
-        ) as trade_count
+        COALESCE(tc.trade_count, 0) as trade_count
       FROM user_accounts ua
       LEFT JOIN fee_profiles fp ON fp.id = ua.fee_profile_id AND fp.user_id = ua.user_id
+      LEFT JOIN (
+        SELECT account_identifier, COUNT(*) AS trade_count
+        FROM trades
+        WHERE user_id = $1 AND account_identifier IS NOT NULL
+        GROUP BY account_identifier
+      ) tc ON tc.account_identifier = ua.account_identifier
       WHERE ua.user_id = $1
         ${includeArchived ? '' : 'AND ua.is_archived = false'}
       ORDER BY ua.is_primary DESC, ua.account_name ASC

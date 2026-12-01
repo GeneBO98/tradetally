@@ -1,7 +1,7 @@
 import { createApp, watch } from 'vue'
 import { createPinia } from 'pinia'
 import App from './App.vue'
-import router from './router'
+import router, { prefetchCoreRoutes } from './router'
 import './assets/main.css'
 import { useAuthStore } from './stores/auth'
 import { useAnalytics } from './composables/useAnalytics'
@@ -144,6 +144,12 @@ async function bootstrap() {
     // Initialize analytics after the app has painted.
     const analytics = useAnalytics()
     analytics.initialize()
+
+    // Warm primary authenticated route chunks while idle so tab switches don't
+    // pay a lazy-chunk download/parse waterfall on first click.
+    if (authStore.isAuthenticated) {
+      prefetchCoreRoutes()
+    }
 
     // Register service worker for PWA installability and static shell caching
     if (import.meta.env.PROD && 'serviceWorker' in navigator) {

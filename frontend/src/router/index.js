@@ -286,12 +286,6 @@ const router = createRouter({
       component: () => import('@/views/OAuth/AuthorizeView.vue')
     },
     {
-      path: '/billing',
-      name: 'billing',
-      component: () => import('@/views/BillingView.vue'),
-      meta: { requiresAuth: true }
-    },
-    {
       path: '/public',
       name: 'public-trades',
       component: () => import('@/views/PublicTradesView.vue')
@@ -405,16 +399,6 @@ const router = createRouter({
       name: 'notifications',
       component: () => import('@/views/NotificationsView.vue'),
       meta: { requiresAuth: true, requiresTier: 'pro' }
-    },
-    {
-      path: '/leaderboard',
-      name: 'leaderboard',
-      component: () => import('@/views/GamificationView.vue'),
-      meta: { requiresAuth: true }
-    },
-    {
-      path: '/gamification',
-      redirect: '/leaderboard'
     },
     // Backwards-compatible redirects for renamed routes
     {
@@ -575,5 +559,34 @@ router.afterEach((to) => {
     trackFeatureUsage(to.name, { path: to.path })
   }
 })
+
+// Track prefetched async route loaders so each chunk is warmed at most once
+const prefetchedRouteLoaders = new WeakSet()
+
+export function prefetchRoute(to) {
+  if (!to) return
+  try {
+    const resolved = router.resolve(to)
+    for (const record of resolved.matched) {
+      const loader = record.components?.default
+      if (typeof loader === 'function' && !prefetchedRouteLoaders.has(loader)) {
+        prefetchedRouteLoaders.add(loader)
+        Promise.resolve(loader()).catch(() => {
+          prefetchedRouteLoaders.delete(loader)
+        })
+      }
+    }
+  } catch {
+    // Ignore invalid route targets during prefetch
+  }
+}
+
+const CORE_AUTHENTICATED_ROUTES = ['/dashboard', '/trades', '/diary', '/calendar', '/metrics']
+
+export function prefetchCoreRoutes() {
+  for (const path of CORE_AUTHENTICATED_ROUTES) {
+    prefetchRoute(path)
+  }
+}
 
 export default router

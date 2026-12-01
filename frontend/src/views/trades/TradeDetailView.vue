@@ -1734,18 +1734,54 @@ function formatAllocationPercent(ratio) {
   return `${(Number(ratio || 0) * 100).toLocaleString(undefined, { maximumFractionDigits: 2 })}%`
 }
 
+const DETAIL_META_CACHE_TTL_MS = 60 * 1000
+const detailMetaCache = {
+  userId: null,
+  playbooks: null,
+  playbooksAt: 0,
+  qualityProfiles: null,
+  qualityProfilesAt: 0,
+  allocationGroups: null,
+  allocationGroupsAt: 0
+}
+
+function syncDetailMetaCacheUser() {
+  const uid = authStore.user?.id ?? null
+  if (uid && detailMetaCache.userId !== uid) {
+    detailMetaCache.userId = uid
+    detailMetaCache.playbooks = null
+    detailMetaCache.playbooksAt = 0
+    detailMetaCache.qualityProfiles = null
+    detailMetaCache.qualityProfilesAt = 0
+    detailMetaCache.allocationGroups = null
+    detailMetaCache.allocationGroupsAt = 0
+  }
+  return uid
+}
+
 async function loadTradeAllocationFeature() {
   if (!isOwner.value) return
+  const uid = syncDetailMetaCacheUser()
   try {
-    const settingsResponse = await api.get('/settings')
-    allocationEnabled.value = settingsResponse.data?.settings?.tradeAllocationsEnabled === true
+    const cachedSettings = authStore.user?.settings
+    if (cachedSettings && (cachedSettings.trade_allocations_enabled !== undefined || cachedSettings.tradeAllocationsEnabled !== undefined)) {
+      allocationEnabled.value = (cachedSettings.trade_allocations_enabled ?? cachedSettings.tradeAllocationsEnabled) === true
+    } else {
+      const settingsResponse = await api.get('/settings')
+      allocationEnabled.value = settingsResponse.data?.settings?.tradeAllocationsEnabled === true
+    }
     if (!allocationEnabled.value) return
 
+    const hasFreshGroups = uid && detailMetaCache.allocationGroupsAt > 0 && Date.now() - detailMetaCache.allocationGroupsAt < DETAIL_META_CACHE_TTL_MS
     const [groupsResponse, allocationsResponse] = await Promise.all([
-      api.get('/trade-allocations/groups'),
+      hasFreshGroups ? Promise.resolve({ data: { groups: detailMetaCache.allocationGroups } }) : api.get('/trade-allocations/groups'),
       api.get(`/trade-allocations/trades/${trade.value.id}`)
     ])
     allocationGroups.value = groupsResponse.data.groups || []
+    if (uid && !hasFreshGroups) {
+      detailMetaCache.allocationGroups = allocationGroups.value
+      detailMetaCache.allocationGroupsAt = Date.now()
+    }
     tradeAllocations.value = allocationsResponse.data.allocations || []
   } catch (error) {
     console.error('Failed to load trade allocations:', error)
@@ -1865,9 +1901,18 @@ const formatFloat = (value) => {
 const qualityProfiles = ref(null)
 
 async function fetchQualityWeights() {
+  const uid = syncDetailMetaCacheUser()
+  if (uid && detailMetaCache.qualityProfilesAt > 0 && Date.now() - detailMetaCache.qualityProfilesAt < DETAIL_META_CACHE_TTL_MS) {
+    qualityProfiles.value = detailMetaCache.qualityProfiles
+    return
+  }
   try {
     const response = await api.get('/users/quality-weights')
     qualityProfiles.value = response.data.profiles || { stock: response.data.qualityWeights }
+    if (uid) {
+      detailMetaCache.qualityProfiles = qualityProfiles.value
+      detailMetaCache.qualityProfilesAt = Date.now()
+    }
   } catch (error) {
     console.error('Error fetching quality weights:', error)
   }
@@ -2033,10 +2078,19 @@ async function loadPlaybooks() {
     return
   }
 
+  const uid = syncDetailMetaCacheUser()
   try {
     loadingPlaybooks.value = true
-    const response = await api.get('/playbooks', { params: { includeArchived: true } })
-    playbooks.value = response.data.playbooks || []
+    if (uid && detailMetaCache.playbooksAt > 0 && Date.now() - detailMetaCache.playbooksAt < DETAIL_META_CACHE_TTL_MS) {
+      playbooks.value = detailMetaCache.playbooks
+    } else {
+      const response = await api.get('/playbooks', { params: { includeArchived: true } })
+      playbooks.value = response.data.playbooks || []
+      if (uid) {
+        detailMetaCache.playbooks = playbooks.value
+        detailMetaCache.playbooksAt = Date.now()
+      }
+    }
 
     if (trade.value?.playbookAdherenceReview?.playbookId) {
       selectedAdherencePlaybookId.value = trade.value.playbookAdherenceReview.playbookId
@@ -2821,7 +2875,6 @@ async function splitSelectedTrades() {
         await api.post(`/trades/${trade.value.id}/split`, { execution_indices: indices })
         showSuccess('Success', `Trade split successfully`)
         await tradesStore.fetchTrades()
-        await tradesStore.fetchAnalytics()
         router.push('/trades')
       } catch (error) {
         console.error('Failed to split trade:', error)
@@ -2881,6 +2934,16 @@ async function loadTrade() {
   try {
     loading.value = true
     chartImageFailed.value = false // Reset chart image state for new trade
+    // Seed immediately from tradesStore list when navigating from TradeListView
+    // so the header & summary paint with zero spinner delay while full detail loads.
+    const cachedRow = Array.isArray(tradesStore.trades)
+      ? tradesStore.trades.find(t => String(t.id) === String(route.params.id))
+      : null
+    if (cachedRow) {
+      trade.value = { ...cachedRow }
+      initialLoading.value = false
+    }
+
     trade.value = await tradesStore.fetchTrade(route.params.id)
     if (!trade.value.setupQuality) {
       trade.value.setupQuality = {
@@ -2889,10 +2952,12 @@ async function loadTrade() {
         metrics: trade.value.qualityMetrics || null
       }
     }
-    // Owner-only data (playbooks, comments, AI analyses) require auth - skip it for
-    // guests viewing a public trade so their requests don't 401 and bounce them to login.
+    // Unblock initial paint as soon as the trade itself arrives; load secondary
+    // owner metadata in parallel without gating the page on /playbooks.
+    initialLoading.value = false
+    loading.value = false
     if (trade.value && authStore.isAuthenticated) {
-      await loadPlaybooks()
+      loadPlaybooks()
       loadComments()
       loadStoredAIAnalyses()
       fetchQualityWeights()

@@ -232,6 +232,8 @@ async function calculateMAEMFEAsync(userId, filterConditions, params) {
           AND quantity IS NOT NULL
           AND entry_time IS NOT NULL
           AND exit_time IS NOT NULL
+        ORDER BY entry_time DESC
+        LIMIT 50
       `;
 
       const tradesResult = await db.query(estimateQuery, params);
@@ -630,38 +632,46 @@ const analyticsController = {
               GROUP BY ${POSITION_GROUP_KEY}
           )`
           : `completed_trades AS (
-              -- Each trade with both entry and exit price is a complete round trip
+              -- Each trade with both entry and exit price is a complete round trip.
+              -- Project only the columns needed downstream (avoids materializing TOASTed
+              -- JSONB columns like executions/news_events) and normalize FX once per row.
               SELECT
-                  *
+                  pnl,
+                  commission,
+                  fees,
+                  ${fxUsd('pnl', 't')} as pnl_usd,
+                  ${fxUsd('commission', 't')} as commission_usd,
+                  ${fxUsd('fees', 't')} as fees_usd,
+                  r_value,
+                  stop_loss,
+                  quantity,
+                  trade_date,
+                  entry_time,
+                  exit_time,
+                  tick_size,
+                  point_value,
+                  underlying_asset
               FROM trades t
               WHERE t.user_id = $1 ${filterConditions}
                   AND exit_price IS NOT NULL
                   AND pnl IS NOT NULL
           )`;
 
-                // Ungrouped mode feeds raw trades rows into completed_trades (SELECT *);
-        // normalize every aggregation input to USD before summing. Grouped
-        // mode already normalized inside the position CTE.
-        const ovPnlRef = groupByPosition ? 'pnl' : fxUsd('pnl', '');
-        const ovCommissionRef = groupByPosition ? 'commission' : fxUsd('commission', '');
-        const ovFeesRef = groupByPosition ? 'fees' : fxUsd('fees', '');
+        // Grouped mode already normalized pnl/commission/fees to USD inside the CTE;
+        // ungrouped mode pre-computed pnl_usd/commission_usd/fees_usd once per row.
+        const ovPnlRef = groupByPosition ? 'pnl' : 'pnl_usd';
+        const ovCommissionRef = groupByPosition ? 'commission' : 'commission_usd';
+        const ovFeesRef = groupByPosition ? 'fees' : 'fees_usd';
 
         const overviewQuery = `
-          WITH ${completedTradesCte},
-          individual_trades AS (
-              -- Get best/worst individual executions
-              SELECT
-                  COALESCE(MAX(${ovPnlRef}), 0) as individual_best_trade,
-                  COALESCE(MIN(${ovPnlRef}), 0) as individual_worst_trade
-              FROM completed_trades
-          )
+          WITH ${completedTradesCte}
           SELECT
-            (SELECT COUNT(*) FROM completed_trades)::integer as total_trades,
+            COUNT(*)::integer as total_trades,
             -- Breakeven = gross P&L within tolerance (exited ~at entry, ignoring
             -- commissions/fees). Wins/losses use NET P&L among the rest.
-            (SELECT COUNT(*) FROM completed_trades WHERE ${be.isNot} AND pnl > 0)::integer as winning_trades,
-            (SELECT COUNT(*) FROM completed_trades WHERE ${be.isNot} AND pnl < 0)::integer as losing_trades,
-            (SELECT COUNT(*) FROM completed_trades WHERE ${be.is})::integer as breakeven_trades,
+            COUNT(*) FILTER (WHERE ${be.isNot} AND pnl > 0)::integer as winning_trades,
+            COUNT(*) FILTER (WHERE ${be.isNot} AND pnl < 0)::integer as losing_trades,
+            COUNT(*) FILTER (WHERE ${be.is})::integer as breakeven_trades,
             COALESCE(SUM(${ovPnlRef}), 0)::numeric as total_pnl,
             ${useMedian
               ? `COALESCE(PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY ${ovPnlRef}), 0)::numeric as avg_pnl`
@@ -681,10 +691,10 @@ const analyticsController = {
             },
             COALESCE(SUM(r_value) FILTER (WHERE r_value IS NOT NULL AND stop_loss IS NOT NULL), 0)::numeric as total_r_value,
             -- R-value specific stats (only trades with stop_loss set)
-            (SELECT COUNT(*) FROM completed_trades WHERE stop_loss IS NOT NULL)::integer as r_total_trades,
-            (SELECT COUNT(*) FROM completed_trades WHERE ${be.isNot} AND pnl > 0 AND stop_loss IS NOT NULL)::integer as r_winning_trades,
-            (SELECT COUNT(*) FROM completed_trades WHERE ${be.isNot} AND pnl < 0 AND stop_loss IS NOT NULL)::integer as r_losing_trades,
-            (SELECT COUNT(*) FROM completed_trades WHERE ${be.is} AND stop_loss IS NOT NULL)::integer as r_breakeven_trades,
+            COUNT(*) FILTER (WHERE stop_loss IS NOT NULL)::integer as r_total_trades,
+            COUNT(*) FILTER (WHERE ${be.isNot} AND pnl > 0 AND stop_loss IS NOT NULL)::integer as r_winning_trades,
+            COUNT(*) FILTER (WHERE ${be.isNot} AND pnl < 0 AND stop_loss IS NOT NULL)::integer as r_losing_trades,
+            COUNT(*) FILTER (WHERE ${be.is} AND stop_loss IS NOT NULL)::integer as r_breakeven_trades,
             COALESCE(SUM(${ovPnlRef}) FILTER (WHERE stop_loss IS NOT NULL), 0)::numeric as r_total_pnl,
             ${useMedian
               ? `COALESCE(PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY ${ovPnlRef}) FILTER (WHERE stop_loss IS NOT NULL), 0)::numeric as r_avg_pnl`
@@ -699,9 +709,9 @@ const analyticsController = {
               : `COALESCE(AVG(${ovPnlRef}) FILTER (WHERE ${be.isNot} AND pnl < 0 AND stop_loss IS NOT NULL), 0)::numeric as r_avg_loss`
             },
             -- Best/worst trades
-            (SELECT individual_best_trade FROM individual_trades) as best_trade,
-            (SELECT individual_worst_trade FROM individual_trades) as worst_trade,
-            (SELECT COUNT(*) FROM completed_trades)::integer as total_executions,
+            COALESCE(MAX(${ovPnlRef}), 0) as best_trade,
+            COALESCE(MIN(${ovPnlRef}), 0) as worst_trade,
+            COUNT(*)::integer as total_executions,
             COALESCE(SUM(${ovPnlRef}) FILTER (WHERE pnl > 0), 0) as total_gross_wins,
             COALESCE(ABS(SUM(${ovPnlRef}) FILTER (WHERE pnl < 0)), 0) as total_gross_losses,
             COALESCE(SUM(${ovCommissionRef}), 0) as total_commissions,
@@ -716,23 +726,77 @@ const analyticsController = {
             COALESCE(AVG(EXTRACT(EPOCH FROM (exit_time - entry_time)) / 60.0)
               FILTER (WHERE ${be.is} AND entry_time IS NOT NULL AND exit_time IS NOT NULL), 0)::numeric as avg_hold_scratch_minutes,
             -- Ordered W/L/B sequence for trade-based consecutive win/loss streaks
-            (SELECT array_agg(CASE WHEN ${be.is} THEN 'B' WHEN pnl > 0 THEN 'W' WHEN pnl < 0 THEN 'L' ELSE 'B' END ORDER BY trade_date, entry_time) FROM completed_trades) as result_array,
-            (SELECT array_agg(pnl ORDER BY trade_date, entry_time) FROM completed_trades) as pnl_array
+            array_agg(CASE WHEN ${be.is} THEN 'B' WHEN pnl > 0 THEN 'W' WHEN pnl < 0 THEN 'L' ELSE 'B' END ORDER BY trade_date, entry_time) as result_array
           FROM completed_trades
         `;
 
+        const equityQuery = `
+          SELECT
+            equity_amount,
+            snapshot_date
+          FROM equity_snapshots
+          WHERE user_id = $1
+          ORDER BY snapshot_date ASC
+        `;
+
+        const streakQuery = `
+          WITH daily AS (
+            SELECT
+              trade_date,
+              COALESCE(SUM(${fxUsd('pnl', 't')}), 0)::numeric AS day_pnl,
+              COUNT(*)::integer AS day_trades
+            FROM trades t
+            WHERE t.user_id = $1 ${filterConditions}
+              AND pnl IS NOT NULL
+              AND exit_price IS NOT NULL
+            GROUP BY trade_date
+            ORDER BY trade_date
+          ),
+          tagged AS (
+            SELECT
+              trade_date,
+              day_pnl,
+              day_trades,
+              CASE WHEN day_pnl > 0 THEN 'W'
+                   WHEN day_pnl < 0 THEN 'L'
+                   ELSE 'B' END AS result
+            FROM daily
+          ),
+          grouped AS (
+            SELECT
+              trade_date,
+              result,
+              ROW_NUMBER() OVER (ORDER BY trade_date)
+                - ROW_NUMBER() OVER (PARTITION BY result ORDER BY trade_date) AS grp
+            FROM tagged
+          ),
+          runs AS (
+            SELECT
+              result,
+              COUNT(*)::integer AS run_length,
+              MAX(trade_date) AS run_end
+            FROM grouped
+            GROUP BY result, grp
+          )
+          SELECT
+            (SELECT COUNT(*) FROM daily)::integer AS trading_days,
+            (SELECT COALESCE(AVG(day_trades), 0)::numeric FROM daily) AS avg_daily_trades,
+            (SELECT COALESCE(day_trades, 0)::integer FROM daily
+              WHERE trade_date = CURRENT_DATE) AS today_trade_count,
+            (SELECT COALESCE(day_pnl, 0)::numeric FROM daily
+              WHERE trade_date = CURRENT_DATE) AS today_pnl,
+            (SELECT result FROM tagged ORDER BY trade_date DESC LIMIT 1) AS last_day_result,
+            (SELECT run_length FROM runs
+              ORDER BY run_end DESC LIMIT 1) AS current_run_length,
+            (SELECT COALESCE(MAX(run_length), 0)::integer FROM runs WHERE result = 'W') AS best_win_streak,
+            (SELECT COALESCE(MAX(run_length), 0)::integer FROM runs WHERE result = 'L') AS worst_loss_streak
+        `;
+
+        // Run the main overview query first so empty accounts or DB failures
+        // short-circuit immediately without launching secondary queries.
         const result = await db.query(overviewQuery, params);
         const overview = result.rows[0];
-
-        // --- BEGIN DEBUG LOGGING ---
-        console.log('--- Analytics Overview Debug ---');
-        console.log('Query Parameters:', { filters: req.query, userId: req.user.id });
-        console.log('Raw Query Result:', result.rows);
-        if (overview) {
-          console.log('Initial Overview Object:', JSON.parse(JSON.stringify(overview)));
-          console.log('Total trades found:', overview.total_trades);
-        } else {
-          console.log('No overview data returned from query.');
+        if (!overview) {
           // Send a valid empty response if overview is missing
           return {
             overview: {
@@ -747,16 +811,29 @@ const analyticsController = {
             }
           };
         }
-        // --- END DEBUG LOGGING ---
 
-        // Debug logging
-        console.log('Overview query result:', {
-          total_trades: overview.total_trades,
-          has_pnl_array: !!overview.pnl_array,
-          pnl_array_length: overview.pnl_array ? overview.pnl_array.length : 0,
-          total_gross_wins: overview.total_gross_wins,
-          total_gross_losses: overview.total_gross_losses
-        });
+        // Run the 3 independent secondary queries (K-Ratio equity snapshots,
+        // MAE/MFE, and daily streaks) in parallel instead of sequentially.
+        const maeTimeout = new Promise((_, reject) =>
+          setTimeout(() => reject(new Error('MAE/MFE calculation timeout')), 5000)
+        );
+        const [equityOutcome, maeOutcome, streakOutcome] = await Promise.all([
+          db.query(equityQuery, [req.user.id]).catch((error) => {
+            console.error('K-Ratio calculation error:', error);
+            return null;
+          }),
+          Promise.race([
+            calculateMAEMFEAsync(req.user.id, filterConditions, params),
+            maeTimeout
+          ]).catch((error) => {
+            console.error('MAE/MFE calculation error:', error);
+            return null;
+          }),
+          db.query(streakQuery, params).catch((streakErr) => {
+            console.error('[STREAK] calculation error:', streakErr);
+            return null;
+          })
+        ]);
 
         // Convert numeric values to proper format
         overview.total_trades = parseInt(overview.total_trades) || 0;
@@ -856,67 +933,27 @@ const analyticsController = {
         // 4. K-Ratio (ratio) - Measures consistency of returns over time using user-entered equity values
         // K-Ratio = Average Return / Standard Deviation of Returns
         // Uses only user-entered equity snapshots, not calculated trade data
-
-        try {
-          console.log('Starting K-Ratio calculation using equity snapshots...');
-          // Get user-entered equity snapshots only
-          const equityQuery = `
-            SELECT
-              equity_amount,
-              snapshot_date
-            FROM equity_snapshots
-            WHERE user_id = $1
-            ORDER BY snapshot_date ASC
-          `;
-
-          const equityResult = await db.query(equityQuery, [req.user.id]);
-          const equitySnapshots = equityResult.rows;
-
-          console.log('K-Ratio equity snapshots found:', equitySnapshots.length);
-          console.log('K-Ratio equity snapshots data:', equitySnapshots);
-
-          if (equitySnapshots && equitySnapshots.length >= 3) {
-            // Calculate daily returns from user-entered equity values
-            const returns = [];
-            for (let i = 1; i < equitySnapshots.length; i++) {
-              const prevEquity = parseFloat(equitySnapshots[i - 1].equity_amount);
-              const currentEquity = parseFloat(equitySnapshots[i].equity_amount);
-              console.log(`K-Ratio: Processing ${equitySnapshots[i].snapshot_date}: ${prevEquity} -> ${currentEquity}`);
-              if (prevEquity > 0) {
-                const dailyReturn = (currentEquity - prevEquity) / prevEquity;
-                returns.push(dailyReturn);
-                console.log(`K-Ratio: Daily return: ${dailyReturn.toFixed(6)}`);
-              }
+        if (equityOutcome && equityOutcome.rows && equityOutcome.rows.length >= 3) {
+          const equitySnapshots = equityOutcome.rows;
+          const returns = [];
+          for (let i = 1; i < equitySnapshots.length; i++) {
+            const prevEquity = parseFloat(equitySnapshots[i - 1].equity_amount);
+            const currentEquity = parseFloat(equitySnapshots[i].equity_amount);
+            if (prevEquity > 0) {
+              returns.push((currentEquity - prevEquity) / prevEquity);
             }
+          }
 
-            console.log('K-Ratio daily returns calculated:', returns.length);
-
-            if (returns.length > 0) {
-              // Calculate average return and standard deviation
-              const avgReturn = returns.reduce((sum, ret) => sum + ret, 0) / returns.length;
-              const variance = returns.reduce((sum, ret) => sum + Math.pow(ret - avgReturn, 2), 0) / returns.length;
-              const stdDev = Math.sqrt(variance);
-
-              // Calculate K-Ratio
-              const kRatio = stdDev === 0 ? 0 : avgReturn / stdDev;
-              overview.k_ratio = kRatio.toFixed(2);
-
-              console.log('K-Ratio calculation details:');
-              console.log('  equity snapshots:', equitySnapshots.length);
-              console.log('  returns count:', returns.length);
-              console.log('  avgReturn:', avgReturn.toFixed(6));
-              console.log('  stdDev:', stdDev.toFixed(6));
-              console.log('  kRatio:', kRatio.toFixed(6));
-            } else {
-              overview.k_ratio = '0.00';
-              console.log('K-Ratio: No valid returns calculated');
-            }
+          if (returns.length > 0) {
+            const avgReturn = returns.reduce((sum, ret) => sum + ret, 0) / returns.length;
+            const variance = returns.reduce((sum, ret) => sum + Math.pow(ret - avgReturn, 2), 0) / returns.length;
+            const stdDev = Math.sqrt(variance);
+            const kRatio = stdDev === 0 ? 0 : avgReturn / stdDev;
+            overview.k_ratio = kRatio.toFixed(2);
           } else {
             overview.k_ratio = '0.00';
-            console.log('K-Ratio: Insufficient equity snapshots (need at least 2)');
           }
-        } catch (error) {
-          console.error('K-Ratio calculation error:', error);
+        } else {
           overview.k_ratio = '0.00';
         }
 
@@ -946,82 +983,13 @@ const analyticsController = {
         overview.total_commissions = parseFloat(overview.total_commissions) || 0;
         overview.total_fees = parseFloat(overview.total_fees) || 0;
 
-        // 7. Average Position MAE and MFE - Calculate quickly with simple estimation
-        try {
-          console.log('Starting MAE/MFE calculation...');
-          const estimates = await Promise.race([
-            calculateMAEMFEAsync(req.user.id, filterConditions, params),
-            new Promise((_, reject) =>
-              setTimeout(() => reject(new Error('MAE/MFE calculation timeout')), 5000)
-            )
-          ]);
-          console.log('MAE/MFE calculation completed');
-          overview.avg_mae = estimates.avgMAE;
-          overview.avg_mfe = estimates.avgMFE;
-        } catch (error) {
-          console.error('MAE/MFE calculation error:', error);
-          overview.avg_mae = 'N/A';
-          overview.avg_mfe = 'N/A';
-        }
+        // 7. Average Position MAE and MFE (computed in parallel above)
+        overview.avg_mae = maeOutcome ? maeOutcome.avgMAE : 'N/A';
+        overview.avg_mfe = maeOutcome ? maeOutcome.avgMFE : 'N/A';
 
-        // Streak & momentum metrics — surfaced on the dashboard hero ribbon
-        // and StreakMomentumCard. Computed from the same filtered trade set
-        // so the global account/time filters apply consistently.
-        try {
-          const streakQuery = `
-            WITH daily AS (
-              SELECT
-                trade_date,
-                COALESCE(SUM(${fxUsd('pnl', 't')}), 0)::numeric AS day_pnl,
-                COUNT(*)::integer AS day_trades
-              FROM trades t
-              WHERE t.user_id = $1 ${filterConditions}
-                AND pnl IS NOT NULL
-                AND exit_price IS NOT NULL
-              GROUP BY trade_date
-              ORDER BY trade_date
-            ),
-            tagged AS (
-              SELECT
-                trade_date,
-                day_pnl,
-                day_trades,
-                CASE WHEN day_pnl > 0 THEN 'W'
-                     WHEN day_pnl < 0 THEN 'L'
-                     ELSE 'B' END AS result
-              FROM daily
-            ),
-            grouped AS (
-              SELECT
-                trade_date,
-                result,
-                ROW_NUMBER() OVER (ORDER BY trade_date)
-                  - ROW_NUMBER() OVER (PARTITION BY result ORDER BY trade_date) AS grp
-              FROM tagged
-            ),
-            runs AS (
-              SELECT
-                result,
-                COUNT(*)::integer AS run_length,
-                MAX(trade_date) AS run_end
-              FROM grouped
-              GROUP BY result, grp
-            )
-            SELECT
-              (SELECT COUNT(*) FROM daily)::integer AS trading_days,
-              (SELECT COALESCE(AVG(day_trades), 0)::numeric FROM daily) AS avg_daily_trades,
-              (SELECT COALESCE(day_trades, 0)::integer FROM daily
-                WHERE trade_date = CURRENT_DATE) AS today_trade_count,
-              (SELECT COALESCE(day_pnl, 0)::numeric FROM daily
-                WHERE trade_date = CURRENT_DATE) AS today_pnl,
-              (SELECT result FROM tagged ORDER BY trade_date DESC LIMIT 1) AS last_day_result,
-              (SELECT run_length FROM runs
-                ORDER BY run_end DESC LIMIT 1) AS current_run_length,
-              (SELECT COALESCE(MAX(run_length), 0)::integer FROM runs WHERE result = 'W') AS best_win_streak,
-              (SELECT COALESCE(MAX(run_length), 0)::integer FROM runs WHERE result = 'L') AS worst_loss_streak
-          `;
-          const streakResult = await db.query(streakQuery, params);
-          const streak = streakResult.rows[0] || {};
+        // Streak & momentum metrics (computed in parallel above)
+        if (streakOutcome) {
+          const streak = streakOutcome.rows[0] || {};
           const lastResult = streak.last_day_result;
           const runLen = parseInt(streak.current_run_length) || 0;
 
@@ -1035,8 +1003,7 @@ const analyticsController = {
             : 0;
           overview.best_win_streak = parseInt(streak.best_win_streak) || 0;
           overview.worst_loss_streak = parseInt(streak.worst_loss_streak) || 0;
-        } catch (streakErr) {
-          console.error('[STREAK] calculation error:', streakErr);
+        } else {
           overview.trading_days = 0;
           overview.avg_daily_trades = 0;
           overview.today_trade_count = 0;
@@ -3125,6 +3092,12 @@ const analyticsController = {
 
   async getAvailableSectors(req, res, next) {
     try {
+      const cacheKey = 'global_available_sectors';
+      const cached = cache.get(cacheKey);
+      if (cached) {
+        return res.json({ sectors: cached });
+      }
+
       const query = `
         SELECT DISTINCT finnhub_industry
         FROM symbol_categories
@@ -3134,6 +3107,7 @@ const analyticsController = {
 
       const result = await db.query(query);
       const sectors = result.rows.map(row => row.finnhub_industry);
+      cache.set(cacheKey, sectors, 5 * 60 * 1000);
 
       res.json({ sectors });
     } catch (error) {
@@ -3144,6 +3118,12 @@ const analyticsController = {
 
   async getAvailableBrokers(req, res, next) {
     try {
+      const cacheKey = `trade_filter_brokers_${req.user.id}`;
+      const cached = cache.get(cacheKey);
+      if (cached) {
+        return res.json({ brokers: cached });
+      }
+
       const query = `
         SELECT DISTINCT broker
         FROM trades
@@ -3155,6 +3135,7 @@ const analyticsController = {
 
       const result = await db.query(query, [req.user.id]);
       const brokers = result.rows.map(row => row.broker);
+      cache.set(cacheKey, brokers, 60 * 1000);
 
       res.json({ brokers });
     } catch (error) {

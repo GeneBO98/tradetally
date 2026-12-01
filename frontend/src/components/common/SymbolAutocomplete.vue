@@ -151,18 +151,25 @@ function onInput(e) {
   debouncedFetchSuggestions(value)
 }
 
+let searchSeq = 0
+
 async function fetchSuggestions(q) {
   if (!q) return
+  const seq = ++searchSeq
   isLoading.value = true
   try {
     const { data } = await api.get('/symbols/search', { params: { q } })
+    if (seq !== searchSeq) return
     suggestions.value = data.results || []
     isOpen.value = true
   } catch (err) {
+    if (seq !== searchSeq) return
     console.warn('[SYMBOL_AUTOCOMPLETE] Search failed:', err.message)
     suggestions.value = []
   } finally {
-    isLoading.value = false
+    if (seq === searchSeq) {
+      isLoading.value = false
+    }
   }
 }
 

@@ -134,7 +134,9 @@ const userController = {
    */
   async getOnboardingStatus(req, res, next) {
     try {
-      const user = await User.findById(req.user.id);
+      const user = req.user?.created_at !== undefined
+        ? req.user
+        : await User.findById(req.user.id);
       if (!user) {
         return res.status(404).json({ error: 'User not found' });
       }
@@ -145,13 +147,11 @@ const userController = {
 
       const query = `
         SELECT
-          (SELECT COUNT(*) FROM trades WHERE user_id = $1) as trade_count,
-          (SELECT COUNT(*) FROM import_logs WHERE user_id = $1 AND status = 'completed') as import_count
+          (EXISTS(SELECT 1 FROM trades WHERE user_id = $1)
+           OR EXISTS(SELECT 1 FROM import_logs WHERE user_id = $1 AND status = 'completed')) as has_activated
       `;
       const result = await db.query(query, [req.user.id]);
-      const tradeCount = parseInt(result.rows[0].trade_count) || 0;
-      const importCount = parseInt(result.rows[0].import_count) || 0;
-      const hasActivated = tradeCount > 0 || importCount > 0;
+      const hasActivated = Boolean(result.rows[0]?.has_activated);
 
       res.json({
         is_new: isNew,
@@ -165,8 +165,10 @@ const userController = {
 
   async getProfile(req, res, next) {
     try {
-      const user = await User.findById(req.user.id);
-      const settings = await User.getSettings(req.user.id);
+      const [user, settings] = await Promise.all([
+        User.findById(req.user.id),
+        User.getSettings(req.user.id)
+      ]);
 
       const safeUser = user ? {
         id: user.id,

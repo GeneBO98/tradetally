@@ -607,18 +607,29 @@ const tradeController = {
       const trades = await TradeQueries.findByUser(req.user.id, filters);
       console.log('[PERF] TradeQueries.findByUser completed, elapsed:', Date.now() - requestStartTime, 'ms');
 
+      // Run live quote hydration and playbook review summary lookup in parallel
       const hydrationPromise = hydrateOpenTradePrices(trades, req.user.id);
-      await withTimeout(
-        hydrationPromise,
-        TRADE_LIST_QUOTE_BUDGET_MS,
-        'Trade list quote hydration'
-      ).catch(error => {
-        // The provider promise continues warming the shared cache after the
-        // response budget expires; only unexpected errors need logging here.
-        if (error.code !== 'ETIMEOUT') {
-          console.warn('[TRADE-LIST] Quote hydration wait failed:', error.message);
-        }
-      });
+      const tradeReviewPromise = Playbook.getTradeReviewSummaries(
+        req.user.id,
+        trades.map(trade => trade.id)
+      );
+
+      const [, tradeReviewRows] = await Promise.all([
+        withTimeout(
+          hydrationPromise,
+          TRADE_LIST_QUOTE_BUDGET_MS,
+          'Trade list quote hydration'
+        ).catch(error => {
+          // The provider promise continues warming the shared cache after the
+          // response budget expires; only unexpected errors need logging here.
+          if (error.code !== 'ETIMEOUT') {
+            console.warn('[TRADE-LIST] Quote hydration wait failed:', error.message);
+          }
+        }),
+        tradeReviewPromise
+      ]);
+
+      const tradeReviewMap = new Map(tradeReviewRows.map(review => [review.trade_id, review]));
 
       // Map snake_case database fields to camelCase for API response
       trades.forEach(trade => {
@@ -640,15 +651,6 @@ const tradeController = {
         if (trade.quality_score !== undefined) trade.qualityScore = trade.quality_score;
         if (trade.quality_metrics !== undefined) trade.qualityMetrics = trade.quality_metrics;
         enrichOpenTradePnL(trade);
-      });
-
-      const tradeReviewRows = await Playbook.getTradeReviewSummaries(
-        req.user.id,
-        trades.map(trade => trade.id)
-      );
-      const tradeReviewMap = new Map(tradeReviewRows.map(review => [review.trade_id, review]));
-
-      trades.forEach(trade => {
         const review = tradeReviewMap.get(trade.id);
         trade.playbookId = review?.playbook_id || null;
         trade.playbookReview = mapTradeReviewSummary(review);
@@ -3241,104 +3243,105 @@ const tradeController = {
       const symbols = [...new Set(stockPositions.map(p => p.symbol))];
       console.log('Symbols to get quotes for:', symbols);
 
-      // Fetch Alpaca quotes for option positions (independent of Finnhub)
+      // Fetch Alpaca option quotes and Finnhub stock/futures quotes in parallel
       let alpacaQuotes = {};
       let pendingOptionPositionKeys = new Set();
-      const optionPositions = Object.values(positionMap).filter(p => p.instrumentType === 'option');
-      if (optionPositions.length > 0 && alpacaMarketData.isConfigured()) {
-        const positionsWithKeys = optionPositions.map(p => ({
-          ...p,
-          // position_key is the positionMap key, so alpacaQuotes lookups by
-          // posKey stay consistent without recomputing.
-          _positionKey: p.position_key
-        }));
-
-        try {
-          console.log(`[ALPACA] Fetching quotes for ${optionPositions.length} option positions`);
-          alpacaQuotes = await timeAsyncOperation('openPositions.alpacaQuoteFetch', () => withTimeout(
-            alpacaMarketData.getOptionSnapshots(positionsWithKeys),
-            OPEN_POSITIONS_ALPACA_TIMEOUT_MS,
-            'Open positions Alpaca quote fetch'
-          ));
-          console.log(`[ALPACA] Received quotes for ${Object.keys(alpacaQuotes).length} options`);
-        } catch (alpacaError) {
-          if (alpacaError.code === 'ETIMEOUT') {
-            pendingOptionPositionKeys = new Set(positionsWithKeys.map(position => position._positionKey));
-          }
-          console.error('[ALPACA] Failed to fetch option quotes:', alpacaError.message);
-        }
-      } else if (optionPositions.length > 0) {
-        console.log('[ALPACA] Alpaca not configured, skipping option quotes');
-      }
-
-      // Fetch stock/futures quotes from Finnhub
       let quotes = {};
       let pendingStockSymbols = new Set();
-      if (symbols.length > 0 && finnhub.isConfigured()) {
-        try {
-          // Try cached prices from price_monitoring first, fallback to Finnhub for uncached
-          console.log('Checking price_monitoring cache for position quotes...');
-          const cacheResult = await timeAsyncOperation('openPositions.priceMonitoringCacheLookup', () => db.query(
-            `SELECT symbol, current_price, previous_price, price_change, percent_change,
-                    high_of_day, low_of_day, open_price
-             FROM price_monitoring
-             WHERE symbol = ANY($1)
-               AND last_updated > NOW() - INTERVAL '2 minutes'`,
-            [symbols]
-          ));
+      const optionPositions = Object.values(positionMap).filter(p => p.instrumentType === 'option');
 
-          for (const row of cacheResult.rows) {
-            quotes[row.symbol] = {
-              c: parseFloat(row.current_price),
-              pc: parseFloat(row.previous_price) || 0,
-              d: parseFloat(row.price_change) || 0,
-              dp: parseFloat(row.percent_change) || 0,
-              h: row.high_of_day ? parseFloat(row.high_of_day) : null,
-              l: row.low_of_day ? parseFloat(row.low_of_day) : null,
-              o: row.open_price ? parseFloat(row.open_price) : null
-            };
+      const fetchOptionQuotesTask = async () => {
+        if (optionPositions.length > 0 && alpacaMarketData.isConfigured()) {
+          const positionsWithKeys = optionPositions.map(p => ({
+            ...p,
+            // position_key is the positionMap key, so alpacaQuotes lookups by
+            // posKey stay consistent without recomputing.
+            _positionKey: p.position_key
+          }));
+
+          try {
+            console.log(`[ALPACA] Fetching quotes for ${optionPositions.length} option positions`);
+            alpacaQuotes = await timeAsyncOperation('openPositions.alpacaQuoteFetch', () => withTimeout(
+              alpacaMarketData.getOptionSnapshots(positionsWithKeys),
+              OPEN_POSITIONS_ALPACA_TIMEOUT_MS,
+              'Open positions Alpaca quote fetch'
+            ));
+            console.log(`[ALPACA] Received quotes for ${Object.keys(alpacaQuotes).length} options`);
+          } catch (alpacaError) {
+            if (alpacaError.code === 'ETIMEOUT') {
+              pendingOptionPositionKeys = new Set(positionsWithKeys.map(position => position._positionKey));
+            }
+            console.error('[ALPACA] Failed to fetch option quotes:', alpacaError.message);
           }
+        } else if (optionPositions.length > 0) {
+          console.log('[ALPACA] Alpaca not configured, skipping option quotes');
+        }
+      };
 
-          const cachedCount = Object.keys(quotes).length;
-          const uncachedSymbols = symbols.filter(s => !quotes[s]);
-          console.log(`Price cache: ${cachedCount} cached, ${uncachedSymbols.length} uncached`);
+      const fetchStockQuotesTask = async () => {
+        if (symbols.length > 0 && finnhub.isConfigured()) {
+          try {
+            // Try cached prices from price_monitoring first, fallback to Finnhub for uncached
+            const cacheResult = await timeAsyncOperation('openPositions.priceMonitoringCacheLookup', () => db.query(
+              `SELECT symbol, current_price, previous_price, price_change, percent_change,
+                      high_of_day, low_of_day, open_price
+               FROM price_monitoring
+               WHERE symbol = ANY($1)
+                 AND last_updated > NOW() - INTERVAL '2 minutes'`,
+              [symbols]
+            ));
 
-          // Fallback to Finnhub for any uncached symbols
-          if (uncachedSymbols.length > 0) {
-            console.log('Fetching uncached symbols from Finnhub:', uncachedSymbols);
-            try {
-              const freshQuotes = await timeAsyncOperation('openPositions.finnhubQuoteFetch', () => withTimeout(
-                finnhub.getBatchQuotes(uncachedSymbols, {
-                  source: 'open_positions',
-                  priority: 0,
-                  userId: req.user.id,
-                  maxQueueWaitMs: OPEN_POSITIONS_FINNHUB_TIMEOUT_MS
-                }),
-                OPEN_POSITIONS_FINNHUB_TIMEOUT_MS,
-                'Open positions Finnhub quote fetch'
-              ));
-              Object.assign(quotes, freshQuotes);
-              const quoteFailures = freshQuotes?._failures || {};
-              for (const [symbol, failure] of Object.entries(quoteFailures)) {
-                if (failure?.code === 'FINNHUB_SCHEDULER_TIMEOUT' || failure?.code === 'FINNHUB_SCHEDULER_SKIPPED') {
-                  pendingStockSymbols.add(symbol);
+            for (const row of cacheResult.rows) {
+              quotes[row.symbol] = {
+                c: parseFloat(row.current_price),
+                pc: parseFloat(row.previous_price) || 0,
+                d: parseFloat(row.price_change) || 0,
+                dp: parseFloat(row.percent_change) || 0,
+                h: row.high_of_day ? parseFloat(row.high_of_day) : null,
+                l: row.low_of_day ? parseFloat(row.low_of_day) : null,
+                o: row.open_price ? parseFloat(row.open_price) : null
+              };
+            }
+
+            const uncachedSymbols = symbols.filter(s => !quotes[s]);
+
+            // Fallback to Finnhub for any uncached symbols
+            if (uncachedSymbols.length > 0) {
+              try {
+                const freshQuotes = await timeAsyncOperation('openPositions.finnhubQuoteFetch', () => withTimeout(
+                  finnhub.getBatchQuotes(uncachedSymbols, {
+                    source: 'open_positions',
+                    priority: 0,
+                    userId: req.user.id,
+                    maxQueueWaitMs: OPEN_POSITIONS_FINNHUB_TIMEOUT_MS
+                  }),
+                  OPEN_POSITIONS_FINNHUB_TIMEOUT_MS,
+                  'Open positions Finnhub quote fetch'
+                ));
+                Object.assign(quotes, freshQuotes);
+                const quoteFailures = freshQuotes?._failures || {};
+                for (const [symbol, failure] of Object.entries(quoteFailures)) {
+                  if (failure?.code === 'FINNHUB_SCHEDULER_TIMEOUT' || failure?.code === 'FINNHUB_SCHEDULER_SKIPPED') {
+                    pendingStockSymbols.add(symbol);
+                  }
+                }
+              } catch (quoteError) {
+                if (quoteError.code === 'ETIMEOUT') {
+                  pendingStockSymbols = new Set(uncachedSymbols);
+                } else {
+                  console.error('Failed to get stock quotes:', quoteError.message);
                 }
               }
-            } catch (quoteError) {
-              if (quoteError.code === 'ETIMEOUT') {
-                pendingStockSymbols = new Set(uncachedSymbols);
-              } else {
-                console.error('Failed to get stock quotes:', quoteError.message);
-              }
             }
+          } catch (quoteError) {
+            console.error('Failed to get stock quotes:', quoteError.message);
           }
-          console.log('Received quotes:', quotes);
-        } catch (quoteError) {
-          console.error('Failed to get stock quotes:', quoteError.message);
+        } else if (symbols.length > 0) {
+          console.log('Finnhub not configured, skipping stock quotes');
         }
-      } else if (symbols.length > 0) {
-        console.log('Finnhub not configured, skipping stock quotes');
-      }
+      };
+
+      await Promise.all([fetchOptionQuotesTask(), fetchStockQuotesTask()]);
 
       // Aggregates across currencies are only meaningful once normalised, so
       // resolve the account's display currency and a rate per position. Rows

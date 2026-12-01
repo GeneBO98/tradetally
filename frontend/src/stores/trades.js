@@ -196,6 +196,11 @@ export const useTradesStore = defineStore('trades', () => {
       ...params
     }
 
+    // Internal store flags must never leak as HTTP query parameters
+    delete merged.suppressAnalytics
+    delete merged.skipCountFetch
+    delete merged.skipCount
+
     // The shared filter state stores multi-select filters as arrays (set by
     // the dashboard sync, issue #350). The backend expects comma-separated
     // strings — axios would otherwise serialize arrays as repeated tags[]=
@@ -234,7 +239,11 @@ export const useTradesStore = defineStore('trades', () => {
   async function fetchTrades(params = {}) {
     loading.value = true
     const requestGeneration = ++fetchGeneration
-    analyticsLoading.value = true
+    const suppressAnalytics = params.suppressAnalytics === true
+    const skipCountFetch = params.skipCountFetch === true
+    if (!suppressAnalytics) {
+      analyticsLoading.value = true
+    }
     error.value = null
 
     try {
@@ -246,17 +255,19 @@ export const useTradesStore = defineStore('trades', () => {
       })
 
       // Analytics is independent of the current page. Start it at the same
-      // time as the row request, but do not make the user wait for all of the
-      // aggregate SQL before the first page can paint.
-      const analyticsPromise = requestManager.request('fetchTradesAnalytics', (cancelToken) =>
-        api.get('/trades/analytics', {
-          params: buildRequestParams(params),
-          cancelToken
-        })
-      ).catch(err => {
-        console.warn('Failed to fetch analytics:', err)
-        return null
-      })
+      // time as the row request (unless suppressed, e.g. on pagination), and
+      // do not make the user wait for aggregate SQL before the first page paints.
+      const analyticsPromise = suppressAnalytics
+        ? null
+        : requestManager.request('fetchTradesAnalytics', (cancelToken) =>
+            api.get('/trades/analytics', {
+              params: buildRequestParams(params),
+              cancelToken
+            })
+          ).catch(err => {
+            console.warn('Failed to fetch analytics:', err)
+            return null
+          })
 
       // Fetch trades with request cancellation support
       const tradesResponsePromise = requestManager.request('fetchTrades', (cancelToken) =>
@@ -296,20 +307,22 @@ export const useTradesStore = defineStore('trades', () => {
       // background and only publish it if this request is still current.
       loading.value = false
       initialLoading.value = false
-      analyticsPromise.then((analyticsResponse) => {
-        if (requestGeneration !== fetchGeneration) return
-        analytics.value = analyticsResponse?.data || null
-        if (analyticsResponse?.data?.display_currency) {
-          tradesCurrency.value = analyticsResponse.data.display_currency
-        }
-      }).finally(() => {
-        if (requestGeneration === fetchGeneration) {
-          analyticsLoading.value = false
-        }
-      })
+      if (analyticsPromise) {
+        analyticsPromise.then((analyticsResponse) => {
+          if (requestGeneration !== fetchGeneration) return
+          analytics.value = analyticsResponse?.data || null
+          if (analyticsResponse?.data?.display_currency) {
+            tradesCurrency.value = analyticsResponse.data.display_currency
+          }
+        }).finally(() => {
+          if (requestGeneration === fetchGeneration) {
+            analyticsLoading.value = false
+          }
+        })
+      }
 
-      // Fetch count if it wasn't included
-      if (skipCount && tradesResponse.data.total === null) {
+      // Fetch count if it wasn't included (skipped on pagination flips where total is already known)
+      if (skipCount && !skipCountFetch && tradesResponse.data.total === null) {
         requestManager.request('fetchTradesCount', (cancelToken) => api.get('/trades/count', {
           params: buildRequestParams(params),
           cancelToken

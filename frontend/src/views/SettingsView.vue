@@ -1536,7 +1536,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, defineAsyncComponent } from "vue";
+import { ref, computed, onMounted, watch, defineAsyncComponent } from "vue";
 import { useAuthStore } from "@/stores/auth";
 import { useTradesStore } from "@/stores/trades";
 import { useAccountsStore } from "@/stores/accounts";
@@ -2184,12 +2184,13 @@ async function updateAnalyticsSettings() {
         );
         await uiPreferencesStore.flush();
 
-        // Stop-loss and take-profit defaults can backfill existing trades.
-        await tradesStore.fetchTrades();
-        await tradesStore.fetchAnalytics();
-
-        // Re-fetch user so the auth store picks up the new display_currency
-        await authStore.fetchUser();
+        // Stop-loss and take-profit defaults can backfill existing trades, and
+        // auth store needs the new display_currency; refresh both in parallel
+        // (fetchTrades already refreshes analytics in parallel).
+        await Promise.all([
+            tradesStore.fetchTrades(),
+            authStore.fetchUser(),
+        ]);
         showSuccess("Success", "Analytics preferences updated successfully");
     } catch (error) {
         console.error("Failed to update analytics settings:", error);
@@ -2753,18 +2754,32 @@ async function checkForUpdates() {
     await versionStore.checkForUpdates(true); // Force check
 }
 
-onMounted(() => {
-    loadAISettings();
-    loadCusipAISettings();
-    loadAllSettings();
-    loadFeeProfiles();
-    fetchQualityWeights();
+const loadedSettingsTabs = new Set();
 
-    // Load admin AI settings if user is admin
-    if (authStore.user?.role === "admin") {
+function loadTabData(tabId) {
+    if (loadedSettingsTabs.has(tabId)) return;
+    loadedSettingsTabs.add(tabId);
+
+    if (tabId === "general") {
+        loadAllSettings();
+        if (['admin', 'owner'].includes(authStore.user?.role)) loadManualFxRates();
+    } else if (tabId === "ai") {
+        loadAISettings();
+        loadCusipAISettings();
+    } else if (tabId === "trading") {
+        loadFeeProfiles();
+        fetchQualityWeights();
+    } else if (tabId === "admin" && authStore.user?.role === "admin") {
         fetchAdminAISettings();
         fetchAdminCusipAISettings();
     }
-    if (['admin', 'owner'].includes(authStore.user?.role)) loadManualFxRates();
+}
+
+watch(activeTab, (tabId) => {
+    loadTabData(tabId);
+});
+
+onMounted(() => {
+    loadTabData(activeTab.value);
 });
 </script>

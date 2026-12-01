@@ -409,22 +409,24 @@ const behavioralAnalyticsController = {
         qualityGrades: qualityGrades ? ensureString(qualityGrades).split(',') : undefined
       };
 
-      // === Layer 1: trade-derived signals (always computed) ===
-      const derived = await behavioralAnalyticsController
+      // Run Layer 1 (trade-derived signals) and Layer 2 (Pro behavioral pipeline) in parallel
+      const derivedPromise = behavioralAnalyticsController
         .computeDerivedRiskSignals(userId, filters)
         .catch(err => {
           console.warn('[BEHAVIORAL] derived signals failed:', err.message);
           return null;
         });
 
-      // === Layer 2: Pro behavioral pipeline (Pro users only) ===
-      let proBlock = null;
-      try {
-        const TierService = require('../services/tierService');
-        const billingEnabled = await TierService.isBillingEnabled();
-        const tier = billingEnabled ? await TierService.getUserTier(userId) : 'pro';
+      const proBlockPromise = (async () => {
+        try {
+          const TierService = require('../services/tierService');
+          const billingEnabled = await TierService.isBillingEnabled();
+          const tier = billingEnabled ? await TierService.getUserTier(userId) : 'pro';
 
-        if (tier === 'pro') {
+          if (tier !== 'pro') {
+            return { available: false, upgrade_required: true };
+          }
+
           const [overview, alerts] = await Promise.all([
             BehavioralAnalyticsService.getBehavioralOverview(userId, {}).catch(() => null),
             BehavioralAnalyticsService.getActiveAlerts(userId).catch(() => [])
@@ -439,7 +441,7 @@ const behavioralAnalyticsController = {
             last_occurrence: p.last_occurrence
           })).slice(0, 3);
 
-          proBlock = {
+          return {
             available: true,
             active_alert: topAlert ? {
               id: topAlert.id,
@@ -453,13 +455,13 @@ const behavioralAnalyticsController = {
             active_alert_count: alerts ? alerts.length : 0,
             signals
           };
-        } else {
-          proBlock = { available: false, upgrade_required: true };
+        } catch (err) {
+          console.warn('[BEHAVIORAL] pro pipeline lookup failed:', err.message);
+          return { available: false };
         }
-      } catch (err) {
-        console.warn('[BEHAVIORAL] pro pipeline lookup failed:', err.message);
-        proBlock = { available: false };
-      }
+      })();
+
+      const [derived, proBlock] = await Promise.all([derivedPromise, proBlockPromise]);
 
       // Combine for top-level convenience fields the existing frontend
       // already reads. Derived signals fill in when no Pro alert/signals.

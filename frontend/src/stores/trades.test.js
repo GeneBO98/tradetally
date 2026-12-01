@@ -88,10 +88,12 @@ describe('trades store request params', () => {
       updates: { setup: null, strategy: 'Breakout' }
     })
     expect(api.get.mock.calls.filter(([url]) => url === '/trades')).toHaveLength(1)
-    expect(api.get.mock.calls.filter(([url]) => url === '/trades/analytics')).toHaveLength(2)
-    // A synchronous count is requested so page clamping is reliable
+    expect(api.get.mock.calls.filter(([url]) => url === '/trades/analytics')).toHaveLength(1)
+    // A synchronous count is requested so page clamping is reliable, and internal
+    // store flags must never leak into query params
     const tradesCall = api.get.mock.calls.find(([url]) => url === '/trades')
     expect(tradesCall[1].params.skipCount).toBe('false')
+    expect('suppressAnalytics' in tradesCall[1].params).toBe(false)
     expect(result).toEqual({ updated_trade_count: 2, refresh_failed: false })
   })
 

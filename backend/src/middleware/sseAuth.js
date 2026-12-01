@@ -1,7 +1,6 @@
-const db = require('../config/database');
 const TierService = require('../services/tierService');
 const { AUTH_COOKIE_NAME } = require('../utils/authCookies');
-const { TOKEN_PURPOSES, verifyJwtToken, isTokenSessionValid } = require('./auth');
+const { TOKEN_PURPOSES, verifyJwtToken, isTokenSessionValid, findActiveUserForAuth } = require('./auth');
 
 const sseAuthenticate = async (req, res, next) => {
   try {
@@ -13,23 +12,22 @@ const sseAuthenticate = async (req, res, next) => {
 
     const decoded = verifyJwtToken(token, { requiredPurpose: TOKEN_PURPOSES.ACCESS });
     
-    // Get user from database
-    const result = await db.query(
-      'SELECT id, email, username, tier, is_active, session_version FROM users WHERE id = $1',
-      [decoded.id]
-    );
+    // Reuse the 30s auth user cache instead of hitting the users table on every SSE reconnect
+    const user = await findActiveUserForAuth(decoded.id);
     
-    if (result.rows.length === 0 || !result.rows[0].is_active || !isTokenSessionValid(decoded, result.rows[0])) {
+    if (!user || !user.is_active || !isTokenSessionValid(decoded, user)) {
       return res.status(401).json({ error: 'User not found' });
     }
     
-    // Get effective tier and billing status
-    const effectiveTier = await TierService.getUserTier(decoded.id);
-    const billingEnabled = await TierService.isBillingEnabled();
+    // Get effective tier and billing status in parallel
+    const [effectiveTier, billingEnabled] = await Promise.all([
+      TierService.getUserTier(decoded.id, req.headers.host),
+      TierService.isBillingEnabled(req.headers.host)
+    ]);
     
     // Attach user to request with effective tier
     req.user = {
-      ...result.rows[0],
+      ...user,
       tier: effectiveTier,
       billingEnabled: billingEnabled
     };

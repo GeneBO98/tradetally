@@ -12,7 +12,12 @@ const IN_MEMORY_KEY_PREFIXES = [
   'analytics_agg_',
   'ai_insight_summary_',
   'performance_',
-  'partial_exit_analytics:user_'
+  'partial_exit_analytics:user_',
+  'trade_filter_symbols_',
+  'trade_filter_strategies_',
+  'trade_filter_setups_',
+  'trade_filter_brokers_',
+  'trade_filter_accounts_'
 ];
 
 class AnalyticsCache {

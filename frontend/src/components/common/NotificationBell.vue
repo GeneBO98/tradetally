@@ -207,7 +207,6 @@ const placementClasses = computed(() => {
 import { useUserTimezone } from '@/composables/useUserTimezone'
 import { useNotificationCenter } from '@/composables/useNotificationCenter'
 import { useNotification } from '@/composables/useNotification'
-import { useVisibilityPolling } from '@/composables/useVisibilityPolling'
 import { useProAccess } from '@/composables/useProAccess'
 
 // The full notifications page is Pro-only; send free users to the upgrade
@@ -226,11 +225,14 @@ const { showError } = useNotification()
 const {
   unreadCount,
   recentUnreadNotifications,
-  addUnreadNotifications,
-  reconcileUnreadCount,
+  pollingDisabled,
   setRecentUnreadNotifications,
   decrementUnreadCount,
-  clearUnreadState
+  clearUnreadState,
+  fetchUnreadCountShared,
+  subscribeUnreadPolling,
+  unsubscribeUnreadPolling,
+  disableSharedPolling
 } = useNotificationCenter()
 
 // Component state
@@ -240,14 +242,22 @@ const notifications = ref([])
 const loading = ref(false)
 const initialLoading = ref(true)
 const markingAsRead = ref(false)
-const pollingDisabled = ref(false)
 const dismissingIds = ref(new Set())
+let subscribedToPolling = false
 
-// Poll for unread count every 30 seconds (paused while the tab is hidden)
-const { start: startPolling, stop: stopPolling } = useVisibilityPolling(
-  () => fetchUnreadCount(),
-  30000
-)
+function ensurePollingSubscribed() {
+  if (!subscribedToPolling) {
+    subscribedToPolling = true
+    subscribeUnreadPolling()
+  }
+}
+
+function releasePollingSubscription() {
+  if (subscribedToPolling) {
+    subscribedToPolling = false
+    unsubscribeUnreadPolling()
+  }
+}
 
 // Computed
 const isAuthenticated = computed(() => authStore.isAuthenticated)
@@ -260,6 +270,7 @@ const toggleDropdown = async () => {
   if (isOpen.value) {
     if (recentUnreadNotifications.value.length > 0) {
       notifications.value = recentUnreadNotifications.value
+      initialLoading.value = false
     }
     await fetchNotifications()
   }
@@ -282,31 +293,16 @@ const handleEscKey = (event) => {
   }
 }
 
-const handleNotificationsUpdated = async (event) => {
-  if (!isAuthenticated.value || pollingDisabled.value) return
-
-  const unreadDelta = Number(event?.detail?.unreadDelta || 0)
-  const incomingNotifications = Array.isArray(event?.detail?.notifications)
-    ? event.detail.notifications
-    : []
-
-  addUnreadNotifications(unreadDelta, incomingNotifications)
-
-  if (incomingNotifications.length > 0 && isOpen.value) {
+const handleNotificationsUpdated = () => {
+  if (!isAuthenticated.value || pollingDisabled.value || !isOpen.value) return
+  if (recentUnreadNotifications.value.length > 0) {
     notifications.value = recentUnreadNotifications.value
   }
-
-  window.setTimeout(async () => {
-    await fetchUnreadCount()
+  window.setTimeout(() => {
     if (isOpen.value) {
-      await fetchNotifications()
+      fetchNotifications()
     }
   }, 250)
-}
-
-const disablePolling = () => {
-  pollingDisabled.value = true
-  stopPolling()
 }
 
 const fetchNotifications = async () => {
@@ -335,7 +331,7 @@ const fetchNotifications = async () => {
       notifications.value = []
       clearUnreadState()
       isOpen.value = false
-      disablePolling()
+      disableSharedPolling()
     }
   } catch (error) {
     console.error('Error fetching notifications:', error)
@@ -345,63 +341,28 @@ const fetchNotifications = async () => {
   }
 }
 
-const fetchUnreadCount = async () => {
-  if (!isAuthenticated.value || pollingDisabled.value) return
-  
-  try {
-    const response = await fetch(`/api/notifications/unread-count?_t=${Date.now()}`, {
-      cache: 'no-store'
-    })
-    
-    if (response.ok) {
-      const data = await response.json()
-      reconcileUnreadCount(data.unread_count || 0)
-    } else if (response.status === 401 || response.status === 403) {
-      clearUnreadState()
-      disablePolling()
-    }
-  } catch (error) {
-    console.error('Error fetching unread count:', error)
-  }
-}
-
-async function readErrorMessage(response, fallback) {
-  try {
-    const data = await response.json()
-    return data?.message || data?.error || fallback
-  } catch {
-    return fallback
-  }
-}
-
 const markAllAsRead = async () => {
   if (!isAuthenticated.value || markingAsRead.value) return
 
+  const previousNotifications = [...notifications.value]
+  markingAsRead.value = true
+  // Optimistically clear immediately for snappy UX
+  notifications.value = []
+  setRecentUnreadNotifications([])
+  clearUnreadState()
+
   try {
-    markingAsRead.value = true
-
-    try {
-      await api.post('/notifications/mark-all-read')
-    } catch (error) {
-      const message =
-        error.response?.data?.message
-        || error.response?.data?.error
-        || 'Could not mark notifications as read. Please try again.'
-      console.error('Failed to mark all notifications as read:', message)
-      showError('Notifications', message)
-      return
-    }
-
-    // The bell only shows unread notifications, so clear them immediately.
-    notifications.value = []
-    setRecentUnreadNotifications([])
-    clearUnreadState()
-
-    // Refresh the notifications and unread count to make sure they're accurate
-    await Promise.all([fetchNotifications(), fetchUnreadCount()])
+    await api.post('/notifications/mark-all-read')
   } catch (error) {
-    console.error('Error marking all notifications as read:', error)
-    showError('Notifications', 'Could not mark notifications as read. Please try again.')
+    const message =
+      error.response?.data?.message
+      || error.response?.data?.error
+      || 'Could not mark notifications as read. Please try again.'
+    console.error('Failed to mark all notifications as read:', message)
+    notifications.value = previousNotifications
+    setRecentUnreadNotifications(previousNotifications)
+    fetchUnreadCountShared({ force: true })
+    showError('Notifications', message)
   } finally {
     markingAsRead.value = false
   }
@@ -425,16 +386,21 @@ const dismissNotification = async (notification) => {
   if (!isAuthenticated.value || dismissingIds.value.has(notification.id)) return
 
   dismissingIds.value.add(notification.id)
-  // Trigger reactivity since Set mutations aren't tracked by Vue
   dismissingIds.value = new Set(dismissingIds.value)
+
+  // Optimistic removal so dismissing feels instantaneous
+  const previousNotifications = [...notifications.value]
+  notifications.value = notifications.value.filter(n => n.id !== notification.id)
+  setRecentUnreadNotifications(notifications.value)
+  decrementUnreadCount()
 
   try {
     await markSingleAsRead(notification)
-    notifications.value = notifications.value.filter(n => n.id !== notification.id)
-    setRecentUnreadNotifications(notifications.value)
-    decrementUnreadCount()
   } catch (error) {
     console.error('Error dismissing notification:', error)
+    notifications.value = previousNotifications
+    setRecentUnreadNotifications(previousNotifications)
+    fetchUnreadCountShared({ force: true })
     showError('Notifications', error.message || 'Could not dismiss notification.')
   } finally {
     dismissingIds.value.delete(notification.id)
@@ -442,33 +408,24 @@ const dismissNotification = async (notification) => {
   }
 }
 
-const handleNotificationClick = async (notification) => {
-  // Mark this notification as read
+const handleNotificationClick = (notification) => {
+  // Optimistically remove & decrement unread count so navigation is instant
   if (!notification.is_read) {
-    try {
-      await markSingleAsRead(notification)
-
-      // Remove the notification from the list (since we only show unread)
-      notifications.value = notifications.value.filter(n => n.id !== notification.id)
-
-      // Update unread count
-      setRecentUnreadNotifications(notifications.value)
-      decrementUnreadCount()
-    } catch (error) {
+    notifications.value = notifications.value.filter(n => n.id !== notification.id)
+    setRecentUnreadNotifications(notifications.value)
+    decrementUnreadCount()
+    markSingleAsRead(notification).catch((error) => {
       console.error('Error marking notification as read:', error)
-      showError('Notifications', error.message || 'Could not mark notification as read.')
-    }
+      fetchUnreadCountShared({ force: true })
+    })
   }
   
-  // Navigate based on notification type
+  // Navigate immediately based on notification type
   if (notification.type === 'trade_comment' && notification.trade_id) {
     router.push(`/trades/${notification.trade_id}`)
   } else if (notification.type === 'price_alert') {
     router.push('/price-alerts')
   } else if (['achievement_earned', 'level_up', 'challenge_joined', 'challenge_completed'].includes(notification.type)) {
-    // For achievement_earned notifications we pass the specific achievement
-    // id so the destination page can fire the cannon for that exact card and
-    // scroll/highlight it. Other types fall back to a generic celebration.
     const achievementId = notification.type === 'achievement_earned'
       ? notification.metadata?.achievement?.id
       : null
@@ -507,9 +464,7 @@ const formatTime = (timestamp) => {
 // Lifecycle
 onMounted(() => {
   if (isAuthenticated.value) {
-    pollingDisabled.value = false
-    fetchUnreadCount()
-    startPolling()
+    ensurePollingSubscribed()
   }
 
   window.addEventListener('notifications-updated', handleNotificationsUpdated)
@@ -518,6 +473,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  releasePollingSubscription()
   window.removeEventListener('notifications-updated', handleNotificationsUpdated)
   document.removeEventListener('mousedown', handleDocumentClick)
   document.removeEventListener('keydown', handleEscKey)
@@ -533,12 +489,9 @@ const usd = (v, o = {}) => _fmtCurrency(Number(v) || 0, { currency: 'USD', ...o 
 const usdSigned = (v, o = {}) => _fmtSigned(Number(v) || 0, { currency: 'USD', ...o })
 watch(isAuthenticated, (newValue) => {
   if (newValue) {
-    pollingDisabled.value = false
-    fetchUnreadCount()
-    startPolling()
+    ensurePollingSubscribed()
   } else {
-    pollingDisabled.value = false
-    stopPolling()
+    releasePollingSubscription()
     notifications.value = []
     clearUnreadState()
     isOpen.value = false

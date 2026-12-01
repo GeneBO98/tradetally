@@ -5,6 +5,7 @@ const encryptionService = require('../services/brokerSync/encryptionService');
 const tierCache = require('../services/tierCache');
 const settingsCache = require('../services/settingsCache');
 const { normalizeEmail } = require('../utils/normalizeEmail');
+const { invalidateUserTimezoneCache } = require('../utils/timezone');
 
 // Reset and email-verification tokens are stored as sha256 hashes so a read-only
 // DB disclosure (backup dump, replica snapshot) can't be turned into live account-
@@ -147,6 +148,9 @@ class User {
     `;
 
     const result = await db.query(query, values);
+    if (updates.timezone !== undefined) {
+      invalidateUserTimezoneCache(id);
+    }
     return result.rows[0];
   }
 

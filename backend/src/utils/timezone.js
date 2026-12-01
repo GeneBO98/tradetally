@@ -1,7 +1,47 @@
 const db = require('../config/database');
 
+const USER_TIMEZONE_CACHE_TTL_MS = 60 * 1000;
+const userTimezoneCache = new Map();
+const pendingTimezoneLookups = new Map();
+const dateFormatterCache = new Map();
+
+function getCachedDateTimeFormat(locale, optionsKey, options) {
+  const key = `${locale}|${optionsKey}`;
+  let formatter = dateFormatterCache.get(key);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(locale, options);
+    if (dateFormatterCache.size > 200) {
+      dateFormatterCache.clear();
+    }
+    dateFormatterCache.set(key, formatter);
+  }
+  return formatter;
+}
+
+function invalidateUserTimezoneCache(userId = null) {
+  if (userId) {
+    const key = String(userId);
+    userTimezoneCache.delete(key);
+    pendingTimezoneLookups.delete(key);
+    return;
+  }
+  userTimezoneCache.clear();
+  pendingTimezoneLookups.clear();
+}
+
+function getUserTimezoneCacheTtlMs() {
+  if (process.env.USER_TIMEZONE_CACHE_TTL_MS !== undefined) {
+    const parsed = parseInt(process.env.USER_TIMEZONE_CACHE_TTL_MS, 10);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+  }
+  if (process.env.NODE_ENV === 'test') {
+    return 0;
+  }
+  return USER_TIMEZONE_CACHE_TTL_MS;
+}
+
 /**
- * Get user's timezone from database
+ * Get user's timezone from database (cached with short TTL + in-flight dedup)
  * @param {string} userId - User ID
  * @returns {Promise<string>} User's timezone (defaults to 'UTC')
  */
@@ -10,16 +50,46 @@ async function getUserTimezone(userId) {
     if (!userId) {
       return 'UTC';
     }
-    
-    const query = 'SELECT timezone FROM users WHERE id = $1';
-    const result = await db.query(query, [userId]);
-    
-    if (result.rows.length === 0) {
-      console.warn(`User ${userId} not found, using UTC timezone`);
-      return 'UTC';
+
+    const ttlMs = getUserTimezoneCacheTtlMs();
+    const key = String(userId);
+    const now = Date.now();
+    const cached = ttlMs > 0 ? userTimezoneCache.get(key) : null;
+    if (cached && cached.expiresAt > now) {
+      return cached.timezone;
     }
-    
-    return result.rows[0].timezone || 'UTC';
+    if (cached) {
+      userTimezoneCache.delete(key);
+    }
+    if (ttlMs > 0 && pendingTimezoneLookups.has(key)) {
+      return await pendingTimezoneLookups.get(key);
+    }
+
+    const lookup = db.query('SELECT timezone FROM users WHERE id = $1', [userId])
+      .then((result) => {
+        if (result.rows.length === 0) {
+          console.warn(`User ${userId} not found, using UTC timezone`);
+          return 'UTC';
+        }
+        const timezone = result.rows[0].timezone || 'UTC';
+        if (ttlMs > 0) {
+          userTimezoneCache.set(key, {
+            timezone,
+            expiresAt: Date.now() + ttlMs
+          });
+        }
+        return timezone;
+      })
+      .finally(() => {
+        if (pendingTimezoneLookups.get(key) === lookup) {
+          pendingTimezoneLookups.delete(key);
+        }
+      });
+
+    if (ttlMs > 0) {
+      pendingTimezoneLookups.set(key, lookup);
+    }
+    return await lookup;
   } catch (error) {
     console.error('Error getting user timezone:', error);
     return 'UTC';
@@ -52,8 +122,8 @@ function getDateInTimezone(timestamp, timezone = 'UTC', includeTime) {
       ? { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }
       : { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit' };
     
-    // Use Intl.DateTimeFormat to get the date (and time if includeTime is true) in the target timezone
-    const formatter = new Intl.DateTimeFormat('en-CA', options);
+    // Reuse cached Intl.DateTimeFormat instances per timezone/mode
+    const formatter = getCachedDateTimeFormat('en-CA', `${timezone}|${includeTime ? 'dt' : 'd'}`, options);
     
     const localDate = formatter.format(date);
     return localDate;
@@ -242,6 +312,7 @@ function localToUTC(naiveDatetime, timezone) {
 
 module.exports = {
   getUserTimezone,
+  invalidateUserTimezoneCache,
   getDateInTimezone,
   getDayOfWeekInTimezone,
   getUserLocalDate,

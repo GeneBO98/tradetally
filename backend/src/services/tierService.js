@@ -140,8 +140,12 @@ class TierService {
 
     // Check subscription status
     if (row.subscription_status === 'active') {
-      // Update user's tier based on subscription (background, non-blocking)
-      User.updateTier(userId, 'pro').catch(() => {});
+      // Only sync users.tier when it actually drifted; calling User.updateTier
+      // unconditionally runs an UPDATE + tierCache.invalidate() on every miss,
+      // immediately wiping the tierCache entry we are about to populate.
+      if (row.tier !== 'pro') {
+        User.updateTier(userId, 'pro').catch(() => {});
+      }
       return 'pro';
     }
 

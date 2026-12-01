@@ -2796,19 +2796,62 @@ async function fetchAnalytics() {
   }
 }
 
+const DASHBOARD_STATUS_TTL_MS = 60 * 1000
+const dashboardStatusCache = {
+  userId: null,
+  onboarding: null,
+  onboardingAt: 0,
+  sampleData: null,
+  sampleDataAt: 0,
+  billing: null,
+  billingAt: 0
+}
+
+function getActiveCacheUserId() {
+  const uid = authStore.user?.id ?? null
+  if (uid && dashboardStatusCache.userId !== uid) {
+    dashboardStatusCache.userId = uid
+    dashboardStatusCache.onboarding = null
+    dashboardStatusCache.onboardingAt = 0
+    dashboardStatusCache.sampleData = null
+    dashboardStatusCache.sampleDataAt = 0
+    dashboardStatusCache.billing = null
+    dashboardStatusCache.billingAt = 0
+  }
+  return uid
+}
+
 async function fetchOnboardingStatus() {
+  const uid = getActiveCacheUserId()
+  if (uid && dashboardStatusCache.onboardingAt > 0 && Date.now() - dashboardStatusCache.onboardingAt < DASHBOARD_STATUS_TTL_MS) {
+    onboardingStatus.value = dashboardStatusCache.onboarding
+    return
+  }
   try {
     const response = await api.get('/users/onboarding-status')
     onboardingStatus.value = response.data
+    if (uid) {
+      dashboardStatusCache.onboarding = response.data
+      dashboardStatusCache.onboardingAt = Date.now()
+    }
   } catch (err) {
     console.warn('[Dashboard] Could not fetch onboarding status:', err?.message)
   }
 }
 
 async function checkSampleData() {
+  const uid = getActiveCacheUserId()
+  if (uid && dashboardStatusCache.sampleDataAt > 0 && Date.now() - dashboardStatusCache.sampleDataAt < DASHBOARD_STATUS_TTL_MS) {
+    hasSampleData.value = dashboardStatusCache.sampleData
+    return
+  }
   try {
     const response = await api.get('/trades/sample-data/check')
     hasSampleData.value = response.data.has_sample_data
+    if (uid) {
+      dashboardStatusCache.sampleData = response.data.has_sample_data
+      dashboardStatusCache.sampleDataAt = Date.now()
+    }
   } catch (err) {
     console.warn('[Dashboard] Could not check sample data:', err?.message)
   }
@@ -2819,6 +2862,8 @@ async function removeSampleData() {
   try {
     await api.delete('/trades/sample-data')
     hasSampleData.value = false
+    dashboardStatusCache.sampleData = false
+    dashboardStatusCache.sampleDataAt = Date.now()
     // Refresh dashboard data
     fetchAnalytics()
     fetchOpenTrades()
@@ -2830,12 +2875,28 @@ async function removeSampleData() {
 }
 
 async function fetchBillingAndSubscription() {
+  const uid = getActiveCacheUserId()
+  if (uid && dashboardStatusCache.billingAt > 0 && Date.now() - dashboardStatusCache.billingAt < DASHBOARD_STATUS_TTL_MS) {
+    billingAvailable.value = dashboardStatusCache.billing.billingAvailable
+    subscription.value = dashboardStatusCache.billing.subscription
+    return
+  }
   try {
     const statusRes = await api.get('/billing/status')
     billingAvailable.value = statusRes.data?.data?.billing_available === true
-    if (!billingAvailable.value) return
+    if (!billingAvailable.value) {
+      if (uid) {
+        dashboardStatusCache.billing = { billingAvailable: false, subscription: null }
+        dashboardStatusCache.billingAt = Date.now()
+      }
+      return
+    }
     const subRes = await api.get('/billing/subscription')
     subscription.value = subRes.data?.data ?? null
+    if (uid) {
+      dashboardStatusCache.billing = { billingAvailable: true, subscription: subscription.value }
+      dashboardStatusCache.billingAt = Date.now()
+    }
   } catch (err) {
     if (err.response?.status !== 400 && err.response?.data?.error !== 'billing_unavailable') {
       console.warn('[Dashboard] Could not fetch billing/subscription:', err?.message)
@@ -3464,10 +3525,20 @@ onMounted(async () => {
   const hasCachedAnalytics = loadCachedAnalytics()
   const hasCachedPositions = loadCachedOpenPositions()
 
-  // Settings affect several dashboard calculations, so load them before the
-  // first core-data request just as we did previously.
-  await fetchUserSettings()
+  // Seed userSettings immediately from authStore when available so layout and
+  // calculations don't wait on a sequential GET /settings round-trip.
+  if (authStore.user?.settings) {
+    userSettings.value = authStore.user.settings
+    isInitialLoad = true
+    loadDashboardLayout()
+    nextTick(() => {
+      setTimeout(() => { isInitialLoad = false }, 100)
+    })
+  }
 
+  // Launch settings, analytics, and open positions in parallel instead of
+  // gating everything behind a sequential GET /settings waterfall.
+  const settingsRequest = fetchUserSettings()
   const analyticsRequest = fetchAnalytics()
   const openTradesRequest = fetchOpenTrades()
 
@@ -3476,6 +3547,10 @@ onMounted(async () => {
   if (!hasCachedPositions) initialDataRequests.push(openTradesRequest)
 
   if (initialDataRequests.length > 0) {
+    // Wait for uncached core data (and settings if not already seeded from authStore)
+    if (!authStore.user?.settings) {
+      initialDataRequests.push(settingsRequest)
+    }
     await Promise.allSettled(initialDataRequests)
   }
 

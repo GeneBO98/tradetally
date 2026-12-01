@@ -23,18 +23,10 @@ const billingController = {
   // Get billing status
   async getBillingStatus(req, res, next) {
     try {
-      const billingEnabled = await TierService.isBillingEnabled(req.headers.host);
-      const billingAvailable = await BillingService.isBillingAvailable();
-      
-      // Add detailed debugging info
-      console.log('Billing status debug:', {
-        billingEnabled,
-        billingAvailable,
-        host: req.headers.host,
-        frontendUrl: process.env.FRONTEND_URL,
-        billingEnabledEnv: process.env.BILLING_ENABLED,
-        stripeSecretKey: process.env.STRIPE_SECRET_KEY ? 'present' : 'missing'
-      });
+      const [billingEnabled, billingAvailable] = await Promise.all([
+        TierService.isBillingEnabled(req.headers.host),
+        BillingService.isBillingAvailable()
+      ]);
       
       res.json({
         success: true,
@@ -53,22 +45,11 @@ const billingController = {
     try {
       const userId = req.user.id;
       
-      // Add debugging info
-      console.log('getSubscription debug:', {
-        userId,
-        userAgent: req.headers['user-agent'],
-        host: req.headers.host
-      });
-      
-      const subscription = await BillingService.getSubscriptionDetails(userId);
-      const userTier = await TierService.getUserTier(userId);
-      const tierOverride = await User.getTierOverride(userId);
-      
-      console.log('Subscription details:', {
-        subscription: subscription ? 'exists' : 'null',
-        userTier,
-        tierOverride: tierOverride ? 'exists' : 'null'
-      });
+      const [subscription, userTier, tierOverride] = await Promise.all([
+        BillingService.getSubscriptionDetails(userId),
+        TierService.getUserTier(userId, req.headers.host),
+        User.getTierOverride(userId)
+      ]);
 
       const hasPaidSubscription = subscription &&
         (subscription.status === 'active' || subscription.status === 'trialing');

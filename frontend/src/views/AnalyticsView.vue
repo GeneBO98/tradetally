@@ -34,7 +34,7 @@
             />
           </button>
 
-          <div v-show="filtersExpanded" class="mt-4">
+          <div v-if="filtersExpanded" class="mt-4">
             <!-- :auto-apply-on-mount="false" prevents the mount-time emit from
                  double-fetching: loadData() already restores saved filters from
                  localStorage and runs the full fetch batch via applyFilters(). -->
@@ -723,7 +723,7 @@
 <script setup>
 import { pnlClass, winRateClass } from '@/utils/metricTone'
 import { resolveDatePreset, resolveMonthlyFilterParams } from '@/utils/datePresets'
-import { ref, onMounted, onUnmounted, nextTick, computed, watch } from 'vue'
+import { ref, onMounted, onUnmounted, nextTick, computed, watch, defineAsyncComponent } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { useUiPreferencesStore } from '@/stores/uiPreferences'
@@ -732,22 +732,22 @@ import { parseTradeDate } from '@/utils/date'
 import { FunnelIcon, ChevronDownIcon, SparklesIcon } from '@heroicons/vue/24/outline'
 import PerformanceChart from '@/components/charts/PerformanceChart.vue'
 import MdiIcon from '@/components/MdiIcon.vue'
-import NewsCorrelationAnalytics from '@/components/analytics/NewsCorrelationAnalytics.vue'
-import MaeMfeAnalysis from '@/components/analytics/MaeMfeAnalysis.vue'
+const NewsCorrelationAnalytics = defineAsyncComponent(() => import('@/components/analytics/NewsCorrelationAnalytics.vue'))
+const MaeMfeAnalysis = defineAsyncComponent(() => import('@/components/analytics/MaeMfeAnalysis.vue'))
 import ProLockedSection from '@/components/common/ProLockedSection.vue'
 import ProUpgradePrompt from '@/components/ProUpgradePrompt.vue'
 import { useProAccess } from '@/composables/useProAccess'
 import OverviewStats from '@/components/analytics/OverviewStats.vue'
 import DetailedStats from '@/components/analytics/DetailedStats.vue'
-import WhatIfSimulatorCard from '@/components/analytics/WhatIfSimulatorCard.vue'
-import TagPerformanceTable from '@/components/analytics/TagPerformanceTable.vue'
-import StrategyPerformanceTable from '@/components/analytics/StrategyPerformanceTable.vue'
-import HourOfDayTable from '@/components/analytics/HourOfDayTable.vue'
-import TagManagement from '@/components/trades/TagManagement.vue'
-import TradeFilters from '@/components/trades/TradeFilters.vue'
+const WhatIfSimulatorCard = defineAsyncComponent(() => import('@/components/analytics/WhatIfSimulatorCard.vue'))
+const TagPerformanceTable = defineAsyncComponent(() => import('@/components/analytics/TagPerformanceTable.vue'))
+const StrategyPerformanceTable = defineAsyncComponent(() => import('@/components/analytics/StrategyPerformanceTable.vue'))
+const HourOfDayTable = defineAsyncComponent(() => import('@/components/analytics/HourOfDayTable.vue'))
+const TagManagement = defineAsyncComponent(() => import('@/components/trades/TagManagement.vue'))
+const TradeFilters = defineAsyncComponent(() => import('@/components/trades/TradeFilters.vue'))
 import OnboardingCard from '@/components/onboarding/OnboardingCard.vue'
-import AIReportRenderer from '@/components/ai/AIReportRenderer.vue'
-import AIConversationPanel from '@/components/ai/AIConversationPanel.vue'
+const AIReportRenderer = defineAsyncComponent(() => import('@/components/ai/AIReportRenderer.vue'))
+const AIConversationPanel = defineAsyncComponent(() => import('@/components/ai/AIConversationPanel.vue'))
 import StockLogo from '@/components/common/StockLogo.vue'
 import BaseSelect from '@/components/common/BaseSelect.vue'
 import { useAIStore } from '@/stores/ai'
@@ -2070,31 +2070,38 @@ async function fetchChartData() {
   }
 }
 
+let isInitialLayoutLoad = true
+
+function applySettingsLayout(settings) {
+  if (!settings) return
+  const savedLayout = settings.analyticsChartLayout || settings.analytics_chart_layout
+  if (savedLayout && Array.isArray(savedLayout)) {
+    const savedIds = savedLayout.map(s => s.id)
+    isInitialLayoutLoad = true
+    const merged = savedLayout.map(savedChart => {
+      const defaultChart = defaultChartLayout.find(d => d.id === savedChart.id)
+      return defaultChart ? { ...defaultChart, ...savedChart } : savedChart
+    })
+    const newCharts = defaultChartLayout.filter(d => !savedIds.includes(d.id))
+    chartLayout.value = [...merged, ...newCharts]
+    nextTick(() => {
+      isInitialLayoutLoad = false
+    })
+  } else {
+    isInitialLayoutLoad = false
+  }
+}
+
 async function fetchUserSettings() {
   try {
     const response = await api.get('/settings')
     userSettings.value = response.data.settings
-
-    // Load chart layout if saved
-    if (userSettings.value.analyticsChartLayout && Array.isArray(userSettings.value.analyticsChartLayout)) {
-      const savedLayout = userSettings.value.analyticsChartLayout
-      const savedIds = savedLayout.map(s => s.id)
-
-      // Start with saved layout in its saved order (preserves user's custom ordering)
-      // Merge with defaults to pick up any new properties that may have been added
-      chartLayout.value = savedLayout.map(savedChart => {
-        const defaultChart = defaultChartLayout.find(d => d.id === savedChart.id)
-        return defaultChart ? { ...defaultChart, ...savedChart } : savedChart
-      })
-
-      // Add any new charts that weren't in the saved layout (appended at the end)
-      const newCharts = defaultChartLayout.filter(d => !savedIds.includes(d.id))
-      chartLayout.value = [...chartLayout.value, ...newCharts]
-    }
+    applySettingsLayout(userSettings.value)
   } catch (error) {
     console.error('Failed to load user settings:', error)
     // Default to average if loading fails
     userSettings.value = { statisticsCalculation: 'average' }
+    isInitialLayoutLoad = false
   }
 }
 
@@ -2110,6 +2117,7 @@ async function saveChartLayout() {
 }
 
 async function resetChartLayout() {
+  isInitialLayoutLoad = false
   chartLayout.value = JSON.parse(JSON.stringify(defaultChartLayout))
   await saveChartLayout()
 }
@@ -2132,17 +2140,19 @@ function toggleChartSize(chartId) {
   }
 }
 
-// Save layout when chart layout changes (with debounce)
+// Save layout when chart layout changes (with debounce) — skip initial hydration
 let saveLayoutTimeout = null
 watch(chartLayout, () => {
+  if (isInitialLayoutLoad) return
   if (saveLayoutTimeout) clearTimeout(saveLayoutTimeout)
   saveLayoutTimeout = setTimeout(() => {
     saveChartLayout()
   }, 1000) // Save 1 second after user stops making changes
 }, { deep: true })
 
-// Reinitialize charts when layout changes (after DOM updates)
+// Reinitialize charts when layout changes (after DOM updates) — skip initial hydration
 watch(chartLayout, async () => {
+  if (isInitialLayoutLoad) return
   await nextTick()
   setTimeout(() => {
     initializeAllCharts()
@@ -2451,9 +2461,11 @@ async function applyFilters(newFilters = null) {
   
   // Save filters to localStorage
   saveFilters()
-  
-  await Promise.all([
-    fetchOverview(),
+
+  // Launch all section fetches in parallel, but unblock the initial Overview
+  // tab as soon as fetchOverview settles instead of blocking on all 4 tabs.
+  const overviewPromise = fetchOverview()
+  const secondaryPromise = Promise.all([
     fetchPerformance(),
     fetchSymbolStats(),
     fetchTagStats(),
@@ -2463,16 +2475,24 @@ async function applyFilters(newFilters = null) {
     fetchDrawdownData()
   ])
 
-  // Load sector data asynchronously after page loads
-  fetchSectorData()
+  if (activeAnalyticsTab.value === 'overview') {
+    await overviewPromise
+    initialLoading.value = false
+    fetchSectorData()
+    await secondaryPromise
+  } else {
+    await Promise.all([overviewPromise, secondaryPromise])
+    fetchSectorData()
+    initialLoading.value = false
+  }
+
   loading.value = false
-  initialLoading.value = false
 
   // Create charts after loading is complete and DOM is updated
   await nextTick()
   setTimeout(() => {
     initializeAllCharts()
-  }, 100)
+  }, 50)
 }
 
 async function resetFilters() {
@@ -2805,8 +2825,13 @@ function formatDate(dateString) {
 async function loadData() {
   loading.value = true
 
-  // Load user settings first
-  await fetchUserSettings()
+  // Seed user settings immediately from authStore if available and refresh
+  // in parallel so analytics requests don't wait on GET /settings.
+  if (authStore.user?.settings) {
+    userSettings.value = authStore.user.settings
+    applySettingsLayout(userSettings.value)
+  }
+  const settingsPromise = fetchUserSettings()
 
   // Load saved filters from localStorage (use same key as TradeFilters component)
   const savedFilters = localStorage.getItem('tradeFilters')
@@ -3073,7 +3098,6 @@ function navigateToTradesByDate(date) {
 // Pro-only sections that were skipped on the first pass.
 watch(isProUser, async (is_pro, was_pro) => {
   if (!is_pro || was_pro) return
-  fetchAvailableSectorsForFilter()
   await Promise.all([fetchSymbolStats(), fetchStrategyStats(), fetchHourOfDayStats()])
   fetchSectorData()
   await nextTick()
@@ -3089,10 +3113,6 @@ watch(selectedAccount, () => {
 onMounted(async () => {
   // Add click outside listener
   document.addEventListener('click', handleClickOutside)
-
-  // Fetch filter dropdown data
-  fetchAvailableSectorsForFilter()
-  fetchAvailableBrokersForFilter()
 
   // loadData() now handles initializing localFilters from saved filters
   await loadData()

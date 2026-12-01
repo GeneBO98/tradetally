@@ -31,6 +31,60 @@ const CURRENCY_OPTIONS = [
 
 export { CURRENCY_OPTIONS }
 
+const CURRENCY_OPTION_MAP = new Map(CURRENCY_OPTIONS.map(c => [c.code, c.symbol]))
+const numberFormatterCache = new Map()
+const symbolCache = new Map()
+
+function getCurrencyFormatter(currency, minimumFractionDigits, maximumFractionDigits) {
+  const key = `${currency}|${minimumFractionDigits}|${maximumFractionDigits}`
+  let formatter = numberFormatterCache.get(key)
+  if (!formatter) {
+    formatter = new Intl.NumberFormat('en-US', {
+      style: 'currency',
+      currency,
+      minimumFractionDigits,
+      maximumFractionDigits
+    })
+    if (numberFormatterCache.size > 120) {
+      numberFormatterCache.clear()
+    }
+    numberFormatterCache.set(key, formatter)
+  }
+  return formatter
+}
+
+function getPlainNumberFormatter(minimumFractionDigits, maximumFractionDigits) {
+  const key = `num|${minimumFractionDigits}|${maximumFractionDigits}`
+  let formatter = numberFormatterCache.get(key)
+  if (!formatter) {
+    formatter = new Intl.NumberFormat('en-US', {
+      minimumFractionDigits,
+      maximumFractionDigits
+    })
+    if (numberFormatterCache.size > 120) {
+      numberFormatterCache.clear()
+    }
+    numberFormatterCache.set(key, formatter)
+  }
+  return formatter
+}
+
+function resolveCurrencySymbol(code) {
+  const upper = String(code || 'USD').toUpperCase()
+  const mapped = CURRENCY_OPTION_MAP.get(upper)
+  if (mapped) return mapped
+  if (symbolCache.has(upper)) return symbolCache.get(upper)
+  try {
+    const parts = getCurrencyFormatter(upper, 2, 2).formatToParts(0)
+    const symbolPart = parts.find(p => p.type === 'currency')
+    const resolved = symbolPart ? symbolPart.value : upper
+    symbolCache.set(upper, resolved)
+    return resolved
+  } catch {
+    return '$'
+  }
+}
+
 function normalizeFractionDigits(minimumFractionDigits = 2, maximumFractionDigits = 2) {
   const min = Number.isFinite(minimumFractionDigits) ? Math.trunc(minimumFractionDigits) : 2
   const max = Number.isFinite(maximumFractionDigits) ? Math.trunc(maximumFractionDigits) : 2
@@ -50,18 +104,7 @@ export function useCurrencyFormatter() {
     return authStore.user?.settings?.display_currency || 'USD'
   })
 
-  const currencySymbol = computed(() => {
-    const match = CURRENCY_OPTIONS.find(c => c.code === currencyCode.value)
-    if (match) return match.symbol
-    // Fallback: use Intl to extract symbol
-    try {
-      const parts = new Intl.NumberFormat('en-US', { style: 'currency', currency: currencyCode.value }).formatToParts(0)
-      const symbolPart = parts.find(p => p.type === 'currency')
-      return symbolPart ? symbolPart.value : currencyCode.value
-    } catch {
-      return '$'
-    }
-  })
+  const currencySymbol = computed(() => resolveCurrencySymbol(currencyCode.value))
 
   /**
    * Format a value as currency using the user's display currency.
@@ -85,12 +128,12 @@ export function useCurrencyFormatter() {
     const digits = normalizeFractionDigits(minimumFractionDigits, maximumFractionDigits)
 
     const num = abs ? Math.abs(value) : value
+    const configuredCurrency = String(currency || currencyCode.value).toUpperCase()
 
     if (compact) {
       const absVal = Math.abs(num)
       const sign = num < 0 ? '-' : ''
-      const configuredCurrency = String(currency || currencyCode.value).toUpperCase()
-      const sym = CURRENCY_OPTIONS.find(c => c.code === configuredCurrency)?.symbol || configuredCurrency
+      const sym = CURRENCY_OPTION_MAP.get(configuredCurrency) || configuredCurrency
       const compactDigits = digits.maximumFractionDigits
       if (absVal >= 1e12) return `${sign}${sym}${(absVal / 1e12).toFixed(compactDigits)}T`
       if (absVal >= 1e9) return `${sign}${sym}${(absVal / 1e9).toFixed(compactDigits)}B`
@@ -98,12 +141,11 @@ export function useCurrencyFormatter() {
       if (absVal >= 1e3) return `${sign}${sym}${(absVal / 1e3).toFixed(compactDigits)}K`
     }
 
-    return new Intl.NumberFormat('en-US', {
-      style: 'currency',
-      currency: String(currency || currencyCode.value).toUpperCase(),
-      minimumFractionDigits: digits.minimumFractionDigits,
-      maximumFractionDigits: digits.maximumFractionDigits
-    }).format(num)
+    return getCurrencyFormatter(
+      configuredCurrency,
+      digits.minimumFractionDigits,
+      digits.maximumFractionDigits
+    ).format(num)
   }
 
   /**
@@ -124,7 +166,10 @@ export function useCurrencyFormatter() {
   function formatNumber(value, { minimumFractionDigits = 2, maximumFractionDigits = 2 } = {}) {
     if (value === null || value === undefined || isNaN(value)) return '0.00'
     const digits = normalizeFractionDigits(minimumFractionDigits, maximumFractionDigits)
-    return Math.abs(value).toLocaleString('en-US', digits)
+    return getPlainNumberFormatter(
+      digits.minimumFractionDigits,
+      digits.maximumFractionDigits
+    ).format(Math.abs(value))
   }
 
   /**
@@ -132,16 +177,7 @@ export function useCurrencyFormatter() {
    * to the user's configured display currency when none is given.
    */
   function symbolFor(code) {
-    const c = String(code || currencyCode.value || 'USD').toUpperCase()
-    const match = CURRENCY_OPTIONS.find(x => x.code === c)
-    if (match) return match.symbol
-    try {
-      const parts = new Intl.NumberFormat('en-US', { style: 'currency', currency: c }).formatToParts(0)
-      const symbolPart = parts.find(p => p.type === 'currency')
-      return symbolPart ? symbolPart.value : c
-    } catch {
-      return '$'
-    }
+    return resolveCurrencySymbol(code || currencyCode.value || 'USD')
   }
 
   return {

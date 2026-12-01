@@ -186,7 +186,7 @@ class Diary {
         ) FILTER (WHERE da.id IS NOT NULL) as attachments
       FROM diary_entries de
       LEFT JOIN diary_attachments da ON de.id = da.diary_entry_id
-      WHERE de.user_id = $1 AND DATE(de.entry_date) = $2 AND de.entry_type = $3
+      WHERE de.user_id = $1 AND de.entry_date = $2::date AND de.entry_type = $3
       GROUP BY de.id
       ORDER BY de.created_at DESC, de.id DESC
     `;
@@ -221,8 +221,8 @@ class Diary {
       FROM diary_entries de
       LEFT JOIN diary_attachments da ON de.id = da.diary_entry_id
       WHERE de.user_id = $1 
-        AND DATE(de.entry_date) >= $2 
-        AND DATE(de.entry_date) <= $3
+        AND de.entry_date >= $2::date 
+        AND de.entry_date <= $3::date
       GROUP BY de.id
       ORDER BY de.entry_date ASC
     `;

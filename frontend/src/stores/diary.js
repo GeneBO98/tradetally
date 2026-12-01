@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import api from '@/services/api'
+import requestManager from '@/utils/requestManager'
 import { getLocalToday } from '@/utils/date'
 
 const JOURNAL_ANALYSIS_RECOVERY_TIMEOUT_MS = 10 * 60 * 1000
@@ -70,7 +71,11 @@ export const useDiaryStore = defineStore('diary', () => {
     error.value = null
   }
 
-  // Fetch diary entries with filters and pagination
+  let tagsFetchedAt = 0
+  let todaysEntryFetchedAt = 0
+  const FRESH_CACHE_MS = 60 * 1000
+
+  // Fetch diary entries with filters and pagination (cancels superseded requests)
   const fetchEntries = async (params = {}) => {
     try {
       setLoading(true)
@@ -90,7 +95,10 @@ export const useDiaryStore = defineStore('diary', () => {
         }
       })
 
-      const response = await api.get('/diary', { params: queryParams })
+      const response = await requestManager.request('diaryFetchEntries', (cancelToken) =>
+        api.get('/diary', { params: queryParams, cancelToken })
+      )
+      if (!response) return null
 
       entries.value = response.data.entries || []
       pagination.value = response.data.pagination || pagination.value
@@ -105,13 +113,17 @@ export const useDiaryStore = defineStore('diary', () => {
     }
   }
 
-  // Fetch today's entry for dashboard
-  const fetchTodaysEntry = async () => {
+  // Fetch today's entry for dashboard (short freshness cache)
+  const fetchTodaysEntry = async ({ force = false } = {}) => {
+    if (!force && todaysEntryFetchedAt > 0 && Date.now() - todaysEntryFetchedAt < FRESH_CACHE_MS) {
+      return todaysEntry.value
+    }
     try {
       const response = await api.get('/diary/today')
       const fetchedEntries = response.data.entries || (response.data.entry ? [response.data.entry] : [])
       todaysEntries.value = fetchedEntries
       todaysEntry.value = fetchedEntries[0] || null
+      todaysEntryFetchedAt = Date.now()
       return todaysEntry.value
     } catch (err) {
       console.error('Error fetching today\'s entry:', err)
@@ -178,6 +190,8 @@ export const useDiaryStore = defineStore('diary', () => {
       }
 
       currentEntry.value = savedEntry
+      tagsFetchedAt = 0
+      todaysEntryFetchedAt = 0
       return savedEntry
     } catch (err) {
       console.error('Error saving diary entry:', err)
@@ -222,6 +236,8 @@ export const useDiaryStore = defineStore('diary', () => {
       }
 
       currentEntry.value = updatedEntry
+      tagsFetchedAt = 0
+      todaysEntryFetchedAt = 0
       return updatedEntry
     } catch (err) {
       console.error('Error updating diary entry:', err)
@@ -254,6 +270,8 @@ export const useDiaryStore = defineStore('diary', () => {
         currentEntry.value = null
       }
 
+      tagsFetchedAt = 0
+      todaysEntryFetchedAt = 0
       return true
     } catch (err) {
       console.error('Error deleting diary entry:', err)
@@ -379,11 +397,15 @@ export const useDiaryStore = defineStore('diary', () => {
     }
   }
 
-  // Fetch user's diary tags
-  const fetchTags = async () => {
+  // Fetch user's diary tags (short freshness cache)
+  const fetchTags = async ({ force = false } = {}) => {
+    if (!force && tagsFetchedAt > 0 && Date.now() - tagsFetchedAt < FRESH_CACHE_MS) {
+      return tags.value
+    }
     try {
       const response = await api.get('/diary/tags')
       tags.value = response.data.tags || []
+      tagsFetchedAt = Date.now()
       return tags.value
     } catch (err) {
       console.error('Error fetching diary tags:', err)
@@ -403,7 +425,7 @@ export const useDiaryStore = defineStore('diary', () => {
     }
   }
 
-  // Search diary entries
+  // Search diary entries (cancels superseded searches)
   const searchEntries = async (searchQuery, searchFilters = {}) => {
     try {
       setLoading(true)
@@ -416,7 +438,10 @@ export const useDiaryStore = defineStore('diary', () => {
         ...searchFilters
       }
 
-      const response = await api.get('/diary/search', { params: queryParams })
+      const response = await requestManager.request('diarySearchEntries', (cancelToken) =>
+        api.get('/diary/search', { params: queryParams, cancelToken })
+      )
+      if (!response) return null
 
       entries.value = response.data.entries || []
       pagination.value = response.data.pagination || pagination.value

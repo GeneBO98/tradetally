@@ -11,6 +11,9 @@ export const useYearWrappedStore = defineStore('yearWrapped', () => {
   const bannerYear = ref(null)
   const isModalOpen = ref(false)
   const currentSlide = ref(0)
+  let bannerCheckedAt = 0
+  let bannerCheckInFlight = null
+  const BANNER_CHECK_TTL_MS = 5 * 60 * 1000
 
   // Total number of slides
   const totalSlides = computed(() => {
@@ -28,18 +31,30 @@ export const useYearWrappedStore = defineStore('yearWrapped', () => {
     return count
   })
 
-  // Check if banner should be shown
-  async function checkBannerStatus() {
-    try {
-      const response = await api.get('/year-wrapped/banner-status')
-      if (response.data.success) {
-        showBanner.value = response.data.data.show
-        bannerYear.value = response.data.data.year
-      }
-    } catch (err) {
-      console.warn('[YEAR_WRAPPED] Failed to check banner status:', err.message)
-      showBanner.value = false
+  // Check if banner should be shown (cached 5 min + in-flight dedup)
+  async function checkBannerStatus({ force = false } = {}) {
+    if (!force && bannerCheckedAt > 0 && Date.now() - bannerCheckedAt < BANNER_CHECK_TTL_MS) {
+      return
     }
+    if (bannerCheckInFlight) return bannerCheckInFlight
+
+    bannerCheckInFlight = (async () => {
+      try {
+        const response = await api.get('/year-wrapped/banner-status')
+        if (response.data.success) {
+          showBanner.value = response.data.data.show
+          bannerYear.value = response.data.data.year
+        }
+        bannerCheckedAt = Date.now()
+      } catch (err) {
+        console.warn('[YEAR_WRAPPED] Failed to check banner status:', err.message)
+        showBanner.value = false
+      } finally {
+        bannerCheckInFlight = null
+      }
+    })()
+
+    return bannerCheckInFlight
   }
 
   // Fetch Year Wrapped data for a specific year
@@ -126,6 +141,8 @@ export const useYearWrappedStore = defineStore('yearWrapped', () => {
     error.value = null
     currentSlide.value = 0
     isModalOpen.value = false
+    bannerCheckedAt = 0
+    bannerCheckInFlight = null
   }
 
   return {

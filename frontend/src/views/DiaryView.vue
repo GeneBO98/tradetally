@@ -93,7 +93,6 @@
           <div class="text-sm">
             <BaseSelect
               v-model="filters.entryType"
-              @change="applyFilters"
               placeholder="All Types"
               :options="[
                 { value: 'diary', label: 'Diary' },
@@ -111,7 +110,6 @@
           <div class="text-sm">
             <BaseSelect
               v-model="filters.marketBias"
-              @change="applyFilters"
               placeholder="All Bias"
               :options="[
                 { value: 'bullish', label: 'Bullish' },
@@ -135,7 +133,7 @@
             type="date"
             v-model="filters.startDate"
             @input="selected_date_preset = 'custom'"
-            @change="selected_date_preset = 'custom'; applyFilters()"
+            @change="selected_date_preset = 'custom'"
             class="input input-sm"
           />
         </div>
@@ -148,7 +146,7 @@
             type="date"
             v-model="filters.endDate"
             @input="selected_date_preset = 'custom'"
-            @change="selected_date_preset = 'custom'; applyFilters()"
+            @change="selected_date_preset = 'custom'"
             class="input input-sm"
           />
         </div>
@@ -675,8 +673,8 @@ const filters = ref(savedFilters ? JSON.parse(savedFilters) : {
 const entries = computed(() => diaryStore.entries)
 const loading = computed(() => diaryStore.loading)
 const error = computed(() => diaryStore.error)
-// Full-page spinner only on first load; refetches keep content mounted.
-const initialLoading = ref(true)
+// Full-page spinner only on first load when store has no cached entries yet.
+const initialLoading = ref(diaryStore.entries.length === 0)
 const pagination = computed(() => diaryStore.pagination)
 
 const entryCountsByDate = computed(() => {
@@ -791,15 +789,41 @@ const toggleEntryExpanded = (entry) => {
   }
 }
 
+const markdownCache = new Map()
+const truncatedCache = new Map()
+
+function getCachedMarkdown(markdown) {
+  if (!markdown) return ''
+  let html = markdownCache.get(markdown)
+  if (html === undefined) {
+    html = parseMarkdown(markdown)
+    if (markdownCache.size > 300) markdownCache.clear()
+    markdownCache.set(markdown, html)
+  }
+  return html
+}
+
+function getCachedTruncated(markdown, maxLength) {
+  if (!markdown) return ''
+  const key = `${maxLength}|${markdown}`
+  let out = truncatedCache.get(key)
+  if (out === undefined) {
+    out = truncateHtml(getCachedMarkdown(markdown), maxLength)
+    if (truncatedCache.size > 300) truncatedCache.clear()
+    truncatedCache.set(key, out)
+  }
+  return out
+}
+
 const previewHtml = (markdown, maxLength, entry) => {
-  const html = parseMarkdown(markdown)
-  return isEntryExpanded(entry) ? html : truncateHtml(html, maxLength)
+  return isEntryExpanded(entry)
+    ? getCachedMarkdown(markdown)
+    : getCachedTruncated(markdown, maxLength)
 }
 
 const isTruncated = (markdown, maxLength) => {
   if (!markdown) return false
-  const html = parseMarkdown(markdown)
-  return truncateHtml(html, maxLength) !== html
+  return getCachedTruncated(markdown, maxLength) !== getCachedMarkdown(markdown)
 }
 
 const entryIsTruncatable = (entry) => {
@@ -809,6 +833,7 @@ const entryIsTruncatable = (entry) => {
 }
 
 const selected_date_preset = ref(localStorage.getItem('diaryDatePreset') || 'custom')
+let suppressFilterWatch = false
 
 const applyFilters = async () => {
   localStorage.setItem('diaryDatePreset', selected_date_preset.value)
@@ -820,6 +845,7 @@ const applyFilters = async () => {
 }
 
 const clearFilters = async () => {
+  suppressFilterWatch = true
   selected_date_preset.value = 'custom'
   localStorage.removeItem('diaryDatePreset')
   filters.value = {
@@ -835,6 +861,7 @@ const clearFilters = async () => {
   uiPreferencesStore.notifyChanged('diaryFilters', null)
   uiPreferencesStore.notifyChanged('diarySearchQuery', null)
   diaryStore.resetFilters()
+  suppressFilterWatch = false
   await loadEntries()
 }
 
@@ -975,8 +1002,10 @@ const loadEntries = async () => {
   if (selected_date_preset.value !== 'custom') {
     const range = resolveDatePreset(selected_date_preset.value)
     if (filters.value.startDate !== range.start_date || filters.value.endDate !== range.end_date) {
+      suppressFilterWatch = true
       filters.value.startDate = range.start_date
       filters.value.endDate = range.end_date
+      suppressFilterWatch = false
     }
     diaryStore.updateFilters(filters.value)
   }
@@ -1012,9 +1041,6 @@ const deleteEntry = async () => {
     await diaryStore.deleteEntry(entryToDelete.value.id)
     showDeleteModal.value = false
     entryToDelete.value = null
-
-    // Reload entries to refresh the list
-    await loadEntries()
   } catch (error) {
     console.error('Error deleting entry:', error)
   } finally {
@@ -1045,16 +1071,18 @@ const openImagePreview = (attachment) => {
   previewImage.value = attachment
 }
 
-// Load entries and tags on component mount
+// Load entries and tags in parallel on component mount
 onMounted(async () => {
-  await loadEntries()
-  // Load tags for autocomplete
-  const tags = await diaryStore.fetchTags()
+  const [, tags] = await Promise.all([
+    loadEntries(),
+    diaryStore.fetchTags()
+  ])
   allTags.value = tags || []
 })
 
 // Watch for filter changes
 watch(filters, () => {
+  if (suppressFilterWatch) return
   applyFilters()
 }, { deep: true })
 

@@ -309,10 +309,10 @@ class SampleDataService {
   static async hasSampleData(userId) {
     const db = require('../config/database');
     const result = await db.query(
-      `SELECT COUNT(*) as count FROM trades WHERE user_id = $1 AND 'sample' = ANY(tags)`,
+      `SELECT EXISTS(SELECT 1 FROM trades WHERE user_id = $1 AND 'sample' = ANY(tags)) as has_sample`,
       [userId]
     );
-    return parseInt(result.rows[0].count) > 0;
+    return Boolean(result.rows[0]?.has_sample);
   }
 }
 
