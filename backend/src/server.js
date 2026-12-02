@@ -87,6 +87,14 @@ const symbolCategoryScheduler = require('./services/symbolCategoryScheduler');
 const portfolioSnapshotScheduler = require('./services/portfolioSnapshotScheduler');
 const webMentionScheduler = require('./services/webMentionScheduler');
 const webhookEventBridge = require('./services/webhookEventBridge');
+const calendarFeedEarningsScheduler = require('./services/calendarFeedEarningsScheduler');
+const chatBotRecapScheduler = require('./services/chatBots/recapScheduler');
+const chatBotNotifications = require('./services/chatBots/notifications');
+const exportSyncScheduler = require('./services/exportSync/exportSyncScheduler');
+const wearableSyncScheduler = require('./services/wearables/wearableSyncScheduler');
+const { redactSecretUrl } = require('./utils/redactSecretUrl');
+const { runMcpOAuthMaintenance } = require('./services/mcp/mcpMaintenance');
+let mcpMaintenanceTimer = null;
 const edgeReportScheduler = require('./services/edgeReportScheduler');
 const activityTrackingService = require('./services/activityTrackingService');
 const activityTrackingMiddleware = require('./middleware/activityTracking');
@@ -137,13 +145,16 @@ app.set('trust proxy', trustProxySetting);
 // RATE_LIMIT_MAX sets the maximum requests per window (default: 1000)
 // RATE_LIMIT_WINDOW_MS sets the window duration in milliseconds (default: 15 minutes)
 const rateLimitEnabled = process.env.RATE_LIMIT_ENABLED !== 'false';
+const CALENDAR_FEED_ICS_PATH = /^\/api\/calendar-feed\/[a-f0-9]{64}\.ics$/;
 const rateLimitMax = parseInt(process.env.RATE_LIMIT_MAX) || 1000;
 const rateLimitWindowMs = parseInt(process.env.RATE_LIMIT_WINDOW_MS) || 15 * 60 * 1000;
 
 const limiter = createRateLimiter({
   windowMs: rateLimitWindowMs,
   max: rateLimitMax,
-  skip: () => !rateLimitEnabled
+  // Calendar apps (Google in particular) fetch every user's feed from a
+  // shared pool of IPs; the feed route has its own per-feed/per-IP limits.
+  skip: (req) => !rateLimitEnabled || CALENDAR_FEED_ICS_PATH.test((req.originalUrl || '').split('?')[0])
 });
 
 // Log rate limit configuration on startup
@@ -226,7 +237,9 @@ const corsOptions = {
 app.use(cors(corsOptions));
 
 morgan.token('request-id', (req) => req.requestId || '-');
-app.use(morgan(':method :url :status :response-time ms req_id=:request-id', {
+// Secret-bearing URLs (calendar feeds, trade intake) must never reach logs.
+morgan.token('safe-url', (req) => redactSecretUrl(req.originalUrl || req.url));
+app.use(morgan(':method :safe-url :status :response-time ms req_id=:request-id', {
   skip: function (req, res) {
     if (process.env.NODE_ENV === 'production') {
       return false;
@@ -243,6 +256,15 @@ app.use(cookieParser());
 app.use(ensureCsrfCookie);
 
 // Body parsing middleware (skip for webhook routes that need raw body)
+// Public integration endpoints that read their own (raw) bodies, verify their
+// own signatures/tokens and rate-limit themselves. Mounted before the JSON
+// parser, the global /api limiter (TradingView, Telegram and Discord send from
+// shared IPs) and CSRF (callers have no cookies).
+app.use('/api/trade-intake/in', require('./routes/tradeIntakePublic.routes'));
+app.use('/api/chat-bots/webhooks', require('./routes/chatBotsWebhook.routes'));
+// Remote MCP server: parses its own JSON, authenticates bearer tokens/API keys
+// and rate-limits per credential (AI providers call from shared IPs).
+app.use('/api/mcp', require('./routes/mcp.routes'));
 app.use((req, res, next) => {
   if (req.originalUrl === '/api/billing/webhooks/stripe' || req.originalUrl.split('?')[0] === '/api/plaid/webhook') {
     next();
@@ -315,6 +337,11 @@ app.use('/api/backtest', backtestRoutes);
 app.use('/api/prop-firm', propFirmRoutes);
 app.use('/api/market-risk', marketRiskRoutes);
 app.use('/api/widgets', widgetRoutes);
+app.use('/api/calendar-feed', require('./routes/calendarFeed.routes'));
+app.use('/api/trade-intake', require('./routes/tradeIntake.routes'));
+app.use('/api/chat-bots', require('./routes/chatBots.routes'));
+app.use('/api/export-sync', require('./routes/exportSync.routes'));
+app.use('/api/wearables', require('./routes/wearables.routes'));
 
 // OAuth2 Provider endpoints
 app.use('/oauth', oauth2Routes);
@@ -758,6 +785,27 @@ function scheduleBackgroundServices(backgroundJobsDisabled) {
   }
 
 
+  // Integrations. Each scheduler is a no-op when its provider is not
+  // configured (missing env credentials / no active feeds).
+  if (backgroundJobsDisabled) {
+    console.log('Integration schedulers disabled (DISABLE_BACKGROUND_JOBS=true)');
+  } else {
+    defer('calendar-feed-earnings-scheduler', () => calendarFeedEarningsScheduler.start());
+    defer('chat-bot-recap-scheduler', () => chatBotRecapScheduler.start());
+    defer('export-sync-scheduler', () => exportSyncScheduler.start());
+    defer('wearable-sync-scheduler', () => wearableSyncScheduler.start());
+    defer('mcp-oauth-maintenance', () => {
+      const runMaintenance = () => runMcpOAuthMaintenance()
+        .catch((error) => console.error('[MCP] OAuth maintenance failed:', error.message));
+      runMaintenance();
+      mcpMaintenanceTimer = setInterval(runMaintenance, 24 * 60 * 60 * 1000);
+      mcpMaintenanceTimer.unref?.();
+    });
+  }
+  // Trade-closed bot alerts listen to in-process domain events, so the bridge
+  // runs in every process that serves requests or runs broker syncs.
+  defer('chat-bot-event-bridge', () => chatBotNotifications.startEventBridge());
+
   if (backgroundJobsDisabled) {
     console.log('Activity tracking disabled (DISABLE_BACKGROUND_JOBS=true)');
   } else if (process.env.ENABLE_ACTIVITY_TRACKING !== 'false') {
@@ -945,6 +993,12 @@ process.on('SIGTERM', async () => {
   newsScheduler.stop();
   dashboardCacheWarmer.stop();
   earningsScheduler.stop();
+  calendarFeedEarningsScheduler.stop();
+  chatBotRecapScheduler.stop();
+  chatBotNotifications.stopEventBridge();
+  exportSyncScheduler.stop();
+  wearableSyncScheduler.stop();
+  if (mcpMaintenanceTimer) clearInterval(mcpMaintenanceTimer);
   symbolCategoryScheduler.stop();
   portfolioSnapshotScheduler.stop();
   webMentionScheduler.stop();
@@ -972,6 +1026,12 @@ process.on('SIGINT', async () => {
   newsScheduler.stop();
   dashboardCacheWarmer.stop();
   earningsScheduler.stop();
+  calendarFeedEarningsScheduler.stop();
+  chatBotRecapScheduler.stop();
+  chatBotNotifications.stopEventBridge();
+  exportSyncScheduler.stop();
+  wearableSyncScheduler.stop();
+  if (mcpMaintenanceTimer) clearInterval(mcpMaintenanceTimer);
   symbolCategoryScheduler.stop();
   portfolioSnapshotScheduler.stop();
   webMentionScheduler.stop();

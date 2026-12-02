@@ -880,6 +880,16 @@ const schemas = {
     sync_start_date: nullableDate
   }),
 
+  brokerSyncCredentialConnection: Joi.object({
+    credentials: Joi.object().pattern(Joi.string().max(64), Joi.string().allow('').max(8192)).max(20).required(),
+    broker_environment: Joi.string().trim().max(32).allow('', null),
+    account_label: nullableString(100),
+    auto_sync_enabled: Joi.boolean().default(false),
+    sync_frequency: Joi.string().valid('manual', 'hourly', 'every_4_hours', 'every_6_hours', 'every_12_hours', 'daily').default('daily'),
+    sync_time: nullableString(10),
+    sync_start_date: nullableDate
+  }),
+
   brokerSyncConnectionUpdate: Joi.object({
     ibkr_trade_confirmation_query_id: nullableString(100),
     ibkr_confirmation_interval_minutes: Joi.number().integer().min(15).max(1440).multiple(15),

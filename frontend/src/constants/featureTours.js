@@ -92,6 +92,48 @@ export const FEATURE_TOURS = [
         fallbackBody: 'Open any trade and press Replay. At 1x the chart now plays at real market speed, with your fills marked as they happen.'
       }
     ]
+  },
+  {
+    // Integrations that need no server credentials. Bots, Sheets/Notion and
+    // wearables stay hidden until an operator configures them, so they get
+    // their own tour once they are switched on in production.
+    id: '2026-12-integrations',
+    releasedAt: '2026-12-01',
+    title: 'New integrations',
+    summary: 'Ask Claude or ChatGPT about your journal, subscribe to an earnings calendar, push trades from TradingView, and sync ProjectX, TradeLocker, tastytrade and crypto exchanges.',
+    steps: [
+      {
+        id: 'mcp-connector',
+        route: { name: 'integrations' },
+        target: 'integration-mcp',
+        audience: 'pro',
+        title: 'Ask your AI assistant about your trades',
+        body: 'Add TradeTally as a connector in Claude, ChatGPT or Cursor, then ask things like "what is my win rate on gap-ups this month?" Access is read-only.'
+      },
+      {
+        id: 'calendar-feed',
+        route: { name: 'integrations' },
+        target: 'integration-calendar-feed',
+        title: 'Earnings in your calendar',
+        body: 'Create a calendar link and subscribe in Google, Apple or Outlook to see earnings dates for your open positions and watchlists, plus an optional weekly review reminder.'
+      },
+      {
+        id: 'trade-intake',
+        route: { name: 'integrations' },
+        target: 'integration-trade-intake',
+        audience: 'pro',
+        title: 'Send trades from TradingView or a script',
+        body: 'Create a private webhook URL and paste it into a TradingView alert, Zapier, n8n or your own script. Fills are grouped into trades automatically.'
+      },
+      {
+        id: 'new-broker-syncs',
+        route: { name: 'broker-sync' },
+        target: 'broker-sync-add-broker',
+        title: 'More brokers and exchanges',
+        body: 'Broker Sync now connects ProjectX (TopstepX), TradeLocker, tastytrade, Coinbase, Kraken and Hyperliquid with an API key.',
+        fallbackBody: 'Broker Sync now connects ProjectX (TopstepX), TradeLocker, tastytrade, Coinbase, Kraken and Hyperliquid. Look for them in the list of brokers you can add.'
+      }
+    ]
   }
 ]
 

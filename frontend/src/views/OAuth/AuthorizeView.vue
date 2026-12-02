@@ -36,7 +36,7 @@
               class="w-16 h-16 mx-auto mb-4 rounded-lg"
             />
             <div v-else class="w-16 h-16 mx-auto mb-4 bg-primary-100 dark:bg-primary-900 rounded-lg flex items-center justify-center">
-              <span class="stat-value text-primary-700">{{ consentData.client.name[0] }}</span>
+              <span class="stat-value text-primary-700">{{ (consentData.client.name || '?')[0] }}</span>
             </div>
 
             <h2 class="heading-section mb-2">
@@ -55,6 +55,27 @@
             >
               Visit {{ consentData.client.name }} website
             </a>
+          </div>
+
+          <!-- Where the authorization is sent -->
+          <div class="mb-6 rounded-lg border border-gray-200 dark:border-gray-700 p-4 text-sm" data-testid="oauth-redirect-info">
+            <p class="text-gray-700 dark:text-gray-300">
+              After you approve, you will be sent to
+              <strong class="font-mono break-all">{{ consentData.client.redirect_host }}</strong>.
+            </p>
+            <p v-if="consentData.client.client_id_host" class="mt-1 text-xs text-gray-600 dark:text-gray-400">
+              This app's identity is published by {{ consentData.client.client_id_host }}.
+            </p>
+            <p v-else-if="consentData.client.self_registered" class="mt-1 text-xs text-gray-600 dark:text-gray-400">
+              This app registered itself. TradeTally has not reviewed it, so only approve it if you started this connection.
+            </p>
+            <p
+              v-if="consentData.client.loopback_redirect"
+              class="mt-2 text-xs text-yellow-700 dark:text-yellow-400"
+              data-testid="oauth-loopback-warning"
+            >
+              This address is on your own computer. Any program running on it could receive this access, so continue only if you just started the connection from an app you trust.
+            </p>
           </div>
 
           <!-- Description -->
@@ -160,17 +181,40 @@ const scopeMap = {
   email: {
     title: 'View your email address',
     description: 'Access your email address for communication'
+  },
+  'trades:read': {
+    title: 'Read your trades and journal',
+    description: 'Trades, executions, notes, tags, open positions and journal entries. Read only.'
+  },
+  'analytics:read': {
+    title: 'Read your performance analytics',
+    description: 'P&L, win rate, daily results and behavioral insights. Read only.'
+  },
+  'accounts:read': {
+    title: 'Read your account names',
+    description: 'Broker account names and identifiers, used to filter by account. Read only.'
+  },
+  'watchlists:read': {
+    title: 'Read your watchlists',
+    description: 'Watchlist names and symbols. Read only.'
+  },
+  'investments:read': {
+    title: 'Read your investment holdings',
+    description: 'Long-term holdings and their performance. Read only.'
+  },
+  'alerts:read': {
+    title: 'Read your price alerts',
+    description: 'Alert symbols and trigger levels. Read only.'
   }
 }
 
 const scopeDescriptions = computed(() => {
   if (!consentData.value) return []
-  return consentData.value.scopes
-    .map(scope => ({
-      name: scope,
-      ...scopeMap[scope]
-    }))
-    .filter(s => s.title)
+  // Every granted scope is listed, so nothing is approved without being shown.
+  return (consentData.value.scopes || []).map(scope => ({
+    name: scope,
+    ...(scopeMap[scope] || { title: scope, description: 'Access described by this permission name' })
+  }))
 })
 
 const loadAuthorizationRequest = async () => {
@@ -213,10 +257,14 @@ const approve = async () => {
     const response = await api.post('/oauth/authorize', {
       client_id: route.query.client_id,
       redirect_uri: route.query.redirect_uri,
-      scope: route.query.scope || 'openid profile email',
+      // Approve exactly what the consent screen showed.
+      scope: consentData.value?.scopes?.length
+        ? consentData.value.scopes.join(' ')
+        : (route.query.scope || 'openid profile email'),
       state: route.query.state,
       code_challenge: route.query.code_challenge,
       code_challenge_method: route.query.code_challenge_method,
+      resource: consentData.value?.resource || route.query.resource,
       approved: true
     })
 

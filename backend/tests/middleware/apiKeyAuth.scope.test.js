@@ -18,7 +18,7 @@ jest.mock('../../src/middleware/auth', () => ({
 const ApiKey = require('../../src/models/ApiKey');
 const TierService = require('../../src/services/tierService');
 const { findActiveUserForAuth } = require('../../src/middleware/auth');
-const { apiKeyAuth, requireApiScope } = require('../../src/middleware/apiKeyAuth');
+const { apiKeyAuth, requireApiScope, resolveApiKeyIdentity } = require('../../src/middleware/apiKeyAuth');
 
 function createReq(headers = {}) {
   return {
@@ -110,6 +110,18 @@ describe('apiKey scope middleware', () => {
     expect(req.user).toBeUndefined();
   });
 
+  test('a downgraded key still names itself so per-key rate limits apply (MCP)', async () => {
+    ApiKey.verifyKey.mockResolvedValue({
+      id: 'k1', name: 'k', user_id: 'u1', permissions: ['read'], scopes: [],
+      is_active: true, expires_at: null
+    });
+    TierService.getUserTier.mockResolvedValue('free');
+
+    await expect(resolveApiKeyIdentity('tt_live_read_key')).resolves.toEqual({
+      error: 'API_KEY_TIER_REQUIRED', currentTier: 'free', apiKeyId: 'k1'
+    });
+  });
+
   test('non-v1 requests get the requiresTier 403 body when the owner is not Pro', async () => {
     ApiKey.verifyKey.mockResolvedValue({
       id: 'k1', name: 'k', user_id: 'u1', permissions: ['read'], scopes: [],
@@ -173,7 +185,8 @@ describe('apiKey scope middleware', () => {
     expect(res.json).toHaveBeenCalledWith({
       error: {
         code: 'INSUFFICIENT_SCOPE',
-        message: 'Missing required scope: trades:write'
+        message: 'Missing required scope: trades:write',
+        details: { requiredScope: 'trades:write', scopes: ['trades:read'] }
       },
       requestId: 'req-scope'
     });

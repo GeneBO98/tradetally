@@ -586,7 +586,8 @@ const navItems = computed(() => {
       icon: ArrowUpTrayIcon,
       items: [
         { name: 'CSV Import', to: '/import', route: 'import' },
-        { name: 'Broker Sync', to: '/broker-sync', route: 'broker-sync', activeRoutes: ['settings-broker-sync'] }
+        { name: 'Broker Sync', to: '/broker-sync', route: 'broker-sync', activeRoutes: ['settings-broker-sync'] },
+        { name: 'Integrations', to: '/integrations', route: 'integrations' }
       ]
     },
     {

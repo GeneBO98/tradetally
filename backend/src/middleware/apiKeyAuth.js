@@ -8,7 +8,12 @@ const TierService = require('../services/tierService');
 
 function sendAuthError(req, res, status, code, message, extra = {}) {
   if (isV1Request(req)) {
-    return sendV1Error(res, status, code, message, extra.details);
+    // v1 errors carry extra context under error.details; callers may pass it
+    // explicitly as `details` or as top-level fields (the legacy shape).
+    const details = extra.details !== undefined
+      ? extra.details
+      : (Object.keys(extra).length > 0 ? extra : undefined);
+    return sendV1Error(res, status, code, message, details);
   }
 
   return res.status(status).json({
@@ -50,7 +55,8 @@ async function resolveApiKeyIdentity(rawKey) {
   // resolves to 'pro' when billing is disabled (self-hosted).
   const tier = await TierService.getUserTier(user.id);
   if (tier !== 'pro') {
-    return { error: 'API_KEY_TIER_REQUIRED', currentTier: tier || 'free' };
+    // apiKeyId lets per-key rate limits keep working for a tier-blocked key.
+    return { error: 'API_KEY_TIER_REQUIRED', currentTier: tier || 'free', apiKeyId: keyData.id };
   }
 
   return {
@@ -302,6 +308,9 @@ const flexibleOptionalAuth = async (req, res, next) => {
 };
 
 module.exports = {
+  // Used by the MCP endpoint, which authenticates API keys itself so it can
+  // answer with MCP-shaped errors.
+  resolveApiKeyIdentity,
   apiKeyAuth,
   requireApiPermission,
   requireApiScope,

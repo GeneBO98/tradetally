@@ -3,6 +3,7 @@ const { fxUsd } = require('../utils/tradeFx');
 const { convertForDisplay } = require('../utils/displayCurrency');
 const logger = require('../utils/logger');
 const aiService = require('../utils/aiService');
+const healthDataService = require('../services/healthDataService');
 
 class HealthController {
   constructor() {
@@ -19,69 +20,23 @@ class HealthController {
   }
 
   normalizeDataType(type) {
-    const normalized = String(type || '').trim();
-    const aliases = {
-      heartRate: 'heart_rate',
-      heart_rate: 'heart_rate',
-      heartrate: 'heart_rate',
-      sleep: 'sleep'
-    };
-
-    return aliases[normalized] || aliases[normalized.toLowerCase()] || normalized;
+    return healthDataService.normalizeDataType(type);
   }
 
   getDataTypeAliases(type) {
-    const normalized = this.normalizeDataType(type);
-
-    if (normalized === 'heart_rate') {
-      return ['heart_rate', 'heartRate'];
-    }
-
-    return [normalized];
+    return healthDataService.getDataTypeAliases(type);
   }
 
   normalizeMetadata(metadata = {}) {
-    const normalized = metadata && typeof metadata === 'object' ? { ...metadata } : {};
-
-    if (normalized.sleepQuality === undefined && normalized.sleep_quality !== undefined) {
-      normalized.sleepQuality = normalized.sleep_quality;
-    }
-
-    if (normalized.sleep_quality === undefined && normalized.sleepQuality !== undefined) {
-      normalized.sleep_quality = normalized.sleepQuality;
-    }
-
-    if (normalized.hrv === undefined && normalized.heartRateVariability !== undefined) {
-      normalized.hrv = normalized.heartRateVariability;
-    }
-
-    if (normalized.hrv === undefined && normalized.heart_rate_variability !== undefined) {
-      normalized.hrv = normalized.heart_rate_variability;
-    }
-
-    return normalized;
+    return healthDataService.normalizeMetadata(metadata);
   }
 
   getDateKey(value) {
-    if (!value) return null;
-
-    if (value instanceof Date) {
-      return value.toISOString().split('T')[0];
-    }
-
-    return String(value).split('T')[0];
+    return healthDataService.getDateKey(value);
   }
 
   getSleepQuality(metadata = {}) {
-    const normalized = this.normalizeMetadata(metadata);
-    const rawValue = normalized.sleepQuality ?? normalized.quality ?? normalized.sleep_score;
-
-    if (rawValue === undefined || rawValue === null) return null;
-
-    const value = parseFloat(rawValue);
-    if (!Number.isFinite(value)) return null;
-
-    return value > 1 ? value / 100 : value;
+    return healthDataService.getSleepQuality(metadata);
   }
 
   // POST /api/health/data - Submit health data from mobile app
@@ -127,58 +82,13 @@ class HealthController {
       let updatedCount = 0;
 
       await db.withTransaction(async (client) => {
-        for (const dataPoint of healthData) {
-          const { date, type, value, timestamp } = dataPoint;
-          const dataType = this.normalizeDataType(type);
-          const metadata = this.normalizeMetadata(dataPoint.metadata || {});
-
-          // Validate required fields
-          if (!date || !dataType || value === undefined) {
+        const summary = await healthDataService.upsertHealthDataPoints(client, userId, healthData, {
+          onInvalid: ({ date, type }) => {
             logger.warn(`Invalid health data point received (date=${date || 'missing'}, type=${type || 'missing'})`, 'health');
-            continue;
           }
-
-          // For time-series data (heart rate), use timestamp instead of date for uniqueness
-          if (timestamp && dataType === 'heart_rate') {
-            // Insert individual time-series samples (heart rate at 1-minute intervals)
-            const result = await client.query(`
-              INSERT INTO health_data (user_id, date, data_type, value, metadata, timestamp, updated_at)
-              VALUES ($1, $2, $3, $4, $5, $6, NOW())
-              ON CONFLICT (user_id, data_type, timestamp)
-              WHERE timestamp IS NOT NULL
-              DO UPDATE SET
-                value = EXCLUDED.value,
-                metadata = EXCLUDED.metadata,
-                updated_at = NOW()
-              RETURNING (xmax = 0) AS inserted
-            `, [userId, date, dataType, value, JSON.stringify(metadata), timestamp]);
-
-            if (result.rows[0].inserted) {
-              insertedCount++;
-            } else {
-              updatedCount++;
-            }
-          } else {
-            // Daily aggregates (sleep data)
-            const result = await client.query(`
-              INSERT INTO health_data (user_id, date, data_type, value, metadata, updated_at)
-              VALUES ($1, $2, $3, $4, $5, NOW())
-              ON CONFLICT (user_id, data_type, date)
-              WHERE timestamp IS NULL
-              DO UPDATE SET
-                value = EXCLUDED.value,
-                metadata = EXCLUDED.metadata,
-                updated_at = NOW()
-              RETURNING (xmax = 0) AS inserted
-            `, [userId, date, dataType, value, JSON.stringify(metadata)]);
-
-            if (result.rows[0].inserted) {
-              insertedCount++;
-            } else {
-              updatedCount++;
-            }
-          }
-        }
+        });
+        insertedCount += summary.inserted;
+        updatedCount += summary.updated;
       });
 
       logger.info(`Health data submitted: ${insertedCount} inserted, ${updatedCount} updated for user ${userId}`, 'health');
@@ -757,177 +667,15 @@ class HealthController {
 
       console.log(`[HEALTH] Correlating health data with trades for user ${userId}`);
 
-      // Get all trades with entry_time for this user
-      const tradesQuery = `
-        SELECT id, trade_date, entry_time
-        FROM trades
-        WHERE user_id = $1
-        AND entry_time IS NOT NULL
-        ORDER BY entry_time
-      `;
-      const tradesResult = await db.query(tradesQuery, [userId]);
-      console.log(`[HEALTH] Found ${tradesResult.rows.length} trades with entry_time`);
-
-      // Get time-series heart rate data
-      const heartRateQuery = `
-        SELECT timestamp, value
-        FROM health_data
-        WHERE user_id = $1
-        AND data_type = ANY($2)
-        AND timestamp IS NOT NULL
-        ORDER BY timestamp
-      `;
-      const heartRateResult = await db.query(heartRateQuery, [userId, this.getDataTypeAliases('heart_rate')]);
-      console.log(`[HEALTH] Found ${heartRateResult.rows.length} heart rate samples with timestamps`);
-
-      // Get daily sleep data
-      const sleepQuery = `
-        SELECT date, data_type, value, metadata
-        FROM health_data
-        WHERE user_id = $1
-        AND data_type = 'sleep'
-        AND timestamp IS NULL
-        ORDER BY date
-      `;
-      const sleepResult = await db.query(sleepQuery, [userId]);
-
-      // Group sleep data by date
-      const sleepByDate = {};
-      for (const row of sleepResult.rows) {
-        const dateKey = this.getDateKey(row.date);
-
-        // Parse metadata if it's a string
-        let metadata = row.metadata;
-        if (typeof metadata === 'string') {
-          try {
-            metadata = JSON.parse(metadata);
-          } catch (e) {
-            console.error('Failed to parse sleep metadata:', e);
-            metadata = {};
-          }
-        }
-
-        sleepByDate[dateKey] = {
-          value: row.value,
-          metadata: this.normalizeMetadata(metadata || {})
-        };
-      }
-
-      // Update trades with heart rate matching by timestamp (within ±10 minutes)
-      let updatedCount = 0;
-      for (const trade of tradesResult.rows) {
-        const tradeTime = new Date(trade.entry_time);
-
-        // Find closest heart rate sample within ±10 minutes.
-        // Apple Watch publishes at most one background heart rate per
-        // non-overlapping 5-minute window, and only when the wearer is still
-        // (Apple: "Using Apple Watch to measure heart rate", Nov 2024) — so
-        // ±10 min covers the nominal cadence plus one missed cycle. We take
-        // the closest sample, so a wider window never reduces precision.
-        const matchWindow = 10 * 60 * 1000; // 10 minutes in milliseconds
-        let closestHR = null;
-        let minDiff = Infinity;
-
-        for (const hrSample of heartRateResult.rows) {
-          const hrTime = new Date(hrSample.timestamp);
-          const timeDiff = Math.abs(tradeTime - hrTime);
-
-          if (timeDiff <= matchWindow && timeDiff < minDiff) {
-            minDiff = timeDiff;
-            closestHR = hrSample.value;
-          }
-        }
-
-        // Get sleep data for the trade date
-        const tradeDateKey = this.getDateKey(trade.trade_date);
-        const sleep = sleepByDate[tradeDateKey];
-
-        const updateFields = [];
-        const updateValues = [];
-        let paramIndex = 1;
-
-        let heartRateStress = null;
-        if (closestHR !== null) {
-          updateFields.push(`heart_rate = $${paramIndex++}`);
-          updateValues.push(closestHR);
-
-          // Calculate heart rate component of stress (0-1 scale)
-          // Normal resting: 60-80 BPM (low stress)
-          // Slightly elevated: 80-100 BPM (medium stress)
-          // Elevated: 100+ BPM (high stress)
-          if (closestHR >= 100) {
-            heartRateStress = 0.8;
-          } else if (closestHR >= 90) {
-            heartRateStress = 0.6;
-          } else if (closestHR >= 80) {
-            heartRateStress = 0.4;
-          } else if (closestHR >= 70) {
-            heartRateStress = 0.2;
-          } else {
-            heartRateStress = 0.1;
-          }
-        }
-
-        let sleepQualityFactor = null;
-        if (sleep) {
-          updateFields.push(`sleep_hours = $${paramIndex++}`);
-          updateValues.push(sleep.value);
-
-          const sleepQuality = this.getSleepQuality(sleep.metadata);
-          if (sleepQuality !== null) {
-            updateFields.push(`sleep_score = $${paramIndex++}`);
-            updateValues.push(sleepQuality * 100);
-            sleepQualityFactor = sleepQuality; // 0-1 scale
-          }
-        }
-
-        // Calculate composite stress level
-        // Combine heart rate stress with sleep quality (poor sleep increases stress)
-        if (heartRateStress !== null || sleepQualityFactor !== null) {
-          let stressLevel = 0;
-
-          if (heartRateStress !== null && sleepQualityFactor !== null) {
-            // Both metrics available: combine them
-            // Poor sleep (low quality) amplifies heart rate stress
-            // Formula: HR stress * (1 + inverse of sleep quality)
-            // Good sleep (0.8-1.0) reduces stress, poor sleep (0-0.5) increases it
-            const sleepStressMultiplier = 1 + (1 - sleepQualityFactor);
-            stressLevel = Math.min(1.0, heartRateStress * sleepStressMultiplier);
-          } else if (heartRateStress !== null) {
-            // Only heart rate available
-            stressLevel = heartRateStress;
-          } else if (sleepQualityFactor !== null) {
-            // Only sleep quality available: inverse relationship
-            // Poor sleep = higher stress
-            stressLevel = Math.max(0.1, 1 - sleepQualityFactor);
-          }
-
-          updateFields.push(`stress_level = $${paramIndex++}`);
-          updateValues.push(stressLevel);
-        }
-
-        if (updateFields.length > 0) {
-          updateValues.push(trade.id);
-          const updateQuery = `
-            UPDATE trades
-            SET ${updateFields.join(', ')}, updated_at = NOW()
-            WHERE id = $${paramIndex++}
-            RETURNING id
-          `;
-
-          const result = await db.query(updateQuery, updateValues);
-          updatedCount += result.rowCount;
-        }
-      }
-
-      console.log(`[HEALTH] Updated ${updatedCount} trades with health data`);
+      const { updatedCount, heartRateSamples, tradesProcessed } =
+        await healthDataService.correlateHealthWithTradesForUser(userId);
 
       res.status(200).json({
         success: true,
         message: `Updated ${updatedCount} trades with health data`,
         updatedCount,
-        heartRateSamples: heartRateResult.rows.length,
-        tradesProcessed: tradesResult.rows.length
+        heartRateSamples,
+        tradesProcessed
       });
 
     } catch (error) {

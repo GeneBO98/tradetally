@@ -12,6 +12,7 @@ const webullService = require('../services/brokerSync/webullService');
 const tradovateService = require('../services/brokerSync/tradovateService');
 const trading212Service = require('../services/brokerSync/trading212Service');
 const oanda_service = require('../services/brokerSync/oandaService');
+const credentialBrokers = require('../services/brokerSync/credentialBrokers');
 const brokerSyncService = require('../services/brokerSync');
 const TierService = require('../services/tierService');
 const AnalyticsCache = require('../services/analyticsCache');
@@ -316,6 +317,82 @@ const brokerSyncController = {
     }
   },
 
+  /**
+   * Add a key-based broker/exchange connection (see services/brokerSync/
+   * credentialBrokers.js). The provider validates the credentials against
+   * its API before anything is stored.
+   */
+  async addCredentialConnection(req, res, next) {
+    try {
+      const userId = req.user.id;
+      const { brokerType } = req.params;
+      const provider = credentialBrokers.getProvider(brokerType);
+      if (!provider || !credentialBrokers.usesGenericForm(provider)) {
+        return res.status(404).json({ success: false, error: 'Broker integration not found' });
+      }
+
+      const access = await TierService.canCreateBrokerConnection(userId, req.headers?.host);
+      if (!access.allowed) {
+        return sendProRequired(res, access);
+      }
+
+      const descriptor = provider.descriptor;
+      const body = req.body || {};
+      const { credentials, missing } = credentialBrokers.sanitizeCredentials(descriptor, body.credentials || {});
+      if (missing.length > 0) {
+        return res.status(400).json({ success: false, error: `Missing or invalid: ${missing.join(', ')}` });
+      }
+
+      const environments = Array.isArray(descriptor.environments) ? descriptor.environments.map(env => env.value) : [];
+      const brokerEnvironment = environments.length > 0
+        ? (environments.includes(body.broker_environment) ? body.broker_environment : environments[0])
+        : 'live';
+
+      // Body shape is enforced by schemas.brokerSyncCredentialConnection.
+      const syncFrequency = body.sync_frequency || 'daily';
+      const syncTime = body.sync_time || '06:00:00';
+      const syncStartDate = body.sync_start_date || null;
+      const autoSyncEnabled = body.auto_sync_enabled === true;
+      const accountLabelInput = typeof body.account_label === 'string' ? body.account_label.trim() : '';
+
+      const validation = await provider.validateCredentials(credentials, brokerEnvironment);
+      if (!validation || !validation.valid) {
+        return res.status(400).json({ success: false, error: validation?.message || `${descriptor.displayName} rejected these credentials` });
+      }
+
+      const connection = await BrokerConnection.create(userId, {
+        brokerType,
+        apiCredentials: validation.credentials || credentials,
+        externalAccountId: validation.accountId || null,
+        brokerEnvironment,
+        brokerMetadata: validation.metadata || {},
+        accountLabel: accountLabelInput || validation.accountLabel || null,
+        autoSyncEnabled,
+        syncFrequency,
+        syncTime,
+        syncStartDate
+      });
+
+      await BrokerConnection.updateStatus(connection.id, 'active', 'Connection validated successfully');
+      if (autoSyncEnabled && syncFrequency !== 'manual') {
+        const userTimezone = await getUserTimezone(userId);
+        const nextSync = BrokerConnection.calculateNextSync(syncFrequency, syncTime, userTimezone);
+        if (nextSync) await BrokerConnection.update(connection.id, { nextScheduledSync: nextSync });
+      }
+
+      console.log(`[BROKER-SYNC] ${descriptor.displayName} ${brokerEnvironment} connection created for user ${userId}`);
+      return res.status(201).json({
+        success: true,
+        data: await BrokerConnection.findById(connection.id, false),
+        message: `${descriptor.displayName} connection added successfully`
+      });
+    } catch (error) {
+      if (error.status) return res.status(error.status).json({ success: false, error: error.message });
+      logger.logError('Error adding credential broker connection:', error);
+      next(error);
+    }
+  },
+
   /** Add a Trading 212 API-key connection. */
   async addTrading212Connection(req, res, next) {
     try {
@@ -586,7 +663,7 @@ const brokerSyncController = {
       const providers = Object.fromEntries(
         Object.entries(OAUTH_BROKER_SERVICES).map(([broker, service]) => [broker, { configured: service.isConfigured() }])
       );
-      res.json({ success: true, providers });
+      res.json({ success: true, providers, credential_providers: credentialBrokers.listEnabledDescriptors() });
     } catch (error) {
       next(error);
     }
@@ -1083,6 +1160,18 @@ const brokerSyncController = {
           connection.trading212ApiSecret,
           connection.brokerEnvironment || 'live'
         );
+      } else if (credentialBrokers.isCredentialBroker(connection.brokerType)) {
+        const provider = credentialBrokers.getProvider(connection.brokerType);
+        if (!provider) {
+          testResult = { valid: false, message: 'This broker integration is not available on this server' };
+        } else if (!connection.apiCredentials) {
+          testResult = { valid: false, message: 'Stored credentials could not be read. Please reconnect.' };
+        } else {
+          testResult = await provider.validateCredentials(connection.apiCredentials, connection.brokerEnvironment || 'live');
+          if (testResult?.valid && testResult.credentials) {
+            await BrokerConnection.updateApiCredentials(connection.id, testResult.credentials);
+          }
+        }
       } else if (OAUTH_BROKER_SERVICES[connection.brokerType]) {
         const service = OAUTH_BROKER_SERVICES[connection.brokerType];
         const { accessToken, needsReauth } = await service.ensureValidToken(connection);

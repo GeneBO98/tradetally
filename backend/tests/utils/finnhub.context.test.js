@@ -152,6 +152,26 @@ describe('finnhub request context', () => {
     });
   });
 
+  test('getEarningsCalendar keeps the active default and accepts a background context', async () => {
+    const { finnhub, contexts } = loadFinnhubWithContextCapture();
+
+    await finnhub.getEarningsCalendar('2026-12-01', '2026-12-01');
+    expect(contexts[0]).toMatchObject({ endpoint: '/calendar/earnings', source: 'finnhub', priority: 3 });
+    expect(contexts[0].background).toBeFalsy();
+
+    await finnhub.getEarningsCalendar('2026-12-02', '2026-12-02', null, {
+      source: 'calendar_feed_earnings',
+      priority: 7,
+      background: true
+    });
+    expect(contexts[1]).toMatchObject({
+      endpoint: '/calendar/earnings',
+      source: 'calendar_feed_earnings',
+      priority: 7,
+      background: true
+    });
+  });
+
   test('getBatchQuotes preserves scheduler failures without changing quote keys', async () => {
     const finnhub = require('../../src/utils/finnhub');
     finnhub.scheduler.schedule = jest.fn(async () => {

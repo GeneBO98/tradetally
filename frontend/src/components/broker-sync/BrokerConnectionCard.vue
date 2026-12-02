@@ -143,6 +143,7 @@ import { formatConfirmationInterval } from '@/utils/ibkrConfirmationInterval'
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useBrokerSyncStore } from '@/stores/brokerSync'
 import { useUserTimezone } from '@/composables/useUserTimezone'
+import { CREDENTIAL_BROKER_NAMES } from '@/constants/credentialBrokers'
 
 const props = defineProps({
   connection: {
@@ -224,7 +225,7 @@ const brokerStyles = computed(() => {
       }
     default:
       return {
-        name: props.connection.brokerType,
+        name: CREDENTIAL_BROKER_NAMES[props.connection.brokerType] || props.connection.brokerType,
         abbrev: props.connection.brokerType.substring(0, 2).toUpperCase(),
         bgClass: 'bg-gray-100 dark:bg-gray-900/30',
         textClass: 'text-gray-600 dark:text-gray-400'

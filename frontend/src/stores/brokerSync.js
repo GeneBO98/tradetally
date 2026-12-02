@@ -15,6 +15,9 @@ export const useBrokerSyncStore = defineStore('brokerSync', () => {
   const access = ref(null)
   // OAuth integrations configured on this server, e.g. { tradovate: { configured: true } }
   const providers = ref({})
+  // Key-based brokers/exchanges the server can connect (descriptor list from
+  // the backend registry: display name, credential fields, environments).
+  const credentialProviders = ref([])
 
   // Getters
   const hasConnections = computed(() => connections.value.length > 0)
@@ -120,13 +123,34 @@ export const useBrokerSyncStore = defineStore('brokerSync', () => {
     }
   }
 
+  async function addCredentialConnection(brokerType, connection) {
+    loading.value = true
+    error.value = null
+
+    try {
+      const response = await api.post(`/broker-sync/connections/credential/${encodeURIComponent(brokerType)}`, connection)
+      await fetchConnections()
+      return response.data.data
+    } catch (err) {
+      console.error(`[BROKER-SYNC] Failed to add ${brokerType} connection:`, err)
+      error.value = err.response?.data?.error || 'Failed to add connection'
+      throw err
+    } finally {
+      loading.value = false
+    }
+  }
+
   async function fetchProviders() {
     try {
       const response = await api.get('/broker-sync/providers')
       providers.value = response.data?.providers || {}
+      credentialProviders.value = Array.isArray(response.data?.credential_providers)
+        ? response.data.credential_providers
+        : []
     } catch (err) {
       console.warn('[BROKER-SYNC] Failed to load broker providers:', err)
       providers.value = {}
+      credentialProviders.value = []
     }
     return providers.value
   }
@@ -346,6 +370,8 @@ export const useBrokerSyncStore = defineStore('brokerSync', () => {
     fetchConnections,
     addIBKRConnection,
     addTrading212Connection,
+    addCredentialConnection,
+    credentialProviders,
     initSchwabOAuth,
     initBrokerOAuth,
     fetchProviders,

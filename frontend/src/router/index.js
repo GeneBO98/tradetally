@@ -209,6 +209,12 @@ const router = createRouter({
       meta: { requiresAuth: true }
     },
     {
+      path: '/integrations',
+      name: 'integrations',
+      component: () => import('@/views/IntegrationsView.vue'),
+      meta: { requiresAuth: true }
+    },
+    {
       path: '/settings/broker-sync',
       name: 'settings-broker-sync',
       component: () => import('@/views/BrokerSyncView.vue'),

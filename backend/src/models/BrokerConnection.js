@@ -5,6 +5,7 @@
 
 const db = require('../config/database');
 const encryptionService = require('../services/brokerSync/encryptionService');
+const { isCredentialBroker } = require('../services/brokerSync/credentialBrokers');
 const { toSnakeCase } = require('../utils/caseConvert');
 const { localToUTC } = require('../utils/timezone');
 
@@ -77,6 +78,7 @@ class BrokerConnection {
       schwabAccountId,
       trading212ApiKey,
       trading212ApiSecret,
+      apiCredentials,
       oauthAccessToken,
       oauthRefreshToken,
       oauthTokenExpiresAt,
@@ -105,7 +107,39 @@ class BrokerConnection {
     let query;
     let params;
 
-    if (brokerType === 'ibkr') {
+    if (apiCredentials && isCredentialBroker(brokerType)) {
+      // Key-based brokers (migration 923): one encrypted JSON bundle per
+      // provider/environment/account. Reconnecting the same account refreshes
+      // the stored credentials instead of creating a second connection.
+      query = `
+        INSERT INTO broker_connections (
+          user_id, broker_type, connection_status, api_credentials,
+          external_account_id, broker_environment, broker_metadata, account_label,
+          auto_sync_enabled, sync_frequency, sync_time, sync_start_date
+        )
+        VALUES ($1, $2, 'pending', $3, $4, $5, $6, $7, $8, $9, $10, $11)
+        ON CONFLICT (user_id, broker_type, (COALESCE(broker_environment, 'live')), (COALESCE(external_account_id, '')))
+          WHERE api_credentials IS NOT NULL
+        DO UPDATE SET
+          api_credentials = EXCLUDED.api_credentials,
+          broker_metadata = EXCLUDED.broker_metadata,
+          account_label = EXCLUDED.account_label,
+          auto_sync_enabled = EXCLUDED.auto_sync_enabled,
+          sync_frequency = EXCLUDED.sync_frequency,
+          sync_time = EXCLUDED.sync_time,
+          sync_start_date = EXCLUDED.sync_start_date,
+          connection_status = 'pending',
+          consecutive_failures = 0,
+          updated_at = CURRENT_TIMESTAMP
+        RETURNING *
+      `;
+      params = [
+        userId, brokerType, encryptionService.encrypt(JSON.stringify(apiCredentials)),
+        externalAccountId || null, brokerEnvironment || 'live',
+        JSON.stringify(brokerMetadata || {}), accountLabel, autoSyncEnabled,
+        syncFrequency, syncTime, syncStartDate
+      ];
+    } else if (brokerType === 'ibkr') {
       // IBKR: allow multiple connections (different query IDs)
       // Unique constraint on (user_id, ibkr_flex_query_id) prevents duplicates
       query = `
@@ -840,6 +874,22 @@ class BrokerConnection {
   }
 
   /**
+   * Replace the encrypted credential bundle of a key-based broker, e.g. after
+   * the provider rotated a session or refresh token during sync.
+   */
+  static async updateApiCredentials(connectionId, credentials) {
+    const result = await db.query(
+      `UPDATE broker_connections
+       SET api_credentials = $2, updated_at = CURRENT_TIMESTAMP
+       WHERE id = $1 AND api_credentials IS NOT NULL
+       RETURNING *`,
+      [connectionId, encryptionService.encrypt(JSON.stringify(credentials || {}))]
+    );
+    if (result.rows.length === 0) return null;
+    return this.formatConnection(result.rows[0], false);
+  }
+
+  /**
    * Update generic OAuth broker tokens.
    */
   static async updateOAuthTokens(connectionId, accessToken, refreshToken, expiresAt, refreshTokenExpiresAt = null) {
@@ -1079,6 +1129,19 @@ class BrokerConnection {
         }
         if (row.trading212_api_secret) {
           connection.trading212ApiSecret = encryptionService.decrypt(row.trading212_api_secret);
+        }
+      }
+    } else if (row.api_credentials && isCredentialBroker(row.broker_type)) {
+      connection.externalAccountId = row.external_account_id;
+      connection.brokerEnvironment = row.broker_environment || 'live';
+      connection.brokerMetadata = row.broker_metadata || {};
+      if (includeCredentials) {
+        const decrypted = safeDecrypt(row.api_credentials, 'api_credentials');
+        try {
+          connection.apiCredentials = decrypted ? JSON.parse(decrypted) : null;
+        } catch {
+          console.warn(`[BrokerConnection] api_credentials for connection ${row.id} is not valid JSON`);
+          connection.apiCredentials = null;
         }
       }
     } else if (['tradestation', 'alpaca', 'webull'].includes(row.broker_type)) {

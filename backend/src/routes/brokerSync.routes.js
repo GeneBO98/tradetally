@@ -52,6 +52,9 @@ router.post('/connections/oanda', brokerSyncLimiter, validate(schemas.brokerSync
 // Add Trading 212 API-key connection
 router.post('/connections/trading212', brokerSyncLimiter, validate(schemas.brokerSyncTrading212Connection), brokerSyncController.addTrading212Connection);
 
+// Add a key-based broker/exchange connection (ProjectX, crypto exchanges, ...)
+router.post('/connections/credential/:brokerType', brokerSyncLimiter, validate(schemas.brokerSyncCredentialConnection), brokerSyncController.addCredentialConnection);
+
 // Initialize Schwab OAuth flow
 router.post('/connections/schwab/init', brokerSyncLimiter, brokerSyncController.initSchwabOAuth);
 

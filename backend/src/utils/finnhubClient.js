@@ -592,7 +592,9 @@ class FinnhubClient {
     }
   }
 
-  async getEarningsCalendar(fromDate = null, toDate = null, symbol = null) {
+  // `context` is the optional scheduler context (priority/background); omitted,
+  // the request runs at the default active priority as before.
+  async getEarningsCalendar(fromDate = null, toDate = null, symbol = null, context = {}) {
     const from = fromDate || new Date().toISOString().split('T')[0];
     const to = toDate || new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
     
@@ -611,7 +613,7 @@ class FinnhubClient {
         params.symbol = symbol.toUpperCase();
       }
       
-      const earnings = await this.makeRequest('/calendar/earnings', params);
+      const earnings = await this.makeRequest('/calendar/earnings', params, context);
       const result = earnings.earningsCalendar || [];
       
       // Cache the result

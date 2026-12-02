@@ -91,7 +91,7 @@
         <div class="card-body">
           <h3 class="heading-card mb-6">Add Broker Connection</h3>
 
-          <div class="grid gap-6 md:grid-cols-2">
+          <div class="grid gap-6 md:grid-cols-2" data-tour="broker-sync-add-broker">
             <!-- IBKR Card -->
             <div
               class="p-6 border-2 border-dashed border-gray-300 dark:border-gray-600 hover:border-primary-500 dark:hover:border-primary-400 rounded-lg transition-colors cursor-pointer"
@@ -155,6 +155,24 @@
                 </div>
               </div>
             </div>
+
+            <!-- Key-based brokers and exchanges: one card per provider the server enables -->
+            <button
+              v-for="provider in store.credentialProviders"
+              :key="provider.brokerType"
+              type="button"
+              :data-tour="`broker-card-${provider.brokerType}`"
+              class="rounded-lg border-2 border-dashed border-gray-300 p-6 text-left transition-colors hover:border-primary-500 dark:border-gray-600 dark:hover:border-primary-400"
+              @click="openCredentialModal(provider)"
+            >
+              <span class="flex items-center gap-4">
+                <span class="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-primary-100 text-lg font-bold text-primary-700 dark:bg-primary-900/30 dark:text-primary-400">{{ provider.abbrev || provider.displayName.slice(0, 2).toUpperCase() }}</span>
+                <span>
+                  <span class="block font-medium text-gray-900 dark:text-white">{{ provider.displayName }}</span>
+                  <span class="block text-sm text-gray-500 dark:text-gray-400">{{ provider.tagline || 'Connect with an API key' }}</span>
+                </span>
+              </span>
+            </button>
 
             <!-- TradeStation Card -->
             <div
@@ -411,6 +429,15 @@
       @save="handleTrading212Save"
     />
 
+    <CredentialBrokerConnectionModal
+      v-if="credentialProvider"
+      :provider="credentialProvider"
+      :loading="store.loading"
+      :error="store.error || ''"
+      @close="closeCredentialModal"
+      @save="handleCredentialSave"
+    />
+
     <OandaConnectionModal v-if="show_oanda_modal" :reconnecting="reconnecting_oanda" @close="show_oanda_modal = false" @connected="handle_oanda_connected" />
 
     <!-- Settings Modal -->
@@ -450,6 +477,7 @@ import BrokerConnectionCard from '@/components/broker-sync/BrokerConnectionCard.
 import IBKRConnectionModal from '@/components/broker-sync/IBKRConnectionModal.vue'
 import Trading212ConnectionModal from '@/components/broker-sync/Trading212ConnectionModal.vue'
 import OandaConnectionModal from '@/components/broker-sync/OandaConnectionModal.vue'
+import CredentialBrokerConnectionModal from '@/components/broker-sync/CredentialBrokerConnectionModal.vue'
 import ConnectionSettingsModal from '@/components/broker-sync/ConnectionSettingsModal.vue'
 import ConfirmationSyncDay from '@/components/broker-sync/ConfirmationSyncDay.vue'
 import IBKRNoticeBanner from '@/components/broker-sync/IBKRNoticeBanner.vue'
@@ -700,6 +728,30 @@ function openTrading212Modal() {
   }
   store.clearError()
   showTrading212Modal.value = true
+}
+
+const credentialProvider = ref(null)
+
+function openCredentialModal(provider) {
+  store.clearError()
+  credentialProvider.value = provider
+}
+
+function closeCredentialModal() {
+  store.clearError()
+  credentialProvider.value = null
+}
+
+async function handleCredentialSave(connection) {
+  const provider = credentialProvider.value
+  if (!provider) return
+  try {
+    await store.addCredentialConnection(provider.brokerType, connection)
+    credentialProvider.value = null
+    scheduleSuccessMessage(`${provider.displayName} connection added successfully. Ready to sync trades.`)
+  } catch (error) {
+    // Error is handled by store
+  }
 }
 
 function closeTrading212Modal() {

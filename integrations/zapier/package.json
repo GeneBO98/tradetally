@@ -1,0 +1,32 @@
+{
+  "name": "tradetally-zapier",
+  "version": "1.0.0",
+  "description": "Zapier integration for TradeTally (REST hook triggers, create trade, find trade).",
+  "main": "index.js",
+  "private": true,
+  "license": "Apache-2.0",
+  "scripts": {
+    "test": "jest --testTimeout 10000",
+    "validate": "zapier-platform validate --without-style"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "zapier-platform-core": "19.3.0"
+  },
+  "devDependencies": {
+    "jest": "29.7.0",
+    "nock": "14.0.17",
+    "zapier-platform-cli": "19.3.0"
+  },
+  "jest": {
+    "testEnvironment": "node",
+    "setupFilesAfterEnv": [
+      "<rootDir>/test/setup.js"
+    ],
+    "testMatch": [
+      "<rootDir>/test/**/*.test.js"
+    ]
+  }
+}

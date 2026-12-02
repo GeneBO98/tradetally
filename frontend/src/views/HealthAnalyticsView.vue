@@ -7,6 +7,13 @@
         <p class="mt-2 text-sm text-gray-600 dark:text-gray-400">
           Analyze how your health metrics correlate with trading performance
         </p>
+        <router-link
+          v-if="wearablesAvailable"
+          :to="{ name: 'integrations' }"
+          class="mt-1 inline-block text-sm text-primary-700 hover:underline dark:text-primary-400"
+        >
+          Connect a wearable
+        </router-link>
       </div>
       <button
         @click="correlateHealthWithTrades"
@@ -603,8 +610,20 @@ watch(selectedAccount, () => {
   loadHealthSummary()
 })
 
+// Oura/WHOOP sync is only offered when the server has provider credentials.
+const wearablesAvailable = ref(false)
+async function loadWearablesAvailability() {
+  try {
+    const response = await api.get('/wearables/status')
+    wearablesAvailable.value = response.data?.enabled === true
+  } catch {
+    wearablesAvailable.value = false
+  }
+}
+
 onMounted(() => {
   loadHealthSummary()
   loadHealthInsights()
+  loadWearablesAvailability()
 })
 </script>

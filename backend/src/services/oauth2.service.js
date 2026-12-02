@@ -2,6 +2,17 @@ const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const db = require('../config/database');
 const { uuidv4 } = require('../utils/uuid');
+const { redirectUriMatches } = require('../utils/oauthRedirectUri');
+
+/**
+ * RFC 8707 section 2: a resource the grant was not issued for is
+ * invalid_target, not invalid_grant (which clients read as "sign in again").
+ */
+function invalidTargetError() {
+  const error = new Error('Resource mismatch');
+  error.oauthError = 'invalid_target';
+  return error;
+}
 
 class OAuth2Service {
   constructor() {
@@ -137,6 +148,8 @@ class OAuth2Service {
   async verifyClientCredentials(clientId, clientSecret) {
     const client = await this.getClient(clientId);
     if (!client) return null;
+    // Public clients have no secret to verify against.
+    if (!client.client_secret_hash || typeof clientSecret !== 'string' || !clientSecret) return null;
 
     const isValid = await this.verifyToken(clientSecret, client.client_secret_hash);
     return isValid ? client : null;
@@ -146,7 +159,17 @@ class OAuth2Service {
    * Validate redirect URI
    */
   validateRedirectUri(client, redirectUri) {
-    return client.redirect_uris.includes(redirectUri);
+    // Exact match, plus port-agnostic matching for loopback http redirects
+    // (RFC 8252 section 7.3) used by native MCP clients.
+    return (client.redirect_uris || []).some(registered => redirectUriMatches(registered, redirectUri));
+  }
+
+  /**
+   * Public clients (no secret) authenticate at the token endpoint with PKCE
+   * only: self-registered MCP clients and Client ID Metadata Document clients.
+   */
+  isPublicClient(client) {
+    return Boolean(client) && client.token_endpoint_auth_method === 'none';
   }
 
   /**
@@ -173,9 +196,9 @@ class OAuth2Service {
     const query = `
       INSERT INTO oauth_authorization_codes (
         code, client_id, user_id, redirect_uri, scopes,
-        code_challenge, code_challenge_method, nonce, expires_at
+        code_challenge, code_challenge_method, nonce, expires_at, resource
       )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
       RETURNING *
     `;
 
@@ -188,7 +211,8 @@ class OAuth2Service {
       data.codeChallenge,
       data.codeChallengeMethod,
       data.nonce || null,
-      expiresAt
+      expiresAt,
+      data.resource || null
     ]);
 
     return code;
@@ -197,7 +221,7 @@ class OAuth2Service {
   /**
    * Verify and consume authorization code
    */
-  async verifyAuthorizationCode(code, clientId, redirectUri, codeVerifier = null) {
+  async verifyAuthorizationCode(code, clientId, redirectUri, codeVerifier = null, resource = null) {
     const query = `
       SELECT * FROM oauth_authorization_codes
       WHERE code = $1 AND client_id = (
@@ -231,11 +255,22 @@ class OAuth2Service {
       throw new Error('Invalid authorization code');
     }
 
-    // Mark code as used
-    await db.query(
-      'UPDATE oauth_authorization_codes SET used_at = NOW() WHERE id = $1',
+    // RFC 8707: a resource named at the token endpoint must be the one the
+    // code was issued for. A code issued without one (OIDC sign-in) cannot
+    // be redeemed for a resource.
+    if (resource && resource !== authCode.resource) {
+      throw invalidTargetError();
+    }
+
+    // Mark code as used. Only the request that flips used_at may redeem it,
+    // so two concurrent exchanges of the same code cannot both get tokens.
+    const consumed = await db.query(
+      'UPDATE oauth_authorization_codes SET used_at = NOW() WHERE id = $1 AND used_at IS NULL RETURNING id',
       [authCode.id]
     );
+    if (!consumed.rows || consumed.rows.length === 0) {
+      throw new Error('Authorization code already used');
+    }
 
     return authCode;
   }
@@ -243,7 +278,7 @@ class OAuth2Service {
   /**
    * Create access token
    */
-  async createAccessToken(data) {
+  async createAccessToken(data, executor = db) {
     const secret = this.generateSecureToken(32);
     const tokenHash = await this.hashToken(secret);
 
@@ -252,18 +287,19 @@ class OAuth2Service {
 
     const query = `
       INSERT INTO oauth_access_tokens (
-        token_hash, client_id, user_id, scopes, expires_at
+        token_hash, client_id, user_id, scopes, expires_at, resource
       )
-      VALUES ($1, $2, $3, $4, $5)
+      VALUES ($1, $2, $3, $4, $5, $6)
       RETURNING id, expires_at
     `;
 
-    const result = await db.query(query, [
+    const result = await executor.query(query, [
       tokenHash,
       data.clientId,
       data.userId,
       data.scopes,
-      expiresAt
+      expiresAt,
+      data.resource || null
     ]);
 
     return {
@@ -278,7 +314,7 @@ class OAuth2Service {
   /**
    * Create refresh token
    */
-  async createRefreshToken(data) {
+  async createRefreshToken(data, executor = db) {
     const secret = this.generateSecureToken(32);
     const tokenHash = await this.hashToken(secret);
 
@@ -286,19 +322,23 @@ class OAuth2Service {
 
     const query = `
       INSERT INTO oauth_refresh_tokens (
-        token_hash, access_token_id, client_id, user_id, scopes, expires_at
+        token_hash, access_token_id, client_id, user_id, scopes, expires_at, resource, family_id
       )
-      VALUES ($1, $2, $3, $4, $5, $6)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
       RETURNING id
     `;
 
-    const result = await db.query(query, [
+    const result = await executor.query(query, [
       tokenHash,
       data.accessTokenId,
       data.clientId,
       data.userId,
       data.scopes,
-      expiresAt
+      expiresAt,
+      data.resource || null,
+      // Rotated tokens carry their grant's first refresh token id (the
+      // family), so a replayed ancestor can revoke the whole grant.
+      data.familyId || null
     ]);
 
     return `${result.rows[0].id}.${secret}`;
@@ -358,9 +398,88 @@ class OAuth2Service {
   }
 
   /**
-   * Verify refresh token and create new access token
+   * Issue a new access token for a refresh token. With `rotate` (required
+   * for public clients, OAuth 2.1 section 4.3.1) the refresh token is
+   * single-use: it is revoked and a new one is returned as `refresh_token`.
+   * A `resource` named on the refresh request must match the token's.
    */
-  async refreshAccessToken(refreshToken, clientId) {
+  async issueFromRefreshRow(row, { rotate = false, resource = null } = {}) {
+    if (resource && resource !== row.resource) {
+      throw invalidTargetError();
+    }
+
+    const tokenData = {
+      clientId: row.client_id,
+      userId: row.user_id,
+      scopes: row.scopes,
+      resource: row.resource || null
+    };
+
+    if (!rotate) {
+      const accessToken = await this.createAccessToken(tokenData);
+      await db.query(
+        'UPDATE oauth_refresh_tokens SET access_token_id = $1 WHERE id = $2',
+        [accessToken.token_id, row.id]
+      );
+      return accessToken;
+    }
+
+    // Single-use: only the request that flips revoked_at gets new tokens, so
+    // a replayed refresh token cannot fork the grant. One transaction, so a
+    // failure after the old token is revoked rolls the revocation back
+    // instead of leaving the client without a working refresh token.
+    return db.withTransaction(async client => {
+      const revoked = await client.query(
+        'UPDATE oauth_refresh_tokens SET revoked_at = NOW() WHERE id = $1 AND revoked_at IS NULL RETURNING id',
+        [row.id]
+      );
+      if (!revoked.rows || revoked.rows.length === 0) {
+        throw new Error('Invalid refresh token');
+      }
+
+      const accessToken = await this.createAccessToken(tokenData, client);
+      const newRefreshToken = await this.createRefreshToken({
+        ...tokenData,
+        accessTokenId: accessToken.token_id,
+        familyId: row.family_id || row.id
+      }, client);
+
+      return { ...accessToken, refresh_token: newRefreshToken };
+    });
+  }
+
+  /**
+   * Revoke every refresh token of a rotated grant and the access tokens
+   * issued with them, in one statement. The family is the grant's first
+   * refresh token id.
+   */
+  async revokeRefreshFamily(row) {
+    await db.query(
+      `WITH family AS (
+         UPDATE oauth_refresh_tokens
+         SET revoked_at = COALESCE(revoked_at, NOW())
+         WHERE (id = $1 OR family_id = $1) AND client_id = $2
+         RETURNING access_token_id
+       )
+       UPDATE oauth_access_tokens SET revoked_at = NOW()
+       WHERE id IN (SELECT access_token_id FROM family) AND revoked_at IS NULL`,
+      [row.family_id || row.id, row.client_id]
+    );
+  }
+
+  /**
+   * Verify refresh token and create new access token.
+   *
+   * options.rotate (public clients): a revoked refresh token that is
+   * presented again means it leaked, so the whole grant is revoked
+   * (RFC 9700 section 4.14.2).
+   * options.legacyLookup (default true): allow tokens without the
+   * "<id>.<secret>" shape, found by comparing against every active token of
+   * the client. Public clients only ever hold the new shape, and the scan
+   * costs one bcrypt per stored token, so they pass false.
+   */
+  async refreshAccessToken(refreshToken, clientId, options = {}) {
+    const { legacyLookup = true, ...issueOptions } = options;
     const tokenParts = this.splitOpaqueToken(refreshToken);
 
     if (tokenParts) {
@@ -375,7 +494,6 @@ class OAuth2Service {
           JOIN oauth_clients c ON rt.client_id = c.id
           WHERE rt.id = $1
             AND c.client_id = $2
-            AND rt.revoked_at IS NULL
             AND rt.expires_at > NOW()
           LIMIT 1
         `,
@@ -383,7 +501,9 @@ class OAuth2Service {
       );
 
       const directMatch = directResult.rows[0];
-      if (!directMatch) {
+      // Without rotation a revoked token is simply invalid (checked before
+      // the hash comparison, as before).
+      if (!directMatch || (directMatch.revoked_at && !issueOptions.rotate)) {
         throw new Error('Invalid refresh token');
       }
 
@@ -392,18 +512,16 @@ class OAuth2Service {
         throw new Error('Invalid refresh token');
       }
 
-      const accessToken = await this.createAccessToken({
-        clientId: directMatch.client_id,
-        userId: directMatch.user_id,
-        scopes: directMatch.scopes
-      });
+      if (directMatch.revoked_at) {
+        await this.revokeRefreshFamily(directMatch);
+        throw new Error('Refresh token reuse detected');
+      }
 
-      await db.query(
-        'UPDATE oauth_refresh_tokens SET access_token_id = $1 WHERE id = $2',
-        [accessToken.token_id, directMatch.id]
-      );
+      return this.issueFromRefreshRow(directMatch, issueOptions);
+    }
 
-      return accessToken;
+    if (!legacyLookup) {
+      throw new Error('Invalid refresh token');
     }
 
     const query = `
@@ -420,20 +538,7 @@ class OAuth2Service {
     for (const row of result.rows) {
       const isValid = await this.verifyToken(refreshToken, row.token_hash);
       if (isValid) {
-        // Create new access token
-        const accessToken = await this.createAccessToken({
-          clientId: row.client_id,
-          userId: row.user_id,
-          scopes: row.scopes
-        });
-
-        // Update refresh token's access_token_id
-        await db.query(
-          'UPDATE oauth_refresh_tokens SET access_token_id = $1 WHERE id = $2',
-          [accessToken.token_id, row.id]
-        );
-
-        return accessToken;
+        return this.issueFromRefreshRow(row, issueOptions);
       }
     }
 
@@ -443,7 +548,7 @@ class OAuth2Service {
   /**
    * Revoke token
    */
-  async revokeToken(token, clientId) {
+  async revokeToken(token, clientId, { legacyLookup = true } = {}) {
     const tokenParts = this.splitOpaqueToken(token);
 
     if (tokenParts) {
@@ -505,6 +610,11 @@ class OAuth2Service {
         return true;
       }
 
+      return false;
+    }
+
+    // Public clients never hold legacy tokens; see refreshAccessToken.
+    if (!legacyLookup) {
       return false;
     }
 
@@ -688,8 +798,18 @@ class OAuth2Service {
    */
   async cleanupExpired() {
     await db.query('DELETE FROM oauth_authorization_codes WHERE expires_at < NOW()');
-    await db.query('DELETE FROM oauth_access_tokens WHERE expires_at < NOW() AND revoked_at IS NULL');
-    await db.query('DELETE FROM oauth_refresh_tokens WHERE expires_at < NOW() AND revoked_at IS NULL');
+    // Expired refresh tokens first, revoked or not: rotation leaves a revoked
+    // row behind on every refresh (kept until expiry for reuse detection).
+    await db.query('DELETE FROM oauth_refresh_tokens WHERE expires_at < NOW()');
+    // oauth_refresh_tokens.access_token_id cascades on delete, so an expired
+    // access token is kept while a refresh token still points at it;
+    // deleting it would delete a live 30-day refresh token with it.
+    await db.query(
+      `DELETE FROM oauth_access_tokens at
+       WHERE at.expires_at < NOW()
+         AND at.revoked_at IS NULL
+         AND NOT EXISTS (SELECT 1 FROM oauth_refresh_tokens rt WHERE rt.access_token_id = at.id)`
+    );
   }
 }
 

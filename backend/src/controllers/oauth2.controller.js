@@ -2,6 +2,24 @@ const oauth2Service = require('../services/oauth2.service');
 const User = require('../models/User');
 const fs = require('fs');
 const path = require('path');
+const { READ_SCOPES } = require('../utils/apiScopes');
+const { getPublicBaseUrl } = require('../utils/publicBaseUrl');
+const { hostLabel, isLoopbackUri } = require('../utils/oauthRedirectUri');
+const {
+  ClientRegistrationError,
+  isClientIdMetadataUrl,
+  registerDynamicClient,
+  resolveMetadataDocumentClient
+} = require('../services/oauthClientRegistration.service');
+const {
+  MCP_SCOPES,
+  canonicalizeResource,
+  getMcpResourceUrl,
+  isMcpEnabled,
+  isMcpResource
+} = require('../services/mcp/mcpConfig');
+
+const OIDC_DEFAULT_SCOPES = ['openid', 'profile', 'email'];
 
 function normalizePem(value = '') {
   return value.includes('\\n') ? value.replace(/\\n/g, '\n') : value;
@@ -50,16 +68,143 @@ function validatePkce(codeChallenge, codeChallengeMethod) {
   return oauth2Service.isValidCodeChallenge(codeChallenge, codeChallengeMethod);
 }
 
+/** Self-registered (DCR) and metadata-document clients. */
+function isSelfRegistered(client) {
+  return Boolean(client?.registration_type) && client.registration_type !== 'admin';
+}
+
+/**
+ * Look up a client. A client_id that is an https URL is a Client ID Metadata
+ * Document; it is fetched (or refreshed) only when `allowFetch` is set, i.e.
+ * for an authenticated user, so anonymous requests cannot make us fetch URLs.
+ */
+async function resolveClient(clientId, { allowFetch = false } = {}) {
+  if (typeof clientId !== 'string' || !clientId) return null;
+  if (isClientIdMetadataUrl(clientId)) {
+    if (!isMcpEnabled()) return null;
+    if (!allowFetch) return oauth2Service.getClient(clientId);
+    return resolveMetadataDocumentClient(clientId);
+  }
+  return oauth2Service.getClient(clientId);
+}
+
+/**
+ * Scopes for an authorization request. Administrator-registered clients get
+ * exactly what they ask for (or the OIDC defaults) and an unknown scope is
+ * an error, as before. Self-registered clients may hold read scopes only;
+ * anything else they ask for is dropped (RFC 6749 section 3.3 lets the
+ * server narrow the request), and an empty request means the MCP scopes.
+ */
+function resolveRequestedScopes(client, scope) {
+  const requested = Array.isArray(scope)
+    ? scope.filter(item => typeof item === 'string')
+    : (typeof scope === 'string' ? scope.split(' ').filter(Boolean) : []);
+
+  if (isSelfRegistered(client)) {
+    const allowed = client.allowed_scopes || [];
+    const granted = [...new Set(requested.filter(item => allowed.includes(item)))];
+    return { scopes: granted.length ? granted : MCP_SCOPES.filter(item => allowed.includes(item)), valid: true };
+  }
+
+  const scopes = requested.length ? requested : OIDC_DEFAULT_SCOPES;
+  return { scopes, valid: oauth2Service.validateScopes(client, scopes) };
+}
+
+/**
+ * RFC 8707 resource for an authorization request. The MCP endpoint is the
+ * only protected resource that accepts OAuth tokens, so a named resource
+ * must be it. Tokens without a named resource are still bound to it when
+ * they carry data scopes or come from a self-registered client.
+ */
+function resolveResource(req, client, rawResource, scopes) {
+  if (rawResource !== undefined && rawResource !== null && rawResource !== '') {
+    if (typeof rawResource !== 'string') {
+      return { error: 'invalid_target', description: 'Exactly one resource may be requested' };
+    }
+    if (!isMcpEnabled() || !isMcpResource(req, rawResource)) {
+      return { error: 'invalid_target', description: 'Unknown resource' };
+    }
+    return { resource: canonicalizeResource(getMcpResourceUrl(req)) };
+  }
+
+  if (isMcpEnabled() && (isSelfRegistered(client) || scopes.some(scope => READ_SCOPES.includes(scope)))) {
+    return { resource: canonicalizeResource(getMcpResourceUrl(req)) };
+  }
+  return { resource: null };
+}
+
+/** Redirect back to the client, with the RFC 9207 `iss` parameter. */
+function buildClientRedirect(req, redirectUri, params) {
+  const redirectUrl = new URL(redirectUri);
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== null && value !== '') {
+      redirectUrl.searchParams.append(key, value);
+    }
+  }
+  redirectUrl.searchParams.append('iss', getPublicBaseUrl(req));
+  return redirectUrl.toString();
+}
+
+/**
+ * The SPA calls the authorize endpoints through /api/oauth with XHR. A 302
+ * there makes the browser fetch the client's callback in the background
+ * instead of navigating, so the SPA always gets the URL as JSON and
+ * navigates itself. Direct browser hits on /oauth/... keep the redirect.
+ */
+function sendClientRedirect(req, res, url) {
+  if (req.baseUrl === '/api/oauth') {
+    return res.json({ redirect_url: url });
+  }
+  const acceptHeader = req.headers.accept || '';
+  if (acceptHeader.includes('text/html') || acceptHeader.includes('*/*')) {
+    return res.redirect(url);
+  }
+  return res.json({ redirect_url: url });
+}
+
+/**
+ * Unauthenticated authorization request. The SPA (XHR on /api/oauth) gets a
+ * 401: its API client then sends the user to sign in and back to the consent
+ * page. A 302 there would be followed in the background and hand the SPA the
+ * login page's HTML, with a return URL pointing at this JSON endpoint.
+ */
+function sendLoginRequired(req, res) {
+  if (req.baseUrl === '/api/oauth') {
+    return res.status(401).json({ error: 'login_required', error_description: 'Sign in to continue' });
+  }
+  return res.redirect(`/login?return_url=${encodeURIComponent(req.originalUrl)}`);
+}
+
+function sendClientResolutionError(res, error) {
+  if (error instanceof ClientRegistrationError) {
+    return res.status(400).json({ error: 'invalid_client', error_description: error.description });
+  }
+  throw error;
+}
+
+function describeClientForConsent(client, redirectUri) {
+  const selfRegistered = isSelfRegistered(client);
+  return {
+    name: client.name,
+    description: client.description,
+    // Self-registered clients choose their own logo; never load it.
+    logo_url: selfRegistered ? null : client.logo_url,
+    website_url: client.website_url,
+    self_registered: selfRegistered,
+    // MCP spec: the redirect URI hostname must be shown, with a warning when
+    // it is a loopback address any local program could listen on.
+    redirect_host: hostLabel(redirectUri),
+    loopback_redirect: isLoopbackUri(redirectUri),
+    client_id_host: isClientIdMetadataUrl(client.client_id) ? hostLabel(client.client_id) : null
+  };
+}
+
 /**
  * GET /oauth/authorize
  * Authorization endpoint - displays consent screen or redirects with code
  */
 const authorize = async (req, res) => {
   try {
-    console.log('[OAuth] ===== GET /oauth/authorize called =====');
-    console.log('[OAuth] User authenticated:', !!req.user);
-    console.log('[OAuth] Query params:', req.query);
-
     const {
       response_type,
       client_id,
@@ -67,33 +212,38 @@ const authorize = async (req, res) => {
       scope,
       state,
       code_challenge,
-      code_challenge_method
+      code_challenge_method,
+      resource
     } = req.query;
 
     // Validate required parameters
     if (!response_type || response_type !== 'code') {
-      console.error('[OAuth] Invalid response_type:', response_type);
       return res.status(400).json({ error: 'invalid_request', error_description: 'response_type must be "code"' });
     }
 
     if (!client_id || !redirect_uri) {
-      console.error('[OAuth] Missing required parameters');
       return res.status(400).json({ error: 'invalid_request', error_description: 'Missing required parameters' });
     }
 
     // Get client
-    const client = await oauth2Service.getClient(client_id);
+    let client;
+    try {
+      client = await resolveClient(client_id, { allowFetch: Boolean(req.user) });
+    } catch (error) {
+      return sendClientResolutionError(res, error);
+    }
     if (!client) {
-      console.error('[OAuth] Client not found:', client_id);
+      // A metadata-document client that has never been seen is fetched once
+      // the user has signed in.
+      if (!req.user && isMcpEnabled() && isClientIdMetadataUrl(client_id)) {
+        return sendLoginRequired(req, res);
+      }
+      console.error('[OAuth] Client not found');
       return res.status(400).json({ error: 'invalid_client', error_description: 'Client not found' });
     }
-    console.log('[OAuth] Client found:', client.name, 'Trusted:', client.is_trusted);
 
-    // Validate redirect URI
-    console.log('[OAuth] Validating redirect_uri:', redirect_uri);
-    console.log('[OAuth] Allowed redirect_uris:', client.redirect_uris);
     if (!oauth2Service.validateRedirectUri(client, redirect_uri)) {
-      console.error('[OAuth] Redirect URI validation failed!');
+      console.error('[OAuth] Redirect URI validation failed');
       return res.status(400).json({ error: 'invalid_request', error_description: 'Invalid redirect_uri' });
     }
 
@@ -105,37 +255,37 @@ const authorize = async (req, res) => {
     }
 
     // Parse and validate scopes
-    const requestedScopes = scope ? (typeof scope === 'string' ? scope : '').split(' ') : ['openid', 'profile', 'email'];
-    if (!oauth2Service.validateScopes(client, requestedScopes)) {
+    const { scopes: requestedScopes, valid } = resolveRequestedScopes(client, scope);
+    if (!valid) {
       return res.status(400).json({ error: 'invalid_scope', error_description: 'Invalid scope requested' });
+    }
+
+    const resolvedResource = resolveResource(req, client, resource, requestedScopes);
+    if (resolvedResource.error) {
+      return res.status(400).json({ error: resolvedResource.error, error_description: resolvedResource.description });
     }
 
     // Check if user is authenticated
     if (!req.user) {
-      console.log('[OAuth] User not authenticated, redirecting to login');
-      console.log('[OAuth] Original URL:', req.originalUrl);
-
-      // Redirect to login with return URL
-      const returnUrl = encodeURIComponent(req.originalUrl);
-      return res.redirect(`/login?return_url=${returnUrl}`);
+      return sendLoginRequired(req, res);
     }
-    console.log('[OAuth] User authenticated as:', req.user.username);
 
-    // Check if user has already consented (or if client is trusted)
+    // Consent is skipped only for trusted clients, or when an earlier consent
+    // covers every requested scope. A self-registered client redirecting to
+    // a loopback address always asks: any local program can claim that URI.
     const existingConsent = await oauth2Service.getUserConsent(req.user.id, client_id);
-    const needsConsent = !client.is_trusted && !existingConsent;
+    const consentCovers = Boolean(existingConsent) &&
+      requestedScopes.every(item => (existingConsent.scopes || []).includes(item));
+    const loopbackSelfRegistered = isSelfRegistered(client) && isLoopbackUri(redirect_uri);
+    const needsConsent = !client.is_trusted && (!consentCovers || loopbackSelfRegistered);
 
     if (needsConsent) {
       // Return data for consent screen (SPA only)
       return res.json({
         needs_consent: true,
-        client: {
-          name: client.name,
-          description: client.description,
-          logo_url: client.logo_url,
-          website_url: client.website_url
-        },
+        client: describeClientForConsent(client, redirect_uri),
         scopes: requestedScopes,
+        resource: resolvedResource.resource,
         state,
         redirect_uri
       });
@@ -149,30 +299,11 @@ const authorize = async (req, res) => {
       scopes: requestedScopes,
       codeChallenge: code_challenge,
       codeChallengeMethod: code_challenge_method,
-      nonce: req.query.nonce  // Store nonce for OIDC
+      nonce: req.query.nonce,  // Store nonce for OIDC
+      resource: resolvedResource.resource
     });
 
-    // Build redirect URL
-    const redirectUrl = new URL(redirect_uri);
-    redirectUrl.searchParams.append('code', code);
-    if (state) {
-      redirectUrl.searchParams.append('state', state);
-    }
-
-    console.log('[OAuth] Auto-approving trusted client, redirecting to:', redirectUrl.toString());
-
-    // Check if this is a browser request (from external OAuth client like Discourse)
-    const acceptHeader = req.headers.accept || '';
-    const isHtmlRequest = acceptHeader.includes('text/html') || acceptHeader.includes('*/*');
-
-    if (isHtmlRequest) {
-      // Do actual HTTP redirect for external OAuth clients like Discourse
-      console.log('[OAuth] Detected browser request, performing HTTP redirect');
-      return res.redirect(redirectUrl.toString());
-    } else {
-      // Return redirect URL for frontend to handle (frontend will do window.location.href)
-      res.json({ redirect_url: redirectUrl.toString() });
-    }
+    return sendClientRedirect(req, res, buildClientRedirect(req, redirect_uri, { code, state }));
   } catch (error) {
     console.error('Authorization error:', error);
     res.status(500).json({ error: 'server_error', error_description: 'Authorization request failed' });
@@ -192,6 +323,7 @@ const authorizeApprove = async (req, res) => {
       state,
       code_challenge,
       code_challenge_method,
+      resource,
       approved
     } = req.body;
 
@@ -200,7 +332,12 @@ const authorizeApprove = async (req, res) => {
     }
 
     // Validate client and redirect_uri before any redirect to prevent open redirect
-    const client = await oauth2Service.getClient(client_id);
+    let client;
+    try {
+      client = await resolveClient(client_id, { allowFetch: true });
+    } catch (error) {
+      return sendClientResolutionError(res, error);
+    }
     if (!client) {
       return res.status(400).json({ error: 'invalid_client' });
     }
@@ -209,6 +346,14 @@ const authorizeApprove = async (req, res) => {
       return res.status(400).json({ error: 'invalid_request', error_description: 'Invalid redirect_uri' });
     }
 
+    // User denied
+    if (!approved) {
+      return sendClientRedirect(req, res, buildClientRedirect(req, redirect_uri, {
+        error: 'access_denied',
+        error_description: 'User denied authorization',
+        state
+      }));
+    }
 
     if (!validatePkce(code_challenge, code_challenge_method)) {
       return res.status(400).json({
@@ -217,28 +362,17 @@ const authorizeApprove = async (req, res) => {
       });
     }
 
-    // User denied
-    if (!approved) {
-      const redirectUrl = new URL(redirect_uri);
-      redirectUrl.searchParams.append('error', 'access_denied');
-      redirectUrl.searchParams.append('error_description', 'User denied authorization');
-      if (state) {
-        redirectUrl.searchParams.append('state', state);
-      }
-      // Check if this is a browser request (from external OAuth client like Discourse)
-      const acceptHeader = req.headers.accept || '';
-      const isHtmlRequest = acceptHeader.includes('text/html') || acceptHeader.includes('*/*');
-
-      if (isHtmlRequest) {
-        // Do actual HTTP redirect for external OAuth clients like Discourse
-        return res.redirect(redirectUrl.toString());
-      } else {
-        return res.json({ redirect_url: redirectUrl.toString() });
-      }
+    // Same scope rules as the GET: the consent must not grant more than the
+    // client may hold.
+    const { scopes, valid } = resolveRequestedScopes(client, scope);
+    if (!valid) {
+      return res.status(400).json({ error: 'invalid_scope', error_description: 'Invalid scope requested' });
     }
 
-    // Parse scopes
-    const scopes = Array.isArray(scope) ? scope : (scope ? scope.split(' ') : ['openid', 'profile', 'email']);
+    const resolvedResource = resolveResource(req, client, resource, scopes);
+    if (resolvedResource.error) {
+      return res.status(400).json({ error: resolvedResource.error, error_description: resolvedResource.description });
+    }
 
     // Save user consent
     await oauth2Service.createUserConsent(req.user.id, client_id, scopes);
@@ -250,31 +384,51 @@ const authorizeApprove = async (req, res) => {
       redirectUri: redirect_uri,
       scopes,
       codeChallenge: code_challenge,
-      codeChallengeMethod: code_challenge_method
+      codeChallengeMethod: code_challenge_method,
+      resource: resolvedResource.resource
     });
 
-    // Build redirect URL
-    const redirectUrl = new URL(redirect_uri);
-    redirectUrl.searchParams.append('code', code);
-    if (state) {
-      redirectUrl.searchParams.append('state', state);
-    }
-
-    // Check if this is a browser request (from external OAuth client like Discourse)
-    const acceptHeader = req.headers.accept || '';
-    const isHtmlRequest = acceptHeader.includes('text/html') || acceptHeader.includes('*/*');
-
-    if (isHtmlRequest) {
-      // Do actual HTTP redirect for external OAuth clients like Discourse
-      return res.redirect(redirectUrl.toString());
-    } else {
-      res.json({ redirect_url: redirectUrl.toString() });
-    }
+    return sendClientRedirect(req, res, buildClientRedirect(req, redirect_uri, { code, state }));
   } catch (error) {
     console.error('Authorization approval error:', error);
     res.status(500).json({ error: 'server_error', error_description: 'Authorization request failed' });
   }
 };
+
+function readClientCredentials(req) {
+  let clientId = req.body?.client_id;
+  let clientSecret = req.body?.client_secret;
+
+  // HTTP Basic Authentication (client_secret_basic)
+  const authHeader = req.headers.authorization;
+  if (authHeader && authHeader.startsWith('Basic ')) {
+    const credentials = Buffer.from(authHeader.substring(6), 'base64').toString('utf-8');
+    const separator = credentials.indexOf(':');
+    const basicClientId = separator >= 0 ? credentials.slice(0, separator) : credentials;
+    const basicClientSecret = separator >= 0 ? credentials.slice(separator + 1) : '';
+    clientId = basicClientId || clientId;
+    clientSecret = basicClientSecret || clientSecret;
+  }
+
+  return {
+    clientId: typeof clientId === 'string' ? clientId : null,
+    clientSecret: typeof clientSecret === 'string' && clientSecret ? clientSecret : null
+  };
+}
+
+/**
+ * Confidential clients authenticate with their secret. Public clients
+ * (token_endpoint_auth_method "none") send only client_id; PKCE binds the
+ * code to them.
+ */
+async function authenticateTokenClient(clientId, clientSecret) {
+  if (!clientId) return null;
+  if (clientSecret) {
+    return oauth2Service.verifyClientCredentials(clientId, clientSecret);
+  }
+  const client = await oauth2Service.getClient(clientId);
+  return oauth2Service.isPublicClient(client) ? client : null;
+}
 
 /**
  * POST /oauth/token
@@ -282,138 +436,84 @@ const authorizeApprove = async (req, res) => {
  */
 const token = async (req, res) => {
   try {
-    console.log('[OAuth] Token endpoint called with grant_type:', req.body.grant_type);
+    res.set('Cache-Control', 'no-store');
+    res.set('Pragma', 'no-cache');
 
-    // Extract client credentials from either POST body or HTTP Basic Auth
-    let client_id = req.body.client_id;
-    let client_secret = req.body.client_secret;
-
-    // Check for HTTP Basic Authentication (client_secret_basic)
-    const authHeader = req.headers.authorization;
-    if (authHeader && authHeader.startsWith('Basic ')) {
-      const base64Credentials = authHeader.substring(6);
-      const credentials = Buffer.from(base64Credentials, 'base64').toString('utf-8');
-      const [basicClientId, basicClientSecret] = credentials.split(':');
-      client_id = basicClientId || client_id;
-      client_secret = basicClientSecret || client_secret;
-    }
-
-    console.log('[OAuth] Token request params:', {
-      grant_type: req.body.grant_type,
-      client_id: client_id,
-      auth_method: authHeader ? 'basic' : 'post',
-      has_code: !!req.body.code,
-      has_redirect_uri: !!req.body.redirect_uri
-    });
+    const { clientId: client_id, clientSecret: client_secret } = readClientCredentials(req);
 
     const {
       grant_type,
       code,
       redirect_uri,
       refresh_token,
-      code_verifier
+      code_verifier,
+      resource: resourceParam
     } = req.body;
 
     // Validate grant_type
     if (!grant_type || !['authorization_code', 'refresh_token'].includes(grant_type)) {
-      console.error('[OAuth] Invalid grant_type:', grant_type);
       return res.status(400).json({ error: 'unsupported_grant_type' });
     }
 
     // Verify client credentials
-    const client = await oauth2Service.verifyClientCredentials(client_id, client_secret);
+    const client = await authenticateTokenClient(client_id, client_secret);
     if (!client) {
-      console.error('[OAuth] Client verification failed for:', client_id);
       return res.status(401).json({ error: 'invalid_client' });
     }
-    console.log('[OAuth] Client verified:', client.name);
+
+    let resource = null;
+    if (resourceParam !== undefined && resourceParam !== null && resourceParam !== '') {
+      resource = typeof resourceParam === 'string' ? canonicalizeResource(resourceParam) : null;
+      if (!resource) {
+        return res.status(400).json({ error: 'invalid_target' });
+      }
+    }
 
     if (grant_type === 'authorization_code') {
       // Validate required parameters
       if (!code || !redirect_uri) {
-        console.error('[OAuth] Missing code or redirect_uri');
         return res.status(400).json({ error: 'invalid_request' });
       }
 
-      console.log('[OAuth] Verifying authorization code...');
-      // Verify authorization code
       const authCode = await oauth2Service.verifyAuthorizationCode(
         code,
         client_id,
         redirect_uri,
-        code_verifier
+        code_verifier,
+        resource
       );
-      console.log('[OAuth] Authorization code verified for user:', authCode.user_id);
 
-      console.log('[OAuth] Creating access token...');
-      // Create access token
       const accessToken = await oauth2Service.createAccessToken({
         clientId: client.id,
         userId: authCode.user_id,
-        scopes: authCode.scopes
+        scopes: authCode.scopes,
+        resource: authCode.resource || null
       });
-      console.log('[OAuth] Access token created');
 
-      console.log('[OAuth] Creating refresh token...');
-      // Create refresh token
       const refreshToken = await oauth2Service.createRefreshToken({
         accessTokenId: accessToken.token_id,
         clientId: client.id,
         userId: authCode.user_id,
-        scopes: authCode.scopes
+        scopes: authCode.scopes,
+        resource: authCode.resource || null
       });
-      console.log('[OAuth] Refresh token created');
-
-      // Generate ID token (JWT) for OpenID Connect
-      const jwt = require('jsonwebtoken');
-      const User = require('../models/User');
-      const user = await User.findById(authCode.user_id);
-
-      // Determine protocol (same logic as openidConfiguration)
-      const host = req.get('host');
-      let protocol = req.get('x-forwarded-proto') || req.protocol;
-      if (host && !host.includes('localhost') && !host.includes('127.0.0.1') && protocol === 'http') {
-        protocol = 'https';
-      }
-
-      const idTokenPayload = {
-        iss: `${protocol}://${host}`,
-        sub: user.id,
-        aud: client_id,
-        exp: Math.floor(Date.now() / 1000) + 3600, // 1 hour
-        iat: Math.floor(Date.now() / 1000),
-        email: user.email,
-        email_verified: user.is_verified || false,
-        name: user.full_name || user.username,
-        preferred_username: user.username
-      };
-
-      // Add nonce if it was in the authorization request (required for OIDC)
-      if (authCode.nonce) {
-        idTokenPayload.nonce = authCode.nonce;
-        console.log('[OAuth] Added nonce to ID token');
-      }
-
-      // Sign ID token with RS256 using RSA private key
-      const privateKey = getOAuthPrivateKey();
-
-      const idToken = jwt.sign(idTokenPayload, privateKey, { algorithm: 'RS256' });
-      console.log('[OAuth] ID token created with RS256');
 
       const tokenResponse = {
         access_token: accessToken.access_token,
         token_type: accessToken.token_type,
         expires_in: accessToken.expires_in,
         refresh_token: refreshToken,
-        id_token: idToken,
         scope: accessToken.scope
       };
 
-      console.log('[OAuth] Sending token response to client:', {
-        has_access_token: !!tokenResponse.access_token,
-        has_id_token: !!tokenResponse.id_token,
-        has_refresh_token: !!tokenResponse.refresh_token
-      });
+      // OpenID Connect: an ID token only when the openid scope was granted.
+      if ((authCode.scopes || []).includes('openid')) {
+        try {
+          tokenResponse.id_token = await buildIdToken(req, authCode, client_id);
+        } catch (error) {
+          console.error('[OAuth] Could not sign ID token:', error.message);
+        }
+      }
 
       return res.json(tokenResponse);
     } else if (grant_type === 'refresh_token') {
@@ -422,19 +522,81 @@ const token = async (req, res) => {
         return res.status(400).json({ error: 'invalid_request' });
       }
 
-      // Refresh access token
-      const newAccessToken = await oauth2Service.refreshAccessToken(refresh_token, client_id);
+      // Public clients get a new refresh token on every refresh and the old
+      // one stops working (OAuth 2.1 section 4.3.1).
+      // Public clients authenticate with client_id alone, so they get no
+      // legacy token scan (one bcrypt per stored token, open to anyone).
+      const isPublic = oauth2Service.isPublicClient(client);
+      const newAccessToken = await oauth2Service.refreshAccessToken(refresh_token, client_id, {
+        rotate: isPublic,
+        legacyLookup: !isPublic,
+        resource
+      });
 
-      return res.json({
+      const refreshResponse = {
         access_token: newAccessToken.access_token,
         token_type: newAccessToken.token_type,
         expires_in: newAccessToken.expires_in,
         scope: newAccessToken.scope
-      });
+      };
+      if (newAccessToken.refresh_token) {
+        refreshResponse.refresh_token = newAccessToken.refresh_token;
+      }
+      return res.json(refreshResponse);
     }
   } catch (error) {
     console.error('Token error:', error.message);
+    if (error.oauthError === 'invalid_target') {
+      return res.status(400).json({ error: 'invalid_target' });
+    }
     return res.status(400).json({ error: 'invalid_grant' });
+  }
+};
+
+async function buildIdToken(req, authCode, clientId) {
+  const jwt = require('jsonwebtoken');
+  const user = await User.findById(authCode.user_id);
+
+  const idTokenPayload = {
+    iss: getPublicBaseUrl(req),
+    sub: user.id,
+    aud: clientId,
+    exp: Math.floor(Date.now() / 1000) + 3600, // 1 hour
+    iat: Math.floor(Date.now() / 1000),
+    email: user.email,
+    email_verified: user.is_verified || false,
+    name: user.full_name || user.username,
+    preferred_username: user.username
+  };
+
+  // Add nonce if it was in the authorization request (required for OIDC)
+  if (authCode.nonce) {
+    idTokenPayload.nonce = authCode.nonce;
+  }
+
+  // Sign ID token with RS256 using RSA private key
+  return jwt.sign(idTokenPayload, getOAuthPrivateKey(), { algorithm: 'RS256' });
+}
+
+/**
+ * POST /oauth/register
+ * Dynamic Client Registration (RFC 7591) for MCP clients. Public clients
+ * only; see oauthClientRegistration.service.js.
+ */
+const register = async (req, res) => {
+  if (!isMcpEnabled()) {
+    return res.status(404).json({ error: 'not_found' });
+  }
+  try {
+    const registration = await registerDynamicClient(req.body);
+    res.set('Cache-Control', 'no-store');
+    return res.status(201).json(registration);
+  } catch (error) {
+    if (error instanceof ClientRegistrationError) {
+      return res.status(400).json({ error: error.error, error_description: error.description });
+    }
+    console.error('[OAuth] Client registration error:', error.message);
+    return res.status(500).json({ error: 'server_error' });
   }
 };
 
@@ -456,6 +618,15 @@ const userinfo = async (req, res) => {
     const tokenData = await oauth2Service.verifyAccessToken(token);
     if (!tokenData) {
       return res.status(401).json({ error: 'invalid_token' });
+    }
+
+    // UserInfo is an OpenID Connect endpoint. A token without any identity
+    // scope (e.g. a read-only MCP token) gets nothing here, not even the
+    // custom claims below.
+    const tokenScopes = Array.isArray(tokenData.scopes) ? tokenData.scopes : [];
+    if (!OIDC_DEFAULT_SCOPES.some(item => tokenScopes.includes(item))) {
+      res.set('WWW-Authenticate', 'Bearer error="insufficient_scope", scope="openid"');
+      return res.status(403).json({ error: 'insufficient_scope' });
     }
 
     // Get user data
@@ -498,37 +669,30 @@ const userinfo = async (req, res) => {
 
 /**
  * POST /oauth/revoke
- * Revoke token endpoint
+ * Revoke token endpoint (RFC 7009). Public clients identify themselves with
+ * client_id only.
  */
 const revoke = async (req, res) => {
   try {
     const { token } = req.body;
-    let client_id = req.body.client_id;
-    let client_secret = req.body.client_secret;
 
     if (!token) {
       return res.status(400).json({ error: 'invalid_request' });
     }
 
-    const authHeader = req.headers.authorization;
-    if (authHeader && authHeader.startsWith('Basic ')) {
-      const base64Credentials = authHeader.substring(6);
-      const credentials = Buffer.from(base64Credentials, 'base64').toString('utf-8');
-      const [basicClientId, basicClientSecret] = credentials.split(':');
-      client_id = basicClientId || client_id;
-      client_secret = basicClientSecret || client_secret;
-    }
-
-    if (!client_id || !client_secret) {
+    const { clientId, clientSecret } = readClientCredentials(req);
+    if (!clientId) {
       return res.status(401).json({ error: 'invalid_client' });
     }
 
-    const client = await oauth2Service.verifyClientCredentials(client_id, client_secret);
+    const client = await authenticateTokenClient(clientId, clientSecret);
     if (!client) {
       return res.status(401).json({ error: 'invalid_client' });
     }
 
-    await oauth2Service.revokeToken(token, client.client_id);
+    await oauth2Service.revokeToken(token, client.client_id, {
+      legacyLookup: !oauth2Service.isPublicClient(client)
+    });
 
     res.status(200).json({ success: true });
   } catch (error) {
@@ -548,8 +712,12 @@ const listClients = async (req, res) => {
 
     const clients = await oauth2Service.listClients(createdBy);
 
+    // Self-registered MCP clients (DCR / metadata documents) are not managed
+    // here; there can be thousands of them.
+    const adminClients = clients.filter(client => !client.registration_type || client.registration_type === 'admin');
+
     // Remove sensitive data
-    const sanitizedClients = clients.map(client => ({
+    const sanitizedClients = adminClients.map(client => ({
       id: client.id,
       client_id: client.client_id,
       name: client.name,
@@ -674,37 +842,47 @@ const revokeAuthorization = async (req, res) => {
 };
 
 /**
- * GET /.well-known/openid-configuration
- * OpenID Connect Discovery endpoint
+ * Authorization server metadata shared by RFC 8414
+ * (/.well-known/oauth-authorization-server) and OpenID Connect Discovery
+ * (/.well-known/openid-configuration). MCP clients read either; Claude picks
+ * a Client ID Metadata Document only when both
+ * client_id_metadata_document_supported and "none" are advertised.
  */
-const openidConfiguration = async (req, res) => {
-  try {
-    // Determine protocol: use X-Forwarded-Proto if available,
-    // or assume https for external domains, otherwise use req.protocol
-    const host = req.get('host');
-    let protocol = req.get('x-forwarded-proto') || req.protocol;
+function buildAuthorizationServerMetadata(req, { oidc = false } = {}) {
+  const baseUrl = getPublicBaseUrl(req);
+  const mcpEnabled = isMcpEnabled();
 
-    // If accessing via a domain name (not localhost), assume https
-    // Allow HTTP for Docker gateway IP (172.27.0.1) used by Discourse container
-    if (host && !host.includes('localhost') && !host.includes('127.0.0.1') && !host.includes('172.27.0.1') && protocol === 'http') {
-      protocol = 'https';
-    }
+  const metadata = {
+    issuer: baseUrl,
+    authorization_endpoint: `${baseUrl}/oauth/authorize`,
+    token_endpoint: `${baseUrl}/oauth/token`,
+    revocation_endpoint: `${baseUrl}/oauth/revoke`,
+    response_types_supported: ['code'],
+    response_modes_supported: ['query'],
+    grant_types_supported: ['authorization_code', 'refresh_token'],
+    token_endpoint_auth_methods_supported: mcpEnabled
+      ? ['none', 'client_secret_post', 'client_secret_basic']
+      : ['client_secret_post', 'client_secret_basic'],
+    revocation_endpoint_auth_methods_supported: mcpEnabled
+      ? ['none', 'client_secret_post', 'client_secret_basic']
+      : ['client_secret_post', 'client_secret_basic'],
+    code_challenge_methods_supported: ['S256'],
+    scopes_supported: [...OIDC_DEFAULT_SCOPES, ...READ_SCOPES],
+    authorization_response_iss_parameter_supported: true
+  };
 
-    const baseUrl = `${protocol}://${host}`;
+  if (mcpEnabled) {
+    // nginx forwards /api/* to the backend but not /oauth/register.
+    metadata.registration_endpoint = `${baseUrl}/api/oauth/register`;
+    metadata.client_id_metadata_document_supported = true;
+  }
 
-    const config = {
-      issuer: baseUrl,
-      authorization_endpoint: `${baseUrl}/oauth/authorize`,
-      token_endpoint: `${baseUrl}/oauth/token`,
+  if (oidc) {
+    Object.assign(metadata, {
       userinfo_endpoint: `${baseUrl}/oauth/userinfo`,
-      revocation_endpoint: `${baseUrl}/oauth/revoke`,
       jwks_uri: `${baseUrl}/.well-known/jwks.json`,
-      response_types_supported: ['code'],
-      grant_types_supported: ['authorization_code', 'refresh_token'],
       subject_types_supported: ['public'],
       id_token_signing_alg_values_supported: ['RS256'],
-      scopes_supported: ['openid', 'profile', 'email'],
-      token_endpoint_auth_methods_supported: ['client_secret_post', 'client_secret_basic'],
       claims_supported: [
         'sub',
         'name',
@@ -716,13 +894,35 @@ const openidConfiguration = async (req, res) => {
         'role',
         'tier',
         'avatar_url'
-      ],
-      code_challenge_methods_supported: ['S256']
-    };
+      ]
+    });
+  }
 
-    res.json(config);
+  return metadata;
+}
+
+/**
+ * GET /.well-known/openid-configuration
+ * OpenID Connect Discovery endpoint
+ */
+const openidConfiguration = async (req, res) => {
+  try {
+    res.json(buildAuthorizationServerMetadata(req, { oidc: true }));
   } catch (error) {
     console.error('OpenID configuration error:', error);
+    res.status(500).json({ error: 'server_error' });
+  }
+};
+
+/**
+ * GET /.well-known/oauth-authorization-server
+ * OAuth 2.0 Authorization Server Metadata (RFC 8414)
+ */
+const authorizationServerMetadata = async (req, res) => {
+  try {
+    res.json(buildAuthorizationServerMetadata(req, { oidc: false }));
+  } catch (error) {
+    console.error('Authorization server metadata error:', error);
     res.status(500).json({ error: 'server_error' });
   }
 };
@@ -770,5 +970,7 @@ module.exports = {
   getAuthorizedClients,
   revokeAuthorization,
   openidConfiguration,
+  authorizationServerMetadata,
+  register,
   jwks
 };
