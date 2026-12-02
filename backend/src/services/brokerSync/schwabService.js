@@ -1465,6 +1465,21 @@ class SchwabService {
         );
 
         if (hasExitMatch) {
+          // A sale can produce a broker-matched portion and an unmatched
+          // remainder with the same exit ID/time, even with equal quantities.
+          // Keep those portions distinct before the price/P&L fallbacks too.
+          // Manual entry fills have no broker order ID, so supplying the
+          // remainder's cost basis does not change its identity on re-sync.
+          const new_has_broker_entry = newTrade.executionData.some(execution =>
+            execution.type === 'entry' && (execution.order_id ?? execution.orderId)
+          );
+          const existing_has_broker_entry = existingExecs.some(execution =>
+            execution.type === 'entry' && (execution.order_id ?? execution.orderId)
+          );
+          if (new_has_broker_entry !== existing_has_broker_entry) {
+            continue;
+          }
+
           console.log(`[SCHWAB] Duplicate found by exit order ID + datetime: ${symbol}`);
           return true;
         }

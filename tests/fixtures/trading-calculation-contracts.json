@@ -1,4 +1,22 @@
 {
+  "schwab_closing_remainder_cases": [
+    {
+      "id": "seventy_matched_thirty_unmatched",
+      "symbol": "MSTR",
+      "account_identifier": "****1234",
+      "entry": { "order_id": "mstr-buy", "datetime": "2026-01-05T15:49:00Z", "quantity": 70, "price": 166.57 },
+      "exit": { "order_id": "mstr-sell", "datetime": "2026-11-04T12:39:00Z", "quantity": 100, "price": 136.71 },
+      "expected": { "matched_quantity": 70, "remainder_quantity": 30, "total_quantity": 100 }
+    },
+    {
+      "id": "equal_matched_and_unmatched_portions",
+      "symbol": "MSTR",
+      "account_identifier": "****1234",
+      "entry": { "order_id": "mstr-buy", "datetime": "2026-01-05T15:49:00Z", "quantity": 50, "price": 166.57 },
+      "exit": { "order_id": "mstr-sell", "datetime": "2026-11-04T12:39:00Z", "quantity": 100, "price": 136.71 },
+      "expected": { "matched_quantity": 50, "remainder_quantity": 50, "total_quantity": 100 }
+    }
+  ],
   "ibkr_confirmation_schedule_cases": [
     {
       "interval_minutes": 15,

@@ -37,7 +37,16 @@ jest.mock('../../src/config/database', () => ({
   query: jest.fn()
 }));
 
+jest.mock('../../src/services/optionStrategyGroupingService', () => ({
+  rebuildUserGroupsSafe: jest.fn().mockResolvedValue()
+}));
+
+jest.mock('../../src/services/achievementService', () => ({
+  checkAndAwardAchievements: jest.fn().mockResolvedValue()
+}));
+
 const schwabService = require('../../src/services/brokerSync/schwabService');
+const { schwab_closing_remainder_cases } = require('../../../tests/fixtures/trading-calculation-contracts.json');
 
 /**
  * Builds a realistic Schwab /transactions payload entry.
@@ -793,6 +802,123 @@ describe('Schwab option symbol parsing', () => {
 
     expect(schwabService._parseSchwabOptionSymbol('AAPL')).toBeNull();
     expect(schwabService._parseSchwabOptionSymbol('SPY 261332C00500000')).toBeNull(); // month 13 invalid
+  });
+});
+
+describe('Schwab closing remainder imports', () => {
+  const Trade = require('../../src/models/Trade');
+  const db = require('../../src/config/database');
+  const AnalyticsCache = require('../../src/services/analyticsCache');
+  let stored_rows;
+
+  function as_existing_row(trade) {
+    return {
+      symbol: trade.symbol,
+      side: trade.side,
+      quantity: trade.quantity,
+      entry_price: trade.entryPrice,
+      exit_price: trade.exitPrice,
+      entry_time: trade.entryTime,
+      exit_time: trade.exitTime,
+      trade_date: trade.tradeDate,
+      pnl: trade.pnl,
+      instrument_type: trade.instrumentType,
+      account_identifier: trade.accountIdentifier,
+      executions: JSON.stringify(trade.executionData)
+    };
+  }
+
+  function parse_case(fixture) {
+    return schwabService.parseTransactions([
+      schwabEquityTx({
+        orderId: fixture.entry.order_id,
+        time: fixture.entry.datetime,
+        symbol: fixture.symbol,
+        price: fixture.entry.price,
+        amount: fixture.entry.quantity,
+        positionEffect: 'OPENING',
+        accountIdentifier: fixture.account_identifier
+      }),
+      schwabEquityTx({
+        orderId: fixture.exit.order_id,
+        time: fixture.exit.datetime,
+        symbol: fixture.symbol,
+        price: fixture.exit.price,
+        amount: -fixture.exit.quantity,
+        positionEffect: 'CLOSING',
+        netAmount: fixture.exit.price * fixture.exit.quantity,
+        accountIdentifier: fixture.account_identifier
+      })
+    ]);
+  }
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    stored_rows = [];
+    db.query.mockResolvedValue({ rows: [] });
+    jest.spyOn(schwabService, 'getExistingTrades').mockImplementation(async () => [...stored_rows]);
+    Trade.create.mockImplementation(async (user_id, trade) => {
+      stored_rows.push(as_existing_row(trade));
+    });
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+    jest.clearAllMocks();
+  });
+
+  test.each(schwab_closing_remainder_cases)('$id: imports both portions once', async (fixture) => {
+    const trades = parse_case(fixture);
+    expect(trades.map(trade => trade.quantity)).toEqual([
+      fixture.expected.matched_quantity, fixture.expected.remainder_quantity
+    ]);
+
+    const first_sync = await schwabService.importTrades('user-1', 'conn-1', trades);
+    expect(first_sync).toMatchObject({ imported: 2, duplicates: 0, failed: 0 });
+    expect(stored_rows.reduce((sum, row) => sum + row.quantity, 0)).toBe(fixture.expected.total_quantity);
+
+    const second_sync = await schwabService.importTrades('user-1', 'conn-1', parse_case(fixture));
+    expect(second_sync).toMatchObject({ imported: 0, duplicates: 2, failed: 0 });
+    expect(Trade.create).toHaveBeenCalledTimes(2);
+    expect(AnalyticsCache.invalidate).toHaveBeenCalledWith('user-1');
+  });
+
+  test.each(schwab_closing_remainder_cases)('$id: recovers the remainder beside a previously imported sale', async (fixture) => {
+    const trades = parse_case(fixture);
+    stored_rows.push(as_existing_row(trades.find(trade => trade.entryPrice !== null)));
+
+    const recovery = await schwabService.importTrades('user-1', 'conn-1', trades);
+    expect(recovery).toMatchObject({ imported: 1, duplicates: 1, failed: 0 });
+    expect(Trade.create).toHaveBeenCalledWith('user-1', expect.objectContaining({
+      quantity: fixture.expected.remainder_quantity, entryPrice: null
+    }), expect.any(Object));
+    expect(stored_rows.reduce((sum, row) => sum + row.quantity, 0)).toBe(fixture.expected.total_quantity);
+
+    const repeat = await schwabService.importTrades('user-1', 'conn-1', parse_case(fixture));
+    expect(repeat).toMatchObject({ imported: 0, duplicates: 2, failed: 0 });
+  });
+
+  test('does not confuse equal portions when the exit-only portion is imported first', async () => {
+    const trades = parse_case(schwab_closing_remainder_cases[1]).reverse();
+    const result = await schwabService.importTrades('user-1', 'conn-1', trades);
+    expect(result).toMatchObject({ imported: 2, duplicates: 0, failed: 0 });
+  });
+
+  test('keeps a remainder deduplicated after its manual entry price and fill are supplied', async () => {
+    const fixture = schwab_closing_remainder_cases[1];
+    await schwabService.importTrades('user-1', 'conn-1', parse_case(fixture));
+    const remainder = stored_rows.find(row => row.entry_price === null);
+    remainder.entry_price = 120;
+    remainder.entry_time = '2025-12-01T15:00:00Z';
+    remainder.executions = JSON.stringify([
+      { type: 'entry', action: 'buy', quantity: fixture.expected.remainder_quantity,
+        price: 120, datetime: remainder.entry_time },
+      ...JSON.parse(remainder.executions)
+    ]);
+
+    const repeat = await schwabService.importTrades('user-1', 'conn-1', parse_case(fixture));
+    expect(repeat).toMatchObject({ imported: 0, duplicates: 2, failed: 0 });
+    expect(Trade.create).toHaveBeenCalledTimes(2);
   });
 });
 
