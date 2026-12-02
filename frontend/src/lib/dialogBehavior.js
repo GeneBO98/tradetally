@@ -53,6 +53,8 @@ function onKeydown(event) {
   const overlay = entries[entries.length - 1]
   const panel = panelOf(overlay)
   if (event.key === 'Escape') {
+    // An open select or autocomplete closes its own list first.
+    if (event.target?.getAttribute?.('aria-expanded') === 'true') return
     const ctl = closeControl(panel)
     if (ctl) {
       event.stopPropagation()

@@ -28,6 +28,22 @@ describe('dialogBehavior', () => {
     expect(document.activeElement.id).toBe('opener')
   })
 
+  it('lets an expanded combobox take Escape before the dialog does', async () => {
+    const overlay = document.createElement('div')
+    overlay.className = 'modal-overlay'
+    overlay.innerHTML = '<div class="modal-panel"><input id="combo" role="combobox" aria-expanded="true"><button id="cancel">Cancel</button></div>'
+    document.body.appendChild(overlay)
+    await flush()
+    let closed = false
+    document.getElementById('cancel').addEventListener('click', () => { closed = true })
+    const combo = document.getElementById('combo')
+    combo.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    expect(closed).toBe(false)
+    combo.setAttribute('aria-expanded', 'false')
+    combo.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    expect(closed).toBe(true)
+  })
+
   it('leaves BaseModal-managed overlays alone', async () => {
     const overlay = document.createElement('div')
     overlay.className = 'modal-overlay'
