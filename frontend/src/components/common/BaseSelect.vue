@@ -1,10 +1,19 @@
 <template>
-  <div class="relative" :data-base-select="uid">
+  <div class="relative" :data-base-select="uid" v-bind="wrapperAttrs">
     <button
       ref="buttonRef"
       type="button"
+      role="combobox"
+      aria-haspopup="listbox"
+      :aria-expanded="open ? 'true' : 'false'"
+      :aria-controls="open ? listboxId : undefined"
+      :aria-activedescendant="open && !showSearch ? activeOptionId : undefined"
+      v-bind="triggerAttrs"
       :disabled="disabled"
       @click.stop="toggleOpen"
+      @keydown="onTriggerKeydown"
+      @keyup.space.prevent
+      @focusout="onFocusOut"
       class="input w-full text-left flex items-center justify-between"
       :class="[ { 'opacity-60 cursor-not-allowed': disabled }, size === 'sm' ? 'input-sm' : '' ]"
     >
@@ -17,6 +26,7 @@
         fill="none"
         stroke="currentColor"
         viewBox="0 0 24 24"
+        aria-hidden="true"
       >
         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
       </svg>
@@ -28,7 +38,8 @@
         v-if="open"
         :data-base-select-panel="uid"
         :style="panelStyle"
-        class="dropdown-menu z-[60] max-h-72 overflow-hidden focus:outline-none flex flex-col focus-visible:ring-2 focus-visible:ring-primary-500"
+        class="dropdown-menu z-[60] max-h-72 overflow-hidden focus:outline-none flex flex-col"
+        @focusout="onFocusOut"
       >
         <!-- Search (auto-shown for longer lists) -->
         <div v-if="showSearch" class="p-2 border-b border-gray-200 dark:border-gray-600">
@@ -36,45 +47,68 @@
             ref="searchInput"
             v-model="search"
             type="text"
+            role="combobox"
+            aria-autocomplete="list"
+            aria-expanded="true"
+            :aria-controls="listboxId"
+            :aria-activedescendant="activeOptionId"
+            :aria-label="`Search ${noun}`"
             :placeholder="`Search ${noun}...`"
             class="input input-sm"
+            autocomplete="off"
             @click.stop
-            @keydown.enter.prevent="selectFirstMatch"
-            @keydown.esc.stop="open = false"
+            @keydown="onSearchKeydown"
           />
         </div>
 
         <!-- Options -->
-        <div class="overflow-auto py-1 flex-1">
-          <button
+        <div
+          :id="listboxId"
+          role="listbox"
+          :aria-labelledby="triggerId"
+          class="overflow-auto py-1 flex-1"
+          @mousedown.prevent
+        >
+          <div
             v-if="placeholder"
-            type="button"
+            :id="optionId(0)"
+            role="option"
+            :aria-selected="!selectedOption && !hasValue ? 'true' : 'false'"
             @click="selectClear"
-            class="menu-item"
-            :class="!selectedOption && !hasValue ? 'bg-primary-50 dark:bg-primary-900/20 text-primary-700 dark:text-primary-300' : 'text-gray-900 dark:text-white hover:bg-gray-100 dark:hover:bg-gray-700'"
+            @mousemove="activeIndex = 0"
+            class="menu-item cursor-pointer"
+            :class="rowClass(navOptions[0])"
           >
             {{ placeholder }}
-          </button>
+          </div>
 
-          <template v-for="(group, gi) in filteredGroups" :key="`g-${gi}`">
-            <div v-if="group.label" class="text-label px-3 pt-2 pb-1">
+          <div
+            v-for="(group, gi) in filteredGroups"
+            :key="`g-${gi}`"
+            :role="group.label ? 'group' : undefined"
+            :aria-labelledby="group.label ? `${uid}-group-${gi}` : undefined"
+          >
+            <div v-if="group.label" :id="`${uid}-group-${gi}`" class="text-label px-3 pt-2 pb-1">
               {{ group.label }}
             </div>
-            <button
+            <div
               v-for="opt in group.options"
               :key="String(opt.value)"
-              type="button"
-              :disabled="opt.disabled"
-              @click="select(opt.value)"
+              :id="optionId(opt.index)"
+              role="option"
+              :aria-selected="isSelected(opt.value) ? 'true' : 'false'"
+              :aria-disabled="opt.disabled ? 'true' : undefined"
+              @click="!opt.disabled && select(opt.value)"
+              @mousemove="!opt.disabled && (activeIndex = opt.index)"
               class="menu-item justify-between"
-              :class="rowClass(opt)"
+              :class="[rowClass(opt), opt.disabled ? '' : 'cursor-pointer']"
             >
               <span class="truncate">{{ opt.label }}</span>
-              <svg v-if="isSelected(opt.value)" class="h-4 w-4 flex-shrink-0 ml-2 text-primary-700 dark:text-primary-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <svg v-if="isSelected(opt.value)" class="h-4 w-4 flex-shrink-0 ml-2 text-primary-700 dark:text-primary-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" />
               </svg>
-            </button>
-          </template>
+            </div>
+          </div>
 
           <div v-if="filteredOptions.length === 0" class="px-3 py-2 text-sm text-gray-500 dark:text-gray-400">
             {{ emptyText }}
@@ -89,7 +123,7 @@
             @click="onAdd"
             class="flex items-center w-full px-3 py-2 text-sm text-primary-700 dark:text-primary-400 hover:bg-gray-100 dark:hover:bg-gray-700"
           >
-            <svg class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <svg class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6v6m0 0v6m0-6h6m-6 0H6" />
             </svg>
             {{ addLabel }}
@@ -100,7 +134,7 @@
             @click="onManage"
             class="flex items-center w-full px-3 py-2 text-sm text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700"
           >
-            <svg class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <svg class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
             </svg>
@@ -112,10 +146,15 @@
   </div>
 </template>
 
-<script setup>
-import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
-
+<script>
+// Module scope, so each instance gets its own ids.
 let counter = 0
+</script>
+
+<script setup>
+import { ref, computed, watch, onMounted, onUnmounted, nextTick, useAttrs } from 'vue'
+
+defineOptions({ inheritAttrs: false })
 
 const props = defineProps({
   modelValue: { type: [String, Number, Boolean, null], default: '' },
@@ -141,11 +180,31 @@ const props = defineProps({
 const emit = defineEmits(['update:modelValue', 'add', 'manage', 'change'])
 
 const uid = `bs-${++counter}`
+const listboxId = `${uid}-listbox`
 const open = ref(false)
 const search = ref('')
 const searchInput = ref(null)
 const buttonRef = ref(null)
 const panelStyle = ref({})
+const activeIndex = ref(-1)
+
+// `id`, `title` and `aria-*` name the control, so they go on the trigger, where
+// a page's <label for> finds them. Everything else stays on the wrapper.
+const attrs = useAttrs()
+const isTriggerAttr = (key) => key === 'id' || key === 'title' || key.startsWith('aria-')
+const wrapperAttrs = computed(() =>
+  Object.fromEntries(Object.entries(attrs).filter(([key]) => !isTriggerAttr(key)))
+)
+const triggerAttrs = computed(() => {
+  const own = Object.fromEntries(Object.entries(attrs).filter(([key]) => isTriggerAttr(key)))
+  const named = own.id || own['aria-label'] || own['aria-labelledby']
+  return {
+    id: triggerId.value,
+    ...(named ? {} : { 'aria-label': props.placeholder || `Select ${props.noun}` }),
+    ...own
+  }
+})
+const triggerId = computed(() => attrs.id || `${uid}-trigger`)
 
 function normalizeOption(opt) {
   if (opt !== null && typeof opt === 'object') {
@@ -192,26 +251,48 @@ const displayLabel = computed(() => {
 
 const showSearch = computed(() => props.searchable && flatOptions.value.length > 7)
 
+// Each visible option carries its position in `navOptions`, the list the
+// keyboard moves through. The placeholder row, when present, is position 0.
 const filteredGroups = computed(() => {
   const q = search.value.trim().toLowerCase()
+  let index = props.placeholder ? 1 : 0
   return renderGroups.value
     .map(g => ({
       label: g.label,
       options: q ? g.options.filter(o => o.label.toLowerCase().includes(q)) : g.options
     }))
     .filter(g => g.options.length > 0)
+    .map(g => ({ ...g, options: g.options.map(o => ({ ...o, index: index++ })) }))
 })
 
 const filteredOptions = computed(() => filteredGroups.value.flatMap(g => g.options))
+
+const navOptions = computed(() => [
+  ...(props.placeholder ? [{ value: null, label: props.placeholder, disabled: false, index: 0, clear: true }] : []),
+  ...filteredOptions.value
+])
+
+const optionId = (index) => `${uid}-option-${index}`
+
+const activeOptionId = computed(() =>
+  navOptions.value[activeIndex.value] ? optionId(activeIndex.value) : undefined
+)
 
 function isSelected(value) {
   return value === props.modelValue
 }
 
+function isActive(opt) {
+  return !!opt && opt.index === activeIndex.value
+}
+
 function rowClass(opt) {
+  if (!opt) return ''
   if (opt.disabled) return 'text-gray-400 dark:text-gray-500 cursor-not-allowed'
-  return isSelected(opt.value)
-    ? 'bg-primary-50 dark:bg-primary-900/20 text-primary-700 dark:text-primary-300'
+  const selected = opt.clear ? !selectedOption.value && !hasValue.value : isSelected(opt.value)
+  if (selected) return 'bg-primary-50 dark:bg-primary-900/20 text-primary-700 dark:text-primary-300'
+  return isActive(opt)
+    ? 'bg-gray-100 dark:bg-gray-700 text-gray-900 dark:text-white'
     : 'text-gray-900 dark:text-white hover:bg-gray-100 dark:hover:bg-gray-700'
 }
 
@@ -232,27 +313,173 @@ function computePosition() {
   }
 }
 
-async function toggleOpen() {
-  if (props.disabled) return
-  open.value = !open.value
-  if (open.value) {
-    search.value = ''
-    computePosition()
-    await nextTick()
-    searchInput.value?.focus()
+function firstEnabled(from = 0, step = 1) {
+  const list = navOptions.value
+  for (let i = from; i >= 0 && i < list.length; i += step) {
+    if (!list[i].disabled) return i
   }
+  return -1
+}
+
+function scrollActiveIntoView() {
+  nextTick(() => {
+    const el = activeOptionId.value && document.getElementById(activeOptionId.value)
+    el?.scrollIntoView?.({ block: 'nearest' })
+  })
+}
+
+function setActive(index) {
+  if (index < 0) return
+  activeIndex.value = index
+  scrollActiveIntoView()
+}
+
+async function openPanel() {
+  if (props.disabled || open.value) return
+  search.value = ''
+  open.value = true
+  const selected = navOptions.value.findIndex(o =>
+    o.clear ? !hasValue.value : o.value === props.modelValue
+  )
+  activeIndex.value = selected >= 0 && !navOptions.value[selected].disabled ? selected : firstEnabled()
+  computePosition()
+  await nextTick()
+  searchInput.value?.focus()
+  scrollActiveIntoView()
+}
+
+function closePanel({ focusTrigger = false } = {}) {
+  open.value = false
+  typeahead = ''
+  if (focusTrigger) buttonRef.value?.focus()
+}
+
+function toggleOpen() {
+  if (open.value) closePanel()
+  else openPanel()
 }
 
 function select(value) {
   const next = value === null ? '' : value
   emit('update:modelValue', next)
   emit('change', next)
-  open.value = false
+  closePanel({ focusTrigger: true })
 }
 
-function selectFirstMatch() {
-  const first = filteredOptions.value.find(o => !o.disabled)
-  if (first) select(first.value)
+function selectClear() {
+  select(null)
+}
+
+function selectActive() {
+  const opt = navOptions.value[activeIndex.value]
+  if (opt && !opt.disabled) select(opt.value)
+}
+
+// Arrow keys move the active option without wrapping; returns true when handled.
+function moveActive(key) {
+  const last = navOptions.value.length - 1
+  if (key === 'ArrowDown') {
+    const next = firstEnabled(activeIndex.value + 1)
+    setActive(next >= 0 ? next : activeIndex.value)
+  } else if (key === 'ArrowUp') {
+    const prev = firstEnabled(activeIndex.value - 1, -1)
+    setActive(prev >= 0 ? prev : activeIndex.value)
+  } else if (key === 'Home') {
+    setActive(firstEnabled())
+  } else if (key === 'End') {
+    setActive(firstEnabled(last, -1))
+  } else {
+    return false
+  }
+  return true
+}
+
+let typeahead = ''
+let typeaheadTimer = null
+
+function onTypeahead(char) {
+  clearTimeout(typeaheadTimer)
+  typeaheadTimer = setTimeout(() => { typeahead = '' }, 500)
+  const repeated = typeahead === char
+  typeahead = repeated ? char : typeahead + char
+  const list = navOptions.value
+  const startAt = repeated || typeahead.length === 1 ? activeIndex.value + 1 : activeIndex.value
+  for (let step = 0; step < list.length; step++) {
+    const i = (Math.max(startAt, 0) + step) % list.length
+    if (!list[i].disabled && list[i].label.toLowerCase().startsWith(typeahead)) {
+      setActive(i)
+      return
+    }
+  }
+}
+
+const isPrintable = (event) =>
+  event.key.length === 1 && event.key !== ' ' && !event.ctrlKey && !event.metaKey && !event.altKey
+
+function onTriggerKeydown(event) {
+  if (props.disabled) return
+  const { key } = event
+
+  if (!open.value) {
+    if (['ArrowDown', 'ArrowUp', 'Enter', ' ', 'Home', 'End'].includes(key)) {
+      event.preventDefault()
+      openPanel().then(() => {
+        if (key === 'Home' || key === 'End') moveActive(key)
+      })
+    } else if (isPrintable(event)) {
+      event.preventDefault()
+      openPanel().then(() => {
+        if (showSearch.value) search.value = event.key
+        else onTypeahead(event.key.toLowerCase())
+      })
+    }
+    return
+  }
+
+  if (key === 'Escape') {
+    event.preventDefault()
+    event.stopPropagation()
+    closePanel()
+  } else if (key === 'Enter' || key === ' ') {
+    event.preventDefault()
+    selectActive()
+  } else if (key === 'Tab') {
+    closePanel()
+  } else if (moveActive(key)) {
+    event.preventDefault()
+  } else if (isPrintable(event)) {
+    event.preventDefault()
+    onTypeahead(event.key.toLowerCase())
+  }
+}
+
+function onSearchKeydown(event) {
+  const { key } = event
+  if (key === 'Escape') {
+    event.preventDefault()
+    event.stopPropagation()
+    closePanel({ focusTrigger: true })
+  } else if (key === 'Enter') {
+    event.preventDefault()
+    selectActive()
+  } else if (key === 'ArrowDown' || key === 'ArrowUp') {
+    event.preventDefault()
+    moveActive(key)
+  }
+}
+
+// Typing in the search box makes the first match active.
+watch(search, () => {
+  if (!open.value) return
+  const firstMatch = filteredOptions.value.find(o => !o.disabled)
+  activeIndex.value = firstMatch ? firstMatch.index : firstEnabled()
+})
+
+function onFocusOut(event) {
+  const next = event.relatedTarget
+  if (!next || !open.value) return
+  const inside = next.closest?.(`[data-base-select="${uid}"], [data-base-select-panel="${uid}"]`)
+  if (!inside) closePanel()
 }
 
 function onAdd() {
@@ -287,6 +514,7 @@ watch(open, (isOpen) => {
 
 onMounted(() => document.addEventListener('click', handleClickOutside))
 onUnmounted(() => {
+  clearTimeout(typeaheadTimer)
   document.removeEventListener('click', handleClickOutside)
   window.removeEventListener('scroll', onReposition, true)
   window.removeEventListener('resize', onReposition)

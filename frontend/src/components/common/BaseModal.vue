@@ -8,7 +8,8 @@
                 :class="overlayClass"
                 role="dialog"
                 aria-modal="true"
-                :aria-labelledby="titleId"
+                :aria-labelledby="title && !$slots.header ? titleId : undefined"
+                :aria-label="title && $slots.header ? title : undefined"
                 @keydown.tab="handleTab"
             >
                 <div

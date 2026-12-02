@@ -5,6 +5,11 @@
         :id="inputId"
         ref="inputRef"
         type="text"
+        role="combobox"
+        aria-autocomplete="list"
+        :aria-expanded="showDropdown ? 'true' : 'false'"
+        :aria-controls="showDropdown ? listboxId : undefined"
+        :aria-activedescendant="activeOptionId"
         :value="modelValue"
         @input="onInput"
         @keydown="onKeydown"
@@ -23,6 +28,7 @@
         <div class="spinner spinner-xs"></div>
       </div>
     </div>
+    <span class="sr-only" role="status" aria-live="polite">{{ resultsAnnouncement }}</span>
 
     <transition
       enter-active-class="transition ease-out duration-100"
@@ -34,11 +40,14 @@
     >
       <ul
         v-if="showDropdown"
+        :id="listboxId"
         class="dropdown-menu absolute z-50 mt-1 w-full border border-gray-200 dark:border-gray-700 max-h-60 overflow-auto"
         role="listbox"
+        aria-label="Symbol suggestions"
       >
         <li
           v-if="suggestions.length === 0 && !isLoading && queryText.length >= 1"
+          role="presentation"
           class="px-3 py-2 text-sm text-gray-500 dark:text-gray-400"
         >
           No symbols found
@@ -46,11 +55,12 @@
         <li
           v-for="(item, index) in suggestions"
           :key="item.symbol"
+          :id="optionId(index)"
           @mousedown.prevent="selectItem(item)"
           @mouseenter="highlightedIndex = index"
           :class="[ 'px-3 py-2 cursor-pointer text-sm flex items-center justify-between', index === highlightedIndex ? 'bg-primary-50 dark:bg-primary-900/30 text-primary-700 dark:text-primary-300' : 'text-gray-900 dark:text-gray-100 hover:bg-gray-50 dark:hover:bg-gray-700' ]"
           role="option"
-          :aria-selected="index === highlightedIndex"
+          :aria-selected="index === highlightedIndex ? 'true' : 'false'"
         >
           <div class="flex items-center space-x-2 min-w-0">
             <StockLogo
@@ -135,6 +145,28 @@ const showDropdown = computed(() => {
   return isOpen.value && isFocused.value && queryText.value.length >= 1
 })
 
+const listboxId = computed(() => `${inputId.value}-listbox`)
+const optionId = (index) => `${inputId.value}-option-${index}`
+const activeOptionId = computed(() =>
+  showDropdown.value && highlightedIndex.value >= 0 && highlightedIndex.value < suggestions.value.length
+    ? optionId(highlightedIndex.value)
+    : undefined
+)
+
+const resultsAnnouncement = computed(() => {
+  if (!showDropdown.value || isLoading.value) return ''
+  const count = suggestions.value.length
+  if (count === 0) return 'No symbols found'
+  return `${count} ${count === 1 ? 'symbol' : 'symbols'} found`
+})
+
+function scrollActiveIntoView() {
+  nextTick(() => {
+    const el = activeOptionId.value && document.getElementById(activeOptionId.value)
+    el?.scrollIntoView?.({ block: 'nearest' })
+  })
+}
+
 function onInput(e) {
   const value = e.target.value.toUpperCase()
   emit('update:modelValue', value)
@@ -182,17 +214,26 @@ function selectItem(item) {
 }
 
 function onKeydown(e) {
-  if (!showDropdown.value) return
+  if (!showDropdown.value) {
+    // Reopen the last suggestions without retyping (APG combobox: Down Arrow).
+    if (e.key === 'ArrowDown' && isFocused.value && queryText.value && suggestions.value.length) {
+      e.preventDefault()
+      isOpen.value = true
+    }
+    return
+  }
 
   if (e.key === 'ArrowDown') {
     e.preventDefault()
     if (highlightedIndex.value < suggestions.value.length - 1) {
       highlightedIndex.value++
+      scrollActiveIntoView()
     }
   } else if (e.key === 'ArrowUp') {
     e.preventDefault()
     if (highlightedIndex.value > 0) {
       highlightedIndex.value--
+      scrollActiveIntoView()
     }
   } else if (e.key === 'Enter') {
     if (highlightedIndex.value >= 0 && highlightedIndex.value < suggestions.value.length) {
@@ -201,6 +242,8 @@ function onKeydown(e) {
     }
     // If no item highlighted, let Enter propagate normally for form submission
   } else if (e.key === 'Escape') {
+    // Closing the list shouldn't also close a modal around it.
+    e.stopPropagation()
     isOpen.value = false
     highlightedIndex.value = -1
   }
