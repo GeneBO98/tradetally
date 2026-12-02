@@ -68,10 +68,7 @@
   <!-- K-Ratio needs equity history: one compact notice under the stats, not a card of its own. -->
   <div v-if="overview.k_ratio === '0.00'" class="callout-info mt-4 mb-8 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-sm">
     <p>K-Ratio needs at least 3 account equity entries before it can be calculated.</p>
-    <div class="flex gap-4">
-      <router-link to="/settings" class="btn-link">Update equity</router-link>
-      <router-link to="/equity-history" class="btn-link">Equity history</router-link>
-    </div>
+    <router-link to="/equity-history" class="btn-link">Update equity</router-link>
   </div>
 </template>
 

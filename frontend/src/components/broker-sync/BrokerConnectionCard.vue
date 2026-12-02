@@ -57,7 +57,7 @@
               Settings
             </button>
             <button
-              v-if="(['schwab', 'ibkr'].includes(connection.brokerType) && connection.connectionStatus === 'expired') || connection.brokerType === 'oanda'"
+              v-if="(['schwab', 'ibkr', 'tradestation', 'tradovate', 'alpaca', 'webull'].includes(connection.brokerType) && connection.connectionStatus === 'expired') || connection.brokerType === 'oanda'"
               @click="emit('reconnect', connection); showMenu = false"
               class="menu-item"
             >

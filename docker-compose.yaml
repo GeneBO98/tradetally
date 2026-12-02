@@ -25,6 +25,14 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+    # Every setting in .env reaches the container, including ones not listed
+    # below (for example PLAID_* or DISABLE_BACKGROUND_JOBS). Entries in
+    # `environment:` win over env_file, so DB_HOST/DB_PORT stay pointed at the
+    # postgres service. `required: false` (Docker Compose 2.24+) keeps setups
+    # without a .env file working (variables from the shell or a stack UI).
+    env_file:
+      - path: .env
+        required: false
     environment:
       # Backend environment variables
       NODE_ENV: ${NODE_ENV:-production}
@@ -37,6 +45,7 @@ services:
       DB_POOL_SIZE: ${DB_POOL_SIZE:-}
       DB_CONNECTION_TIMEOUT: ${DB_CONNECTION_TIMEOUT:-}
       DB_STATEMENT_TIMEOUT: ${DB_STATEMENT_TIMEOUT:-}
+      DB_SCHEMA: ${DB_SCHEMA:-}
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set}
       JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-7d}
       JWT_EXPIRE: ${JWT_EXPIRE:-7d}
@@ -51,6 +60,7 @@ services:
       EMAIL_USER: ${EMAIL_USER:-}
       EMAIL_PASS: ${EMAIL_PASS:-}
       EMAIL_FROM: ${EMAIL_FROM:-noreply@tradetally.io}
+      EMAIL_FROM_TRANSACTIONAL: ${EMAIL_FROM_TRANSACTIONAL:-}
       EMAIL_DOMAIN: ${EMAIL_DOMAIN:-}
       DKIM_PRIVATE_KEY: ${DKIM_PRIVATE_KEY:-}
       DKIM_SELECTOR: ${DKIM_SELECTOR:-}
@@ -91,6 +101,8 @@ services:
       MARKET_DATA_PROVIDER: ${MARKET_DATA_PROVIDER:-finnhub}
       FINNHUB_API_KEY: ${FINNHUB_API_KEY:-}
       FMP_API_KEY: ${FMP_API_KEY:-}
+      FMP_RATE_LIMIT_PER_MINUTE: ${FMP_RATE_LIMIT_PER_MINUTE:-60}
+      FMP_RATE_LIMIT_PER_SECOND: ${FMP_RATE_LIMIT_PER_SECOND:-5}
       # Finnhub rate limits (Free: 60/min, 1/sec | Basic: 150/min, 30/sec | Pro: 300/min, 60/sec)
       FINNHUB_RATE_LIMIT_PER_MINUTE: ${FINNHUB_RATE_LIMIT_PER_MINUTE:-60}
       FINNHUB_RATE_LIMIT_PER_SECOND: ${FINNHUB_RATE_LIMIT_PER_SECOND:-1}
@@ -121,7 +133,15 @@ services:
       APPLE_PRO_PRODUCT_IDS: ${APPLE_PRO_PRODUCT_IDS:-}
       APPLE_IAP_ROOT_CA_PATH: ${APPLE_IAP_ROOT_CA_PATH:-}
       APPLE_IAP_ROOT_CA_PEM: ${APPLE_IAP_ROOT_CA_PEM:-}
+      APPLE_IAP_ALLOW_SANDBOX: ${APPLE_IAP_ALLOW_SANDBOX:-false}
+      REVENUECAT_API_V2_KEY: ${REVENUECAT_API_V2_KEY:-}
+      REVENUECAT_ENTITLEMENT_ID: ${REVENUECAT_ENTITLEMENT_ID:-pro}
+      # AI
       ALLOW_LOCAL_AI_ENDPOINTS: ${ALLOW_LOCAL_AI_ENDPOINTS:-false}
+      CODEX_CLI_PATH: ${CODEX_CLI_PATH:-}
+      CLAUDE_CLI_PATH: ${CLAUDE_CLI_PATH:-}
+      AI_CLI_TIMEOUT_MS: ${AI_CLI_TIMEOUT_MS:-300000}
+      JOURNAL_AI_MAX_TOKENS: ${JOURNAL_AI_MAX_TOKENS:-0}
       # Schwab OAuth Configuration
       SCHWAB_CLIENT_ID: ${SCHWAB_CLIENT_ID:-}
       SCHWAB_CLIENT_SECRET: ${SCHWAB_CLIENT_SECRET:-}
@@ -143,6 +163,28 @@ services:
       WEBULL_REDIRECT_URI: ${WEBULL_REDIRECT_URI:-}
       WEBULL_SCOPE: ${WEBULL_SCOPE:-user:trade:wr}
       WEBULL_ENVIRONMENT: ${WEBULL_ENVIRONMENT:-production}
+      TRADELOCKER_DEVELOPER_API_KEY: ${TRADELOCKER_DEVELOPER_API_KEY:-}
+      ETRADE_CONSUMER_KEY: ${ETRADE_CONSUMER_KEY:-}
+      ETRADE_CONSUMER_SECRET: ${ETRADE_CONSUMER_SECRET:-}
+      # Chat bots, export syncs and wearables (each stays hidden until configured)
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_BOT_USERNAME: ${TELEGRAM_BOT_USERNAME:-}
+      TELEGRAM_WEBHOOK_SECRET: ${TELEGRAM_WEBHOOK_SECRET:-}
+      DISCORD_BOT_APPLICATION_ID: ${DISCORD_BOT_APPLICATION_ID:-}
+      DISCORD_BOT_PUBLIC_KEY: ${DISCORD_BOT_PUBLIC_KEY:-}
+      DISCORD_BOT_TOKEN: ${DISCORD_BOT_TOKEN:-}
+      GOOGLE_SHEETS_CLIENT_ID: ${GOOGLE_SHEETS_CLIENT_ID:-}
+      GOOGLE_SHEETS_CLIENT_SECRET: ${GOOGLE_SHEETS_CLIENT_SECRET:-}
+      GOOGLE_SHEETS_REDIRECT_URI: ${GOOGLE_SHEETS_REDIRECT_URI:-}
+      NOTION_CLIENT_ID: ${NOTION_CLIENT_ID:-}
+      NOTION_CLIENT_SECRET: ${NOTION_CLIENT_SECRET:-}
+      NOTION_REDIRECT_URI: ${NOTION_REDIRECT_URI:-}
+      OURA_CLIENT_ID: ${OURA_CLIENT_ID:-}
+      OURA_CLIENT_SECRET: ${OURA_CLIENT_SECRET:-}
+      OURA_REDIRECT_URI: ${OURA_REDIRECT_URI:-}
+      WHOOP_CLIENT_ID: ${WHOOP_CLIENT_ID:-}
+      WHOOP_CLIENT_SECRET: ${WHOOP_CLIENT_SECRET:-}
+      WHOOP_REDIRECT_URI: ${WHOOP_REDIRECT_URI:-}
       # Broker token encryption key (generate with: openssl rand -hex 32)
       BROKER_ENCRYPTION_KEY: ${BROKER_ENCRYPTION_KEY:-}
       # Push notifications
@@ -153,9 +195,14 @@ services:
       # stable in-container path.
       APNS_KEY_PATH: /run/secrets/tradetally-apns-key.p8
       APNS_BUNDLE_ID: ${APNS_BUNDLE_ID:-com.tradetally.ios}
+      FCM_SERVER_KEY: ${FCM_SERVER_KEY:-}
+      ENABLE_MOBILE_SYNC: ${ENABLE_MOBILE_SYNC:-true}
+      ENABLE_OFFLINE_MODE: ${ENABLE_OFFLINE_MODE:-true}
+      ENABLE_BIOMETRIC_AUTH: ${ENABLE_BIOMETRIC_AUTH:-true}
       # Database Configuration
       RUN_MIGRATIONS: ${RUN_MIGRATIONS:-true}
       SKIP_BASE_SCHEMA: ${SKIP_BASE_SCHEMA:-false}
+      AUTO_MIGRATE_POSTGRES: ${AUTO_MIGRATE_POSTGRES:-false}
       # Feature Toggles - Background Services
       # Set to 'false' to disable and reduce resource usage
       ENABLE_PRICE_MONITORING: ${ENABLE_PRICE_MONITORING:-true}
@@ -177,6 +224,16 @@ services:
       ENABLE_STOCK_SCANNER: ${ENABLE_STOCK_SCANNER:-true}
       ENABLE_ENRICHMENT_CACHE_CLEANUP: ${ENABLE_ENRICHMENT_CACHE_CLEANUP:-true}
       ENABLE_ACTIVITY_TRACKING: ${ENABLE_ACTIVITY_TRACKING:-true}
+      ENABLE_WEB_MENTION_SCHEDULER: ${ENABLE_WEB_MENTION_SCHEDULER:-true}
+      DISABLE_BACKGROUND_JOBS: ${DISABLE_BACKGROUND_JOBS:-false}
+      ENABLE_EDGE_REPORTS: ${ENABLE_EDGE_REPORTS:-true}
+      EDGE_REPORT_CRON: ${EDGE_REPORT_CRON:-30 11 * * 1}
+      ENABLE_PORTFOLIO_SNAPSHOT_SCHEDULER: ${ENABLE_PORTFOLIO_SNAPSHOT_SCHEDULER:-true}
+      ENABLE_STOCK_SPLIT_MONITORING: ${ENABLE_STOCK_SPLIT_MONITORING:-true}
+      ENABLE_PLAID_SYNC_SCHEDULER: ${ENABLE_PLAID_SYNC_SCHEDULER:-true}
+      WEB_MENTION_MAX_SOURCES_PER_RUN: ${WEB_MENTION_MAX_SOURCES_PER_RUN:-10}
+      WEB_MENTION_MAX_ITEMS_PER_SOURCE: ${WEB_MENTION_MAX_ITEMS_PER_SOURCE:-40}
+      WEB_MENTION_MAX_RULES_PER_RUN: ${WEB_MENTION_MAX_RULES_PER_RUN:-100}
       ENABLE_V1_WEBHOOKS: ${ENABLE_V1_WEBHOOKS:-false}
       FEATURES_BEHAVIORAL_ANALYTICS_ENABLED: ${FEATURES_BEHAVIORAL_ANALYTICS_ENABLED:-true}
       # Background service tuning
@@ -192,11 +249,16 @@ services:
       # Logging
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       DEBUG_IMPORT: ${DEBUG_IMPORT:-false}
+      DEBUG: ${DEBUG:-false}
       # Timezone Configuration (affects admin metrics "today" calculations)
       TZ: ${TZ:-UTC}
       # Security settings
       TRUST_PROXY: ${TRUST_PROXY:-}
       DETAILED_AUTH_ERRORS: ${DETAILED_AUTH_ERRORS:-false}
+      REQUIRE_HTTPS: ${REQUIRE_HTTPS:-true}
+      ACCOUNT_LOCKOUT_ENABLED: ${ACCOUNT_LOCKOUT_ENABLED:-true}
+      ACCOUNT_LOCKOUT_MAX_ATTEMPTS: ${ACCOUNT_LOCKOUT_MAX_ATTEMPTS:-10}
+      ACCOUNT_LOCKOUT_DURATION_MINUTES: ${ACCOUNT_LOCKOUT_DURATION_MINUTES:-0}
       # Rate Limiting (set RATE_LIMIT_ENABLED=false to disable for self-hosted)
       RATE_LIMIT_ENABLED: ${RATE_LIMIT_ENABLED:-true}
       RATE_LIMIT_MAX: ${RATE_LIMIT_MAX:-1000}

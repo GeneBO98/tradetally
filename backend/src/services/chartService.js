@@ -7,6 +7,7 @@ const replayDataService = require('./replayDataService');
 const axios = require('axios');
 const { resolvePriceScale, applyPriceScale } = require('../utils/candlePriceScale');
 const { getFuturesPointValue, getFuturesTickSize } = require('../utils/futuresUtils');
+const { getEnvKey } = require('../utils/envKeys');
 
 function asNumber(value) {
   if (value === null || value === undefined || value === '') return null;
@@ -223,7 +224,7 @@ class ChartService {
     console.log(`[CRYPTO-CHART] Fetching CoinGecko chart for ${symbolUpper} (${coinGeckoId}), ${days} days`);
 
     const headers = { 'Accept': 'application/json' };
-    const apiKey = process.env.COINGECKO_API_KEY;
+    const apiKey = getEnvKey('COINGECKO_API_KEY');
     if (apiKey) {
       headers['x-cg-demo-api-key'] = apiKey;
     }

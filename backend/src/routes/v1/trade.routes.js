@@ -7,6 +7,7 @@ const { flexibleAuth, requireApiScope } = require('../../middleware/apiKeyAuth')
 const { idempotencyMiddleware } = require('../../middleware/idempotency');
 const { validate, schemas } = require('../../middleware/validation');
 const imageUpload = require('../../middleware/upload');
+const { upload: importUpload, importLimiter } = require('../../middleware/tradeImportUpload');
 
 /**
  * @swagger
@@ -242,7 +243,7 @@ router.put('/bulk', flexibleAuth, requireApiScope('trades:write'), tradeV1Contro
 router.delete('/bulk', flexibleAuth, requireApiScope('trades:write'), tradeV1Controller.bulkDeleteTrades);
 
 // Import/Export (JWT only - internal app use)
-router.post('/import', authenticate, tradeController.importTrades);
+router.post('/import', authenticate, importLimiter, importUpload.single('file'), tradeController.importTrades);
 router.get('/export', authenticate, tradeController.exportTrades);
 
 /**

@@ -1,4 +1,5 @@
 const Joi = require('joi');
+const { isPlaceholderValue } = require('../utils/envKeys');
 
 const envSchema = Joi.object({
   NODE_ENV: Joi.string().valid('development', 'test', 'production').default('development'),
@@ -51,7 +52,7 @@ function validateEnv() {
   const effectiveMarketDataProvider = value.MARKET_DATA_PROVIDER === 'fmp' ? 'fmp' : 'finnhub';
   const marketDataKey = effectiveMarketDataProvider === 'fmp' ? value.FMP_API_KEY : value.FINNHUB_API_KEY;
   const marketDataKeyName = effectiveMarketDataProvider === 'fmp' ? 'FMP_API_KEY' : 'FINNHUB_API_KEY';
-  if (value.ENABLE_PRICE_MONITORING !== 'false' && !marketDataKey) {
+  if (value.ENABLE_PRICE_MONITORING !== 'false' && (!marketDataKey || isPlaceholderValue(marketDataKey))) {
     warnings.push(`ENABLE_PRICE_MONITORING is enabled but ${marketDataKeyName} is not configured.`);
   }
 

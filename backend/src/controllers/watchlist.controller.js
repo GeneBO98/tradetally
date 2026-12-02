@@ -6,6 +6,8 @@ const { uuidv4 } = require('../utils/uuid');
 const NewsService = require('../services/newsService');
 const EarningsService = require('../services/earningsService');
 const EightPillarsService = require('../services/eightPillarsService');
+const TierService = require('../services/tierService');
+const { sendTierLimitReached } = require('../middleware/tierAuth');
 
 const watchlistController = {
   // Get all watchlists for a user
@@ -114,6 +116,12 @@ const watchlistController = {
         });
       }
       
+      const limitCheck = await TierService.canCreateWatchlist(userId);
+      if (!limitCheck.allowed) {
+        return sendTierLimitReached(res, limitCheck,
+          `You have reached the limit of ${limitCheck.limit} watchlists. Delete a watchlist to create a new one.`);
+      }
+
       // If setting as default, unset other default watchlists
       if (is_default) {
         await db.query(
@@ -277,6 +285,12 @@ const watchlistController = {
           success: false,
           error: 'Watchlist not found'
         });
+      }
+
+      const limitCheck = await TierService.canAddWatchlistSymbol(userId, id);
+      if (!limitCheck.allowed) {
+        return sendTierLimitReached(res, limitCheck,
+          `This watchlist has reached the limit of ${limitCheck.limit} symbols. Remove a symbol or use another watchlist.`);
       }
       
       // Get current price for the symbol (route crypto through CoinGecko)

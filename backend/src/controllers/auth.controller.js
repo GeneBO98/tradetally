@@ -97,9 +97,10 @@ const authController = {
     try {
       const { email, username: providedUsername, password, fullName, marketing_consent } = req.body;
 
-      // Check registration mode
+      // Check registration mode. A fresh instance always accepts its first
+      // account (it becomes the admin), even with registration disabled.
       const registrationMode = getRegistrationMode();
-      if (registrationMode === 'disabled') {
+      if (registrationMode === 'disabled' && await User.hasAnyUsers()) {
         return res.status(403).json({
           error: 'User registration is currently disabled. Please contact an administrator.',
           registrationMode: 'disabled'
@@ -822,13 +823,15 @@ const authController = {
       const registrationMode = getRegistrationMode();
       const emailConfigured = isEmailConfigured();
       const billingEnabled = getBillingEnabled();
+      // The first account can always register (see register above).
+      const allowRegistration = registrationMode !== 'disabled' || !(await User.hasAnyUsers());
 
       res.json({
         registrationMode,
         email_verification_available: emailConfigured,
         email_verification_required: false,
         emailVerificationEnabled: emailConfigured,
-        allowRegistration: registrationMode !== 'disabled',
+        allowRegistration,
         billingEnabled
       });
     } catch (error) {

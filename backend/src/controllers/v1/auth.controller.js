@@ -64,8 +64,9 @@ const authV1Controller = {
     try {
       const { email, username: providedUsername, password, fullName, deviceInfo } = req.body;
 
+      // A fresh instance always accepts its first account (the admin).
       const registrationMode = getRegistrationMode();
-      if (registrationMode === 'disabled') {
+      if (registrationMode === 'disabled' && await User.hasAnyUsers()) {
         return res.status(403).json({
           error: 'User registration is currently disabled. Please contact an administrator.',
           registrationMode: 'disabled'

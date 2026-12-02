@@ -768,9 +768,9 @@ function scheduleBackgroundServices(backgroundJobsDisabled) {
     defer('price-history-scheduler', () => priceHistoryScheduler.start());
   }
 
-  if (process.env.ENABLE_V1_WEBHOOKS === 'true') {
-    defer('v1-webhook-bridge', () => webhookEventBridge.start());
-  }
+  // Always on: price alert webhook destinations are a standard Pro feature.
+  // ENABLE_V1_WEBHOOKS only widens the bridge to the v1 API subscriptions.
+  defer('webhook-bridge', () => webhookEventBridge.start());
 
   if (backgroundJobsDisabled) {
     console.log('Edge report scheduler disabled (DISABLE_BACKGROUND_JOBS=true)');

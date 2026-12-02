@@ -13,7 +13,7 @@ Self-host TradeTally with Docker Compose. The stack is two containers: the app (
 ## Quick Start
 
 ### Prerequisites
-- Docker Engine 20.10+ with the Docker Compose v2 plugin (`docker compose`)
+- Docker Engine 20.10+ with the Docker Compose v2 plugin (`docker compose`), version 2.24 or newer (check with `docker compose version`)
 - 2 GB RAM minimum
 
 ### 1. Download Deployment Files

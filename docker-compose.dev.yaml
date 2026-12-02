@@ -30,6 +30,10 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+    # Pass every .env setting through; explicit entries below still win.
+    env_file:
+      - path: .env
+        required: false
     environment:
       # Backend environment variables
       NODE_ENV: ${NODE_ENV:-development}

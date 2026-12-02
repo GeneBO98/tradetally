@@ -672,7 +672,7 @@
             <div>
               <h4 class="heading-card">ThinkorSwim</h4>
               <p class="text-sm text-gray-500 dark:text-gray-400 mb-2">
-                Export from ThinkorSwim's "Account Statement" section. Only processes trade (TRD) records. Times are read in the timezone you pick above, since thinkorswim exports them in the platform's local time.
+                Export the full Account Statement from ThinkorSwim (Monitor &gt; Account Statement &gt; Export to File). Trades are read from its "Account Trade History" section (the actual fills); canceled and working orders are ignored. A Cash Balance export also works, using its trade (TRD) rows, as in the example below. Times are read in the timezone you pick above, since thinkorswim exports them in the platform's local time.
               </p>
               <div class="bg-gray-50 dark:bg-gray-800 rounded-md p-3 text-xs font-mono overflow-x-auto">
                 DATE,TIME,TYPE,REF #,DESCRIPTION,Commissions & Fees,Misc Fees<br>
@@ -680,7 +680,7 @@
                 01/15/2024,10:45:00,TRD,12346,"SOLD -100 AAPL @155.50",1.00,0.00
               </div>
               <p class="text-xs text-gray-500 dark:text-gray-400 mt-2">
-                <strong>Required columns:</strong> DATE, TIME, TYPE (must be "TRD"), REF #, DESCRIPTION (BOT/SOLD format). Optional: Commissions & Fees, Misc Fees
+                <strong>Cash Balance columns:</strong> DATE, TIME, TYPE ("TRD" rows are imported), REF #, DESCRIPTION (BOT/SOLD format). Optional: Commissions & Fees, Misc Fees
               </p>
             </div>
 

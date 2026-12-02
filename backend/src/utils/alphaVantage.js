@@ -1,6 +1,7 @@
 const axios = require('axios');
 const cache = require('./cache');
 const historicalPriceCache = require('./historicalPriceCache');
+const { getEnvKey } = require('./envKeys');
 
 const ONE_DAY_MS = 24 * 60 * 60 * 1000;
 const TRADE_CHART_CONTEXT_DAYS_BEFORE = 180;
@@ -120,7 +121,7 @@ function candleRangeCoversDate(candles, targetDate) {
 
 class AlphaVantageClient {
   constructor() {
-    this.apiKey = process.env.ALPHA_VANTAGE_API_KEY;
+    this.apiKey = getEnvKey('ALPHA_VANTAGE_API_KEY');
     this.baseURL = 'https://www.alphavantage.co/query';
     
     // Rate limiting: 25 calls per day, 5 calls per minute

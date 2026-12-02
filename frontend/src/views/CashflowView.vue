@@ -287,7 +287,10 @@
 
       <!-- Right Side: Account Setup Panel (1/3 width on large screens) -->
       <div class="space-y-6">
+        <!-- Hidden when the server has no Plaid credentials, unless old
+             connections still need to be shown or removed. -->
         <PlaidFundingPanel
+          v-if="plaidStore.configured !== false || plaidStore.connections.length > 0"
           :accounts="accounts"
           @refresh="refreshPlaidConnections"
         />

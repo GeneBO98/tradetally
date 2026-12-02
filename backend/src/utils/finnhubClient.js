@@ -12,6 +12,7 @@ const FinnhubUsageRecorder = require('../services/finnhubUsageRecorder');
 const { getDateInTimezone, localToUTC } = require('./timezone');
 const { CRYPTO_SYMBOLS, CRYPTO_TO_COINGECKO } = require('./cryptoAssets');
 const { toFinnhubForexSymbol } = require('./forexSymbols');
+const { getEnvKey } = require('./envKeys');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -41,7 +42,7 @@ function dailyWindowDays(value, fallback) {
 
 class FinnhubClient {
   constructor() {
-    this.apiKey = process.env.FINNHUB_API_KEY;
+    this.apiKey = getEnvKey('FINNHUB_API_KEY');
     this.baseURL = 'https://finnhub.io/api/v1';
 
     // Rate limiting configuration - configurable via environment variables
@@ -403,7 +404,7 @@ class FinnhubClient {
       const url = `https://api.coingecko.com/api/v3/simple/price?ids=${coinGeckoId}&vs_currencies=usd&include_24hr_change=true&include_24hr_vol=true&include_last_updated_at=true`;
 
       const headers = { 'Accept': 'application/json' };
-      const apiKey = process.env.COINGECKO_API_KEY;
+      const apiKey = getEnvKey('COINGECKO_API_KEY');
       if (apiKey) {
         headers['x-cg-demo-api-key'] = apiKey;
       }

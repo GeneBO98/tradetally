@@ -9,10 +9,11 @@
  */
 
 const https = require('https');
+const { getEnvKey } = require('./envKeys');
 
 class DatabentoClient {
   constructor() {
-    this.apiKey = process.env.DATABENTO_API_KEY;
+    this.apiKey = getEnvKey('DATABENTO_API_KEY');
     this.baseUrl = 'hist.databento.com';
     this.dataset = 'GLBX.MDP3'; // CME Globex
   }

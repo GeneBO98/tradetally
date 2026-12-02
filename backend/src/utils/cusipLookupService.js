@@ -1,5 +1,6 @@
 const axios = require('axios');
 const cache = require('./cache');
+const { getEnvKey } = require('./envKeys');
 
 /**
  * Comprehensive CUSIP lookup service with multiple reliable data sources
@@ -80,7 +81,7 @@ class CusipLookupService {
         headers: {
           'Content-Type': 'application/json',
           // Add API key header if available (increases rate limits)
-          ...(process.env.OPENFIGI_API_KEY && { 'X-OPENFIGI-APIKEY': process.env.OPENFIGI_API_KEY })
+          ...(getEnvKey('OPENFIGI_API_KEY') && { 'X-OPENFIGI-APIKEY': getEnvKey('OPENFIGI_API_KEY') })
         },
         timeout: 3000
       });

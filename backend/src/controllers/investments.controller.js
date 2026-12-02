@@ -15,6 +15,7 @@ const ScreenerDiscoverService = require('../services/screenerDiscoverService');
 const plaidIncomeService = require('../services/plaid/plaidIncomeService');
 const db = require('../config/database');
 const { resolveDisplayCurrency, getRatesToDisplay, scaleMoneyFields, FINANCIAL_MONEY_KEYS } = require('../utils/displayCurrency');
+const { getEnvKey } = require('../utils/envKeys');
 
 // Monetary fields (in a company's REPORTING currency) per statement shape.
 // Share counts, years, dates and ratios must never appear here - scaling
@@ -223,8 +224,8 @@ const analyzeStock = async (req, res) => {
         // Get detailed crypto data from CoinGecko
         const axios = require('axios');
         const cgHeaders = { 'Accept': 'application/json' };
-        if (process.env.COINGECKO_API_KEY) {
-          cgHeaders['x-cg-demo-api-key'] = process.env.COINGECKO_API_KEY;
+        if (getEnvKey('COINGECKO_API_KEY')) {
+          cgHeaders['x-cg-demo-api-key'] = getEnvKey('COINGECKO_API_KEY');
         }
         const response = await axios.get(
           `https://api.coingecko.com/api/v3/coins/${coinGeckoId}?localization=false&tickers=false&community_data=false&developer_data=false`,
@@ -1494,8 +1495,8 @@ const getChartData = async (req, res) => {
         console.log(`[INVESTMENTS] Fetching crypto chart from CoinGecko for ${symbol} (${days} days)`);
 
         const cgChartHeaders = { 'Accept': 'application/json' };
-        if (process.env.COINGECKO_API_KEY) {
-          cgChartHeaders['x-cg-demo-api-key'] = process.env.COINGECKO_API_KEY;
+        if (getEnvKey('COINGECKO_API_KEY')) {
+          cgChartHeaders['x-cg-demo-api-key'] = getEnvKey('COINGECKO_API_KEY');
         }
         const response = await axios.get(
           `https://api.coingecko.com/api/v3/coins/${coinGeckoId}/market_chart?vs_currency=usd&days=${days}`,

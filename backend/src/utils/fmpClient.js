@@ -7,6 +7,7 @@ const { FinnhubPriority, FinnhubRequestScheduler } = require('./finnhubScheduler
 const { localToUTC } = require('./timezone');
 const { CRYPTO_SYMBOLS, CRYPTO_TO_COINGECKO } = require('./cryptoAssets');
 const { parseForexPair } = require('./forexSymbols');
+const { getEnvKey } = require('./envKeys');
 
 class UnsupportedMarketDataError extends Error {
   constructor(feature) {
@@ -69,7 +70,7 @@ class FmpClient {
   constructor() {
     this.providerName = 'fmp';
     this.displayName = 'Financial Modeling Prep';
-    this.apiKey = process.env.FMP_API_KEY;
+    this.apiKey = getEnvKey('FMP_API_KEY');
     this.baseURL = process.env.FMP_BASE_URL || 'https://financialmodelingprep.com/stable';
     this.maxCallsPerMinute = parseInt(process.env.FMP_RATE_LIMIT_PER_MINUTE, 10) || 60;
     this.maxCallsPerSecond = parseInt(process.env.FMP_RATE_LIMIT_PER_SECOND, 10) || 5;

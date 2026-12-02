@@ -108,7 +108,7 @@ const handleAddToWatchlist = async () => {
     const defaultWatchlist = watchlists.find(w => w.is_default) || watchlists[0]
 
     // Add symbol to watchlist
-    await api.post(`/watchlists/${defaultWatchlist.id}/symbols`, {
+    await api.post(`/watchlists/${defaultWatchlist.id}/items`, {
       symbol: props.symbol
     })
 

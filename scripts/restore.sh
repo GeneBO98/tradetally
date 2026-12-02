@@ -168,6 +168,38 @@ detect_mode() {
     fi
 }
 
+# Read DB_* settings from an env file without executing it. Sourcing .env as
+# shell breaks on values such as PRICE_HISTORY_BACKFILL_CRON=30 2 * * *
+# (unquoted spaces) and would run anything placed in the file.
+read_env_file() {
+    local env_file="$1" line key value
+    local dq_re='^"(.*)"[[:space:]]*(#.*)?$'
+    local sq_re="^'(.*)'[[:space:]]*(#.*)?$"
+    while IFS= read -r line || [ -n "$line" ]; do
+        line="${line%$'\r'}"
+        line="${line#"${line%%[![:space:]]*}"}"
+        case "$line" in ''|'#'*) continue ;; esac
+        line="${line#export }"
+        key="${line%%=*}"
+        [ "$key" = "$line" ] && continue
+        key="${key%"${key##*[![:space:]]}"}"
+        case "$key" in
+            DB_HOST|DB_PORT|DB_USER|DB_PASSWORD|DB_NAME) ;;
+            *) continue ;;
+        esac
+        value="${line#*=}"
+        value="${value#"${value%%[![:space:]]*}"}"
+        if [[ "$value" =~ $dq_re ]] || [[ "$value" =~ $sq_re ]]; then
+            value="${BASH_REMATCH[1]}"
+        else
+            value="${value%%[[:space:]]#*}"
+            value="${value%"${value##*[![:space:]]}"}"
+        fi
+        printf -v "$key" '%s' "$value"
+        export "$key"
+    done < "$env_file"
+}
+
 # Load environment variables
 load_env() {
     local env_file=""
@@ -182,9 +214,7 @@ load_env() {
 
     if [ -n "$env_file" ]; then
         log_info "Loading environment from $env_file"
-        set -a
-        . "$env_file"
-        set +a
+        read_env_file "$env_file"
     fi
 }
 

@@ -1,6 +1,7 @@
 const { GoogleGenerativeAI } = require('@google/generative-ai');
 const { sanitizeErrorForLogging } = require('./logSanitizer');
 const { resolveGeminiModel } = require('./geminiModels');
+const { getEnvKey } = require('./envKeys');
 
 class GeminiRecommendations {
   constructor() {
@@ -11,12 +12,12 @@ class GeminiRecommendations {
 
   isConfigured(apiKey = null) {
     // Check if API key is provided either in parameter or environment (for backward compatibility)
-    return !!(apiKey || process.env.GEMINI_API_KEY);
+    return !!(apiKey || getEnvKey('GEMINI_API_KEY'));
   }
 
   async generateTradeRecommendations(tradeMetrics, tradeData, tradingProfile = null, sectorData = null, apiKey = null, modelName = null) {
     // Use provided API key or fallback to environment variable
-    const effectiveApiKey = apiKey || process.env.GEMINI_API_KEY;
+    const effectiveApiKey = apiKey || getEnvKey('GEMINI_API_KEY');
 
     if (!effectiveApiKey) {
       throw new Error('Gemini API key not configured');
@@ -181,7 +182,7 @@ Keep recommendations highly specific and personalized. Use bullet points for cla
 
   async generateResponse(prompt, apiKey = null, options = {}) {
     // Use provided API key or fallback to environment variable
-    const effectiveApiKey = apiKey || process.env.GEMINI_API_KEY;
+    const effectiveApiKey = apiKey || getEnvKey('GEMINI_API_KEY');
 
     if (!effectiveApiKey) {
       throw new Error('Gemini API key not configured');

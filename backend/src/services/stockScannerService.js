@@ -11,6 +11,7 @@ const FundamentalDataService = require('./fundamentalDataService');
 const path = require('path');
 const fs = require('fs');
 const marketData = require('../utils/finnhub');
+const { getEnvKey } = require('../utils/envKeys');
 
 class StockScannerService {
   // Rate limiting configuration
@@ -51,7 +52,7 @@ class StockScannerService {
       return marketData.getIndexConstituents(symbol);
     }
 
-    const apiKey = process.env.FINNHUB_API_KEY;
+    const apiKey = getEnvKey('FINNHUB_API_KEY');
     if (!apiKey) {
       throw new Error('FINNHUB_API_KEY not configured');
     }

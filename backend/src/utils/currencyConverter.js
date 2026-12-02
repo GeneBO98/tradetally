@@ -652,24 +652,18 @@ async function convertTradeToUSD(trade, currency, date) {
 }
 
 /**
- * Check if user has pro tier access for currency conversion
- * @param {number} userId - User ID
+ * Check if user has pro tier access for currency conversion.
+ * Uses the effective tier (billing disabled = everyone is Pro, admins,
+ * overrides, trials, subscriptions) rather than the raw users.tier column.
+ * @param {string} userId - User ID
  * @returns {Promise<boolean>}
  */
 async function userHasProAccess(userId) {
-  const db = require('../config/database');
+  // Lazy require: tierService pulls in models that load this module.
+  const TierService = require('../services/tierService');
 
   try {
-    const result = await db.query(
-      'SELECT tier FROM users WHERE id = $1',
-      [userId]
-    );
-
-    if (result.rows.length === 0) {
-      return false;
-    }
-
-    const tier = result.rows[0].tier;
+    const tier = await TierService.getUserTier(userId);
     return tier === 'pro' || tier === 'enterprise';
   } catch (error) {
     console.error(`Failed to check user tier for user ${userId}:`, error.message);

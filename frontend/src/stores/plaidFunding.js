@@ -12,6 +12,9 @@ export const usePlaidFundingStore = defineStore('plaidFunding', () => {
   const reviewLoading = ref(false)
   const syncing = ref({})
   const error = ref(null)
+  // null until the first connections fetch; false when the server has no
+  // Plaid credentials.
+  const configured = ref(null)
 
   function isPlaidUnavailableError(err) {
     const status = err.response?.status
@@ -41,10 +44,12 @@ export const usePlaidFundingStore = defineStore('plaidFunding', () => {
     try {
       const response = await api.get('/accounts/plaid/connections')
       connections.value = response.data.data || []
+      configured.value = response.data.configured !== false
       return connections.value
     } catch (err) {
       if (isPlaidUnavailableError(err)) {
         connections.value = []
+        configured.value = false
         error.value = null
         return connections.value
       }
@@ -199,6 +204,7 @@ export const usePlaidFundingStore = defineStore('plaidFunding', () => {
     reviewLoading,
     syncing,
     error,
+    configured,
     createLinkToken,
     exchangePublicToken,
     createReconnectToken,

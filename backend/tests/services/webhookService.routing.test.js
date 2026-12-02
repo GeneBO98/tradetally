@@ -91,4 +91,24 @@ describe('webhookService event routing', () => {
     expect(result).toEqual({ delivered: 0, failed: 0, skipped: 0 });
     expect(WebhookSubscription.listActiveByEventTypeForUser).not.toHaveBeenCalled();
   });
+
+  test('priceAlertDestinationsOnly skips v1 subscriptions that also include price alerts', async () => {
+    WebhookSubscription.listActiveByEventTypeForUser.mockResolvedValue([
+      { id: 'wh-dest', is_active: true, event_types: ['price_alert.triggered'] },
+      { id: 'wh-v1', is_active: true, event_types: ['trade.created', 'price_alert.triggered'] }
+    ]);
+    const deliverSpy = jest.spyOn(webhookService, 'deliverEventToWebhook').mockResolvedValue({ status: 'delivered' });
+
+    const result = await webhookService.handleDomainEvent({
+      id: 'evt-6',
+      type: 'price_alert.triggered',
+      payload: { symbol: 'AAPL' },
+      metadata: { userId: 'pro-user' }
+    }, { priceAlertDestinationsOnly: true });
+
+    expect(deliverSpy).toHaveBeenCalledTimes(1);
+    expect(deliverSpy.mock.calls[0][0].id).toBe('wh-dest');
+    expect(result).toEqual({ delivered: 1, failed: 0, skipped: 0 });
+    deliverSpy.mockRestore();
+  });
 });

@@ -2227,7 +2227,7 @@ class IBKRService {
       '1009': 'IBKR server is under heavy load. Please try again shortly.',
       '1010': 'Legacy Flex Queries are no longer supported. Please convert your query to an Activity Flex Query in IBKR.',
       '1011': 'Service account is inactive. Please check your IBKR account status.',
-      '1012': 'Flex Token has expired. IBKR tokens expire after 6 hours by default. Generate a new token in IBKR (Performance & Reports > Flex Queries > Flex Web Service Configuration) and set "Should Expire After" to 1 Year, then update this connection.',
+      '1012': 'Flex Token has expired. IBKR tokens expire after 6 hours by default. Generate a new token in IBKR (Performance & Reports > Flex Queries > Flex Web Service Configuration) and set "Should Expire After" to 1 Year, then choose Reconnect on this connection and paste the new token.',
       '1013': "IP restriction — this server's IP is not authorised for your Flex Token. Add it in IBKR: Performance & Reports > Flex Queries > gear icon > Flex Web Service.",
       '1014': 'Query is invalid. Please verify your Flex Query ID in IBKR.',
       '1015': 'Flex Token is invalid. Please generate a new token in IBKR: Performance & Reports > Flex Queries > gear icon > Flex Web Service.',

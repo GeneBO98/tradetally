@@ -832,6 +832,8 @@ async function handleSchwabConnect() {
   }
 }
 
+const OAUTH_RECONNECT_BROKERS = ['tradestation', 'tradovate', 'alpaca', 'webull']
+
 async function handleReconnect(connection) {
   if (connection.brokerType === 'oanda') {
     reconnecting_oanda.value = connection
@@ -846,8 +848,18 @@ async function handleReconnect(connection) {
     showIBKRModal.value = true
     return
   }
-  if (connection.brokerType !== 'schwab') return
-  await handleSchwabConnect()
+  if (connection.brokerType === 'schwab') {
+    await handleSchwabConnect()
+    return
+  }
+  if (OAUTH_RECONNECT_BROKERS.includes(connection.brokerType)) {
+    // Re-running the broker's OAuth flow refreshes the existing connection
+    // (the backend upserts on the same broker login/environment).
+    const options = connection.brokerType === 'alpaca'
+      ? { environment: connection.brokerEnvironment === 'paper' ? 'paper' : 'live' }
+      : {}
+    await handleBrokerOAuthConnect(connection.brokerType, options)
+  }
 }
 
 async function handleBrokerOAuthConnect(broker, options = {}) {

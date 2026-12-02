@@ -174,7 +174,185 @@ function buildPriceAlertFields(event) {
   ].filter((field) => field.value !== 'N/A');
 }
 
-function formatSlackPayload(event) {
+const PRICE_ALERT_EVENT_TYPE = 'price_alert.triggered';
+
+// Price alert destinations (Price Alerts page) are subscriptions to exactly the
+// price alert event. Anything else is a v1 API subscription.
+function isPriceAlertDestination(eventTypes) {
+  return Array.isArray(eventTypes)
+    && eventTypes.length === 1
+    && eventTypes[0] === PRICE_ALERT_EVENT_TYPE;
+}
+
+// Slack/Discord reject empty text and non-string field values, so every
+// generic field is stringified and blanks are dropped.
+function fieldValue(value) {
+  if (value === null || value === undefined) return null;
+  if (Array.isArray(value)) {
+    const joined = value.filter((item) => item !== null && item !== undefined && item !== '').join(', ');
+    return joined || null;
+  }
+  if (typeof value === 'object') return null;
+  const text = String(value).trim();
+  return text ? text.slice(0, 1000) : null;
+}
+
+function compactFields(fields) {
+  return fields
+    .map((field) => ({ label: field.label, value: fieldValue(field.value) }))
+    .filter((field) => field.value !== null && field.value !== 'N/A');
+}
+
+function humanizeEventType(type) {
+  const text = String(type || 'event').replace(/[._]/g, ' ').trim();
+  return text.replace(/\b\w/g, (char) => char.toUpperCase());
+}
+
+function pick(data, ...keys) {
+  for (const key of keys) {
+    if (data && data[key] !== undefined && data[key] !== null && data[key] !== '') return data[key];
+  }
+  return null;
+}
+
+function describeTradeEvent(event) {
+  const data = event?.payload || {};
+  const trade = data.trade && typeof data.trade === 'object' ? data.trade : {};
+  const action = event.type === 'trade.created'
+    ? 'created'
+    : event.type === 'trade.deleted' ? 'deleted' : 'updated';
+  const symbol = pick(trade, 'symbol');
+  const side = pick(trade, 'side');
+  const subject = [symbol, side].filter(Boolean).join(' ');
+  const pnl = pick(trade, 'pnl');
+
+  return {
+    title: `Trade ${action.charAt(0).toUpperCase()}${action.slice(1)}${symbol ? `: ${symbol}` : ''}`,
+    summary: subject ? `Trade ${action}: ${subject}` : `Trade ${action}`,
+    fields: compactFields([
+      { label: 'Symbol', value: symbol },
+      { label: 'Side', value: side },
+      { label: 'Quantity', value: pick(trade, 'quantity') },
+      { label: 'Entry Price', value: pick(trade, 'entry_price', 'entryPrice') !== null ? formatCurrency(pick(trade, 'entry_price', 'entryPrice')) : null },
+      { label: 'Exit Price', value: pick(trade, 'exit_price', 'exitPrice') !== null ? formatCurrency(pick(trade, 'exit_price', 'exitPrice')) : null },
+      { label: 'P&L', value: pnl !== null ? formatCurrency(pnl) : null },
+      { label: 'Changed Fields', value: data.changedFields },
+      { label: 'Bulk Change', value: data.bulk ? 'Yes' : null },
+      { label: 'Trade ID', value: data.tradeId }
+    ]),
+    color: action === 'deleted' ? 15158332 : 3447003
+  };
+}
+
+function describeImportEvent(event) {
+  const data = event?.payload || {};
+  const imported = Number.parseInt(data.imported, 10);
+  const failed = data.status === 'failed';
+  return {
+    title: failed ? 'Import Failed' : 'Import Completed',
+    summary: Number.isFinite(imported)
+      ? `Import ${failed ? 'failed' : 'completed'}: ${imported} trade${imported === 1 ? '' : 's'} imported`
+      : `Import ${failed ? 'failed' : 'completed'}`,
+    fields: compactFields([
+      { label: 'Broker', value: data.broker },
+      { label: 'File', value: data.fileName },
+      { label: 'Imported', value: data.imported },
+      { label: 'Duplicates', value: data.duplicates },
+      { label: 'Failed', value: data.failed },
+      { label: 'Status', value: data.status }
+    ]),
+    color: failed ? 15158332 : 3066993
+  };
+}
+
+function describeBrokerSyncEvent(event) {
+  const data = event?.payload || {};
+  const broker = data.brokerType ? String(data.brokerType).toUpperCase() : null;
+  const imported = Number.parseInt(data.imported, 10);
+  const failed = data.status === 'failed';
+  const detail = Number.isFinite(imported) ? ` (${imported} imported)` : '';
+  return {
+    title: failed ? 'Broker Sync Failed' : 'Broker Sync Completed',
+    summary: `Broker sync ${failed ? 'failed' : 'completed'}${broker ? `: ${broker}` : ''}${detail}`,
+    fields: compactFields([
+      { label: 'Broker', value: broker },
+      { label: 'Sync Type', value: data.syncType },
+      { label: 'Imported', value: data.imported },
+      { label: 'Updated', value: pick(data, 'updated_count', 'updated') },
+      { label: 'Duplicates', value: data.duplicates },
+      { label: 'Skipped', value: data.skipped },
+      { label: 'Failed', value: data.failed },
+      { label: 'Status', value: data.status }
+    ]),
+    color: failed ? 15158332 : 3066993
+  };
+}
+
+function describeEnrichmentEvent(event) {
+  const data = event?.payload || {};
+  const count = Number.parseInt(data.count ?? (Array.isArray(data.tradeIds) ? data.tradeIds.length : NaN), 10);
+  return {
+    title: 'Trade Enrichment Completed',
+    summary: Number.isFinite(count)
+      ? `Trade enrichment completed for ${count} trade${count === 1 ? '' : 's'}`
+      : 'Trade enrichment completed',
+    fields: compactFields([
+      { label: 'Trades', value: Number.isFinite(count) ? count : null },
+      { label: 'Trigger', value: data.trigger }
+    ]),
+    color: 3447003
+  };
+}
+
+function describeTestEvent(event) {
+  const data = event?.payload || {};
+  return {
+    title: 'Webhook Test',
+    summary: data.message || 'This is a webhook test delivery from TradeTally.',
+    fields: [],
+    color: 3447003
+  };
+}
+
+function describeGenericEvent(event) {
+  const data = event?.payload && typeof event.payload === 'object' ? event.payload : {};
+  const fields = compactFields(
+    Object.entries(data)
+      .filter(([key]) => !/secret|token|password/i.test(key))
+      .slice(0, 10)
+      .map(([key, value]) => ({ label: humanizeEventType(key.replace(/([a-z])([A-Z])/g, '$1 $2')), value }))
+  );
+  return {
+    title: humanizeEventType(event?.type),
+    summary: `TradeTally event: ${event?.type || 'unknown'}`,
+    fields,
+    color: 3447003
+  };
+}
+
+const EVENT_DESCRIBERS = {
+  'trade.created': describeTradeEvent,
+  'trade.updated': describeTradeEvent,
+  'trade.deleted': describeTradeEvent,
+  'import.completed': describeImportEvent,
+  'broker_sync.completed': describeBrokerSyncEvent,
+  'enrichment.completed': describeEnrichmentEvent,
+  'webhook.test': describeTestEvent
+};
+
+function describeEvent(event) {
+  const describer = EVENT_DESCRIBERS[event?.type] || describeGenericEvent;
+  const described = describer(event);
+  const occurredAt = event?.occurredAt || new Date().toISOString();
+  return {
+    ...described,
+    title: described.title.slice(0, 150),
+    occurredAt,
+    fields: [...described.fields, { label: 'Occurred At', value: occurredAt }]
+  };
+}
+
+function formatPriceAlertSlackPayload(event) {
   const data = event?.payload || {};
   const detailLines = buildPriceAlertFields(event)
     .map((field) => `*${field.label}:* ${field.value}`)
@@ -208,7 +386,7 @@ function formatSlackPayload(event) {
   };
 }
 
-function formatDiscordPayload(event) {
+function formatPriceAlertDiscordPayload(event) {
   const data = event?.payload || {};
   return {
     content: buildPriceAlertSummary(event),
@@ -223,6 +401,52 @@ function formatDiscordPayload(event) {
           inline: field.label !== 'Triggered At'
         })),
         timestamp: data.triggeredAt || event.occurredAt || new Date().toISOString()
+      }
+    ]
+  };
+}
+
+function formatSlackPayload(event) {
+  if (event?.type === PRICE_ALERT_EVENT_TYPE) {
+    return formatPriceAlertSlackPayload(event);
+  }
+
+  const described = describeEvent(event);
+  const blocks = [
+    { type: 'header', text: { type: 'plain_text', text: described.title } },
+    { type: 'section', text: { type: 'mrkdwn', text: described.summary } }
+  ];
+  const detailLines = described.fields
+    .map((field) => `*${field.label}:* ${field.value}`)
+    .join('\n');
+  if (detailLines) {
+    blocks.push({ type: 'section', text: { type: 'mrkdwn', text: detailLines } });
+  }
+
+  return { text: described.summary, blocks };
+}
+
+function formatDiscordPayload(event) {
+  if (event?.type === PRICE_ALERT_EVENT_TYPE) {
+    return formatPriceAlertDiscordPayload(event);
+  }
+
+  const described = describeEvent(event);
+  return {
+    content: described.summary,
+    embeds: [
+      {
+        title: described.title,
+        description: described.summary,
+        color: described.color,
+        fields: described.fields
+          .filter((field) => field.label !== 'Occurred At')
+          .map((field) => ({
+            name: field.label,
+            value: field.value,
+            inline: true
+          })),
+        timestamp: described.occurredAt
       }
     ]
   };
@@ -386,7 +610,7 @@ class WebhookService {
     return this.deliverEventToWebhook(webhook, testEvent, { isTest: true });
   }
 
-  async handleDomainEvent(event) {
+  async handleDomainEvent(event, { priceAlertDestinationsOnly = false } = {}) {
     const userId = getEventUserId(event);
     if (!userId) {
       // Without an owner the event cannot be routed safely; never broadcast it.
@@ -394,7 +618,11 @@ class WebhookService {
       return { delivered: 0, failed: 0, skipped: 0 };
     }
 
-    const subscriptions = await WebhookSubscription.listActiveByEventTypeForUser(event.type, userId);
+    let subscriptions = await WebhookSubscription.listActiveByEventTypeForUser(event.type, userId);
+    // With v1 webhooks off, only price alert destinations receive deliveries.
+    if (priceAlertDestinationsOnly) {
+      subscriptions = subscriptions.filter((subscription) => isPriceAlertDestination(subscription.event_types));
+    }
     if (subscriptions.length === 0) {
       return { delivered: 0, failed: 0, skipped: 0 };
     }
@@ -542,10 +770,12 @@ module.exports = {
   ALLOWED_PROVIDER_TYPES,
   DEFAULT_EVENT_TYPES,
   DEFAULT_PROVIDER_TYPE,
+  PRICE_ALERT_EVENT_TYPE,
   buildWebhookRequestBody,
   createWebhookSecret,
   formatDiscordPayload,
   formatSlackPayload,
+  isPriceAlertDestination,
   validateProviderType,
   detectProviderTypeFromUrl,
   validateEventTypes,

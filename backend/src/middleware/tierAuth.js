@@ -11,6 +11,22 @@ function sendProTierRequired(res, currentTier = 'free', message = 'This feature 
   });
 }
 
+// Shared 403 body for count limits (TierService.canCreatePriceAlert etc.).
+// `error` carries the readable message because the price alert and watchlist
+// screens display error.response.data.error.
+function sendTierLimitReached(res, check, message) {
+  return res.status(403).json({
+    success: false,
+    error: message,
+    message,
+    code: 'TIER_LIMIT_EXCEEDED',
+    limit_key: check.limitKey,
+    limit: check.limit,
+    current: check.current,
+    currentTier: check.tier
+  });
+}
+
 // Middleware to check if user has required tier
 const requiresTier = (requiredTier) => {
   return async (req, res, next) => {
@@ -103,6 +119,7 @@ const attachTierInfo = async (req, res, next) => {
 
 module.exports = {
   sendProTierRequired,
+  sendTierLimitReached,
   requiresTier,
   requiresFeature,
   attachTierInfo

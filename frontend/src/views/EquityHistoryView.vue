@@ -9,8 +9,8 @@
                         add or edit your equity amount.
                     </p>
                 </div>
-                <router-link to="/settings" class="btn-secondary">
-                    Back to Settings
+                <router-link to="/cashflow" class="btn-secondary">
+                    Account &amp; Cashflow
                 </router-link>
             </div>
         </div>

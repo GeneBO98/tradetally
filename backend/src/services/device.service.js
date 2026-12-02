@@ -274,18 +274,44 @@ class DeviceService {
    * Remove push token for a device
    */
   async removePushToken(deviceId, userId) {
+    // Push delivery reads device_tokens, not devices.push_token, so the
+    // device's token is also deactivated there for this user. One statement:
+    // every CTE sees the pre-update push_token. Other devices' tokens and
+    // other accounts' rows are left alone.
     const result = await db.query(`
-      UPDATE devices 
-      SET push_token = NULL, push_platform = NULL, last_active = CURRENT_TIMESTAMP
-      WHERE id = $1 AND user_id = $2
-      RETURNING id
+      WITH target AS (
+        SELECT id, push_token
+        FROM devices
+        WHERE id = $1 AND user_id = $2
+        FOR UPDATE
+      ),
+      cleared AS (
+        UPDATE devices d
+        SET push_token = NULL, push_platform = NULL, last_active = CURRENT_TIMESTAMP
+        FROM target
+        WHERE d.id = target.id
+        RETURNING d.id
+      ),
+      deactivated AS (
+        UPDATE device_tokens dt
+        SET active = false, updated_at = CURRENT_TIMESTAMP
+        FROM target
+        WHERE dt.user_id = $2
+          AND target.push_token IS NOT NULL
+          AND dt.device_token = target.push_token
+          AND dt.active = true
+        RETURNING dt.id
+      )
+      SELECT
+        (SELECT COUNT(*) FROM cleared)::int AS cleared,
+        (SELECT COUNT(*) FROM deactivated)::int AS deactivated
     `, [deviceId, userId]);
 
-    if (result.rows.length === 0) {
+    if (!result.rows[0] || result.rows[0].cleared === 0) {
       throw new Error('Device not found');
     }
 
-    return { removed: true };
+    return { removed: true, deactivated_tokens: result.rows[0].deactivated };
   }
 
   /**

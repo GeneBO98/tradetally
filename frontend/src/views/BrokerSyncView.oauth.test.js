@@ -22,6 +22,7 @@ vi.mock('vue-router', async import_original => ({
 }))
 
 import BrokerSyncView from '@/views/BrokerSyncView.vue'
+import BrokerConnectionCard from '@/components/broker-sync/BrokerConnectionCard.vue'
 
 describe('BrokerSyncView OAuth cancellation', () => {
   let wrapper
@@ -123,5 +124,24 @@ describe('BrokerSyncView OAuth cancellation', () => {
     expect(webull_card().text()).not.toContain('Connecting...')
     expect(wrapper.text()).toContain(expected_message)
     expect(mocks.replace).toHaveBeenCalledWith({ query: {} })
+  })
+
+  it.each([
+    [{ brokerType: 'tradovate' }, 'tradovate', {}],
+    [{ brokerType: 'tradestation' }, 'tradestation', {}],
+    [{ brokerType: 'webull' }, 'webull', {}],
+    [{ brokerType: 'alpaca', brokerEnvironment: 'paper' }, 'alpaca', { environment: 'paper' }],
+    [{ brokerType: 'alpaca', brokerEnvironment: null }, 'alpaca', { environment: 'live' }]
+  ])('Reconnect on an expired %j connection restarts its OAuth flow', async (fields, broker, options) => {
+    const connection = { id: 'conn-1', connectionStatus: 'expired', ...fields }
+    mocks.store.connections = [connection]
+    mocks.store.hasConnections = true
+    await mount_page()
+
+    wrapper.findComponent(BrokerConnectionCard).vm.$emit('reconnect', connection)
+    await flushPromises()
+
+    expect(mocks.store.initBrokerOAuth).toHaveBeenCalledWith(broker, options)
+    expect(mocks.store.initSchwabOAuth).not.toHaveBeenCalled()
   })
 })

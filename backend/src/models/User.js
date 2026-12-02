@@ -591,6 +591,14 @@ class User {
     return parseInt(result.rows[0].count);
   }
 
+  // True once any account exists, active or not. REGISTRATION_MODE=disabled
+  // still lets the very first account (the admin) register on a fresh
+  // instance; deactivated accounts count so the bypass never reopens later.
+  static async hasAnyUsers() {
+    const result = await db.query('SELECT EXISTS (SELECT 1 FROM users) AS has_users');
+    return result.rows[0]?.has_users === true;
+  }
+
   // Admin user management methods
   static async getAllUsers(limit = 25, offset = 0, filters = {}) {
     try {

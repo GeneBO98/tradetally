@@ -8,8 +8,12 @@
     </div>
 
     <div class="space-y-3 p-4 sm:p-5">
+      <div v-if="store.configured === false" class="callout-info text-xs">
+        Plaid is not configured on this server, so new connections can't be added.
+      </div>
+
       <!-- Connect buttons -->
-      <div class="grid grid-cols-2 gap-2">
+      <div v-else class="grid grid-cols-2 gap-2">
         <button
           class="btn-primary btn-sm gap-1.5"
           :disabled="busyTarget === 'bank'"

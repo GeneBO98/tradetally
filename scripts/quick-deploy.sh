@@ -30,8 +30,23 @@ else
     exit 1
 fi
 
+# docker-compose.yaml uses the long env_file syntax (`required: false`),
+# which needs Docker Compose 2.24 or newer.
+COMPOSE_VERSION=$($DOCKER_COMPOSE version --short 2>/dev/null | sed 's/^v//')
+COMPOSE_MAJOR=$(printf '%s' "$COMPOSE_VERSION" | cut -d. -f1)
+COMPOSE_MINOR=$(printf '%s' "$COMPOSE_VERSION" | cut -d. -f2)
+case "$COMPOSE_MAJOR$COMPOSE_MINOR" in
+    ''|*[!0-9]*) COMPOSE_TOO_OLD=1 ;;
+    *) if [ "$COMPOSE_MAJOR" -lt 2 ] || { [ "$COMPOSE_MAJOR" -eq 2 ] && [ "$COMPOSE_MINOR" -lt 24 ]; }; then COMPOSE_TOO_OLD=1; else COMPOSE_TOO_OLD=0; fi ;;
+esac
+if [ "$COMPOSE_TOO_OLD" -eq 1 ]; then
+    echo "[ERROR] Docker Compose ${COMPOSE_VERSION:-unknown} is too old. TradeTally needs Docker Compose 2.24 or newer."
+    echo "Visit: https://docs.docker.com/compose/install/"
+    exit 1
+fi
+
 echo "[OK] Docker is installed"
-echo "[OK] Docker Compose is installed"
+echo "[OK] Docker Compose $COMPOSE_VERSION is installed"
 
 if [ -d "$DEPLOY_DIR" ]; then
     echo "[INFO] Using existing deployment directory: $DEPLOY_DIR"
@@ -179,6 +194,8 @@ prompt_env "OPENFIGI_API_KEY" "OpenFIGI API key" ""
 prompt_env "GEMINI_API_KEY" "Gemini API key" ""
 
 blank_placeholder "FINNHUB_API_KEY"
+blank_placeholder "FMP_API_KEY"
+blank_placeholder "DATABENTO_API_KEY"
 blank_placeholder "ALPHA_VANTAGE_API_KEY"
 blank_placeholder "OPENFIGI_API_KEY"
 blank_placeholder "GEMINI_API_KEY"

@@ -48,6 +48,7 @@ describe('webhook service validation helpers', () => {
 
   test('formatSlackPayload builds a Slack-friendly message for price alerts', () => {
     const payload = formatSlackPayload({
+      type: 'price_alert.triggered',
       occurredAt: '2026-04-23T15:00:00.000Z',
       payload: {
         symbol: 'AAPL',
@@ -66,6 +67,7 @@ describe('webhook service validation helpers', () => {
 
   test('formatDiscordPayload builds a Discord embed for price alerts', () => {
     const payload = formatDiscordPayload({
+      type: 'price_alert.triggered',
       occurredAt: '2026-04-23T15:00:00.000Z',
       payload: {
         symbol: 'TSLA',
@@ -100,6 +102,55 @@ describe('webhook service validation helpers', () => {
       createdAt: '2026-04-23T15:00:00.000Z',
       data: { symbol: 'MSFT' },
       metadata: { source: 'test' }
+    });
+  });
+
+  describe('non price alert events', () => {
+    const tradeEvent = {
+      id: 'evt-trade',
+      type: 'trade.created',
+      occurredAt: '2026-04-23T15:00:00.000Z',
+      payload: {
+        tradeId: 't-1',
+        trade: { symbol: 'NVDA', side: 'long', quantity: 10, entry_price: 120.5, pnl: 42 }
+      }
+    };
+
+    test.each([
+      ['trade.created', tradeEvent.payload, /Trade created: NVDA long/],
+      ['trade.updated', { tradeId: 't-2', bulk: true, changedFields: ['tags'] }, /Trade updated/],
+      ['trade.deleted', { tradeId: 't-3' }, /Trade deleted/],
+      ['import.completed', { importId: 'i-1', broker: 'schwab', fileName: 'x.csv', imported: 12, failed: 0, duplicates: 3, status: 'completed' }, /Import completed: 12 trades imported/],
+      ['broker_sync.completed', { connectionId: 'c-1', brokerType: 'ibkr', syncType: 'manual', status: 'completed', imported: 4 }, /Broker sync completed: IBKR \(4 imported\)/],
+      ['enrichment.completed', { tradeIds: ['a', 'b'], count: 2, trigger: 'jobs_finished' }, /Trade enrichment completed for 2 trades/],
+      ['webhook.test', { message: 'This is a webhook test delivery from TradeTally.' }, /webhook test delivery/],
+      ['something.new', { foo: 'bar', nested: { a: 1 } }, /TradeTally event: something.new/]
+    ])('%s gets its own Slack and Discord summary', (type, payload, summary) => {
+      const event = { id: `evt-${type}`, type, occurredAt: '2026-04-23T15:00:00.000Z', payload };
+      const slack = formatSlackPayload(event);
+      const discord = formatDiscordPayload(event);
+
+      expect(slack.text).toMatch(summary);
+      expect(slack.text).not.toMatch(/Price alert/i);
+      expect(discord.content).toMatch(summary);
+      expect(discord.embeds[0].title).not.toMatch(/Price Alert/i);
+
+      // Slack rejects empty section text; Discord rejects empty or
+      // non-string field values.
+      for (const block of slack.blocks) {
+        expect(typeof block.text.text).toBe('string');
+        expect(block.text.text.length).toBeGreaterThan(0);
+      }
+      for (const field of discord.embeds[0].fields) {
+        expect(typeof field.value).toBe('string');
+        expect(field.value.length).toBeGreaterThan(0);
+      }
+    });
+
+    test('trade events include trade details when present', () => {
+      const discord = formatDiscordPayload(tradeEvent);
+      const fields = Object.fromEntries(discord.embeds[0].fields.map((field) => [field.name, field.value]));
+      expect(fields).toMatchObject({ Symbol: 'NVDA', Side: 'long', Quantity: '10', 'Entry Price': '$120.50', 'P&L': '$42.00' });
     });
   });
 });

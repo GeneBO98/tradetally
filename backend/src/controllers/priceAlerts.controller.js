@@ -3,6 +3,8 @@ const logger = require('../utils/logger');
 const finnhub = require('../utils/finnhub');
 const { uuidv4 } = require('../utils/uuid');
 const notificationsController = require('./notifications.controller');
+const TierService = require('../services/tierService');
+const { sendTierLimitReached } = require('../middleware/tierAuth');
 
 const priceAlertsController = {
   // Get all price alerts for a user
@@ -113,6 +115,12 @@ const priceAlertsController = {
         });
       }
       
+      const limitCheck = await TierService.canCreatePriceAlert(userId);
+      if (!limitCheck.allowed) {
+        return sendTierLimitReached(res, limitCheck,
+          `You have reached the limit of ${limitCheck.limit} active price alerts. Delete or deactivate an alert to create a new one.`);
+      }
+
       const symbolUpper = symbol.trim().toUpperCase();
       
       // Check for duplicate price alerts (same symbol, same target price, same alert type)

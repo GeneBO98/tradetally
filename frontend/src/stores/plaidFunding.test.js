@@ -36,6 +36,20 @@ describe('plaidFunding store', () => {
     await expect(store.fetchConnections()).resolves.toEqual([])
     expect(store.connections).toEqual([])
     expect(store.error).toBe(null)
+    expect(store.configured).toBe(false)
+  })
+
+  it.each([
+    [{ success: true, data: [], configured: false }, false],
+    [{ success: true, data: [], configured: true }, true],
+    [{ success: true, data: [] }, true]
+  ])('reads server Plaid availability from %j', async (body, expected) => {
+    api.get.mockResolvedValue({ data: body })
+    const store = await loadStore()
+
+    expect(store.configured).toBe(null)
+    await store.fetchConnections()
+    expect(store.configured).toBe(expected)
   })
 
   it('treats Plaid-unavailable review fetches as an empty queue', async () => {

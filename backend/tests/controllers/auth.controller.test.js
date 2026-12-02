@@ -7,6 +7,7 @@ jest.mock('../../src/models/User', () => ({
   updateBackupCodes: jest.fn(),
   getSettings: jest.fn(),
   getUserCount: jest.fn(),
+  hasAnyUsers: jest.fn(),
   create: jest.fn(),
   createSettings: jest.fn(),
   updateResetToken: jest.fn(),
@@ -428,5 +429,89 @@ describe('auth controller email verification policy', () => {
       email_verification_required: false,
       emailVerificationEnabled: true
     }));
+  });
+});
+
+describe('auth controller registration mode on a fresh instance', () => {
+  const originalMode = process.env.REGISTRATION_MODE;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    process.env.NODE_ENV = 'test';
+    EmailService.isConfigured.mockReturnValue(false);
+  });
+
+  afterAll(() => {
+    if (originalMode === undefined) delete process.env.REGISTRATION_MODE;
+    else process.env.REGISTRATION_MODE = originalMode;
+  });
+
+  function mockFirstUserCreate() {
+    User.findByEmail.mockResolvedValue(null);
+    User.findByUsername.mockResolvedValue(null);
+    User.getUserCount.mockResolvedValue(0);
+    User.create.mockImplementation(async (data) => ({
+      id: 'admin-1',
+      email: data.email,
+      username: data.username,
+      full_name: null,
+      avatar_url: null,
+      role: data.role,
+      is_verified: data.isVerified,
+      admin_approved: data.adminApproved,
+      created_at: new Date().toISOString()
+    }));
+    User.createSettings.mockResolvedValue({});
+    User.getSettings.mockResolvedValue({ onboarding_step: 0, pro_onboarding_step: 0 });
+  }
+
+  const registerReq = () => ({
+    body: { email: 'admin@example.com', username: 'admin', password: 'password123' },
+    headers: { host: 'localhost:3030' }
+  });
+
+  test.each(['disabled', 'approval'])('lets the first account register as an approved admin in %s mode', async (mode) => {
+    process.env.REGISTRATION_MODE = mode;
+    User.hasAnyUsers.mockResolvedValue(false);
+    mockFirstUserCreate();
+    const res = createResponse();
+    const next = jest.fn();
+
+    await authController.register(registerReq(), res, next);
+    await flushImmediate();
+
+    expect(next).not.toHaveBeenCalled();
+    expect(res.statusCode).toBe(201);
+    expect(User.create).toHaveBeenCalledWith(expect.objectContaining({
+      role: 'admin',
+      isVerified: true,
+      adminApproved: true
+    }));
+  });
+
+  test('still blocks registration in disabled mode once any account exists', async () => {
+    process.env.REGISTRATION_MODE = 'disabled';
+    User.hasAnyUsers.mockResolvedValue(true);
+    const res = createResponse();
+
+    await authController.register(registerReq(), res, jest.fn());
+
+    expect(res.statusCode).toBe(403);
+    expect(res.payload.registrationMode).toBe('disabled');
+    expect(User.create).not.toHaveBeenCalled();
+  });
+
+  test('registration config allows the first account in disabled mode only', async () => {
+    process.env.REGISTRATION_MODE = 'disabled';
+
+    User.hasAnyUsers.mockResolvedValue(false);
+    let res = createResponse();
+    await authController.getRegistrationConfig({}, res, jest.fn());
+    expect(res.payload).toEqual(expect.objectContaining({ registrationMode: 'disabled', allowRegistration: true }));
+
+    User.hasAnyUsers.mockResolvedValue(true);
+    res = createResponse();
+    await authController.getRegistrationConfig({}, res, jest.fn());
+    expect(res.payload).toEqual(expect.objectContaining({ registrationMode: 'disabled', allowRegistration: false }));
   });
 });

@@ -1,6 +1,7 @@
 jest.mock('axios', () => ({ get: jest.fn(), post: jest.fn() }));
 
-const { isIBKRCredentialError, IBKR_CREDENTIAL_ERROR_CODES, IBKR_REAUTH_INSTRUCTIONS } = require('../../src/services/brokerSync/ibkrService');
+const ibkrService = require('../../src/services/brokerSync/ibkrService');
+const { isIBKRCredentialError, IBKR_CREDENTIAL_ERROR_CODES, IBKR_REAUTH_INSTRUCTIONS } = ibkrService;
 
 describe('IBKR credential error classification', () => {
   test('known Flex Web Service credential codes are credential errors', () => {
@@ -26,5 +27,11 @@ describe('IBKR credential error classification', () => {
   test('reauth instructions tell the user where to generate a token', () => {
     expect(IBKR_REAUTH_INSTRUCTIONS).toMatch(/Flex Web Service Configuration/);
     expect(IBKR_REAUTH_INSTRUCTIONS).toMatch(/Reconnect/);
+  });
+
+  test('the expired-token (1012) message points to Reconnect', () => {
+    const message = ibkrService.getErrorMessage('1012', 'Token has expired.');
+    expect(message).toMatch(/choose Reconnect/);
+    expect(message).not.toMatch(/update this connection/);
   });
 });

@@ -1,6 +1,7 @@
 const { parseReportDateRange } = require('../utils/reportDateRange');
 const PlaidBalanceSnapshot = require('../models/PlaidBalanceSnapshot');
 const plaidFundingService = require('../services/plaid/plaidFundingService');
+const plaidClient = require('../services/plaid/plaidClient');
 
 function getPlaidErrorStatus(error, fallback = 500) {
   if (Number.isInteger(error.status) && error.status >= 400 && error.status < 600) {
@@ -102,7 +103,9 @@ const plaidController = {
   async getConnections(req, res) {
     try {
       const connections = await plaidFundingService.listConnections(req.user.id);
-      res.json({ success: true, data: connections });
+      // `configured` lets the UI hide the connect buttons on servers without
+      // PLAID_* credentials instead of failing on click.
+      res.json({ success: true, data: connections, configured: plaidClient.isConfigured() });
     } catch (error) {
       res.status(getPlaidErrorStatus(error)).json({
         success: false,

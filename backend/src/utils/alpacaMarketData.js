@@ -1,10 +1,11 @@
 const axios = require('axios');
 const cache = require('./cache');
+const { getEnvKey } = require('./envKeys');
 
 class AlpacaMarketDataClient {
   constructor() {
-    this.apiKeyId = process.env.ALPACA_API_KEY_ID;
-    this.apiSecretKey = process.env.ALPACA_API_SECRET_KEY;
+    this.apiKeyId = getEnvKey('ALPACA_API_KEY_ID');
+    this.apiSecretKey = getEnvKey('ALPACA_API_SECRET_KEY');
     this.baseURL = 'https://data.alpaca.markets/v1beta1';
 
     // Rate limiting: 200 calls/min for free tier
