@@ -2,6 +2,132 @@
 
 // CUSIP resolution is now handled by the cusipQueue module
 
+function hasValue(value) {
+  return value !== null && value !== undefined && value !== '';
+}
+
+/**
+ * The fills a stored execution record stands for, each with datetime/price.
+ *
+ * trades.executions holds several shapes. Fill-based importers store
+ * { action, datetime, price }. Position-tracking importers (tastytrade,
+ * Questrade, TradingView paper trades) store an opening fill as
+ * { entryTime, entryPrice } and a closing fill as { exitTime, exitPrice } with
+ * no datetime or price. Grouped round-trip records (and Questrade partial
+ * closes) carry both an entry and an exit. Comparing only datetime/entryTime
+ * meant a stored closing fill never matched, so re-importing the same file
+ * replayed the exit and opened a phantom position.
+ *
+ * Returns the record itself when it is already fill-shaped, otherwise copies
+ * with datetime/price filled in; the stored object is never modified.
+ */
+function storedExecutionFills(execution) {
+  if (!execution) return [];
+
+  if (hasValue(execution.datetime)) {
+    if (hasValue(execution.price)) return [execution];
+    return [{ ...execution, price: execution.entryPrice ?? execution.entry_price }];
+  }
+
+  const fills = [];
+  const entryTime = execution.entryTime || execution.entry_time;
+  if (entryTime) {
+    fills.push({ ...execution, datetime: entryTime, price: execution.price ?? execution.entryPrice ?? execution.entry_price, fill_leg: 'entry' });
+  }
+  const exitTime = execution.exitTime || execution.exit_time;
+  if (exitTime) {
+    fills.push({ ...execution, datetime: exitTime, price: execution.exitPrice ?? execution.exit_price ?? execution.price, fill_leg: 'exit' });
+  }
+  return fills;
+}
+
+/**
+ * Quantity still open on a stored position, worked out from its executions.
+ *
+ * trades.quantity on an open trade is the total quantity entered, not what is
+ * left after partial closes, so a parser that seeds its running position from
+ * it over-counts. Position-tracking importers used to be rescued by replaying
+ * the stored exit as a new fill; with exits now recognised as duplicates they
+ * need the real remainder. Returns null when the shapes are ambiguous (e.g. a
+ * datetime fill labelled only long/short), so the caller keeps trades.quantity.
+ */
+function openQuantityFromStoredExecutions(executions, positionSide) {
+  const side = String(positionSide || '').toLowerCase();
+  if (!Array.isArray(executions) || executions.length === 0 || (side !== 'long' && side !== 'short')) return null;
+
+  let net = 0;
+  for (const execution of executions) {
+    if (!execution) continue;
+    const quantity = Math.abs(Number(execution.quantity));
+    if (!Number.isFinite(quantity) || quantity === 0) continue;
+    const label = String(execution.action || execution.side || '').trim().toLowerCase();
+
+    if (label === 'long' || label === 'short') {
+      // Position-side label: an entry record opens, an exit record closes and
+      // a record carrying both is a flat round trip.
+      const hasEntry = hasValue(execution.entryTime) || hasValue(execution.entry_time);
+      const hasExit = hasValue(execution.exitTime) || hasValue(execution.exit_time);
+      if (!hasEntry && !hasExit) return null;
+      if (hasEntry && hasExit) continue;
+      net += hasEntry ? quantity : -quantity;
+    } else if (/\b(buy|bot|cover)\b/.test(label)) {
+      net += side === 'long' ? quantity : -quantity;
+    } else if (/\b(sell|sold|sld)\b/.test(label)) {
+      net += side === 'short' ? quantity : -quantity;
+    } else {
+      return null;
+    }
+  }
+  return net > 1e-9 ? net : null;
+}
+
+/**
+ * Fill direction (buy/sell) of a fill from storedExecutionFills, or the raw
+ * action/side when the record does not say which leg it is.
+ * Entry/exit records label the opening fill with the position side
+ * (long/short), so long opens with a buy and closes with a sell.
+ */
+function storedFillDirection(fill) {
+  // A long/short label is the position side whether it sits in action or
+  // side (openQuantityFromStoredExecutions and grouping read both the same).
+  const action = String(fill.action || fill.side || '').toLowerCase();
+  if (!fill.fill_leg || (action !== 'long' && action !== 'short')) return action;
+  const opensWithBuy = action === 'long';
+  return (fill.fill_leg === 'entry') === opensWithBuy ? 'buy' : 'sell';
+}
+
+/**
+ * A fill that reversed a position is stored as two executions (the closing
+ * leg on the old trade, the opening leg on the new one) at the same time and
+ * price. On a re-import the raw fill matches neither leg on quantity, so it
+ * looked new and grew or opened a phantom position. Treat it as a duplicate
+ * when stored fills at that time/price and in its direction add up to it.
+ */
+function isReversalSplitDuplicate(execution, keys, context) {
+  if (!execution || !execution.datetime || !context || !context.existingExecutions) return false;
+  const newTime = new Date(execution.datetime).getTime();
+  if (isNaN(newTime)) return false;
+  const newAction = execution.action ? String(execution.action).toLowerCase() : null;
+
+  return keys.some(key => {
+    const stored = context.existingExecutions[key];
+    if (!Array.isArray(stored) || stored.length < 2) return false;
+
+    const legs = stored.flatMap(storedExecutionFills).filter(existing => {
+      const existingAction = storedFillDirection(existing);
+      if (existingAction && newAction && existingAction !== newAction) return false;
+      const existingTime = new Date(existing.datetime).getTime();
+      return !isNaN(existingTime)
+        && Math.abs(existingTime - newTime) <= 1000
+        && Math.abs((existing.price || 0) - (execution.price || 0)) < 0.01;
+    });
+    if (legs.length < 2) return false;
+
+    const legTotal = legs.reduce((sum, leg) => sum + (Number(leg.quantity) || 0), 0);
+    return Math.abs(legTotal - Number(execution.quantity)) < 1e-6;
+  });
+}
+
 /**
  * Check if an execution already exists in any existing trade
  * @param {Object} execution - The execution to check
@@ -37,20 +163,19 @@ function isExecutionDuplicate(execution, symbol, context) {
     // Trade numbers alone are not unique enough for Lightspeed fills.
     // Only treat them as duplicates when the fill details also align.
     if (execution.tradeNumber && existingExec.tradeNumber) {
-      const existingDatetime = existingExec.datetime || existingExec.entryTime;
-      const existingPrice = existingExec.price ?? existingExec.entryPrice;
-      const existingTime = existingDatetime ? new Date(existingDatetime).getTime() : NaN;
-      const newTime = new Date(execution.datetime).getTime();
-
       if (String(existingExec.tradeNumber) !== String(execution.tradeNumber)) {
         return false;
       }
 
-      return !isNaN(existingTime) &&
-             !isNaN(newTime) &&
-             Math.abs(existingTime - newTime) <= 1000 &&
-             Number(existingExec.quantity) === Number(execution.quantity) &&
-             Math.abs((existingPrice || 0) - (execution.price || 0)) < 0.01;
+      const newTime = new Date(execution.datetime).getTime();
+      return storedExecutionFills(existingExec).some(existingFill => {
+        const existingTime = new Date(existingFill.datetime).getTime();
+        return !isNaN(existingTime) &&
+               !isNaN(newTime) &&
+               Math.abs(existingTime - newTime) <= 1000 &&
+               Number(existingFill.quantity) === Number(execution.quantity) &&
+               Math.abs((existingFill.price || 0) - (execution.price || 0)) < 0.01;
+      });
     }
 
     const executionId = execution.execution_id ?? execution.executionId ?? execution.ibExecID;
@@ -63,34 +188,32 @@ function isExecutionDuplicate(execution, symbol, context) {
     if (tradeId && existingTradeId) {
       return String(tradeId) === String(existingTradeId);
     }
+    // Broker ids the checks above do not read (IBExecID, TradeID), on the
+    // record itself: a stored record with no times yields no fills below.
     if (executionIdentityMatches(execution, existingExec)) {
       return true;
     }
 
-    // Fallback to timestamp + quantity + price matching
-    // Handle both naming conventions: datetime/price OR entryTime/entryPrice
-    const existingDatetime = existingExec.datetime || existingExec.entryTime;
-    const existingPrice = existingExec.price ?? existingExec.entryPrice;
-
-    // Skip if datetime is missing
-    if (!existingDatetime) {
-      return false;
-    }
-
-    const existingTime = new Date(existingDatetime).getTime();
+    // No shared identifier: compare against every fill the stored record
+    // holds (entry and/or exit) by timestamp + quantity + price.
     const newTime = new Date(execution.datetime).getTime();
+    return storedExecutionFills(existingExec).some(existingFill => {
+      if (executionIdentityMatches(execution, existingFill)) {
+        return true;
+      }
 
-    // Skip if dates are invalid
-    if (isNaN(existingTime) || isNaN(newTime)) {
-      return false;
-    }
+      const existingTime = new Date(existingFill.datetime).getTime();
 
-    const timeDiff = Math.abs(existingTime - newTime);
+      // Skip if dates are invalid
+      if (isNaN(existingTime) || isNaN(newTime)) {
+        return false;
+      }
 
-    // Allow up to 1 second difference in timestamps (some brokers round differently)
-    return timeDiff <= 1000 &&
-           existingExec.quantity === execution.quantity &&
-           Math.abs((existingPrice || 0) - (execution.price || 0)) < 0.01;
+      // Allow up to 1 second difference in timestamps (some brokers round differently)
+      return Math.abs(existingTime - newTime) <= 1000 &&
+             existingFill.quantity === execution.quantity &&
+             Math.abs((existingFill.price || 0) - (execution.price || 0)) < 0.01;
+    });
   });
 }
 
@@ -110,7 +233,10 @@ function isExecutionDuplicateMultiKey(execution, keys, context) {
 module.exports = {
   isExecutionDuplicate,
   isExecutionDuplicateMultiKey,
-  executionIdentityMatches
+  executionIdentityMatches,
+  storedExecutionFills,
+  isReversalSplitDuplicate,
+  openQuantityFromStoredExecutions
 };
 function executionIdentityMatches(left, right) {
   if (!left || !right) return false;

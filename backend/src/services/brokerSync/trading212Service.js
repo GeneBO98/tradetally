@@ -40,7 +40,12 @@ class Trading212Service extends OAuthBrokerBase {
     super({
       brokerType: 'trading212',
       displayName: 'Trading 212',
-      logPrefix: 'TRADING212'
+      logPrefix: 'TRADING212',
+      // The public API covers Invest and Stocks ISA accounts, which cannot
+      // short: a sell with no tracked buy is skipped, never stored as a short.
+      allowShort: false,
+      // mapExecutionToFill's orderId is the fill id (fill.id), unique per fill.
+      orderIdIsFillId: true
     });
   }
 
@@ -77,20 +82,10 @@ class Trading212Service extends OAuthBrokerBase {
   }
 
   async syncTrades(connection, options = {}) {
-    const { startDate, endDate, syncLogId } = options;
     if (!connection.trading212ApiKey || !connection.trading212ApiSecret) {
       throw new Error('Trading 212 credentials are missing. Reconnect the broker account.');
     }
-
-    if (syncLogId) await BrokerConnection.updateSyncLog(syncLogId, 'fetching');
-    const rawExecutions = await this.fetchExecutions(connection, { startDate, endDate });
-    if (syncLogId) {
-      await BrokerConnection.updateSyncLog(syncLogId, 'parsing', { tradesFetched: rawExecutions.length });
-    }
-
-    const trades = this.mapExecutionsToTrades(rawExecutions, connection);
-    if (syncLogId) await BrokerConnection.updateSyncLog(syncLogId, 'importing');
-    return this.importTrades(connection.userId, connection.id, trades);
+    return this.syncFillHistory(connection, options, window => this.fetchExecutions(connection, window));
   }
 
   async fetchExecutions(connection, { startDate, endDate } = {}) {
@@ -220,6 +215,10 @@ class Trading212Service extends OAuthBrokerBase {
       currency: fill.walletImpact?.currency || order.currency || order.instrument?.currency || null,
       fxRate: fill.walletImpact?.fxRate ?? null
     };
+  }
+
+  executionExtra(fill) {
+    return { currency: fill.currency || null, fx_rate: fill.fxRate ?? null };
   }
 
   toExecutionData(fill, type) {

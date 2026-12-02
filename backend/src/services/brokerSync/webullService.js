@@ -47,7 +47,10 @@ class WebullService extends OAuthBrokerBase {
       // Scope is issued per app during Webull's manual registration; override
       // via env if your app was granted a different scope string.
       scope: process.env.WEBULL_SCOPE || 'user:trade:wr',
-      apiBase: `${baseUrl}/oauth-openapi`
+      apiBase: `${baseUrl}/oauth-openapi`,
+      // Order history returns one record per order (filled_quantity grows
+      // while it fills), so the order id is the fill identity.
+      orderIdIsFillId: true
     });
     this.app_key = process.env.WEBULL_APP_KEY;
     this.app_secret = process.env.WEBULL_APP_SECRET;

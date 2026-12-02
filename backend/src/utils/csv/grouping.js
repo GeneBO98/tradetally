@@ -337,8 +337,13 @@ function normalizeExecutionCollections(trades) {
       trade[field] = trade[field]
         .filter(Boolean)
         .sort((left, right) => {
-          const leftTime = new Date(left.datetime || left.entryTime || left.entry_time || 0).getTime();
-          const rightTime = new Date(right.datetime || right.entryTime || right.entry_time || 0).getTime();
+          // Closing fills stored as { exitTime, exitPrice } have no datetime or
+          // entryTime; without exitTime they sorted to the epoch, ahead of the
+          // fill they close, and a partial close looked like a reversal.
+          const fillTime = execution => execution.datetime || execution.entryTime || execution.entry_time ||
+            execution.exitTime || execution.exit_time || 0;
+          const leftTime = new Date(fillTime(left)).getTime();
+          const rightTime = new Date(fillTime(right)).getTime();
           if (leftTime !== rightTime) {
             return leftTime - rightTime;
           }

@@ -1,39 +1,6 @@
-const { isExecutionDuplicateMultiKey } = require('../dedup');
+const { isExecutionDuplicateMultiKey, isReversalSplitDuplicate } = require('../dedup');
 const { extractAccountFromRecord } = require('../detect');
 const { parseDate, parseDateTime, getExecutionTimeBounds } = require('../shared');
-
-/**
- * A fill that reversed a position was stored as two executions (closing leg +
- * opening leg) with the same time, price and action. Treat the raw fill as a
- * duplicate when stored executions at that time/price add up to its quantity,
- * so a re-import of the same statement does not open a phantom position.
- */
-function isReversalSplitDuplicate(execution, keys, context) {
-  if (!execution || !execution.datetime || !context || !context.existingExecutions) return false;
-  const newTime = new Date(execution.datetime).getTime();
-  if (isNaN(newTime)) return false;
-
-  return keys.some(key => {
-    const stored = context.existingExecutions[key];
-    if (!Array.isArray(stored) || stored.length < 2) return false;
-
-    const legs = stored.filter(existing => {
-      if (!existing) return false;
-      const existingDatetime = existing.datetime || existing.entryTime;
-      const existingPrice = existing.price ?? existing.entryPrice;
-      const existingTime = existingDatetime ? new Date(existingDatetime).getTime() : NaN;
-      const existingAction = existing.action || existing.side;
-      if (existingAction && execution.action && existingAction !== execution.action) return false;
-      return !isNaN(existingTime)
-        && Math.abs(existingTime - newTime) <= 1000
-        && Math.abs((existingPrice || 0) - (execution.price || 0)) < 0.01;
-    });
-    if (legs.length < 2) return false;
-
-    const legTotal = legs.reduce((sum, leg) => sum + (Number(leg.quantity) || 0), 0);
-    return Math.abs(legTotal - Number(execution.quantity)) < 1e-6;
-  });
-}
 
 async function parseThinkorswimTransactions(records, existingPositions = {}, context = {}) {
   console.log(`Processing ${records.length} thinkorswim transaction records`);
