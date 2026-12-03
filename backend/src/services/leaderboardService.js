@@ -401,13 +401,25 @@ class LeaderboardService {
     const anonymousNames = await this.generateAnonymousNames(scores.map(score => score.user_id));
 
     await db.withTransaction(async (client) => {
+      // Account deletion locks the user before cascading to leaderboard entries.
+      // Take parent locks first too, otherwise clearing entries and then checking
+      // the user FK during INSERT can deadlock against that cascade.
+      const users = await client.query(
+        'SELECT id FROM users WHERE id = ANY($1::uuid[]) ORDER BY id FOR KEY SHARE',
+        [scores.map(score => score.user_id)]
+      );
+      const existingUserIds = new Set(users.rows.map(user => user.id));
+      // Scores were calculated outside this transaction; a user may since have
+      // been deleted. Keep the remaining ranks consecutive.
+      const currentScores = scores.filter(score => existingUserIds.has(score.user_id));
+
       // Clear existing entries for this period
       await client.query(
         'DELETE FROM leaderboard_entries WHERE leaderboard_id = $1 AND DATE(recorded_at) = CURRENT_DATE',
         [leaderboardId]
       );
 
-      if (scores.length === 0) {
+      if (currentScores.length === 0) {
         return;
       }
 
@@ -416,8 +428,8 @@ class LeaderboardService {
       const params = [];
       let paramIndex = 1;
 
-      for (let i = 0; i < scores.length; i++) {
-        const score = scores[i];
+      for (let i = 0; i < currentScores.length; i++) {
+        const score = currentScores[i];
         const rank = i + 1;
 
         values.push(`($${paramIndex++}, $${paramIndex++}, $${paramIndex++}, $${paramIndex++}, $${paramIndex++}, $${paramIndex++}, CURRENT_TIMESTAMP)`);

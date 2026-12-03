@@ -7,6 +7,8 @@ const db = require('../../src/config/database');
 const User = require('../../src/models/User');
 
 describe('User.deleteUser', () => {
+  beforeEach(() => jest.resetAllMocks());
+
   test('deletes all user-owned jobs before deleting trades', async () => {
     const calls = [];
     const client = {
@@ -52,5 +54,63 @@ describe('User.deleteUser', () => {
       'user@example.com'
     ]);
     expect(client.release).toHaveBeenCalled();
+  });
+
+  function deletionClient(error) {
+    return {
+      query: jest.fn(async sql => {
+        if (String(sql).includes('SELECT id, username, email, tier')) {
+          return { rows: [{ username: 'trader', email: 'user@example.com', trade_count: '3' }] };
+        }
+        if (String(sql).includes('DELETE FROM users') && error) throw error;
+        return { rows: [], rowCount: 1 };
+      }),
+      release: jest.fn()
+    };
+  }
+
+  test('rolls back and retries the entire deletion after a deadlock', async () => {
+    const first = deletionClient(Object.assign(new Error('deadlock detected'), { code: '40P01' }));
+    const second = deletionClient();
+    db.pool.connect.mockResolvedValueOnce(first).mockResolvedValueOnce(second);
+
+    await expect(User.deleteUser('user-1')).resolves.toBe(true);
+
+    expect(first.query).toHaveBeenCalledWith('ROLLBACK');
+    expect(first.query).not.toHaveBeenCalledWith('COMMIT');
+    expect(first.release).toHaveBeenCalledTimes(1);
+    expect(first.release.mock.invocationCallOrder[0]).toBeLessThan(second.query.mock.invocationCallOrder[0]);
+    expect(second.query).toHaveBeenCalledWith('BEGIN');
+    expect(second.query).toHaveBeenCalledWith('SELECT id FROM users WHERE id = $1 FOR UPDATE', ['user-1']);
+    expect(second.query.mock.calls.some(([sql]) => sql.includes('INSERT INTO account_deletions'))).toBe(true);
+    expect(second.query).toHaveBeenCalledWith('COMMIT');
+    expect(second.release).toHaveBeenCalledTimes(1);
+  });
+
+  test('stops after three deadlocked attempts', async () => {
+    const error = Object.assign(new Error('deadlock detected'), { code: '40P01' });
+    const clients = Array.from({ length: 3 }, () => deletionClient(error));
+    clients.forEach(client => db.pool.connect.mockResolvedValueOnce(client));
+
+    await expect(User.deleteUser('user-1')).rejects.toBe(error);
+
+    expect(db.pool.connect).toHaveBeenCalledTimes(3);
+    for (const client of clients) {
+      expect(client.query).toHaveBeenCalledWith('ROLLBACK');
+      expect(client.query).not.toHaveBeenCalledWith('COMMIT');
+      expect(client.release).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  test('does not retry unrelated database errors', async () => {
+    const error = Object.assign(new Error('foreign key violation'), { code: '23503' });
+    const client = deletionClient(error);
+    db.pool.connect.mockResolvedValueOnce(client);
+
+    await expect(User.deleteUser('user-1')).rejects.toBe(error);
+
+    expect(db.pool.connect).toHaveBeenCalledTimes(1);
+    expect(client.query).toHaveBeenCalledWith('ROLLBACK');
+    expect(client.release).toHaveBeenCalledTimes(1);
   });
 });
