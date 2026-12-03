@@ -1,7 +1,7 @@
 import { fileURLToPath, URL } from 'node:url'
 import { defineConfig, loadEnv } from 'vite'
 import vue from '@vitejs/plugin-vue'
-import pkg from './package.json'
+import pkg from './package.json' with { type: 'json' }
 
 // Route view chunks are lazy-imported, so they're only discovered after the
 // entry chunk downloads, parses, and the router matches — a serial waterfall

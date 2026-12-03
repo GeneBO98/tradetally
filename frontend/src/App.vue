@@ -225,6 +225,9 @@ function reloadApp() {
 }
 
 function handleRuntimeError(event) {
+  // Non-fatal diagnostics (unhandled rejections, browser extensions) are
+  // logged without replacing the active page with the crash screen.
+  if (event.detail?.fatal === false) return
   runtimeError.value = event.detail || { message: 'Unexpected application error' }
 }
 

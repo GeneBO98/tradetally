@@ -7,12 +7,24 @@ import { useAuthStore } from './stores/auth'
 import { useAnalytics } from './composables/useAnalytics'
 import { initPwaInstall } from './composables/usePwaInstall'
 import { initializeGrowthBook, updateGrowthBookContext } from './services/growthbook'
+import { createChunkLoadRecovery } from './utils/chunkLoadRecovery'
 import { installDialogBehavior } from './lib/dialogBehavior'
 
 const app = createApp(App)
 initPwaInstall()
 const AUTH_BOOTSTRAP_TIMEOUT_MS = 4000
 const GROWTHBOOK_BOOTSTRAP_TIMEOUT_MS = 1500
+const recoverChunkLoad = createChunkLoadRecovery()
+
+// Register before app.use(router), which starts the initial navigation. The
+// address bar still points at the old page when an async route import fails.
+router.onError((error, to) => {
+  if (recoverChunkLoad(error, router.resolve(to).href)) return
+  console.error('Router navigation error:', error)
+  window.dispatchEvent(new CustomEvent('app-runtime-error', {
+    detail: { message: error?.message || 'Navigation failed', stack: error?.stack || '' }
+  }))
+})
 
 app.use(createPinia())
 // router is installed inside bootstrap() after checkAuth() so the initial
@@ -20,6 +32,7 @@ app.use(createPinia())
 // the router guard fire before the /auth/me response arrives, causing users
 // with a valid token cookie but a missing csrf_token to be sent to /login.
 app.config.errorHandler = (error, _instance, info) => {
+  if (recoverChunkLoad(error)) return
   const message = error?.message || String(error || 'Unexpected application error')
   const stack = error?.stack || ''
 
@@ -27,25 +40,49 @@ app.config.errorHandler = (error, _instance, info) => {
   window.dispatchEvent(new CustomEvent('app-runtime-error', {
     detail: {
       message,
-      info
+      info,
+      stack
     }
   }))
 }
 
+const EXTENSION_FRAME = /(?:chrome|moz|safari-web|safari)-extension:\/\/|webkit-masked-url/i
+
+function isExtensionError(error) {
+  return EXTENSION_FRAME.test(error?.stack || '')
+}
+
 window.addEventListener('error', (event) => {
+  if (recoverChunkLoad(event.error)) {
+    event.preventDefault()
+    return
+  }
   console.error('Unhandled window error:', event.error || event.message)
   window.dispatchEvent(new CustomEvent('app-runtime-error', {
     detail: {
-      message: event.error?.message || event.message || 'Unexpected window error'
+      message: event.error?.message || event.message || 'Unexpected window error',
+      stack: event.error?.stack || '',
+      // An extension's crash is not ours to display; record it only.
+      fatal: !isExtensionError(event.error)
     }
   }))
 })
 
+// A rejected promise nobody awaited does not mean the view stopped rendering:
+// Vue's errorHandler above already covers async failures inside components, so
+// what reaches here is background work, third-party scripts and extensions.
+// Log it, but leave the page alone so extensions cannot crash the view.
 window.addEventListener('unhandledrejection', (event) => {
+  if (recoverChunkLoad(event.reason)) {
+    event.preventDefault()
+    return
+  }
   console.error('Unhandled promise rejection:', event.reason)
   window.dispatchEvent(new CustomEvent('app-runtime-error', {
     detail: {
-      message: event.reason?.message || 'Unhandled promise rejection'
+      message: event.reason?.message || 'Unhandled promise rejection',
+      stack: event.reason?.stack || '',
+      fatal: false
     }
   }))
 })
@@ -96,7 +133,18 @@ async function bootstrap() {
   // chunk load. For anonymous visitors the guard returns synchronously, so this
   // resolves as soon as the view chunk loads (no auth wait); for cookie-bearing
   // visitors the guard awaits authReady first, keeping refresh free of flicker.
-  await router.isReady()
+  try {
+    await router.isReady()
+  } catch (error) {
+    if (recoverChunkLoad(error)) return
+    // Initial navigation failures happen before App's error listener exists.
+    // Mount the shell so a persistent failure offers Reload.
+    app.mount('#app')
+    window.dispatchEvent(new CustomEvent('app-runtime-error', {
+      detail: { message: error?.message || 'Navigation failed', stack: error?.stack || '' }
+    }))
+    return
+  }
 
   app.mount('#app')
   // Escape, focus trap, scroll lock and focus restore for every dialog
