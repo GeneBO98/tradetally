@@ -12,6 +12,8 @@ const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 // Pre-market opens 04:00 ET, after-hours closes 20:00 ET.
 const EXTENDED_SESSION_START_MINUTES = 4 * 60;
 const EXTENDED_SESSION_END_MINUTES = 20 * 60;
+const REGULAR_SESSION_START_MINUTES = 9 * 60 + 30;
+const REGULAR_SESSION_END_MINUTES = 16 * 60;
 
 // Window where company news is worth polling hourly.
 const NEWS_PEAK_START_MINUTES = 6 * 60;
@@ -89,9 +91,29 @@ function lastExtendedSessionClose(date = new Date()) {
   return new Date(wallClockAsUtc - offsetMinutes * 60 * 1000);
 }
 
+/**
+ * Start (weekday 09:30 ET) of the regular session in progress at `date`, or
+ * null outside it. Finnhub's /quote stays pinned to the 16:00 close outside
+ * regular hours, and a quote taken before the open still carries the previous
+ * session's close, so streamed prices are only merged inside this window.
+ * Exchange holidays are not modelled; nothing trades on them anyway.
+ */
+function currentRegularSessionStart(date = new Date()) {
+  const now = easternParts(date);
+  if (!isWeekday(now.weekday)
+    || now.minutes < REGULAR_SESSION_START_MINUTES
+    || now.minutes >= REGULAR_SESSION_END_MINUTES) {
+    return null;
+  }
+  // ET offsets are whole hours, so dropping seconds in UTC drops them in ET.
+  const minuteStart = Math.floor(date.getTime() / 60000) * 60000;
+  return new Date(minuteStart - (now.minutes - REGULAR_SESSION_START_MINUTES) * 60000);
+}
+
 module.exports = {
   MARKET_TIME_ZONE,
   easternParts,
+  currentRegularSessionStart,
   isExtendedHoursSession,
   isNewsPeakWindow,
   lastExtendedSessionClose

@@ -6,7 +6,8 @@ const historicalPriceCache = require('../utils/historicalPriceCache');
 const { uuidv4 } = require('../utils/uuid');
 const TierService = require('./tierService');
 const MarketDataActivityService = require('./marketDataActivityService');
-const { isExtendedHoursSession, lastExtendedSessionClose } = require('../utils/usMarketSchedule');
+const { isExtendedHoursSession, lastExtendedSessionClose, currentRegularSessionStart } = require('../utils/usMarketSchedule');
+const finnhubStream = require('./finnhubStreamService');
 const NotificationPreferenceService = require('./notificationPreferenceService');
 const pushNotificationService = require('./pushNotificationService');
 const EmailService = require('./emailService');
@@ -23,6 +24,28 @@ class PriceMonitoringService {
     this.skippedSymbols = new Set();
     this.symbolOffset = 0; // Round-robin offset for batching
     this.maxSymbolsPerCycle = parseInt(process.env.PRICE_MONITOR_MAX_SYMBOLS, 10) || 25;
+
+    // Real-time stream (Finnhub WebSocket). Streamed symbols skip REST
+    // polling while they keep trading; everything else is polled as before.
+    this.stream = finnhubStream;
+    this.streamFlushTimer = null;
+    this.streamFlushMs = 3000;
+    // A streamed symbol that has not traded for this long goes back to polling
+    // (2 min matches the open-positions freshness window on price_monitoring).
+    this.streamSilenceFallbackMs = parseInt(process.env.PRICE_MONITOR_STREAM_SILENCE_MS, 10) || 2 * 60 * 1000;
+    // Streamed symbols still get a REST quote this often, to refresh the
+    // previous close, day range and historical_prices row.
+    this.streamRestRefreshMs = parseInt(process.env.PRICE_MONITOR_STREAM_REST_REFRESH_MS, 10) || 15 * 60 * 1000;
+    // symbol -> { previousClose, at }: from the last successful REST quote.
+    // Stream trades only carry a price, so day change is computed from this.
+    this.quoteBaselines = new Map();
+    // symbol -> time a streamed price was last saved to price_monitoring.
+    this.streamWrittenAt = new Map();
+    this.minStreamAlertCheckMs = 10 * 1000;
+    this.lastStreamAlertCheckAt = 0;
+    this.streamAlertTimer = null;
+    this.alertCheckPromise = null;
+    this.alertCheckQueued = false;
   }
 
   getUnsupportedQuoteReason(symbol) {
@@ -66,6 +89,13 @@ class PriceMonitoringService {
       this.monitoringInterval.unref();
     }
 
+    if (this.stream.start()) {
+      this.streamFlushTimer = setInterval(() => {
+        this.flushStreamTrades().catch(error => logger.error('Error flushing streamed prices:', error));
+      }, this.streamFlushMs);
+      this.streamFlushTimer.unref?.();
+    }
+
     console.log(`Price monitoring service started with ${this.intervalMs}ms interval`);
   }
 
@@ -81,6 +111,15 @@ class PriceMonitoringService {
       clearInterval(this.monitoringInterval);
       this.monitoringInterval = null;
     }
+    if (this.streamFlushTimer) {
+      clearInterval(this.streamFlushTimer);
+      this.streamFlushTimer = null;
+    }
+    if (this.streamAlertTimer) {
+      clearTimeout(this.streamAlertTimer);
+      this.streamAlertTimer = null;
+    }
+    this.stream.stop();
 
     console.log('Price monitoring service stopped');
   }
@@ -121,11 +160,13 @@ class PriceMonitoringService {
     );
     const activeUserSet = activeUserIds ? new Set(activeUserIds) : null;
 
-    const symbols = new Set(openTradeResult.rows.map(row => row.symbol));
-    for (const row of proFeatureResult.rows) {
-      const userId = String(row.user_id);
-      if (!proUserIds.has(userId)) continue;
-      if (row.is_alert || !activeUserSet || activeUserSet.has(userId)) {
+    // Priority order (the stream takes the first N): active price alerts,
+    // then open trades, then watchlist and holdings symbols.
+    const proRows = proFeatureResult.rows.filter(row => proUserIds.has(String(row.user_id)));
+    const symbols = new Set(proRows.filter(row => row.is_alert).map(row => row.symbol));
+    for (const row of openTradeResult.rows) symbols.add(row.symbol);
+    for (const row of proRows) {
+      if (row.is_alert || !activeUserSet || activeUserSet.has(String(row.user_id))) {
         symbols.add(row.symbol);
       }
     }
@@ -160,6 +201,15 @@ class PriceMonitoringService {
   async monitorPrices() {
     try {
       let allSymbols = await this.getMonitoredSymbols();
+
+      if (this.stream.isEnabled()) {
+        this.stream.setSymbols(allSymbols.filter(symbol => this.isStreamableSymbol(symbol)));
+        const polled = allSymbols.filter(symbol => !this.isCoveredByStream(symbol));
+        if (polled.length < allSymbols.length) {
+          logger.debug(`${allSymbols.length - polled.length} symbols covered by the real-time stream`);
+        }
+        allSymbols = polled;
+      }
 
       if (!isExtendedHoursSession()) {
         const monitoredCount = allSymbols.length;
@@ -313,6 +363,10 @@ class PriceMonitoringService {
         return false;
       }
 
+      if (!finnhub.isCryptoSymbol(symbol) && Number(priceData.pc) > 0) {
+        this.quoteBaselines.set(symbol, { previousClose: Number(priceData.pc), at: Date.now() });
+      }
+
       // Success - clear any previous failures
       if (this.failedSymbols.has(symbol)) {
         logger.info(`${symbol} is now working again via ${dataSource}`);
@@ -368,11 +422,115 @@ class PriceMonitoringService {
     }
   }
 
+  isStreamableSymbol(symbol) {
+    return !finnhub.isCryptoSymbol(symbol) && !this.getUnsupportedQuoteReason(symbol);
+  }
+
+  // A REST quote from today's regular session gives the previous close that
+  // streamed trades are measured against. Earlier quotes may carry the prior
+  // session's close, which would produce a wrong day change (and false
+  // percent-change alerts). Outside regular hours /quote stays on the 16:00
+  // close, so streamed prices are not merged then either.
+  hasSessionBaseline(symbol, now = new Date()) {
+    const sessionStart = currentRegularSessionStart(now);
+    const baseline = this.quoteBaselines.get(symbol);
+    return Boolean(sessionStart && baseline && baseline.at >= sessionStart.getTime());
+  }
+
+  isCoveredByStream(symbol, now = new Date()) {
+    if (!this.hasSessionBaseline(symbol, now)) return false;
+    if (now.getTime() - this.quoteBaselines.get(symbol).at >= this.streamRestRefreshMs) return false;
+    // Covered only once a streamed price has actually been saved recently.
+    const writtenAt = this.streamWrittenAt.get(symbol);
+    if (writtenAt === undefined || now.getTime() - writtenAt > this.streamSilenceFallbackMs) return false;
+    return this.stream.isCovered(symbol, this.streamSilenceFallbackMs);
+  }
+
+  // Write the latest streamed trade per symbol to price_monitoring. Only
+  // during regular hours and only for symbols with a baseline from today's
+  // session; the REST cycle handles everything else.
+  async flushStreamTrades(now = new Date()) {
+    const trades = this.stream.drainTrades();
+    if (trades.size === 0 || !currentRegularSessionStart(now)) return 0;
+
+    const symbols = [];
+    const prices = [];
+    const changes = [];
+    const percents = [];
+    for (const [symbol, { price }] of trades) {
+      if (!this.hasSessionBaseline(symbol, now)) continue;
+      const { previousClose } = this.quoteBaselines.get(symbol);
+      symbols.push(symbol);
+      prices.push(price);
+      changes.push(price - previousClose);
+      percents.push(((price - previousClose) / previousClose) * 100);
+    }
+    if (symbols.length === 0) return 0;
+
+    const result = await db.query(`
+      UPDATE price_monitoring pm SET
+        previous_price = pm.current_price,
+        current_price = v.price,
+        price_change = v.change,
+        percent_change = v.pct,
+        last_updated = CURRENT_TIMESTAMP,
+        data_source = 'finnhub_stream'
+      FROM unnest($1::text[], $2::numeric[], $3::numeric[], $4::numeric[]) AS v(symbol, price, change, pct)
+      WHERE pm.symbol = v.symbol
+      RETURNING pm.symbol
+    `, [symbols, prices, changes, percents]);
+
+    const written = result.rows.map(row => row.symbol);
+    for (const symbol of written) this.streamWrittenAt.set(symbol, now.getTime());
+    if (written.length > 0) {
+      await this.scheduleStreamAlertCheck(now);
+    }
+    return written.length;
+  }
+
+  // Check alerts after streamed writes at most every minStreamAlertCheckMs.
+  // A write inside the window schedules a check at its end rather than being
+  // dropped, so the last price before a quiet spell is still evaluated.
+  async scheduleStreamAlertCheck(now = new Date()) {
+    const waitMs = this.lastStreamAlertCheckAt + this.minStreamAlertCheckMs - now.getTime();
+    if (waitMs <= 0) {
+      this.lastStreamAlertCheckAt = now.getTime();
+      await this.checkAlerts();
+      return;
+    }
+    if (this.streamAlertTimer) return;
+    this.streamAlertTimer = setTimeout(() => {
+      this.streamAlertTimer = null;
+      this.lastStreamAlertCheckAt = Date.now();
+      this.checkAlerts().catch(error => logger.error('Error checking alerts after streamed prices:', error));
+    }, waitMs);
+    this.streamAlertTimer.unref?.();
+  }
+
   isProviderCapacityError(error) {
     return error?.code === 'FINNHUB_SCHEDULER_SKIPPED' || error?.code === 'FINNHUB_SCHEDULER_TIMEOUT';
   }
 
-  async checkAlerts() {
+  // The REST cycle and the stream flush both check alerts. Run one check at
+  // a time (a second request reruns once the first finishes) so an alert is
+  // never triggered twice before its triggered_at is saved.
+  checkAlerts() {
+    if (this.alertCheckPromise) {
+      this.alertCheckQueued = true;
+      return this.alertCheckPromise;
+    }
+    this.alertCheckPromise = (async () => {
+      do {
+        this.alertCheckQueued = false;
+        await this.runAlertCheck();
+      } while (this.alertCheckQueued);
+    })().finally(() => {
+      this.alertCheckPromise = null;
+    });
+    return this.alertCheckPromise;
+  }
+
+  async runAlertCheck() {
     try {
       // Get all active alerts with current prices
       const alertsQuery = `
@@ -691,6 +849,7 @@ class PriceMonitoringService {
       isRunning: this.isRunning,
       intervalMs: this.intervalMs,
       emailConfigured: this.isEmailConfigured(),
+      stream: this.stream.getStatus(),
       lastCheck: new Date().toISOString()
     };
   }

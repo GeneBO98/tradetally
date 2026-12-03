@@ -1,4 +1,5 @@
 const {
+  currentRegularSessionStart,
   isExtendedHoursSession,
   isNewsPeakWindow,
   lastExtendedSessionClose
@@ -25,5 +26,16 @@ describe('usMarketSchedule', () => {
     ['Sunday after spring-forward -> Friday 20:00 EST', '2026-03-09T03:00:00Z', '2026-03-07T01:00:00.000Z']
   ])('last close %s', (_label, iso, expected) => {
     expect(lastExtendedSessionClose(new Date(iso)).toISOString()).toBe(expected);
+  });
+
+  test.each([
+    ['weekday morning (EST)', '2026-12-01T15:00:27Z', '2026-12-01T14:30:00.000Z'],
+    ['weekday last minute (EDT)', '2026-07-01T19:59:00Z', '2026-07-01T13:30:00.000Z'],
+    ['weekday pre-market', '2026-12-01T14:29:00Z', null],
+    ['weekday after-hours', '2026-12-01T21:00:00Z', null],
+    ['Saturday', '2026-12-05T15:00:00Z', null]
+  ])('regular session start %s', (_label, iso, expected) => {
+    const start = currentRegularSessionStart(new Date(iso));
+    expect(start ? start.toISOString() : null).toBe(expected);
   });
 });

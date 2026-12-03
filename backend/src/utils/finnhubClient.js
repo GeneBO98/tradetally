@@ -40,6 +40,10 @@ function dailyWindowDays(value, fallback) {
     : fallback;
 }
 
+// How long to skip /stock/financials after a plan 403. Short enough that a
+// plan upgrade is picked up the same day.
+const FINANCIAL_STATEMENTS_DENIED_TTL_MS = 6 * 60 * 60 * 1000;
+
 class FinnhubClient {
   constructor() {
     this.apiKey = getEnvKey('FINNHUB_API_KEY');
@@ -79,6 +83,8 @@ class FinnhubClient {
     // Track symbols that have never returned a successful quote and got rate-limited (429).
     // Key: symbol, Value: timestamp when blacklisted. Expires after 1 hour.
     this.rateLimitedSymbols = new Map();
+    // Set after /stock/financials returns 403 (endpoint not in the plan).
+    this.financialStatementsDeniedUntil = 0;
     // Track symbols that have ever returned a successful quote (never blacklist these).
     this.knownGoodSymbols = new Set();
     this.RATE_LIMIT_BLACKLIST_TTL = 60 * 60 * 1000; // 1 hour
@@ -1856,6 +1862,15 @@ Please provide just the ticker symbol (like "AAPL" for Apple). If you don't know
       return cached;
     }
 
+    // Standardized statements are a Fundamental-plan dataset; Market Data
+    // plans get a 403 for every symbol. After one 403, skip the endpoint for a
+    // while so callers go straight to their fallback (financials-reported).
+    if (this.financialStatementsDeniedUntil > Date.now()) {
+      const deniedError = new Error('Finnhub plan does not include /stock/financials');
+      deniedError.code = 'FINNHUB_PLAN_NO_ACCESS';
+      throw deniedError;
+    }
+
     try {
       console.log(`[FINANCIALS] Fetching ${frequency} financial statements for ${symbolUpper}`);
 
@@ -1876,6 +1891,14 @@ Please provide just the ticker symbol (like "AAPL" for Apple). If you don't know
       console.log(`[FINANCIALS] Retrieved ${data.financials.length} periods for ${symbolUpper}`);
       return data;
     } catch (error) {
+      // Only a plain US ticker proves the plan lacks the endpoint; a foreign
+      // listing can 403 on its own when the plan covers the US market only.
+      if (/Finnhub API error: 403\b/.test(error.message || '') && /^[A-Z0-9-]+$/.test(symbolUpper)) {
+        this.financialStatementsDeniedUntil = Date.now() + FINANCIAL_STATEMENTS_DENIED_TTL_MS;
+        console.warn(`[FINANCIALS] /stock/financials is not in this Finnhub plan; skipping it for ${FINANCIAL_STATEMENTS_DENIED_TTL_MS / 3600000}h`);
+        error.code = 'FINNHUB_PLAN_NO_ACCESS';
+        throw error;
+      }
       console.warn(`[FINANCIALS] Failed to get financial statements for ${symbol}: ${error.message}`);
       throw error;
     }
