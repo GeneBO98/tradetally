@@ -78,6 +78,8 @@ describe('McpConnectorCard', () => {
     expect(wrapper.find('[data-testid="mcp-steps-claude"]').text()).toMatch(/Add custom connector/)
     expect(wrapper.find('[data-testid="mcp-steps-claude"]').text()).toContain(`claude mcp add --transport http tradetally ${SERVER_URL}`)
     expect(wrapper.find('[data-testid="mcp-steps-chatgpt"]').text()).toMatch(/Add custom MCP server/)
+    expect(wrapper.find('[data-testid="mcp-steps-chatgpt"]').text()).toMatch(/Create as a plugin/)
+    expect(wrapper.find('[data-testid="mcp-chatgpt-plans"]').text()).toMatch(/Business, Enterprise and Edu/)
     const config = JSON.parse(wrapper.find('[data-testid="mcp-cursor-config"]').text())
     expect(config.mcpServers.tradetally.url).toBe(SERVER_URL)
     expect(config.mcpServers.tradetally.headers.Authorization).toBe('Bearer ${env:TRADETALLY_API_KEY}')

@@ -20,6 +20,10 @@ const {
 } = require('../services/mcp/mcpConfig');
 
 const OIDC_DEFAULT_SCOPES = ['openid', 'profile', 'email'];
+// Asks to keep a refresh token. ChatGPT only keeps (and uses) refresh tokens
+// when it was granted; without it users sign in again when the hour-long
+// access token expires. TradeTally issues refresh tokens either way.
+const OFFLINE_ACCESS_SCOPE = 'offline_access';
 
 function normalizePem(value = '') {
   return value.includes('\\n') ? value.replace(/\\n/g, '\n') : value;
@@ -94,6 +98,7 @@ async function resolveClient(clientId, { allowFetch = false } = {}) {
  * an error, as before. Self-registered clients may hold read scopes only;
  * anything else they ask for is dropped (RFC 6749 section 3.3 lets the
  * server narrow the request), and an empty request means the MCP scopes.
+ * offline_access is kept when asked for, on top of the read scopes.
  */
 function resolveRequestedScopes(client, scope) {
   const requested = Array.isArray(scope)
@@ -103,7 +108,9 @@ function resolveRequestedScopes(client, scope) {
   if (isSelfRegistered(client)) {
     const allowed = client.allowed_scopes || [];
     const granted = [...new Set(requested.filter(item => allowed.includes(item)))];
-    return { scopes: granted.length ? granted : MCP_SCOPES.filter(item => allowed.includes(item)), valid: true };
+    const scopes = granted.length ? granted : MCP_SCOPES.filter(item => allowed.includes(item));
+    if (requested.includes(OFFLINE_ACCESS_SCOPE)) scopes.push(OFFLINE_ACCESS_SCOPE);
+    return { scopes, valid: true };
   }
 
   const scopes = requested.length ? requested : OIDC_DEFAULT_SCOPES;
@@ -867,7 +874,7 @@ function buildAuthorizationServerMetadata(req, { oidc = false } = {}) {
       ? ['none', 'client_secret_post', 'client_secret_basic']
       : ['client_secret_post', 'client_secret_basic'],
     code_challenge_methods_supported: ['S256'],
-    scopes_supported: [...OIDC_DEFAULT_SCOPES, ...READ_SCOPES],
+    scopes_supported: [...OIDC_DEFAULT_SCOPES, OFFLINE_ACCESS_SCOPE, ...READ_SCOPES],
     authorization_response_iss_parameter_supported: true
   };
 

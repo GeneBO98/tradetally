@@ -182,6 +182,10 @@ const scopeMap = {
     title: 'View your email address',
     description: 'Access your email address for communication'
   },
+  offline_access: {
+    title: 'Stay connected',
+    description: 'Keep this connection signed in so you are not asked to approve it again every hour. You can disconnect it at any time.'
+  },
   'trades:read': {
     title: 'Read your trades and journal',
     description: 'Trades, executions, notes, tags, open positions and journal entries. Read only.'

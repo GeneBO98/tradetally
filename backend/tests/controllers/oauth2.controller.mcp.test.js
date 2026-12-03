@@ -82,6 +82,14 @@ describe('OAuth for MCP clients', () => {
       expect(res.payload.jwks_uri).toBeUndefined();
     });
 
+    test('advertises offline_access so ChatGPT keeps a refresh token', async () => {
+      for (const handler of [controller.authorizationServerMetadata, controller.openidConfiguration]) {
+        const res = response();
+        await handler(request(), res);
+        expect(res.payload.scopes_supported).toContain('offline_access');
+      }
+    });
+
     test('drops self-registration when the MCP server is off', async () => {
       process.env.MCP_SERVER_ENABLED = 'false';
       const res = response();
@@ -116,6 +124,24 @@ describe('OAuth for MCP clients', () => {
         query: { response_type: 'code', client_id: 'mcp_0123', redirect_uri: 'https://cursor.example/cb', scope: 'trades:read trades:write openid', code_challenge: 'x'.repeat(43), code_challenge_method: 'S256' }
       }), res);
       expect(res.payload.scopes).toEqual(['trades:read']);
+    });
+
+    test('self-registered clients keep offline_access alongside their data scopes', async () => {
+      oauth2Service.getClient.mockResolvedValue({ ...publicClient, redirect_uris: ['https://chatgpt.com/connector_platform_oauth_redirect'] });
+      const res = response();
+      await controller.authorize(request({
+        query: { response_type: 'code', client_id: 'mcp_0123', redirect_uri: 'https://chatgpt.com/connector_platform_oauth_redirect', scope: 'openid email profile offline_access trades:read', code_challenge: 'x'.repeat(43), code_challenge_method: 'S256' }
+      }), res);
+      expect(res.payload.scopes).toEqual(['trades:read', 'offline_access']);
+    });
+
+    test('offline_access alone still gets the MCP read scopes', async () => {
+      oauth2Service.getClient.mockResolvedValue({ ...publicClient, redirect_uris: ['https://chatgpt.com/connector_platform_oauth_redirect'] });
+      const res = response();
+      await controller.authorize(request({
+        query: { response_type: 'code', client_id: 'mcp_0123', redirect_uri: 'https://chatgpt.com/connector_platform_oauth_redirect', scope: 'offline_access', code_challenge: 'x'.repeat(43), code_challenge_method: 'S256' }
+      }), res);
+      expect(res.payload.scopes).toEqual(['trades:read', 'analytics:read', 'accounts:read', 'offline_access']);
     });
 
     test('an unknown resource is invalid_target', async () => {

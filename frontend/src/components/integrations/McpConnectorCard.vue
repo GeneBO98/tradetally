@@ -61,14 +61,14 @@
         <div data-testid="mcp-steps-chatgpt">
           <h4 class="heading-sub">ChatGPT</h4>
           <ol class="mt-2 list-decimal space-y-1 pl-5 text-sm text-gray-700 dark:text-gray-300">
-            <li>In ChatGPT, open Plugins and choose the + button.</li>
-            <li>Choose Add custom MCP server and name it TradeTally.</li>
-            <li>Paste the server URL and pick OAuth for authentication.</li>
-            <li>Confirm, create the plugin and install it.</li>
-            <li>Sign in to TradeTally when asked and approve the access, then use it in a conversation.</li>
+            <li>On chatgpt.com, open Plugins, choose the + button, then Add custom MCP server.</li>
+            <li>Name it TradeTally and paste the server URL under Connection.</li>
+            <li>Set Authentication to OAuth.</li>
+            <li>Choose I understand and want to continue, then Create as a plugin, and install it.</li>
+            <li>In a new chat, type @ and pick TradeTally. Sign in to TradeTally and approve the access when ChatGPT asks.</li>
           </ol>
-          <p class="mt-2 text-xs text-gray-500 dark:text-gray-400">
-            Custom MCP servers are not available on every ChatGPT plan. Your workspace admin may need to allow them.
+          <p class="mt-2 text-xs text-gray-500 dark:text-gray-400" data-testid="mcp-chatgpt-plans">
+            ChatGPT allows custom MCP servers on Business, Enterprise and Edu workspaces, on the web only, and on Business only admins and owners can add them. Pro accounts can connect it with read and fetch permissions. If your ChatGPT shows Apps in settings instead of Plugins, use Apps, then Create, and pick OAuth.
           </p>
         </div>
       </div>
