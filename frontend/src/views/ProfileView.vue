@@ -1045,6 +1045,8 @@
                             <input
                                 v-model="verificationCode"
                                 type="text"
+                                inputmode="numeric"
+                                autocomplete="one-time-code"
                                 maxlength="6"
                                 placeholder="000000"
                                 class="input text-center text-lg tracking-widest"
@@ -1163,6 +1165,7 @@
                                 id="disablePassword"
                                 v-model="disable2FAForm.password"
                                 type="password"
+                                autocomplete="current-password"
                                 required
                                 class="input"
                                 placeholder="Enter your current password"
@@ -1177,6 +1180,7 @@
                                 id="disableToken"
                                 v-model="disable2FAForm.token"
                                 type="text"
+                                autocomplete="one-time-code"
                                 maxlength="8"
                                 required
                                 class="input text-center text-lg tracking-widest"
@@ -1479,6 +1483,7 @@
                                 id="deleteAccountPassword"
                                 v-model="deleteAccountForm.password"
                                 type="password"
+                                autocomplete="current-password"
                                 required
                                 class="input"
                                 placeholder="Enter your password"

@@ -304,8 +304,7 @@ export default {
             canvas.style.width = "100%";
             canvas.style.height = "256px";
 
-            chartContainer.value.innerHTML = "";
-            chartContainer.value.appendChild(canvas);
+            chartContainer.value.replaceChildren(canvas);
 
             const ctx = canvas.getContext("2d");
             const data = chartData.value;

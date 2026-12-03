@@ -34,10 +34,10 @@
               v-model="form.password"
               name="password"
               type="password"
+              autocomplete="new-password"
               required
               class="input"
               placeholder="Enter new password"
-              @keydown.enter="handleResetPassword"
             />
           </div>
           
@@ -48,10 +48,10 @@
               v-model="form.confirmPassword"
               name="confirmPassword"
               type="password"
+              autocomplete="new-password"
               required
               class="input"
               placeholder="Confirm new password"
-              @keydown.enter="handleResetPassword"
             />
           </div>
         </div>
