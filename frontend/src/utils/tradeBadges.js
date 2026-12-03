@@ -17,6 +17,7 @@ export const TRADE_BADGE_TONES = Object.freeze({
   future: 'badge-primary',
   session: 'badge-neutral',
   strategy: 'badge-primary',
+  warning: 'badge-warning',
   newsPositive: 'badge-success',
   newsNegative: 'badge-danger',
   newsMixed: 'badge-warning',

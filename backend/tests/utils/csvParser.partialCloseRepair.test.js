@@ -64,6 +64,50 @@ describe('CSV inconsistent-trade repair', () => {
     );
   });
 
+  test('attaches a trade-level import warning to each rebuilt trade', () => {
+    const diagnostics = makeDiagnostics();
+    const result = repairTradeReversals([makePartialCloseTrade()], diagnostics);
+
+    expect(result[0].importWarnings).toHaveLength(1);
+    expect(result[0].importWarnings[0]).toEqual(expect.objectContaining({
+      code: 'position_repaired',
+      verdict: 'review',
+      summary: 'Repaired inconsistent trade for AEHL into 1 trades (quantity mismatch)'
+    }));
+    expect(result[0].importWarnings[0].message).toMatch(/did not match/);
+  });
+
+  test('marks a split reversal as safe to ignore', () => {
+    const diagnostics = makeDiagnostics();
+    const reversal = {
+      symbol: 'MRVL',
+      side: 'short',
+      quantity: 5,
+      entryPrice: 200.44,
+      exitPrice: null,
+      pnl: 0,
+      instrumentType: 'stock',
+      executions: [
+        { action: 'sell', quantity: 5, price: 200.44, datetime: '2026-10-30T13:11:40Z', fees: 0.02 },
+        { action: 'buy', quantity: 50, price: 200.29, datetime: '2026-10-30T13:12:05Z', fees: 0 },
+        { action: 'sell', quantity: 45, price: 200.29, datetime: '2026-10-30T13:12:17Z', fees: 0.19 }
+      ]
+    };
+
+    const result = repairTradeReversals([reversal], diagnostics);
+
+    expect(result).toHaveLength(2);
+    for (const trade of result) {
+      expect(trade.importWarnings).toHaveLength(1);
+      expect(trade.importWarnings[0]).toEqual(expect.objectContaining({
+        code: 'position_repaired',
+        verdict: 'safe_to_ignore'
+      }));
+    }
+    expect(diagnostics.warnings).toHaveLength(1);
+    expect(result[0].importWarnings[0].summary).toBe(diagnostics.warnings[0]);
+  });
+
   test('compatibility parser repair preserves realized P&L for an open partial close', () => {
     const diagnostics = makeDiagnostics();
     const result = wrapResultWithDiagnostics([makePartialCloseTrade()], diagnostics);

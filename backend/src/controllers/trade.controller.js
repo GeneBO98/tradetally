@@ -2726,6 +2726,22 @@ const tradeController = {
           let failed = 0;
           let duplicates = parseResult.ibkr_reconciliation?.duplicates || 0;
           const failedTrades = [];
+          // Warnings that concern one trade, linked to the stored row so the
+          // results modal can take the user straight to it.
+          const tradeWarnings = [];
+          const recordTradeWarnings = (tradeId, tradeData) => {
+            if (!tradeId || !Array.isArray(tradeData?.importWarnings)) return;
+            for (const warning of tradeData.importWarnings) {
+              tradeWarnings.push({
+                tradeId,
+                symbol: tradeData.symbol,
+                side: tradeData.side,
+                quantity: tradeData.quantity,
+                entryTime: tradeData.entryTime,
+                ...warning
+              });
+            }
+          };
 
           // Clear timeout since we're proceeding normally
           clearTimeout(importTimeout);
@@ -2857,6 +2873,7 @@ const tradeController = {
                 }
 
                 await Trade.update(tradeData.existingTradeId, req.user.id, cleanTradeData, { skipAchievements: true, skipApiCalls: true, skipOptionGrouping: true });
+                recordTradeWarnings(tradeData.existingTradeId, tradeData);
               } else {
                 // Add import ID to track which import this trade came from
                 tradeData.importId = importId;
@@ -2866,12 +2883,13 @@ const tradeController = {
                 if (!includeImportedNotes) {
                   tradeData.notes = '';
                 }
-                await Trade.create(req.user.id, tradeData, {
+                const createdTrade = await Trade.create(req.user.id, tradeData, {
                   skipAchievements: true,
                   skipApiCalls: true,
                   skipOptionGrouping: true,
                   skipStrategyClassification: leaveImportedStrategyBlank
                 });
+                recordTradeWarnings(createdTrade?.id, tradeData);
               }
               imported++;
             } catch (error) {
@@ -2915,6 +2933,7 @@ const tradeController = {
               invalidRows: parseDiagnostics.invalidRows,
               skippedReasons: parseDiagnostics.skippedReasons?.slice(0, 50) || [], // Limit to first 50 skip reasons
               warnings: parseDiagnostics.warnings || [],
+              trade_warnings: tradeWarnings,
               detectedBroker: parseDiagnostics.detectedBroker,
               selectedBroker: parseDiagnostics.selectedBroker,
               headerAnalysis: parseDiagnostics.headerAnalysis,
@@ -5316,6 +5335,25 @@ const tradeController = {
 
     } catch (error) {
       console.error('[ENRICHMENT ERROR] Force complete enrichment failed:', error);
+      next(error);
+    }
+  },
+
+  // Clears the import warnings flag on a trade once the user has looked at it.
+  async dismissImportWarnings(req, res, next) {
+    try {
+      const result = await db.query(
+        `UPDATE trades
+         SET import_warnings = NULL, updated_at = CURRENT_TIMESTAMP
+         WHERE id = $1 AND user_id = $2
+         RETURNING id`,
+        [req.params.id, req.user.id]
+      );
+      if (result.rows.length === 0) {
+        return res.status(404).json({ error: 'Trade not found' });
+      }
+      res.json({ success: true, id: result.rows[0].id });
+    } catch (error) {
       next(error);
     }
   },

@@ -285,6 +285,42 @@
         </div>
       </div>
 
+      <!-- Import warnings: why the importer flagged this trade and whether it
+           needs attention. Dismissing clears the flag from the list as well. -->
+      <div
+        v-if="importWarnings.length > 0"
+        class="rounded-xl border border-yellow-200 bg-yellow-50 p-4 dark:border-yellow-800 dark:bg-yellow-900/20"
+        data-testid="import-warnings-panel"
+      >
+        <div class="flex items-start gap-3">
+          <ExclamationTriangleIcon class="mt-0.5 h-5 w-5 flex-shrink-0 text-yellow-600 dark:text-yellow-400" />
+          <div class="min-w-0 flex-1">
+            <p class="text-sm font-semibold text-yellow-900 dark:text-yellow-100">Flagged during import</p>
+            <ul class="mt-2 space-y-3">
+              <li v-for="(warning, index) in importWarnings" :key="`${warning.code}-${index}`">
+                <div class="flex flex-wrap items-center gap-2">
+                  <span class="text-sm text-yellow-900 dark:text-yellow-100">{{ warning.message }}</span>
+                  <span
+                    class="rounded-full px-2 py-0.5 text-xs font-medium"
+                    :class="verdictTone(warning.verdict)"
+                  >{{ verdictLabel(warning.verdict) }}</span>
+                </div>
+                <p v-if="warning.detail" class="mt-1 text-sm text-yellow-800 dark:text-yellow-200">{{ warning.detail }}</p>
+              </li>
+            </ul>
+          </div>
+          <button
+            v-if="isOwner"
+            type="button"
+            class="btn-secondary flex-shrink-0 text-sm"
+            :disabled="dismissingImportWarnings"
+            @click="dismissImportWarnings"
+          >
+            {{ dismissingImportWarnings ? 'Dismissing…' : 'Dismiss' }}
+          </button>
+        </div>
+      </div>
+
       <!-- AI Single Trade Analysis -->
       <ProUpgradePrompt
         v-if="showAIPanel && showProLock"
@@ -1585,8 +1621,9 @@ import { useTradesStore } from '@/stores/trades'
 import { useNotification } from '@/composables/useNotification'
 import { useUserTimezone } from '@/composables/useUserTimezone'
 import { format, formatDistanceToNow, formatDistance } from 'date-fns'
-import { ChartPieIcon, DocumentIcon, ChatBubbleLeftIcon, SparklesIcon, ShareIcon, TrashIcon, PlayIcon, EllipsisHorizontalIcon } from '@heroicons/vue/24/outline'
+import { ChartPieIcon, DocumentIcon, ChatBubbleLeftIcon, SparklesIcon, ShareIcon, TrashIcon, PlayIcon, EllipsisHorizontalIcon, ExclamationTriangleIcon } from '@heroicons/vue/24/outline'
 import ConfidenceMeter from '@/components/common/ConfidenceMeter.vue'
+import { getTradeImportWarnings, verdictLabel, verdictTone } from '@/utils/importWarnings'
 import { useCurrencyFormatter } from '@/composables/useCurrencyFormatter'
 import { useTradePriceFormatter } from '@/composables/useTradePriceFormatter'
 import api from '@/services/api'
@@ -1715,6 +1752,21 @@ const tradeValueMultiplier = computed(() => {
   if (t.instrument_type === 'future' && Number(t.point_value) > 0) return Number(t.point_value)
   return 1
 })
+
+const importWarnings = computed(() => getTradeImportWarnings(trade.value))
+const dismissingImportWarnings = ref(false)
+async function dismissImportWarnings() {
+  if (!trade.value?.id || dismissingImportWarnings.value) return
+  dismissingImportWarnings.value = true
+  try {
+    await api.delete(`/trades/${trade.value.id}/import-warnings`)
+    trade.value = { ...trade.value, import_warnings: null }
+  } catch (err) {
+    console.error('Failed to dismiss import warnings:', err)
+  } finally {
+    dismissingImportWarnings.value = false
+  }
+}
 const allocationModalGroups = computed(() => {
   const byId = new Map(allocationGroups.value.map((group) => [group.id, group]))
   for (const allocation of tradeAllocations.value) {

@@ -150,6 +150,43 @@
             </div>
           </div>
 
+          <!-- Trade-level warnings: each one links to the trade it concerns -->
+          <div v-if="tradeWarnings.length > 0" class="mt-4" data-testid="trade-warnings">
+            <div class="bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-200 dark:border-yellow-800 rounded-lg p-3">
+              <div class="flex items-start">
+                <ExclamationTriangleIcon class="h-5 w-5 text-yellow-600 dark:text-yellow-400 mr-2 flex-shrink-0 mt-0.5" />
+                <div class="min-w-0 flex-1">
+                  <p class="text-sm font-medium text-yellow-800 dark:text-yellow-200">
+                    {{ tradeWarnings.length === 1 ? '1 trade was flagged' : `${tradeWarnings.length} trades were flagged` }}
+                  </p>
+                  <p class="mt-0.5 text-xs text-yellow-700 dark:text-yellow-300">
+                    Flagged trades carry an "Import" badge in your trade list. Open one to read the explanation and dismiss it.
+                  </p>
+                  <ul class="mt-2 space-y-1.5">
+                    <li
+                      v-for="warning in tradeWarnings"
+                      :key="`${warning.tradeId}-${warning.code}`"
+                      class="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm"
+                    >
+                      <router-link
+                        :to="`/trades/${warning.tradeId}`"
+                        class="font-medium text-yellow-900 underline decoration-yellow-400 underline-offset-2 hover:text-yellow-700 dark:text-yellow-100 dark:hover:text-white"
+                        @click="$emit('close')"
+                      >
+                        {{ warning.symbol }}<span v-if="warning.side"> {{ warning.side }}</span><span v-if="warning.quantity"> × {{ warning.quantity }}</span>
+                      </router-link>
+                      <span class="text-yellow-700 dark:text-yellow-300">{{ warning.message }}</span>
+                      <span
+                        class="rounded-full px-2 py-0.5 text-xs font-medium"
+                        :class="verdictTone(warning.verdict)"
+                      >{{ verdictLabel(warning.verdict) }}</span>
+                    </li>
+                  </ul>
+                </div>
+              </div>
+            </div>
+          </div>
+
           <!-- Warnings Section -->
           <div v-if="warnings && warnings.length > 0" class="mt-4">
             <div class="callout-warning">
@@ -354,6 +391,7 @@
 import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import { CheckCircleIcon, ExclamationTriangleIcon, XCircleIcon, InformationCircleIcon, TrophyIcon } from '@heroicons/vue/24/outline'
 import { useAuthStore } from '@/stores/auth'
+import { verdictLabel, verdictTone } from '@/utils/importWarnings'
 
 const authStore = useAuthStore()
 
@@ -501,8 +539,16 @@ const skippedReasons = computed(() => {
   return props.diagnostics?.skippedReasons || []
 })
 
+const tradeWarnings = computed(() => {
+  const list = props.diagnostics?.trade_warnings || props.diagnostics?.tradeWarnings || []
+  return Array.isArray(list) ? list.filter(item => item && item.tradeId) : []
+})
+
+// File-level warnings, minus the ones already shown as linked trade warnings.
 const warnings = computed(() => {
-  return props.diagnostics?.warnings || []
+  const all = props.diagnostics?.warnings || []
+  const covered = new Set(tradeWarnings.value.map(item => item.summary).filter(Boolean))
+  return all.filter(warning => !covered.has(warning))
 })
 
 const achievementSummary = computed(() => {
@@ -532,7 +578,7 @@ const displayedReasonBreakdown = computed(() => {
 
 const importStatus = computed(() => {
   if (props.failedTrades && props.failedTrades.length > 0) return 'error'
-  if (rowsSkipped.value > 0 || (warnings.value && warnings.value.length > 0)) return 'warning'
+  if (rowsSkipped.value > 0 || tradeWarnings.value.length > 0 || (warnings.value && warnings.value.length > 0)) return 'warning'
   return 'success'
 })
 

@@ -332,6 +332,7 @@
                   {{ trade.side }}
                 </span>
                 <TradeMarketSessionBadge :trade="trade" />
+                <TradeImportWarningBadge :trade="trade" />
                 <!-- News badge for mobile -->
                 <span v-if="trade.has_news"
                   :class="tradeBadgeClass(newsBadgeTone(trade.news_sentiment))"
@@ -550,6 +551,7 @@
                           FUT
                         </span>
                         <TradeMarketSessionBadge :trade="trade" />
+                        <TradeImportWarningBadge :trade="trade" />
                         <!-- Position group strategy badge -->
                         <span v-if="trade.group_detected_strategy"
                           :class="tradeBadgeClass('strategy')"
@@ -1171,6 +1173,8 @@ import MdiIcon from '@/components/MdiIcon.vue'
 import StockLogo from '@/components/common/StockLogo.vue'
 import TradeMarketSessionBadge from '@/components/trades/TradeMarketSessionBadge.vue'
 import TradeImageViewer from '@/components/trades/TradeImageViewer.vue'
+import TradeImportWarningBadge from '@/components/trades/TradeImportWarningBadge.vue'
+import { getTradeImportWarnings } from '@/utils/importWarnings'
 import { mdiNewspaper } from '@mdi/js'
 import api from '@/services/api'
 import { useCurrencyFormatter } from '@/composables/useCurrencyFormatter'
@@ -1215,6 +1219,7 @@ function hasSymbolBadgeRow(trade) {
   const instrumentType = getInstrumentType(trade)
   if (instrumentType === 'option' || instrumentType === 'future') return true
   if (trade?.group_detected_strategy || trade?.has_news) return true
+  if (getTradeImportWarnings(trade).length > 0) return true
 
   return Boolean(getTradeSessionBadge(trade))
 }

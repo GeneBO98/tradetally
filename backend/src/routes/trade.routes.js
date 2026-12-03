@@ -812,6 +812,7 @@ router.get('/:id/chart-data', authenticate, tradeController.getTradeChartData);
 router.get('/:id', flexibleOptionalAuth, tradeController.getTrade);
 router.put('/:id', flexibleAuth, requireApiScope('trades:write'), validate(schemas.updateTrade), tradeController.updateTrade);
 router.delete('/:id', flexibleAuth, requireApiScope('trades:write'), tradeController.deleteTrade);
+router.delete('/:id/import-warnings', flexibleAuth, requireApiScope('trades:write'), tradeController.dismissImportWarnings);
 /**
  * @swagger
  * /api/trades/{id}/fills:
