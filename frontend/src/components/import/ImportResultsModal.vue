@@ -173,7 +173,7 @@
                         class="font-medium text-yellow-900 underline decoration-yellow-400 underline-offset-2 hover:text-yellow-700 dark:text-yellow-100 dark:hover:text-white"
                         @click="$emit('close')"
                       >
-                        {{ warning.symbol }}<span v-if="warning.side"> {{ warning.side }}</span><span v-if="warning.quantity"> × {{ warning.quantity }}</span>
+                        {{ warning.symbol }}<span v-if="warning.side"> {{ warning.side }}</span><span v-if="warning.quantity"> × {{ formatQuantity(warning.quantity) }}</span>
                       </router-link>
                       <span class="text-yellow-700 dark:text-yellow-300">{{ warning.message }}</span>
                       <span
@@ -392,6 +392,7 @@ import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import { CheckCircleIcon, ExclamationTriangleIcon, XCircleIcon, InformationCircleIcon, TrophyIcon } from '@heroicons/vue/24/outline'
 import { useAuthStore } from '@/stores/auth'
 import { verdictLabel, verdictTone } from '@/utils/importWarnings'
+import { formatQuantity } from '@/utils/formatters'
 
 const authStore = useAuthStore()
 
