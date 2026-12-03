@@ -26,7 +26,8 @@ jest.mock('../../src/services/yearWrappedService', () => ({
 }));
 jest.mock('../../src/services/refreshToken.service', () => ({}));
 jest.mock('../../src/services/sampleDataService', () => ({
-  createForUser: jest.fn()
+  createForUser: jest.fn(),
+  seedBehavioralDefaults: jest.fn(() => Promise.resolve())
 }));
 jest.mock('../../src/services/activityTrackingService', () => ({
   trackEvent: jest.fn()

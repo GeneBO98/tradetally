@@ -2,6 +2,11 @@ const Trade = require('../models/Trade');
 const Diary = require('../models/Diary');
 const Account = require('../models/Account');
 
+const SAMPLE_DIARY_TITLE = 'Sample Journal Entry';
+const SAMPLE_DIARY_CONTENT_START = 'This is an example journal entry to show you how the trading journal works.';
+const SAMPLE_ACCOUNT_IDENTIFIER = 'SAMPLE';
+const SAMPLE_ACCOUNT_NAME = 'Sample Account';
+
 /**
  * Creates sample data for new users on billing-enabled instances.
  * All sample trades are tagged with 'sample' and broker 'Sample'
@@ -208,7 +213,7 @@ class SampleDataService {
           ...trade,
           broker: 'Sample',
           tags: ['sample'],
-          account_identifier: 'SAMPLE',
+          account_identifier: SAMPLE_ACCOUNT_IDENTIFIER,
         }, { skipApiCalls: true });
         created++;
       } catch (err) {
@@ -223,8 +228,8 @@ class SampleDataService {
       await Diary.create(userId, {
         entryDate: todayStr,
         entryType: 'diary',
-        title: 'Sample Journal Entry',
-        content: 'This is an example journal entry to show you how the trading journal works. Use this space to document your pre-market analysis, trade plan, and post-market reflections.\n\nPre-market thoughts:\n- Watching SPY for a breakout above 575\n- AAPL holding strong, keeping my swing position open\n- NVDA earnings coming up, staying cautious on size\n\nEnd of day reflection:\n- Stuck to my plan today, avoided overtrading\n- Need to work on taking profits earlier on day trades',
+        title: SAMPLE_DIARY_TITLE,
+        content: SAMPLE_DIARY_CONTENT_START + ' Use this space to document your pre-market analysis, trade plan, and post-market reflections.\n\nPre-market thoughts:\n- Watching SPY for a breakout above 575\n- AAPL holding strong, keeping my swing position open\n- NVDA earnings coming up, staying cautious on size\n\nEnd of day reflection:\n- Stuck to my plan today, avoided overtrading\n- Need to work on taking profits earlier on day trades',
         marketBias: 'bullish',
         keyLevels: 'SPY 575 resistance, AAPL 220 target, NVDA 125 support',
         watchlist: ['SPY', 'AAPL', 'NVDA', 'TSLA'],
@@ -240,8 +245,8 @@ class SampleDataService {
     // Create sample account
     try {
       await Account.create(userId, {
-        accountName: 'Sample Account',
-        accountIdentifier: 'SAMPLE',
+        accountName: SAMPLE_ACCOUNT_NAME,
+        accountIdentifier: SAMPLE_ACCOUNT_IDENTIFIER,
         broker: 'Other',
         initialBalance: 25000,
         initialBalanceDate: this.fmt(tradingDays[0]),
@@ -257,6 +262,74 @@ class SampleDataService {
   }
 
   /**
+   * Default behavioural settings for a new account, with or without sample
+   * trades. Signup used to get these only as part of the sample data.
+   */
+  static async seedBehavioralDefaults(userId) {
+    await this._seedBehavioralSettings(userId);
+  }
+
+  /**
+   * Ensure default behavioural & overconfidence settings rows exist so the
+   * Behavioral Analytics overview can render for the new user.
+   */
+  static async _seedBehavioralSettings(userId) {
+    const db = require('../config/database');
+    try {
+      await db.query(`
+        INSERT INTO behavioral_settings
+          (user_id, revenge_trading_enabled, revenge_trading_sensitivity,
+           cooling_period_minutes, enable_trade_blocking, loss_aversion_sensitivity, min_trades_for_analysis)
+        VALUES ($1, true, 'medium', 30, false, 'medium', 10)
+        ON CONFLICT (user_id) DO NOTHING
+      `, [userId]);
+      await db.query(`
+        INSERT INTO overconfidence_settings
+          (user_id, detection_enabled, min_streak_length, position_increase_threshold, sensitivity)
+        VALUES ($1, true, 4, 40.00, 'medium')
+        ON CONFLICT (user_id) DO NOTHING
+      `, [userId]);
+    } catch (err) {
+      console.log(`[SAMPLE-DATA] Failed to seed behavioural settings: ${err.message}`);
+    }
+  }
+
+  /**
+   * Run each behavioural analyzer once over the freshly-created sample trades
+   * so their findings are persisted for the Behavioral Analytics page. Each is
+   * wrapped so a single failure never blocks the others (or signup).
+   */
+  static async _runHistoricalAnalyzers(userId) {
+    try {
+      const LossAversionAnalyticsService = require('./lossAversionAnalyticsService');
+      const result = await LossAversionAnalyticsService.analyzeLossAversion(userId);
+      if (result?.error) {
+        console.log(`[SAMPLE-DATA] Loss aversion analyzer skipped: ${result.error}`);
+      } else {
+        console.log('[SAMPLE-DATA] Loss aversion analysis persisted');
+      }
+    } catch (err) {
+      console.log(`[SAMPLE-DATA] Loss aversion analyzer failed: ${err.message}`);
+    }
+
+    try {
+      const OverconfidenceAnalyticsService = require('./overconfidenceAnalyticsService');
+      await OverconfidenceAnalyticsService.analyzeHistoricalTrades(userId);
+      console.log('[SAMPLE-DATA] Overconfidence analysis persisted');
+    } catch (err) {
+      console.log(`[SAMPLE-DATA] Overconfidence analyzer failed: ${err.message}`);
+    }
+
+    try {
+      const BehavioralAnalyticsServiceV2 = require('./behavioralAnalyticsServiceV2');
+      await BehavioralAnalyticsServiceV2.analyzeHistoricalTradesV2(userId);
+      console.log('[SAMPLE-DATA] Revenge-trade historical analysis persisted');
+    } catch (err) {
+      console.log(`[SAMPLE-DATA] Revenge-trade analyzer failed: ${err.message}`);
+    }
+  }
+
+  /**
    * Remove all sample data for a user
    */
   static async removeForUser(userId) {
@@ -266,9 +339,16 @@ class SampleDataService {
 
     console.log(`[SAMPLE-DATA] Removing sample data for user ${userId}`);
 
-    // Delete sample trades (tagged with 'sample')
+    // Delete only rows this service created and the user has not taken over.
+    // A plain 'sample' tag is not enough: some users tag real trades
+    // 'sample', retitle the sample journal entry and write their own notes in
+    // it, or import real trades into the Sample Account.
+
+    // Sample trades: broker 'Sample' and the 'sample' tag.
     const tradeResult = await db.query(
-      `DELETE FROM trades WHERE user_id = $1 AND 'sample' = ANY(tags) RETURNING id`,
+      `DELETE FROM trades
+        WHERE user_id = $1 AND broker = 'Sample' AND 'sample' = ANY(tags)
+        RETURNING id`,
       [userId]
     );
     console.log(`[SAMPLE-DATA] Deleted ${tradeResult.rowCount} sample trades`);
@@ -276,17 +356,25 @@ class SampleDataService {
       await OptionStrategyGroupingService.rebuildUserGroupsSafe(userId, 'sample data removal');
     }
 
-    // Delete sample journal entries (tagged with 'sample')
+    // Sample journal entry: only while its title and opening text are unedited.
     const diaryResult = await db.query(
-      `DELETE FROM diary_entries WHERE user_id = $1 AND 'sample' = ANY(tags) RETURNING id`,
-      [userId]
+      `DELETE FROM diary_entries
+        WHERE user_id = $1 AND 'sample' = ANY(tags)
+          AND title = $2 AND content LIKE $3
+        RETURNING id`,
+      [userId, SAMPLE_DIARY_TITLE, `${SAMPLE_DIARY_CONTENT_START}%`]
     );
     console.log(`[SAMPLE-DATA] Deleted ${diaryResult.rowCount} sample journal entries`);
 
-    // Delete sample account
+    // Sample account: only while unrenamed and no other trades use it.
     const accountResult = await db.query(
-      `DELETE FROM user_accounts WHERE user_id = $1 AND account_identifier = 'SAMPLE' RETURNING id`,
-      [userId]
+      `DELETE FROM user_accounts a
+        WHERE a.user_id = $1 AND a.account_identifier = $2 AND a.account_name = $3
+          AND NOT EXISTS (
+            SELECT 1 FROM trades t WHERE t.user_id = a.user_id AND t.account_identifier = $2
+          )
+        RETURNING id`,
+      [userId, SAMPLE_ACCOUNT_IDENTIFIER, SAMPLE_ACCOUNT_NAME]
     );
     console.log(`[SAMPLE-DATA] Deleted ${accountResult.rowCount} sample accounts`);
 
@@ -304,12 +392,49 @@ class SampleDataService {
   }
 
   /**
+   * Remove sample data once the user's own trades have landed from a CSV
+   * import or broker sync, so example stock trades never sit beside real
+   * ones. Best-effort: a failure here must never fail the import. Skips the
+   * shared demo account, whose sample trades are its content.
+   */
+  static async removeAfterRealImport(userId, { source = 'csv_import' } = {}) {
+    try {
+      if (!(await this.hasSampleData(userId))) return null;
+
+      const db = require('../config/database');
+      const demoEmail = String(
+        process.env.DEMO_ACCOUNT_RESET_EMAIL || process.env.DEMO_EMAIL || 'demo@example.com'
+      ).toLowerCase();
+      const userResult = await db.query('SELECT email FROM users WHERE id = $1', [userId]);
+      if (String(userResult.rows[0]?.email || '').toLowerCase() === demoEmail) return null;
+
+      const result = await this.removeForUser(userId);
+      console.log(`[SAMPLE-DATA] Removed sample data after first real ${source} for user ${userId}`);
+
+      try {
+        const activityTrackingService = require('./activityTrackingService');
+        activityTrackingService.trackEvent(userId, 'sample_data.auto_removed', 'onboarding', {
+          source,
+          trades_deleted: result.trades_deleted
+        });
+      } catch (trackErr) {
+        console.log(`[SAMPLE-DATA] Activity tracking warning: ${trackErr.message}`);
+      }
+
+      return result;
+    } catch (error) {
+      console.warn(`[SAMPLE-DATA] Automatic removal after ${source} failed (non-blocking): ${error.message}`);
+      return null;
+    }
+  }
+
+  /**
    * Check if a user has sample data
    */
   static async hasSampleData(userId) {
     const db = require('../config/database');
     const result = await db.query(
-      `SELECT EXISTS(SELECT 1 FROM trades WHERE user_id = $1 AND 'sample' = ANY(tags)) as has_sample`,
+      `SELECT EXISTS(SELECT 1 FROM trades WHERE user_id = $1 AND broker = 'Sample' AND 'sample' = ANY(tags)) as has_sample`,
       [userId]
     );
     return Boolean(result.rows[0]?.has_sample);
@@ -317,3 +442,5 @@ class SampleDataService {
 }
 
 module.exports = SampleDataService;
+module.exports.SAMPLE_ACCOUNT_IDENTIFIER = SAMPLE_ACCOUNT_IDENTIFIER;
+module.exports.SAMPLE_ACCOUNT_NAME = SAMPLE_ACCOUNT_NAME;

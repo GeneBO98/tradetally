@@ -166,19 +166,27 @@
       cta-route="import"
     />
 
-    <!-- Sample data banner: shown when user has sample trades -->
+    <!-- Sample data banner: shown whenever sample trades remain, not gated on
+         finishing the tour, so users who imported before completing the tour can
+         always remove sample trades sitting beside their own. -->
     <div
-      v-if="!initialLoading && hasSampleData && authStore.onboardingStep >= 6"
+      v-if="!initialLoading && hasSampleData && !isDemoAccount"
       class="card bg-yellow-50 dark:bg-yellow-900/20 border-yellow-200 dark:border-yellow-800 mb-6"
+      data-testid="sample-data-banner"
     >
       <div class="card-body">
-        <div class="flex items-center justify-between">
-          <div>
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div v-if="onboardingStatus?.has_imported">
+            <p class="text-sm font-medium text-yellow-900 dark:text-yellow-100">Sample trades are mixed in with yours.</p>
+            <p class="mt-0.5 text-sm text-yellow-700 dark:text-yellow-300">The example stock trades (AAPL, NVDA, TSLA and others) are not yours. Remove them so your stats show only your own trades.</p>
+          </div>
+          <div v-else>
             <p class="text-sm font-medium text-yellow-900 dark:text-yellow-100">You're exploring with sample data.</p>
             <p class="mt-0.5 text-sm text-yellow-700 dark:text-yellow-300">Import your own trades or remove the sample data when you're ready.</p>
           </div>
-          <div class="flex items-center gap-2 flex-shrink-0 ml-4">
+          <div class="flex items-center gap-2 flex-shrink-0">
             <RouterLink
+              v-if="!onboardingStatus?.has_imported"
               :to="{ name: 'import' }"
               class="btn-primary text-sm"
             >
@@ -228,6 +236,16 @@
                 Connect a broker
               </RouterLink>
               <button
+                v-if="!hasSampleData && !isDemoAccount"
+                type="button"
+                class="inline-flex items-center px-3 py-1.5 text-sm font-medium rounded-md border border-primary-300 dark:border-primary-700 text-primary-700 dark:text-primary-300 hover:bg-primary-50 dark:hover:bg-primary-900/30"
+                data-testid="load-sample-trades-btn"
+                :disabled="loadingSampleData"
+                @click="loadSampleData"
+              >
+                {{ loadingSampleData ? 'Adding sample trades...' : 'Explore with sample trades' }}
+              </button>
+              <button
                 type="button"
                 class="inline-flex items-center px-3 py-1.5 text-sm text-primary-700 dark:text-primary-400 hover:underline"
                 @click="onboardingBannerDismissed = true"
@@ -235,6 +253,9 @@
                 Dismiss
               </button>
             </div>
+            <p v-if="sampleDataError" class="mt-2 text-xs text-red-600 dark:text-red-400" role="alert">
+              {{ sampleDataError }}
+            </p>
           </div>
           <button
             type="button"
@@ -2248,6 +2269,9 @@ const onboardingStatus = ref(null)
 const onboardingBannerDismissed = ref(false)
 const hasSampleData = ref(false)
 const removingSampleData = ref(false)
+const loadingSampleData = ref(false)
+const sampleDataError = ref('')
+const isDemoAccount = computed(() => String(authStore.user?.email || '').toLowerCase() === 'demo@example.com')
 const billingAvailable = ref(false)
 const subscription = ref(null)
 const trialBannerDismissed = ref(false)
@@ -2854,6 +2878,27 @@ async function checkSampleData() {
     }
   } catch (err) {
     console.warn('[Dashboard] Could not check sample data:', err?.message)
+  }
+}
+
+async function loadSampleData() {
+  if (loadingSampleData.value) return
+  loadingSampleData.value = true
+  sampleDataError.value = ''
+  try {
+    await api.post('/trades/sample-data')
+    hasSampleData.value = true
+    dashboardStatusCache.sampleData = true
+    dashboardStatusCache.sampleDataAt = Date.now()
+    fetchAnalytics()
+    fetchOpenTrades()
+    fetchRecentTrades()
+    fetchBehavioralSummary()
+  } catch (err) {
+    console.error('[Dashboard] Failed to load sample data:', err)
+    sampleDataError.value = 'We could not add the sample trades. Please try again.'
+  } finally {
+    loadingSampleData.value = false
   }
 }
 

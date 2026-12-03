@@ -249,6 +249,12 @@ class BrokerSyncService {
       const expiredClosed = await this.closeExpiredOptions(connection.userId);
       result.expiredClosed = expiredClosed;
 
+      // The user's own trades are in: drop any sample trades so example stock
+      // trades never sit beside them. Best-effort and never throws.
+      if (result.imported > 0) {
+        const SampleDataService = require('../sampleDataService');
+        await SampleDataService.removeAfterRealImport(connection.userId, { source: 'broker_sync' });
+      }
       // Update sync log with results
       await BrokerConnection.updateSyncLog(syncLog.id, 'completed', {
         tradesImported: result.imported + expiredClosed,

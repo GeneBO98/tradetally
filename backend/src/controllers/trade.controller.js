@@ -1965,7 +1965,27 @@ const tradeController = {
   async checkImportRequirements(req, res, next) {
     try {
       // Get user's trading accounts
-      const accounts = await Account.findByUser(req.user.id);
+      let accounts = await Account.findByUser(req.user.id);
+
+      // Keep the Sample Account out of the picker while it holds only sample
+      // trades. When it was a new user's only account, the picker forced them
+      // to file real imports under it, mixing real and sample trades. Accounts
+      // that users renamed or already import into stay listed.
+      const { SAMPLE_ACCOUNT_IDENTIFIER, SAMPLE_ACCOUNT_NAME } = require('../services/sampleDataService');
+      const sampleAccount = accounts.find(a =>
+        a.account_identifier === SAMPLE_ACCOUNT_IDENTIFIER && a.account_name === SAMPLE_ACCOUNT_NAME
+      );
+      if (sampleAccount) {
+        const realOnSample = await db.query(
+          `SELECT 1 FROM trades
+            WHERE user_id = $1 AND account_identifier = $2 AND COALESCE(broker, '') <> 'Sample'
+            LIMIT 1`,
+          [req.user.id, SAMPLE_ACCOUNT_IDENTIFIER]
+        );
+        if (realOnSample.rows.length === 0) {
+          accounts = accounts.filter(a => a !== sampleAccount);
+        }
+      }
 
       res.json({
         requiresAccountSelection: accounts.length > 0,
@@ -2999,6 +3019,13 @@ const tradeController = {
             failed,
             duplicates
           }, { source: 'app.import', userId: fileUserId });
+
+          // The user's own trades are in: drop any sample trades so example
+          // stock trades never sit beside them. Best-effort and never throws.
+          if (imported > 0) {
+            const SampleDataService = require('../services/sampleDataService');
+            await SampleDataService.removeAfterRealImport(fileUserId, { source: 'csv_import' });
+          }
 
           if (imported > 0) {
             await OptionStrategyGroupingService.rebuildUserGroupsSafe(fileUserId, 'CSV import');

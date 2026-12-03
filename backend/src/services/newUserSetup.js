@@ -17,11 +17,20 @@ function queueVerificationEmail(email, token) {
 }
 
 /**
- * For new users on billing-enabled instances: seed sample data and grant a
- * 14-day Pro trial. Both are best-effort and never block registration.
- * The first user is skipped - they're an admin and get Pro tier permanently.
+ * New accounts start without sample trades; sample trades are opt-in from the
+ * dashboard (POST /trades/sample-data) and are removed automatically when the
+ * first real import or broker sync lands. Behavioural settings defaults are
+ * created here, and on billing-enabled instances a 14-day Pro trial is granted.
+ * Both are best-effort and never block registration.
+ * The first user is skipped for the trial - they're an admin and get Pro tier permanently.
  */
 async function applyNewUserTrial(user, { host, isFirstUser }) {
+  try {
+    await SampleDataService.seedBehavioralDefaults(user.id);
+  } catch (sampleErr) {
+    console.log('[REGISTER] Behavioural defaults creation failed (non-blocking):', sampleErr.message);
+  }
+
   let billingEnabled = false;
   try {
     billingEnabled = await TierService.isBillingEnabled(host);
@@ -31,15 +40,8 @@ async function applyNewUserTrial(user, { host, isFirstUser }) {
   }
 
   if (!billingEnabled || isFirstUser) {
-    console.log(`[REGISTER] Skipping sample data + trial: billingEnabled=${billingEnabled}, isFirstUser=${isFirstUser}`);
+    console.log(`[REGISTER] Skipping trial: billingEnabled=${billingEnabled}, isFirstUser=${isFirstUser}`);
     return;
-  }
-
-  try {
-    await SampleDataService.createForUser(user.id);
-    console.log(`[REGISTER] Sample data created for new user ${user.username}`);
-  } catch (sampleErr) {
-    console.log('[REGISTER] Sample data creation failed (non-blocking):', sampleErr.message);
   }
 
   // Reason matches the manual /billing/start-trial flow ('Free 14-day trial')
