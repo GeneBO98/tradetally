@@ -46,11 +46,17 @@
               v-for="(column, index) in localColumns"
               :key="column.key"
               :draggable="true"
-              @dragstart="handleDragStart(index)"
-              @dragover.prevent
-              @drop="handleDrop(index)"
+              :data-column-key="column.key"
+              @dragstart="handleDragStart(index, $event)"
+              @dragover.prevent="handleDragOver(index, $event)"
+              @drop.prevent="handleDrop(index)"
               @dragend="handleDragEnd"
-              :class="[ 'flex items-center justify-between p-2 rounded cursor-move transition-colors', draggedIndex === index ? 'opacity-50' : '', 'hover:bg-gray-50 dark:hover:bg-gray-700' ]"
+              :class="[
+                'flex items-center justify-between p-2 rounded cursor-move transition-colors',
+                draggedIndex === index ? 'opacity-50' : '',
+                dragOverIndex === index && draggedIndex !== index ? 'ring-2 ring-primary-500' : '',
+                'hover:bg-gray-50 dark:hover:bg-gray-700'
+              ]"
             >
               <div class="flex items-center space-x-3">
                 <!-- Drag Handle -->
@@ -126,6 +132,7 @@ import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import { AdjustmentsHorizontalIcon } from '@heroicons/vue/24/outline'
 import { Bars3Icon } from '@heroicons/vue/24/solid'
 import { useUiPreferencesStore } from '@/stores/uiPreferences'
+import { moveItem, serializeColumns } from '@/utils/columnOrder'
 
 const uiPreferencesStore = useUiPreferencesStore()
 
@@ -193,6 +200,7 @@ const defaultColumns = [
 const showMenu = ref(false)
 const localColumns = ref([])
 const draggedIndex = ref(null)
+const dragOverIndex = ref(null)
 
 // Required columns that can't be hidden
 const requiredColumns = ['checkbox', 'symbol']
@@ -328,12 +336,7 @@ const loadSavedColumns = () => {
 
 // Save column preferences to localStorage
 const saveColumns = () => {
-  const columnsToSave = localColumns.value.map(col => ({
-    key: col.key,
-    label: col.label,
-    visible: col.visible,
-    required: col.required
-  }))
+  const columnsToSave = serializeColumns(localColumns.value)
   localStorage.setItem('tradeListColumns', JSON.stringify(columnsToSave))
   uiPreferencesStore.notifyChanged('tradeListColumns', columnsToSave)
   console.log('[COLUMNS] Saved column preferences:', columnsToSave.length, 'columns')
@@ -398,29 +401,33 @@ const toggleMenu = async () => {
   }
 }
 
-const handleDragStart = (index) => {
+const handleDragStart = (index, event) => {
   draggedIndex.value = index
+  // Firefox only starts an HTML5 drag when data is set on the transfer.
+  if (event?.dataTransfer) {
+    event.dataTransfer.effectAllowed = 'move'
+    event.dataTransfer.setData('text/plain', localColumns.value[index]?.key || '')
+  }
+}
+
+const handleDragOver = (index, event) => {
+  dragOverIndex.value = index
+  if (event?.dataTransfer) event.dataTransfer.dropEffect = 'move'
 }
 
 const handleDrop = (dropIndex) => {
-  if (draggedIndex.value === null || draggedIndex.value === dropIndex) return
+  const fromIndex = draggedIndex.value
+  dragOverIndex.value = null
+  if (fromIndex === null || fromIndex === dropIndex) return
 
-  const draggedItem = { ...localColumns.value[draggedIndex.value] }
-  const newColumns = [...localColumns.value]
-
-  // Remove dragged item
-  newColumns.splice(draggedIndex.value, 1)
-
-  // Insert at new position (adjust index if dragging from earlier position)
-  const insertIndex = draggedIndex.value < dropIndex ? dropIndex - 1 : dropIndex
-  newColumns.splice(insertIndex, 0, draggedItem)
-
-  localColumns.value = newColumns
-  console.log('[COLUMNS] Reordered columns:', draggedItem.label, 'moved to position', insertIndex)
+  const label = localColumns.value[fromIndex]?.label
+  localColumns.value = moveItem(localColumns.value, fromIndex, dropIndex)
+  console.log('[COLUMNS] Reordered columns:', label, 'moved to position', dropIndex)
 }
 
 const handleDragEnd = () => {
   draggedIndex.value = null
+  dragOverIndex.value = null
 }
 
 const selectAll = () => {

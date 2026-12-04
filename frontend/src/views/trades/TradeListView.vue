@@ -483,7 +483,19 @@
               <th v-for="column in visibleDataColumns"
                   :key="column.key"
                   :data-column-key="column.key"
-                  :class="[column.key === 'symbol' ? 'pl-0 pr-2 py-3' : getHeaderPadding, 'group relative table-th', numericColumnKeys.has(column.key) ? 'text-right pr-4' : (column.key === 'comments' || column.key === 'quality') ? 'text-center' : 'text-left']">
+                  draggable="true"
+                  title="Drag to reorder"
+                  @dragstart="startHeaderDrag(column.key, $event)"
+                  @dragover.prevent="overHeaderDrag(column.key, $event)"
+                  @drop.prevent="dropHeaderDrag(column.key)"
+                  @dragend="endHeaderDrag"
+                  :class="[
+                    column.key === 'symbol' ? 'pl-0 pr-2 py-3' : getHeaderPadding,
+                    'group relative table-th cursor-grab',
+                    numericColumnKeys.has(column.key) ? 'text-right pr-4' : (column.key === 'comments' || column.key === 'quality') ? 'text-center' : 'text-left',
+                    draggedHeaderKey === column.key ? 'opacity-50' : '',
+                    headerDropKey === column.key && draggedHeaderKey && draggedHeaderKey !== column.key ? 'bg-primary-50 dark:bg-primary-900/30' : ''
+                  ]">
                 <span class="block truncate">{{ column.label }}</span>
                 <span
                   class="absolute inset-y-0 right-0 z-10 flex w-2 cursor-col-resize touch-none items-stretch justify-end focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
@@ -800,7 +812,10 @@
                 <td v-else-if="column.visible && column.key === 'notes'" 
                     :class="[getCellPadding, 'whitespace-nowrap text-sm text-gray-900 dark:text-white cursor-pointer']" 
                     @click="$router.push(`/trades/${trade.id}`)">
-                  <div class="truncate max-w-xs" :title="trade.notes">
+                  <!-- One-line preview; the title tooltip shows the full note.
+                       Capped until the user drags the column to a width of
+                       their own (inline style beats the scoped td > * rule). -->
+                  <div class="truncate" :style="columnWidths.notes ? null : { maxWidth: NOTES_PREVIEW_MAX_WIDTH }" :title="trade.notes">
                     {{ trade.notes || '-' }}
                   </div>
                 </td>
@@ -1168,6 +1183,7 @@ import TradeCommentsDialog from '@/components/trades/TradeCommentsDialog.vue'
 import ConfidenceMeter from '@/components/common/ConfidenceMeter.vue'
 import EnrichmentStatus from '@/components/trades/EnrichmentStatus.vue'
 import ColumnCustomizer from '@/components/trades/ColumnCustomizer.vue'
+import { moveColumnByKey, serializeColumns } from '@/utils/columnOrder'
 import TagManagement from '@/components/trades/TagManagement.vue'
 import MdiIcon from '@/components/MdiIcon.vue'
 import StockLogo from '@/components/common/StockLogo.vue'
@@ -1324,6 +1340,47 @@ const totalUnrealizedPnl = computed(() => {
 
 const handleColumnsUpdate = (columns) => {
   tableColumns.value = columns
+}
+
+// Default width cap for the Notes preview when the user hasn't sized it.
+const NOTES_PREVIEW_MAX_WIDTH = '15rem'
+
+// Reorder columns by dragging a header onto another one. The resize handle
+// stops mousedown, so dragging a column edge still resizes instead.
+const draggedHeaderKey = ref(null)
+const headerDropKey = ref(null)
+
+function startHeaderDrag(key, event) {
+  draggedHeaderKey.value = key
+  if (event?.dataTransfer) {
+    event.dataTransfer.effectAllowed = 'move'
+    // Firefox only starts an HTML5 drag when data is set on the transfer.
+    event.dataTransfer.setData('text/plain', key)
+  }
+}
+
+function overHeaderDrag(key, event) {
+  if (!draggedHeaderKey.value) return
+  headerDropKey.value = key
+  if (event?.dataTransfer) event.dataTransfer.dropEffect = 'move'
+}
+
+function dropHeaderDrag(key) {
+  const fromKey = draggedHeaderKey.value
+  endHeaderDrag()
+  if (!fromKey || fromKey === key) return
+
+  const reordered = moveColumnByKey(tableColumns.value, fromKey, key)
+  tableColumns.value = reordered
+  const columnsToSave = serializeColumns(reordered)
+  localStorage.setItem('tradeListColumns', JSON.stringify(columnsToSave))
+  uiPreferencesStore.notifyChanged('tradeListColumns', columnsToSave)
+  console.log('[COLUMNS] Reordered from header:', fromKey, 'moved to', key)
+}
+
+function endHeaderDrag() {
+  draggedHeaderKey.value = null
+  headerDropKey.value = null
 }
 
 // Cache the visible column count to avoid repeated array filtering
