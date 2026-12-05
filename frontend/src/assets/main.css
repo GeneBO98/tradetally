@@ -479,7 +479,7 @@
 
   /* Hero / stat tile value: one size for every big number in the app. */
   .stat-value {
-    @apply text-xl font-semibold text-mono-num tracking-tight;
+    @apply text-xl font-semibold font-mono text-mono-num tracking-tight;
     @apply sm:text-2xl;
   }
   /* Compact tile value for dense stat rows (six-up summaries, split tiles).
@@ -539,7 +539,7 @@
 
   /* Never clip a figure: the value gets the remaining width and wraps. */
   .table-card-value {
-    @apply text-sm font-medium text-gray-900 dark:text-white text-mono-num whitespace-nowrap;
+    @apply text-sm font-medium font-mono text-gray-900 dark:text-white text-mono-num whitespace-nowrap;
     @apply sm:text-right sm:shrink-0;
   }
 
@@ -571,12 +571,15 @@
 
   /* Command-center dashboard utilities */
 
-  /* Tabular monospace numbers for stat panels — gives the terminal feel
-     and aligns numeric columns vertically. */
+  /* Tabular numbers for stat panels and tables — aligns numeric columns vertically. */
   .text-mono-num {
     font-feature-settings: 'tnum' 1, 'lnum' 1;
     font-variant-numeric: tabular-nums lining-nums;
     @apply tabular-nums;
+  }
+
+  td.text-mono-num {
+    @apply font-mono;
   }
 
   /* Dense card variant — sharper border, no shadow, tighter padding
