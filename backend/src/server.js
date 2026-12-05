@@ -75,6 +75,7 @@ const stockScannerScheduler = require('./services/stockScannerScheduler');
 const watchlistPillarsScheduler = require('./services/watchlistPillarsScheduler');
 const GamificationScheduler = require('./services/gamificationScheduler');
 const WeeklyDigestScheduler = require('./services/weeklyDigestScheduler');
+const YearWrappedEmailScheduler = require('./services/yearWrappedEmailScheduler');
 const priceHistoryScheduler = require('./services/priceHistoryScheduler');
 const OptionsScheduler = require('./services/optionsScheduler');
 const brokerSyncScheduler = require('./services/brokerSync/brokerSyncScheduler');
@@ -633,6 +634,17 @@ function scheduleBackgroundServices(backgroundJobsDisabled) {
   }
 
   if (backgroundJobsDisabled) {
+    console.log('Year Wrapped email scheduler disabled (DISABLE_BACKGROUND_JOBS=true)');
+  } else if (process.env.ENABLE_YEAR_WRAPPED_EMAILS !== 'false') {
+    defer('year-wrapped-email-scheduler', () => {
+      console.log('Starting Year Wrapped email scheduler...');
+      YearWrappedEmailScheduler.startScheduler();
+    });
+  } else {
+    console.log('Year Wrapped emails disabled (ENABLE_YEAR_WRAPPED_EMAILS=false)');
+  }
+
+  if (backgroundJobsDisabled) {
     console.log('Options scheduler disabled (DISABLE_BACKGROUND_JOBS=true)');
   } else if (process.env.ENABLE_OPTIONS_SCHEDULER !== 'false') {
     defer('options-scheduler', () => {
@@ -1005,6 +1017,7 @@ process.on('SIGTERM', async () => {
   edgeReportScheduler.stop();
   if (typeof GamificationScheduler.stopScheduler === 'function') GamificationScheduler.stopScheduler();
   if (WeeklyDigestScheduler.stopScheduler) WeeklyDigestScheduler.stopScheduler();
+  if (YearWrappedEmailScheduler.stopScheduler) YearWrappedEmailScheduler.stopScheduler();
   webhookEventBridge.stop();
   jobRecoveryService.stop();
   globalEnrichmentCacheCleanupService.stop();
@@ -1038,6 +1051,7 @@ process.on('SIGINT', async () => {
   edgeReportScheduler.stop();
   if (typeof GamificationScheduler.stopScheduler === 'function') GamificationScheduler.stopScheduler();
   if (WeeklyDigestScheduler.stopScheduler) WeeklyDigestScheduler.stopScheduler();
+  if (YearWrappedEmailScheduler.stopScheduler) YearWrappedEmailScheduler.stopScheduler();
   webhookEventBridge.stop();
   jobRecoveryService.stop();
   globalEnrichmentCacheCleanupService.stop();

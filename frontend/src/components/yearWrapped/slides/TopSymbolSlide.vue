@@ -1,93 +1,136 @@
 <template>
-  <div class="h-full flex flex-col items-center justify-center bg-gradient-to-br from-gray-900 via-slate-800 to-gray-900 text-white p-8">
-    <div class="text-center space-y-6 animate-fade-in">
-      <div class="text-lg sm:text-xl text-white/70 font-light">
-        Your most profitable symbol
-      </div>
+  <div class="min-h-full flex flex-col items-center justify-center text-white px-6 py-12">
+    <div class="w-full max-w-2xl mx-auto text-center space-y-8 wr-stagger">
+      <div class="space-y-3">
+        <p class="text-xs uppercase tracking-wider font-semibold text-primary-400">
+          Most Profitable Symbol
+        </p>
 
-      <div v-if="data.topSymbol" class="space-y-4">
-        <!-- Trophy icon -->
-        <div class="text-primary-400">
-          <svg class="w-16 h-16 sm:w-20 sm:h-20 mx-auto" fill="currentColor" viewBox="0 0 24 24">
-            <path d="M5 3h14c.55 0 1 .45 1 1v3c0 2.21-1.79 4-4 4h-1.23c-.76 1.19-2.01 2.08-3.52 2.39V17h3v2H9v-2h3v-3.61c-1.51-.31-2.76-1.2-3.52-2.39H7c-2.21 0-4-1.79-4-4V4c0-.55.45-1 1-1zm13 4V5H6v2c0 1.1.9 2 2 2h1c.23 0 .45-.03.66-.09C9.25 7.54 9 6.03 9 5h2c0 1.1.25 2.12.67 3H7c-1.1 0-2-.9-2-2V5h2v2h10c0-1.1.9-2 2-2v2c0 1.1-.9 2-2 2h-2.67c.42-.88.67-1.9.67-3h2c0 1.03-.25 2.54-.66 3.91.21.06.43.09.66.09h1c1.1 0 2-.9 2-2zM5 16h14v2H5z"/>
-          </svg>
-        </div>
-
-        <div class="text-5xl sm:text-7xl font-black text-primary-300 animate-count-up">
-          {{ data.topSymbol.symbol }}
-        </div>
-
-        <div
-          class="text-4xl sm:text-5xl font-bold"
-          :class="data.topSymbol.totalPnL >= 0 ? 'text-green-400' : 'text-red-400'"
-        >
-          {{ data.topSymbol.totalPnL >= 0 ? '+' : '' }}{{ formatCurrency(data.topSymbol.totalPnL) }}
-        </div>
-
-        <div class="flex justify-center gap-8 pt-4 text-base sm:text-lg">
-          <div class="text-center">
-            <div class="text-2xl sm:text-3xl font-bold text-white">{{ data.topSymbol.tradeCount }}</div>
-            <div class="text-white/60">trades</div>
+        <div v-if="data.topSymbol" class="space-y-3">
+          <div class="text-6xl sm:text-7xl font-black text-white tracking-tight wr-glow" :aria-label="data.topSymbol.symbol">
+            <span
+              v-for="(ch, i) in data.topSymbol.symbol.split('')"
+              :key="i"
+              class="symbol-char inline-block"
+              :style="{ '--i': i }"
+              aria-hidden="true"
+            >{{ ch }}</span>
           </div>
-          <div class="text-center">
-            <div class="text-2xl sm:text-3xl font-bold text-white">{{ Math.round(data.topSymbol.winRate) }}%</div>
-            <div class="text-white/60">win rate</div>
+
+          <div
+            class="text-3xl sm:text-5xl font-bold tabular-nums"
+            :class="data.topSymbol.totalPnL >= 0 ? 'text-green-400' : 'text-red-400'"
+          >
+            <AnimatedNumber :value="Number(data.topSymbol.totalPnL) || 0" :decimals="2" :duration="1600" :delay="400" :format="v => formatSignedCurrency(v)" />
+          </div>
+
+          <div class="flex items-center justify-center gap-6 pt-2 text-sm text-white/70">
+            <div>
+              <span class="text-white font-semibold tabular-nums">{{ data.topSymbol.tradeCount }}</span>
+              trades
+            </div>
+            <div>
+              <span class="text-white font-semibold tabular-nums">{{ formatPercent(data.topSymbol.winRate, { digits: 1 }) }}</span>
+              win rate
+            </div>
+            <div>
+              <span class="text-white font-semibold tabular-nums">{{ data.uniqueSymbolsTraded }}</span>
+              total symbols
+            </div>
           </div>
         </div>
 
-        <div class="text-white/50 pt-4">
-          You traded {{ data.uniqueSymbolsTraded }} different symbols this year
+        <div v-else class="text-white/60">
+          No symbol data available
         </div>
       </div>
 
-      <div v-else class="text-white/60">
-        No symbol data available
+      <!-- Instrument Mix -->
+      <div v-if="instruments.length > 0" class="wr-card rounded-xl p-5 text-left space-y-3" :class="cardClass('instruments')">
+        <div class="text-xs uppercase tracking-wider font-semibold text-white/55">
+          Instrument Mix
+        </div>
+        <div class="space-y-3">
+          <div v-for="(inst, idx) in instruments" :key="inst.type" class="space-y-1.5">
+            <div class="flex items-center justify-between text-sm">
+              <div class="flex items-center gap-2">
+                <span class="font-semibold text-white capitalize">{{ formatInstrument(inst.type) }}</span>
+                <span class="text-xs text-white/50 tabular-nums">{{ inst.trades }} trades</span>
+              </div>
+              <div class="flex items-center gap-3 tabular-nums">
+                <span class="text-xs text-white/60">{{ formatPercent(inst.sharePercent, { digits: 0 }) }}</span>
+                <span
+                  class="font-semibold text-sm"
+                  :class="inst.totalPnL >= 0 ? 'text-green-400' : 'text-red-400'"
+                >
+                  {{ formatSignedCurrency(inst.totalPnL, { minimumFractionDigits: 0, maximumFractionDigits: 0 }) }}
+                </span>
+              </div>
+            </div>
+            <div class="h-1.5 w-full bg-white/10 rounded-full overflow-hidden">
+              <div
+                class="h-full bg-primary-500 text-primary-500 rounded-full wr-grow-x bar-glow"
+                :style="{ width: `${Math.max(inst.sharePercent, 3)}%`, '--d': `${0.8 + idx * 0.15}s` }"
+              />
+            </div>
+          </div>
+        </div>
       </div>
+
+      <InsightCallout :verdicts="pick('instruments')" :max="1" />
     </div>
   </div>
 </template>
 
 <script setup>
+import VerdictBadge from '../fx/VerdictBadge.vue'
+import InsightCallout from '../fx/InsightCallout.vue'
+import { useWrappedAssessment } from '@/composables/useWrappedAssessment'
+import AnimatedNumber from '../fx/AnimatedNumber.vue'
+import { computed } from 'vue'
 import { useCurrencyFormatter } from '@/composables/useCurrencyFormatter'
+import { formatPercent } from '@/utils/formatters'
 
-defineProps({
+const { verdict, cardClass, pick } = useWrappedAssessment()
+
+const props = defineProps({
   data: {
     type: Object,
     required: true
   }
 })
 
-const { formatCurrency } = useCurrencyFormatter()
+const { formatSignedCurrency } = useCurrencyFormatter()
+
+const instruments = computed(() => {
+  return (props.data.breakdown?.instruments || []).slice(0, 4)
+})
+
+function formatInstrument(type) {
+  const labels = {
+    stock: 'Stocks',
+    option: 'Options',
+    future: 'Futures',
+    crypto: 'Crypto',
+    forex: 'Forex'
+  }
+  return labels[type] || type
+}
 </script>
 
 <style scoped>
-@keyframes fade-in {
-  from {
-    opacity: 0;
-    transform: translateY(20px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
+.symbol-char {
+  animation: char-drop 0.7s cubic-bezier(0.34, 1.56, 0.64, 1) backwards;
+  animation-delay: calc(0.1s + var(--i) * 0.08s);
 }
-
-@keyframes count-up {
-  from {
-    opacity: 0;
-    transform: scale(0.5);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1);
-  }
+@keyframes char-drop {
+  from { opacity: 0; transform: translateY(-50%) scale(1.4); filter: blur(6px); }
+  to { opacity: 1; transform: none; filter: none; }
 }
-
-.animate-fade-in {
-  animation: fade-in 0.8s ease-out;
+.bar-glow {
+  box-shadow: 0 0 12px currentColor;
 }
-
-.animate-count-up {
-  animation: count-up 0.6s ease-out;
+@media (prefers-reduced-motion: reduce) {
+  .symbol-char { animation-name: wr-fade; }
 }
 </style>

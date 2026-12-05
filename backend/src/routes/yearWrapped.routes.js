@@ -9,6 +9,9 @@ router.use(authenticate);
 // Banner status (should be lightweight, called on dashboard load)
 router.get('/banner-status', yearWrappedController.getBannerStatus);
 
+// Available years with closed trades
+router.get('/years', yearWrappedController.getAvailableYears);
+
 // Get Year Wrapped data for a specific year
 router.get('/:year', yearWrappedController.getYearWrapped);
 

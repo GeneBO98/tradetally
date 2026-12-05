@@ -1,27 +1,49 @@
 <template>
-  <div class="h-full flex flex-col items-center justify-center bg-gradient-to-br from-gray-900 via-gray-800 to-gray-900 text-white p-8">
-    <div class="text-center space-y-6 animate-fade-in">
-      <div class="text-lg sm:text-xl text-white/70 font-light tracking-wider uppercase">
-        Your
-      </div>
+  <div class="min-h-full flex flex-col items-center justify-center text-white px-6 py-12">
+    <div class="text-center max-w-xl mx-auto space-y-6 wr-stagger">
+      <p class="text-xs uppercase tracking-wider font-semibold text-primary-400">
+        Year in Review
+      </p>
 
-      <div class="relative">
-        <div class="text-7xl sm:text-9xl font-black bg-gradient-to-r from-primary-400 via-primary-500 to-primary-600 bg-clip-text text-transparent animate-glow">
-          {{ data.year }}
+      <div class="wr-float">
+        <div class="flex items-center justify-center text-7xl sm:text-9xl font-black tracking-tight text-white tabular-nums leading-none" :aria-label="String(data.year)">
+          <span
+            v-for="(digit, i) in String(data.year).split('')"
+            :key="i"
+            class="intro-digit inline-block"
+            :style="{ '--i': i }"
+            aria-hidden="true"
+          >{{ digit }}</span>
         </div>
       </div>
 
-      <div class="text-2xl sm:text-4xl font-bold tracking-tight">
+      <div class="text-2xl sm:text-4xl font-bold text-primary-400 tracking-tight wr-shine">
         Trading Wrapped
       </div>
 
-      <div class="text-base sm:text-lg text-white/60 max-w-md mx-auto">
-        Let's take a look at your trading journey this year
+      <p class="text-base sm:text-lg text-white/70 max-w-md mx-auto leading-relaxed">
+        Every execution, streak, and lesson from your {{ data.year }} trading year, distilled into one review.
+      </p>
+
+      <div class="pt-2 flex flex-wrap items-center justify-center gap-3 text-sm text-white/60">
+        <span class="wr-pop px-3.5 py-1.5 rounded-full bg-white/10 border border-white/15 backdrop-blur-sm" style="--d: 1.1s">
+          <AnimatedNumber :value="data.totalTrades || 0" :delay="1100" /> closed trades
+        </span>
+        <span class="wr-pop px-3.5 py-1.5 rounded-full bg-white/10 border border-white/15 backdrop-blur-sm" style="--d: 1.25s">
+          <AnimatedNumber :value="data.tradingDays || 0" :delay="1250" /> trading days
+        </span>
+        <span
+          v-if="data.uniqueSymbolsTraded > 0"
+          class="wr-pop px-3.5 py-1.5 rounded-full bg-white/10 border border-white/15 backdrop-blur-sm"
+          style="--d: 1.4s"
+        >
+          <AnimatedNumber :value="data.uniqueSymbolsTraded" :delay="1400" /> symbols
+        </span>
       </div>
 
-      <div class="pt-8 flex items-center justify-center gap-2 text-white/40">
-        <span>Swipe or use arrows to continue</span>
-        <svg class="w-5 h-5 animate-bounce-right" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+      <div class="pt-6 flex items-center justify-center gap-2 text-xs text-white/45">
+        <span>Swipe or use arrow keys to continue. Hold to pause.</span>
+        <svg class="w-4 h-4 nudge" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" />
         </svg>
       </div>
@@ -30,6 +52,8 @@
 </template>
 
 <script setup>
+import AnimatedNumber from '../fx/AnimatedNumber.vue'
+
 defineProps({
   data: {
     type: Object,
@@ -39,44 +63,23 @@ defineProps({
 </script>
 
 <style scoped>
-@keyframes fade-in {
-  from {
-    opacity: 0;
-    transform: translateY(20px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
+.intro-digit {
+  animation: digit-in 0.9s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  animation-delay: calc(0.15s + var(--i) * 0.12s);
 }
-
-@keyframes glow {
-  0%, 100% {
-    filter: drop-shadow(0 0 20px rgba(240, 129, 42, 0.4));
-  }
-  50% {
-    filter: drop-shadow(0 0 40px rgba(240, 129, 42, 0.7));
-  }
+@keyframes digit-in {
+  from { opacity: 0; transform: translateY(60%) rotateX(80deg) scale(0.8); filter: blur(10px); }
+  to { opacity: 1; transform: none; filter: none; }
 }
-
-@keyframes bounce-right {
-  0%, 100% {
-    transform: translateX(0);
-  }
-  50% {
-    transform: translateX(5px);
-  }
+.nudge {
+  animation: nudge 1.6s ease-in-out infinite;
 }
-
-.animate-fade-in {
-  animation: fade-in 0.8s ease-out;
+@keyframes nudge {
+  0%, 100% { transform: translateX(0); }
+  50% { transform: translateX(5px); }
 }
-
-.animate-glow {
-  animation: glow 2s ease-in-out infinite;
-}
-
-.animate-bounce-right {
-  animation: bounce-right 1s ease-in-out infinite;
+@media (prefers-reduced-motion: reduce) {
+  .intro-digit { animation-name: wr-fade; }
+  .nudge { animation: none; }
 }
 </style>

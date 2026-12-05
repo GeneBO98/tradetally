@@ -1,116 +1,109 @@
 <template>
   <div
-    class="h-full flex flex-col items-center justify-center text-white p-8"
-    :class="[
-      data.totalPnL >= 0
-        ? 'bg-gradient-to-br from-gray-900 via-green-950 to-gray-900'
-        : 'bg-gradient-to-br from-gray-900 via-red-950 to-gray-900'
-    ]"
+    class="min-h-full flex flex-col items-center justify-center text-white px-6 py-12"
   >
-    <div class="text-center space-y-6 animate-fade-in">
-      <div class="text-lg sm:text-xl text-white/70 font-light">
-        Your total P&L for {{ data.year }}
-      </div>
-
-      <div
-        class="text-6xl sm:text-8xl font-black animate-count-up"
-        :class="data.totalPnL >= 0 ? 'text-green-400' : 'text-red-400'"
-      >
-        {{ data.totalPnL >= 0 ? '+' : '' }}{{ formatCurrency(data.totalPnL) }}
-      </div>
-
-      <div class="text-xl sm:text-2xl text-white/70">
-        across {{ formatNumber(data.totalTrades) }} trades
-      </div>
-
-      <div class="pt-6 space-y-2">
-        <div class="text-base sm:text-lg text-white/60">
-          Average per trade:
-          <span :class="data.avgPnL >= 0 ? 'text-green-400' : 'text-red-400'" class="font-semibold">
-            {{ data.avgPnL >= 0 ? '+' : '' }}{{ formatCurrency(data.avgPnL) }}
+    <div class="w-full max-w-2xl mx-auto text-center space-y-8 wr-stagger">
+      <div class="space-y-3">
+        <p class="text-xs uppercase tracking-wider font-semibold text-primary-400 flex items-center justify-center gap-2">
+          <span>Net Performance</span>
+          <VerdictBadge :verdict="verdict('totalPnL')" />
+        </p>
+        <div
+          class="text-5xl sm:text-7xl font-black tabular-nums tracking-tight leading-none wr-glow pnl-hero"
+          :class="data.totalPnL >= 0 ? 'text-green-400' : 'text-red-400'"
+        >
+          <AnimatedNumber :value="data.totalPnL || 0" :decimals="2" :duration="2200" :delay="200" :format="v => formatSignedCurrency(v)" />
+        </div>
+        <p class="text-base sm:text-lg text-white/70">
+          Expectancy of
+          <span :class="data.avgPnL >= 0 ? 'text-green-400' : 'text-red-400'" class="font-semibold tabular-nums">
+            {{ formatSignedCurrency(data.avgPnL) }}
           </span>
+          per trade
+        </p>
+      </div>
+
+      <!-- Key Performance Ratios -->
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div class="wr-card rounded-xl p-5" :class="cardClass('profitFactor')">
+          <div class="text-xs uppercase tracking-wider text-white/55">Profit Factor</div>
+          <VerdictBadge class="mt-1.5" :verdict="verdict('profitFactor')" />
+          <div class="text-2xl sm:text-3xl font-bold mt-2 tabular-nums text-white">
+            <AnimatedNumber v-if="typeof data.profitFactor === 'number'" :value="data.profitFactor" :decimals="2" :delay="700" />
+            <span v-else>{{ profitFactorDisplay }}</span>
+          </div>
+          <div v-if="data.payoffRatio" class="text-xs text-white/50 mt-1 tabular-nums">
+            {{ data.payoffRatio.toFixed(2) }}x avg win / loss
+          </div>
+        </div>
+
+        <div class="wr-card rounded-xl p-5" :class="cardClass('payoffRatio')">
+          <div class="text-xs uppercase tracking-wider text-white/55">Avg Win / Loss</div>
+          <VerdictBadge class="mt-1.5" :verdict="verdict('payoffRatio')" />
+          <div class="mt-2 space-y-1">
+            <div class="text-lg font-bold text-green-400 tabular-nums">
+              {{ formatSignedCurrency(data.avgWin || 0, { minimumFractionDigits: 0, maximumFractionDigits: 0 }) }}
+            </div>
+            <div class="text-sm font-semibold text-red-400 tabular-nums">
+              {{ formatSignedCurrency(data.avgLoss || 0, { minimumFractionDigits: 0, maximumFractionDigits: 0 }) }}
+            </div>
+          </div>
+        </div>
+
+        <div class="wr-card rounded-xl p-5" :class="cardClass('drawdown')">
+          <div class="text-xs uppercase tracking-wider text-white/55">Max Drawdown</div>
+          <VerdictBadge class="mt-1.5" :verdict="verdict('drawdown')" />
+          <div class="text-2xl sm:text-3xl font-bold mt-2 tabular-nums text-red-400">
+            {{ data.maxDrawdown > 0 ? '-' + formatCurrency(data.maxDrawdown, { minimumFractionDigits: 0, maximumFractionDigits: 0 }) : formatCurrency(0, { minimumFractionDigits: 0, maximumFractionDigits: 0 }) }}
+          </div>
+          <div class="text-xs text-white/50 mt-1">peak-to-trough</div>
         </div>
       </div>
 
-      <div v-if="data.totalPnL >= 0" class="pt-8 text-4xl sm:text-5xl text-green-400">
-        <!-- Celebration icons -->
-        <span class="inline-block animate-bounce-delayed-1">[+]</span>
-        <span class="inline-block animate-bounce-delayed-2 ml-2">[+]</span>
-        <span class="inline-block animate-bounce-delayed-3 ml-2">[+]</span>
-      </div>
+      <InsightCallout :verdicts="pick('drawdown', 'costs', 'profitFactor', 'payoffRatio', 'totalPnL')" :max="2" />
+
+      <p v-if="data.totalCosts > 0" class="text-xs sm:text-sm text-white/50 tabular-nums">
+        Includes {{ formatCurrency(data.totalCosts) }} in commissions &amp; fees
+      </p>
     </div>
   </div>
 </template>
 
 <script setup>
+import { computed } from 'vue'
+import AnimatedNumber from '../fx/AnimatedNumber.vue'
+import VerdictBadge from '../fx/VerdictBadge.vue'
+import InsightCallout from '../fx/InsightCallout.vue'
+import { useWrappedAssessment } from '@/composables/useWrappedAssessment'
 import { useCurrencyFormatter } from '@/composables/useCurrencyFormatter'
 
-defineProps({
+const props = defineProps({
   data: {
     type: Object,
     required: true
   }
 })
 
-const { formatCurrency } = useCurrencyFormatter()
+const { formatCurrency, formatSignedCurrency } = useCurrencyFormatter()
+const { verdict, cardClass, pick } = useWrappedAssessment()
 
-function formatNumber(num) {
-  return new Intl.NumberFormat().format(num)
-}
+const profitFactorDisplay = computed(() => {
+  if (props.data.profitFactor === null) return 'Inf'
+  if (props.data.profitFactor === undefined) return '-'
+  return Number(props.data.profitFactor).toFixed(2)
+})
 </script>
 
 <style scoped>
-@keyframes fade-in {
-  from {
-    opacity: 0;
-    transform: translateY(20px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
+.pnl-hero {
+  animation: pnl-land 2.4s cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
-
-@keyframes count-up {
-  from {
-    opacity: 0;
-    transform: scale(0.5);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1);
-  }
+@keyframes pnl-land {
+  0% { transform: scale(0.7); letter-spacing: -0.08em; }
+  85% { transform: scale(1.04); }
+  100% { transform: scale(1); }
 }
-
-@keyframes bounce-custom {
-  0%, 100% {
-    transform: translateY(0);
-  }
-  50% {
-    transform: translateY(-10px);
-  }
-}
-
-.animate-fade-in {
-  animation: fade-in 0.8s ease-out;
-}
-
-.animate-count-up {
-  animation: count-up 0.6s ease-out;
-}
-
-.animate-bounce-delayed-1 {
-  animation: bounce-custom 1s ease-in-out infinite;
-  animation-delay: 0s;
-}
-
-.animate-bounce-delayed-2 {
-  animation: bounce-custom 1s ease-in-out infinite;
-  animation-delay: 0.2s;
-}
-
-.animate-bounce-delayed-3 {
-  animation: bounce-custom 1s ease-in-out infinite;
-  animation-delay: 0.4s;
+@media (prefers-reduced-motion: reduce) {
+  .pnl-hero { animation: none; }
 }
 </style>

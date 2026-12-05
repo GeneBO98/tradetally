@@ -1,81 +1,96 @@
 <template>
-  <div class="h-full flex flex-col items-center justify-center bg-gradient-to-br from-gray-900 via-slate-800 to-gray-900 text-white p-8">
-    <div class="text-center space-y-6 animate-fade-in">
-      <div class="text-lg sm:text-xl text-white/70 font-light">
-        This year you made
-      </div>
-
-      <div class="text-7xl sm:text-9xl font-black text-primary-400 animate-count-up">
-        {{ formatNumber(data.totalTrades) }}
-      </div>
-
-      <div class="text-2xl sm:text-3xl font-semibold text-primary-300">
-        trades
-      </div>
-
-      <div class="flex flex-wrap justify-center gap-6 pt-8 text-base sm:text-lg">
-        <div class="text-center">
-          <div class="text-3xl sm:text-4xl font-bold text-green-400">{{ data.winningTrades }}</div>
-          <div class="text-white/60">winners</div>
+  <div class="min-h-full flex flex-col items-center justify-center text-white px-6 py-12">
+    <div class="w-full max-w-xl mx-auto text-center space-y-8 wr-stagger">
+      <div class="space-y-3">
+        <p class="text-xs uppercase tracking-wider font-semibold text-primary-400">
+          Trade Volume
+        </p>
+        <div class="text-7xl sm:text-8xl font-black text-white tabular-nums leading-none wr-glow">
+          <AnimatedNumber :value="data.totalTrades || 0" :duration="1800" :delay="150" />
         </div>
-        <div class="text-center">
-          <div class="text-3xl sm:text-4xl font-bold text-red-400">{{ data.losingTrades }}</div>
-          <div class="text-white/60">losers</div>
+        <p class="text-lg sm:text-xl text-white/70">
+          closed trades in {{ data.year }}
+        </p>
+      </div>
+
+      <!-- Proportional Win / Breakeven / Loss Bar -->
+      <div class="space-y-3">
+        <div class="h-3 w-full rounded-full bg-white/10 overflow-hidden flex">
+          <div
+            v-if="winPct > 0"
+            class="h-full bg-green-500 wr-grow-x"
+            :style="{ width: `${winPct}%`, '--d': '0.5s' }"
+          />
+          <div
+            v-if="bePct > 0"
+            class="h-full bg-gray-400 wr-grow-x"
+            :style="{ width: `${bePct}%`, '--d': '0.9s' }"
+          />
+          <div
+            v-if="lossPct > 0"
+            class="h-full bg-red-500 wr-grow-x"
+            :style="{ width: `${lossPct}%`, '--d': '1.1s' }"
+          />
         </div>
-        <div v-if="data.breakevenTrades > 0" class="text-center">
-          <div class="text-3xl sm:text-4xl font-bold text-gray-400">{{ data.breakevenTrades }}</div>
-          <div class="text-white/60">breakeven</div>
+
+        <div
+          class="grid gap-3"
+          :class="data.breakevenTrades > 0 ? 'grid-cols-3' : 'grid-cols-2'"
+        >
+          <div class="wr-card rounded-xl p-4">
+            <div class="text-2xl sm:text-3xl font-bold text-green-400 tabular-nums">
+              <AnimatedNumber :value="data.winningTrades || 0" :delay="500" />
+            </div>
+            <div class="text-xs text-white/60 mt-1">Winners</div>
+          </div>
+          <div class="wr-card rounded-xl p-4">
+            <div class="text-2xl sm:text-3xl font-bold text-red-400 tabular-nums">
+              <AnimatedNumber :value="data.losingTrades || 0" :delay="650" />
+            </div>
+            <div class="text-xs text-white/60 mt-1">Losers</div>
+          </div>
+          <div v-if="data.breakevenTrades > 0" class="wr-card rounded-xl p-4">
+            <div class="text-2xl sm:text-3xl font-bold text-gray-300 tabular-nums">
+              <AnimatedNumber :value="data.breakevenTrades || 0" :delay="800" />
+            </div>
+            <div class="text-xs text-white/60 mt-1">Breakeven</div>
+          </div>
         </div>
       </div>
 
-      <div class="text-white/50 pt-4">
-        Across {{ data.tradingDays }} trading days
+      <!-- Cadence footer -->
+      <div class="flex flex-wrap items-center justify-center gap-6 text-sm text-white/60 pt-2">
+        <div>
+          <AnimatedNumber class="text-white font-semibold" :value="data.tradingDays || 0" :delay="900" />
+          active trading days
+        </div>
+        <div v-if="avgTradesPerDay">
+          <span class="text-white font-semibold tabular-nums">{{ avgTradesPerDay }}</span>
+          trades / active day
+        </div>
       </div>
     </div>
   </div>
 </template>
 
 <script setup>
-defineProps({
+import { computed } from 'vue'
+import AnimatedNumber from '../fx/AnimatedNumber.vue'
+
+const props = defineProps({
   data: {
     type: Object,
     required: true
   }
 })
 
-function formatNumber(num) {
-  return new Intl.NumberFormat().format(num)
-}
+const total = computed(() => Math.max(props.data.totalTrades || 0, 1))
+const winPct = computed(() => ((props.data.winningTrades || 0) / total.value) * 100)
+const bePct = computed(() => ((props.data.breakevenTrades || 0) / total.value) * 100)
+const lossPct = computed(() => ((props.data.losingTrades || 0) / total.value) * 100)
+
+const avgTradesPerDay = computed(() => {
+  if (!props.data.tradingDays) return null
+  return (props.data.totalTrades / props.data.tradingDays).toFixed(1)
+})
 </script>
-
-<style scoped>
-@keyframes fade-in {
-  from {
-    opacity: 0;
-    transform: translateY(20px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-@keyframes count-up {
-  from {
-    opacity: 0;
-    transform: scale(0.5);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1);
-  }
-}
-
-.animate-fade-in {
-  animation: fade-in 0.8s ease-out;
-}
-
-.animate-count-up {
-  animation: count-up 0.6s ease-out;
-}
-</style>

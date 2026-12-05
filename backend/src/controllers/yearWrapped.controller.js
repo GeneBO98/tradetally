@@ -51,6 +51,24 @@ const yearWrappedController = {
   },
 
   /**
+   * List years where the user has closed trades
+   * GET /api/year-wrapped/years
+   */
+  async getAvailableYears(req, res, next) {
+    try {
+      const userId = req.user.id;
+      const years = await YearWrappedService.getAvailableYears(userId);
+      res.json({
+        success: true,
+        data: { years }
+      });
+    } catch (error) {
+      console.error('[YEAR_WRAPPED] Error getting available years:', error);
+      next(error);
+    }
+  },
+
+  /**
    * Dismiss the banner for a specific year
    * POST /api/year-wrapped/:year/dismiss
    */
@@ -124,10 +142,10 @@ const yearWrappedController = {
 
       const data = await YearWrappedService.getYearWrapped(userId, year, true);
 
-      res.json({
+      res.json(await convertForDisplay(req, {
         success: true,
         data
-      });
+      }, { clone: false }));
     } catch (error) {
       console.error('[YEAR_WRAPPED] Error regenerating year wrapped:', error);
       next(error);

@@ -1,5 +1,8 @@
 const db = require('../config/database');
 const { fxUsd } = require('../utils/tradeFx');
+const { getUserTimezone } = require('../utils/timezone');
+
+const SCHEMA_VERSION = 2;
 
 // DATE columns arrive from pg as 'YYYY-MM-DD' strings (see config/database.js).
 // new Date('YYYY-MM-DD') would anchor to UTC midnight, which the local-time
@@ -14,14 +17,79 @@ function parseDateOnly(value) {
   return new Date(value);
 }
 
+function sanitizeTimezone(tz) {
+  if (!tz || typeof tz !== 'string') return 'UTC';
+  try {
+    Intl.DateTimeFormat('en-US', { timeZone: tz });
+    return tz;
+  } catch {
+    return 'UTC';
+  }
+}
+
+function buildBreakevenPredicate(config) {
+  const { breakevenPredicate } = require('../utils/breakeven');
+  return breakevenPredicate({
+    gross: '(pnl + COALESCE(commission, 0) + COALESCE(fees, 0))',
+    tickSize: 'tick_size',
+    pointValue: 'point_value',
+    quantity: 'quantity',
+    underlying: 'underlying_asset'
+  }, config);
+}
+
 class YearWrappedService {
+  static get SCHEMA_VERSION() {
+    return SCHEMA_VERSION;
+  }
+
+  /**
+   * Resolve a Date into { year, month (1-12), day } in the given IANA timezone.
+   */
+  static getUserLocalDateParts(timezone = 'UTC', now = new Date()) {
+    const safeTz = sanitizeTimezone(timezone);
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: safeTz,
+      year: 'numeric',
+      month: 'numeric',
+      day: 'numeric'
+    }).formatToParts(now);
+    const map = {};
+    for (const p of parts) {
+      if (p.type !== 'literal') map[p.type] = parseInt(p.value, 10);
+    }
+    return { year: map.year, month: map.month, day: map.day };
+  }
+
+  /**
+   * Format a Date as YYYY-MM-DD in the given timezone.
+   */
+  static getUserLocalDateString(timezone = 'UTC', now = new Date()) {
+    const { year, month, day } = this.getUserLocalDateParts(timezone, now);
+    return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  }
+
+  /**
+   * Determine if a local { year, month, day } falls inside the Year Wrapped
+   * visibility window: Dec 17-31 (for current year) or Jan 1-14 (for prior year).
+   */
+  static getBannerWindowForDate({ year, month, day }) {
+    if (month === 12 && day >= 17) {
+      return { inWindow: true, wrappedYear: year };
+    }
+    if (month === 1 && day <= 14) {
+      return { inWindow: true, wrappedYear: year - 1 };
+    }
+    return { inWindow: false, wrappedYear: null };
+  }
 
   /**
    * Record a login for the user (call this on successful authentication)
    */
   static async recordLogin(userId) {
     try {
-      const today = new Date().toISOString().split('T')[0];
+      const timezone = await getUserTimezone(userId);
+      const today = this.getUserLocalDateString(timezone);
 
       // Upsert login history entry for today
       await db.query(`
@@ -32,7 +100,7 @@ class YearWrappedService {
       `, [userId, today]);
 
       // Update login streaks
-      await this.updateLoginStreaks(userId);
+      await this.updateLoginStreaks(userId, timezone);
 
       return true;
     } catch (error) {
@@ -45,8 +113,11 @@ class YearWrappedService {
   /**
    * Update the user's login streak in gamification stats
    */
-  static async updateLoginStreaks(userId) {
+  static async updateLoginStreaks(userId, timezone = null) {
     try {
+      const tz = timezone || await getUserTimezone(userId);
+      const todayStr = this.getUserLocalDateString(tz);
+
       // Get the user's login dates ordered descending
       const result = await db.query(`
         SELECT login_date
@@ -60,7 +131,7 @@ class YearWrappedService {
       }
 
       const loginDates = result.rows.map(r => parseDateOnly(r.login_date));
-      const today = new Date();
+      const today = parseDateOnly(todayStr);
       today.setHours(0, 0, 0, 0);
 
       // Calculate current streak (consecutive days including today or yesterday)
@@ -74,7 +145,6 @@ class YearWrappedService {
       const daysSinceLastLogin = Math.floor((today - mostRecentLogin) / (1000 * 60 * 60 * 24));
 
       if (daysSinceLastLogin <= 1) {
-        // Start counting from the most recent login
         checkDate = new Date(mostRecentLogin);
 
         for (const loginDate of loginDates) {
@@ -84,7 +154,6 @@ class YearWrappedService {
             currentStreak++;
             checkDate.setDate(checkDate.getDate() - 1);
           } else if (loginDate.getTime() < checkDate.getTime()) {
-            // Gap in streak
             break;
           }
         }
@@ -95,7 +164,6 @@ class YearWrappedService {
       let tempStreak = 0;
       let prevDate = null;
 
-      // Sort ascending for longest streak calculation
       const sortedDates = [...loginDates].sort((a, b) => a - b);
 
       for (const loginDate of sortedDates) {
@@ -126,7 +194,7 @@ class YearWrappedService {
           longest_login_streak_days = GREATEST(user_gamification_stats.longest_login_streak_days, $3),
           last_login_streak_date = $4,
           updated_at = NOW()
-      `, [userId, currentStreak, longestStreak, today.toISOString().split('T')[0]]);
+      `, [userId, currentStreak, longestStreak, todayStr]);
 
     } catch (error) {
       console.error('[YEAR_WRAPPED] Error updating login streaks:', error);
@@ -134,26 +202,21 @@ class YearWrappedService {
   }
 
   /**
-   * Check if the Year Wrapped banner should be shown for a user
-   * Banner appears only during the last 2 weeks of the year (Dec 17-31)
+   * Check if the Year Wrapped banner should be shown for a user.
+   * Banner appears Dec 17-31 (current year) and Jan 1-14 (previous year)
+   * in the user's configured timezone.
    */
   static async shouldShowBanner(userId) {
     try {
-      const now = new Date();
-      const currentYear = now.getFullYear();
-      const currentMonth = now.getMonth(); // 0-indexed (11 = December)
-      const currentDay = now.getDate();
+      const timezone = await getUserTimezone(userId);
+      const localParts = this.getUserLocalDateParts(timezone);
+      const { inWindow, wrappedYear } = this.getBannerWindowForDate(localParts);
 
-      // Only show banner in the last 2 weeks of December (Dec 17-31)
-      // After the year ends, banner should not appear
-      if (currentMonth !== 11 || currentDay < 17) {
+      if (!inWindow) {
         return { show: false, year: null };
       }
 
-      // Show wrapped for the current year
-      const wrappedYear = currentYear;
-
-      // Check if user has trades for that year
+      // Check if user has closed trades for that year
       const tradesCheck = await db.query(`
         SELECT COUNT(*) as count
         FROM trades
@@ -162,12 +225,9 @@ class YearWrappedService {
           AND exit_price IS NOT NULL
       `, [userId, wrappedYear]);
 
-      if (parseInt(tradesCheck.rows[0].count) === 0) {
+      if (parseInt(tradesCheck.rows[0].count, 10) === 0) {
         return { show: false, year: null };
       }
-
-      // Banner dismiss is session-based (handled in frontend store)
-      // No persistent preference check needed
 
       return { show: true, year: wrappedYear };
     } catch (error) {
@@ -214,6 +274,21 @@ class YearWrappedService {
   }
 
   /**
+   * List years where the user has closed trades (newest first)
+   */
+  static async getAvailableYears(userId) {
+    const result = await db.query(`
+      SELECT DISTINCT EXTRACT(YEAR FROM trade_date)::int AS year
+      FROM trades
+      WHERE user_id = $1
+        AND exit_price IS NOT NULL
+      ORDER BY year DESC
+    `, [userId]);
+
+    return result.rows.map(r => r.year).filter(y => Number.isFinite(y));
+  }
+
+  /**
    * Get Year Wrapped data (from cache or generate)
    */
   static async getYearWrapped(userId, year, forceRegenerate = false) {
@@ -230,13 +305,11 @@ class YearWrappedService {
 
         if (cached.rows.length > 0) {
           const cachedData = cached.rows[0].data;
+          const isCurrentSchema = cachedData?.schemaVersion === SCHEMA_VERSION;
 
-          // Check if cached data has the new streak fields - if not, regenerate
-          const hasNewStreakFields = cachedData?.streaks?.longestWinStreak !== undefined;
-          if (!hasNewStreakFields) {
-            console.log(`[YEAR_WRAPPED] Cached data missing new streak fields, regenerating...`);
+          if (!isCurrentSchema) {
+            console.log(`[YEAR_WRAPPED] Cached data schema mismatch (got ${cachedData?.schemaVersion}, need ${SCHEMA_VERSION}), regenerating...`);
           } else {
-            // Return cached data if it's less than 24 hours old or the year has ended
             const generatedAt = new Date(cached.rows[0].generated_at);
             const now = new Date();
             const hoursSinceGeneration = (now - generatedAt) / (1000 * 60 * 60);
@@ -275,6 +348,14 @@ class YearWrappedService {
   static async generateYearWrapped(userId, year) {
     console.log(`[YEAR_WRAPPED] Generating wrapped for user ${userId}, year ${year}`);
 
+    const { getBreakevenToleranceConfig } = require('../utils/breakeven');
+    const [breakevenConfig, timezone, availableYears] = await Promise.all([
+      getBreakevenToleranceConfig(userId),
+      getUserTimezone(userId),
+      this.getAvailableYears(userId)
+    ]);
+    const be = buildBreakevenPredicate(breakevenConfig);
+
     const [
       coreMetrics,
       topTrades,
@@ -282,19 +363,25 @@ class YearWrappedService {
       patterns,
       streaks,
       comparison,
-      monthlyBreakdown
+      monthlyBreakdown,
+      breakdown,
+      journalAndDiscipline
     ] = await Promise.all([
-      this.getCoreMetrics(userId, year),
+      this.getCoreMetrics(userId, year, be),
       this.getTopTrades(userId, year),
-      this.getTopSymbol(userId, year),
-      this.getTradingPatterns(userId, year),
-      this.getStreaks(userId, year),
-      this.getYearOverYearComparison(userId, year),
-      this.getMonthlyBreakdown(userId, year)
+      this.getTopSymbol(userId, year, be),
+      this.getTradingPatterns(userId, year, timezone),
+      this.getStreaks(userId, year, be),
+      this.getYearOverYearComparison(userId, year, be),
+      this.getMonthlyBreakdown(userId, year, be),
+      this.getBreakdownMetrics(userId, year, be),
+      this.getJournalAndDiscipline(userId, year)
     ]);
 
     return {
+      schemaVersion: SCHEMA_VERSION,
       year,
+      availableYears,
       generatedAt: new Date().toISOString(),
 
       // Core metrics
@@ -305,16 +392,36 @@ class YearWrappedService {
       totalPnL: coreMetrics.totalPnL,
       winRate: coreMetrics.winRate,
       avgPnL: coreMetrics.avgPnL,
+      avgWin: coreMetrics.avgWin,
+      avgLoss: coreMetrics.avgLoss,
+      profitFactor: coreMetrics.profitFactor,
+      payoffRatio: coreMetrics.payoffRatio,
+      maxDrawdown: coreMetrics.maxDrawdown,
+      totalCosts: coreMetrics.totalCosts,
+      stopLossUsagePercent: coreMetrics.stopLossUsagePercent,
       uniqueSymbolsTraded: coreMetrics.uniqueSymbolsTraded,
       tradingDays: coreMetrics.tradingDays,
+
+      // R-Multiple metrics
+      rMetrics: coreMetrics.rMetrics,
 
       // Top performers
       bestTrade: topTrades.best,
       worstTrade: topTrades.worst,
+      bestRTrade: topTrades.bestR,
       topSymbol,
+
+      // Side & instrument breakdowns
+      breakdown,
 
       // Patterns
       patterns,
+
+      // Journaling, playbooks, quality grades & achievements
+      discipline: {
+        ...journalAndDiscipline,
+        stopLossUsagePercent: coreMetrics.stopLossUsagePercent
+      },
 
       // Streaks
       streaks,
@@ -330,107 +437,177 @@ class YearWrappedService {
   /**
    * Get core trading metrics for the year
    */
-  static async getCoreMetrics(userId, year) {
-    const { getBreakevenToleranceConfig, breakevenPredicate } = require('../utils/breakeven');
-    const breakevenConfig = await getBreakevenToleranceConfig(userId);
-    const be = breakevenPredicate({
-      gross: '(pnl + COALESCE(commission, 0) + COALESCE(fees, 0))',
-      tickSize: 'tick_size',
-      pointValue: 'point_value',
-      quantity: 'quantity',
-      underlying: 'underlying_asset'
-    }, breakevenConfig);
+  static async getCoreMetrics(userId, year, precomputedBe = null) {
+    let be = precomputedBe;
+    if (!be) {
+      const { getBreakevenToleranceConfig } = require('../utils/breakeven');
+      be = buildBreakevenPredicate(await getBreakevenToleranceConfig(userId));
+    }
 
-    const result = await db.query(`
-      SELECT
-        COUNT(*) as total_trades,
-        -- Breakeven = gross P&L within tolerance; wins/losses by NET P&L.
-        COUNT(*) FILTER (WHERE ${be.isNot} AND pnl > 0) as winning_trades,
-        COUNT(*) FILTER (WHERE ${be.isNot} AND pnl < 0) as losing_trades,
-        COUNT(*) FILTER (WHERE ${be.is}) as breakeven_trades,
-        COALESCE(SUM(${fxUsd('pnl', '')}), 0) as total_pnl,
-        COALESCE(AVG(${fxUsd('pnl', '')}), 0) as avg_pnl,
-        CASE WHEN COUNT(*) > 0
-          THEN (COUNT(*) FILTER (WHERE ${be.isNot} AND pnl > 0)::float / COUNT(*) * 100)
-          ELSE 0
-        END as win_rate,
-        COUNT(DISTINCT symbol) as unique_symbols,
-        COUNT(DISTINCT trade_date) as trading_days
-      FROM trades
-      WHERE user_id = $1
-        AND EXTRACT(YEAR FROM trade_date) = $2
-        AND exit_price IS NOT NULL
-    `, [userId, year]);
+    const usdPnl = fxUsd('pnl', '');
+    const usdComm = fxUsd('COALESCE(commission, 0)', '');
+    const usdFees = fxUsd('COALESCE(fees, 0)', '');
 
-    const row = result.rows[0];
+    const [aggResult, orderedPnlResult] = await Promise.all([
+      db.query(`
+        SELECT
+          COUNT(*) as total_trades,
+          COUNT(*) FILTER (WHERE ${be.isNot} AND pnl > 0) as winning_trades,
+          COUNT(*) FILTER (WHERE ${be.isNot} AND pnl < 0) as losing_trades,
+          COUNT(*) FILTER (WHERE ${be.is}) as breakeven_trades,
+          COALESCE(SUM(${usdPnl}), 0) as total_pnl,
+          COALESCE(AVG(${usdPnl}), 0) as avg_pnl,
+          COALESCE(SUM(${usdPnl}) FILTER (WHERE ${be.isNot} AND pnl > 0), 0) as gross_wins,
+          COALESCE(SUM(ABS(${usdPnl})) FILTER (WHERE ${be.isNot} AND pnl < 0), 0) as gross_losses,
+          COALESCE(AVG(${usdPnl}) FILTER (WHERE ${be.isNot} AND pnl > 0), 0) as avg_win,
+          COALESCE(AVG(${usdPnl}) FILTER (WHERE ${be.isNot} AND pnl < 0), 0) as avg_loss,
+          COALESCE(SUM(${usdComm} + ${usdFees}), 0) as total_costs,
+          CASE WHEN COUNT(*) > 0
+            THEN (COUNT(*) FILTER (WHERE ${be.isNot} AND pnl > 0)::float / COUNT(*) * 100)
+            ELSE 0
+          END as win_rate,
+          CASE WHEN COUNT(*) > 0
+            THEN (COUNT(*) FILTER (WHERE stop_loss IS NOT NULL)::float / COUNT(*) * 100)
+            ELSE 0
+          END as stop_loss_usage_pct,
+          COUNT(*) FILTER (WHERE r_value IS NOT NULL) as r_trades,
+          COALESCE(SUM(r_value) FILTER (WHERE r_value IS NOT NULL), 0) as total_r,
+          AVG(r_value) FILTER (WHERE r_value IS NOT NULL) as avg_r,
+          MAX(r_value) FILTER (WHERE r_value IS NOT NULL) as best_r,
+          COUNT(DISTINCT symbol) as unique_symbols,
+          COUNT(DISTINCT trade_date) as trading_days
+        FROM trades
+        WHERE user_id = $1
+          AND EXTRACT(YEAR FROM trade_date) = $2
+          AND exit_price IS NOT NULL
+      `, [userId, year]),
+      db.query(`
+        SELECT ${usdPnl} as usd_pnl
+        FROM trades
+        WHERE user_id = $1
+          AND EXTRACT(YEAR FROM trade_date) = $2
+          AND exit_price IS NOT NULL
+        ORDER BY trade_date ASC, exit_time ASC NULLS LAST, id ASC
+      `, [userId, year])
+    ]);
+
+    const row = aggResult.rows[0];
+    const grossWins = parseFloat(row.gross_wins) || 0;
+    const grossLosses = parseFloat(row.gross_losses) || 0;
+    const avgWin = parseFloat(row.avg_win) || 0;
+    const avgLoss = parseFloat(row.avg_loss) || 0;
+    const profitFactor = grossLosses > 0 ? grossWins / grossLosses : (grossWins > 0 ? null : 0);
+    const payoffRatio = avgLoss < 0 ? avgWin / Math.abs(avgLoss) : null;
+
+    // Max peak-to-trough drawdown across closed trades in USD
+    let peak = 0;
+    let cumulative = 0;
+    let maxDrawdown = 0;
+    for (const t of orderedPnlResult.rows) {
+      cumulative += parseFloat(t.usd_pnl) || 0;
+      if (cumulative > peak) peak = cumulative;
+      const dd = peak - cumulative;
+      if (dd > maxDrawdown) maxDrawdown = dd;
+    }
+
+    const rTrades = parseInt(row.r_trades, 10) || 0;
 
     return {
-      totalTrades: parseInt(row.total_trades) || 0,
-      winningTrades: parseInt(row.winning_trades) || 0,
-      losingTrades: parseInt(row.losing_trades) || 0,
-      breakevenTrades: parseInt(row.breakeven_trades) || 0,
+      totalTrades: parseInt(row.total_trades, 10) || 0,
+      winningTrades: parseInt(row.winning_trades, 10) || 0,
+      losingTrades: parseInt(row.losing_trades, 10) || 0,
+      breakevenTrades: parseInt(row.breakeven_trades, 10) || 0,
       totalPnL: parseFloat(row.total_pnl) || 0,
       avgPnL: parseFloat(row.avg_pnl) || 0,
+      avgWin,
+      avgLoss,
+      profitFactor: profitFactor !== null ? Number(profitFactor.toFixed(2)) : null,
+      payoffRatio: payoffRatio !== null ? Number(payoffRatio.toFixed(2)) : null,
+      maxDrawdown,
+      totalCosts: parseFloat(row.total_costs) || 0,
+      stopLossUsagePercent: parseFloat(row.stop_loss_usage_pct) || 0,
       winRate: parseFloat(row.win_rate) || 0,
-      uniqueSymbolsTraded: parseInt(row.unique_symbols) || 0,
-      tradingDays: parseInt(row.trading_days) || 0
+      uniqueSymbolsTraded: parseInt(row.unique_symbols, 10) || 0,
+      tradingDays: parseInt(row.trading_days, 10) || 0,
+      rMetrics: {
+        tradesWithR: rTrades,
+        totalR: rTrades > 0 ? Number((parseFloat(row.total_r) || 0).toFixed(2)) : null,
+        avgR: rTrades > 0 && row.avg_r !== null ? Number(parseFloat(row.avg_r).toFixed(2)) : null,
+        bestR: rTrades > 0 && row.best_r !== null ? Number(parseFloat(row.best_r).toFixed(2)) : null
+      }
     };
   }
 
   /**
-   * Get best and worst trades of the year
+   * Get best and worst trades of the year (FX-normalized to USD), plus best R-multiple trade
    */
   static async getTopTrades(userId, year) {
+    const usdPnl = fxUsd('pnl', '');
+
     const result = await db.query(`
       WITH ranked_trades AS (
         SELECT
-          id, symbol, pnl, pnl_percent, trade_date,
-          ROW_NUMBER() OVER (ORDER BY pnl DESC) as best_rank,
-          ROW_NUMBER() OVER (ORDER BY pnl ASC) as worst_rank
+          id,
+          symbol,
+          ${usdPnl} as usd_pnl,
+          pnl_percent,
+          r_value,
+          side,
+          COALESCE(instrument_type, 'stock') as instrument_type,
+          strategy,
+          trade_date,
+          ROW_NUMBER() OVER (ORDER BY ${usdPnl} DESC) as best_rank,
+          ROW_NUMBER() OVER (ORDER BY ${usdPnl} ASC) as worst_rank,
+          ROW_NUMBER() OVER (ORDER BY r_value DESC NULLS LAST) as best_r_rank
         FROM trades
         WHERE user_id = $1
           AND EXTRACT(YEAR FROM trade_date) = $2
           AND exit_price IS NOT NULL
       )
       SELECT * FROM ranked_trades
-      WHERE best_rank = 1 OR worst_rank = 1
+      WHERE best_rank = 1 OR worst_rank = 1 OR (best_r_rank = 1 AND r_value IS NOT NULL)
     `, [userId, year]);
 
     let best = null;
     let worst = null;
+    let bestR = null;
 
     for (const row of result.rows) {
       const trade = {
         id: row.id,
         symbol: row.symbol,
-        pnl: parseFloat(row.pnl),
-        percentGain: parseFloat(row.pnl_percent) || 0,
+        pnl: parseFloat(row.usd_pnl) || 0,
+        percentGain: row.pnl_percent !== null ? parseFloat(row.pnl_percent) : null,
+        rValue: row.r_value !== null ? Number(parseFloat(row.r_value).toFixed(2)) : null,
+        side: row.side || null,
+        instrumentType: row.instrument_type || 'stock',
+        strategy: row.strategy || null,
         date: row.trade_date
       };
 
-      if (parseInt(row.best_rank) === 1) {
+      if (parseInt(row.best_rank, 10) === 1) {
         best = trade;
       }
-      if (parseInt(row.worst_rank) === 1) {
+      if (parseInt(row.worst_rank, 10) === 1) {
         worst = trade;
+      }
+      if (parseInt(row.best_r_rank, 10) === 1 && row.r_value !== null) {
+        bestR = trade;
       }
     }
 
-    return { best, worst };
+    return { best, worst, bestR };
   }
 
   /**
    * Get the top symbol by total P&L
    */
-  static async getTopSymbol(userId, year) {
-    const { getBreakevenToleranceConfig, breakevenPredicate } = require('../utils/breakeven');
-    const be = breakevenPredicate({
-      gross: '(pnl + COALESCE(commission, 0) + COALESCE(fees, 0))',
-      tickSize: 'tick_size',
-      pointValue: 'point_value',
-      quantity: 'quantity',
-      underlying: 'underlying_asset'
-    }, await getBreakevenToleranceConfig(userId));
+  static async getTopSymbol(userId, year, precomputedBe = null) {
+    let be = precomputedBe;
+    if (!be) {
+      const { getBreakevenToleranceConfig } = require('../utils/breakeven');
+      be = buildBreakevenPredicate(await getBreakevenToleranceConfig(userId));
+    }
 
     const result = await db.query(`
       SELECT
@@ -459,95 +636,299 @@ class YearWrappedService {
     return {
       symbol: row.symbol,
       totalPnL: parseFloat(row.total_pnl),
-      tradeCount: parseInt(row.trade_count),
-      wins: parseInt(row.wins),
+      tradeCount: parseInt(row.trade_count, 10),
+      wins: parseInt(row.wins, 10),
       winRate: parseFloat(row.win_rate)
     };
   }
 
   /**
-   * Get trading patterns (day of week, time of day, strategy, hold time)
+   * Get Long vs Short and Instrument Type breakdowns
    */
-  static async getTradingPatterns(userId, year) {
-    // Most traded day of week
-    const dayResult = await db.query(`
-      SELECT
-        EXTRACT(DOW FROM trade_date) as day_of_week,
-        COUNT(*) as trade_count
-      FROM trades
-      WHERE user_id = $1
-        AND EXTRACT(YEAR FROM trade_date) = $2
-        AND exit_price IS NOT NULL
-      GROUP BY day_of_week
-      ORDER BY trade_count DESC
-      LIMIT 1
-    `, [userId, year]);
+  static async getBreakdownMetrics(userId, year, precomputedBe = null) {
+    let be = precomputedBe;
+    if (!be) {
+      const { getBreakevenToleranceConfig } = require('../utils/breakeven');
+      be = buildBreakevenPredicate(await getBreakevenToleranceConfig(userId));
+    }
 
-    // Most traded hour
-    const hourResult = await db.query(`
-      SELECT
-        EXTRACT(HOUR FROM entry_time) as hour,
-        COUNT(*) as trade_count
-      FROM trades
-      WHERE user_id = $1
-        AND EXTRACT(YEAR FROM trade_date) = $2
-        AND exit_price IS NOT NULL
-        AND entry_time IS NOT NULL
-      GROUP BY hour
-      ORDER BY trade_count DESC
-      LIMIT 1
-    `, [userId, year]);
+    const usdPnl = fxUsd('pnl', '');
 
-    // Favorite strategy
-    const strategyResult = await db.query(`
-      SELECT
-        strategy,
-        COUNT(*) as trade_count,
-        SUM(${fxUsd('pnl', '')}) as total_pnl
-      FROM trades
-      WHERE user_id = $1
-        AND EXTRACT(YEAR FROM trade_date) = $2
-        AND exit_price IS NOT NULL
-        AND strategy IS NOT NULL
-        AND strategy != ''
-      GROUP BY strategy
-      ORDER BY trade_count DESC
-      LIMIT 1
-    `, [userId, year]);
+    const [sideResult, instrumentResult] = await Promise.all([
+      db.query(`
+        SELECT
+          LOWER(COALESCE(side, 'long')) as side,
+          COUNT(*) as trade_count,
+          COUNT(*) FILTER (WHERE ${be.isNot} AND pnl > 0) as wins,
+          COALESCE(SUM(${usdPnl}), 0) as total_pnl,
+          CASE WHEN COUNT(*) > 0
+            THEN (COUNT(*) FILTER (WHERE ${be.isNot} AND pnl > 0)::float / COUNT(*) * 100)
+            ELSE 0
+          END as win_rate
+        FROM trades
+        WHERE user_id = $1
+          AND EXTRACT(YEAR FROM trade_date) = $2
+          AND exit_price IS NOT NULL
+        GROUP BY LOWER(COALESCE(side, 'long'))
+      `, [userId, year]),
+      db.query(`
+        SELECT
+          LOWER(COALESCE(instrument_type, 'stock')) as instrument_type,
+          COUNT(*) as trade_count,
+          COUNT(*) FILTER (WHERE ${be.isNot} AND pnl > 0) as wins,
+          COALESCE(SUM(${usdPnl}), 0) as total_pnl,
+          CASE WHEN COUNT(*) > 0
+            THEN (COUNT(*) FILTER (WHERE ${be.isNot} AND pnl > 0)::float / COUNT(*) * 100)
+            ELSE 0
+          END as win_rate
+        FROM trades
+        WHERE user_id = $1
+          AND EXTRACT(YEAR FROM trade_date) = $2
+          AND exit_price IS NOT NULL
+        GROUP BY LOWER(COALESCE(instrument_type, 'stock'))
+        ORDER BY trade_count DESC
+      `, [userId, year])
+    ]);
 
-    // Average hold time
-    const holdTimeResult = await db.query(`
-      SELECT
-        AVG(EXTRACT(EPOCH FROM (exit_time - entry_time)) / 3600) as avg_hold_hours
-      FROM trades
-      WHERE user_id = $1
-        AND EXTRACT(YEAR FROM trade_date) = $2
-        AND exit_price IS NOT NULL
-        AND entry_time IS NOT NULL
-        AND exit_time IS NOT NULL
-    `, [userId, year]);
+    const sides = {
+      long: { trades: 0, wins: 0, winRate: 0, totalPnL: 0 },
+      short: { trades: 0, wins: 0, winRate: 0, totalPnL: 0 }
+    };
+
+    for (const row of sideResult.rows) {
+      const key = row.side === 'short' ? 'short' : 'long';
+      sides[key] = {
+        trades: parseInt(row.trade_count, 10) || 0,
+        wins: parseInt(row.wins, 10) || 0,
+        winRate: parseFloat(row.win_rate) || 0,
+        totalPnL: parseFloat(row.total_pnl) || 0
+      };
+    }
+
+    const totalInstrumentTrades = instrumentResult.rows.reduce(
+      (sum, r) => sum + (parseInt(r.trade_count, 10) || 0),
+      0
+    );
+
+    const instruments = instrumentResult.rows.map(row => {
+      const count = parseInt(row.trade_count, 10) || 0;
+      return {
+        type: row.instrument_type || 'stock',
+        trades: count,
+        wins: parseInt(row.wins, 10) || 0,
+        winRate: parseFloat(row.win_rate) || 0,
+        totalPnL: parseFloat(row.total_pnl) || 0,
+        sharePercent: totalInstrumentTrades > 0 ? (count / totalInstrumentTrades) * 100 : 0
+      };
+    });
+
+    return { sides, instruments };
+  }
+
+  /**
+   * Get journaling, setup quality grades, and gamification achievements for the year
+   */
+  static async getJournalAndDiscipline(userId, year) {
+    const [diaryResult, gradeResult, achievementResult] = await Promise.all([
+      db.query(`
+        SELECT
+          COUNT(*) as total_entries,
+          COUNT(DISTINCT entry_date) as days_journaled,
+          COUNT(*) FILTER (WHERE followed_plan IS NOT NULL) as plan_tracked,
+          COUNT(*) FILTER (WHERE followed_plan = true) as plan_followed
+        FROM diary_entries
+        WHERE user_id = $1
+          AND EXTRACT(YEAR FROM entry_date) = $2
+          AND entry_type = 'diary'
+      `, [userId, year]).catch(() => ({ rows: [{}] })),
+      db.query(`
+        SELECT
+          UPPER(quality_grade) as grade,
+          COUNT(*) as trade_count
+        FROM trades
+        WHERE user_id = $1
+          AND EXTRACT(YEAR FROM trade_date) = $2
+          AND exit_price IS NOT NULL
+          AND quality_grade IS NOT NULL
+          AND quality_grade != ''
+        GROUP BY UPPER(quality_grade)
+      `, [userId, year]).catch(() => ({ rows: [] })),
+      db.query(`
+        SELECT
+          a.name,
+          ua.earned_at
+        FROM user_achievements ua
+        JOIN achievements a ON a.id = ua.achievement_id
+        WHERE ua.user_id = $1
+          AND EXTRACT(YEAR FROM ua.earned_at) = $2
+        ORDER BY ua.earned_at DESC
+      `, [userId, year]).catch(() => ({ rows: [] }))
+    ]);
+
+    const diary = diaryResult.rows[0] || {};
+    const planTracked = parseInt(diary.plan_tracked, 10) || 0;
+    const planFollowed = parseInt(diary.plan_followed, 10) || 0;
+
+    const grades = { A: 0, B: 0, C: 0, D: 0, F: 0 };
+    let gradedTrades = 0;
+    for (const row of gradeResult.rows) {
+      const g = String(row.grade || '').trim().charAt(0).toUpperCase();
+      const count = parseInt(row.trade_count, 10) || 0;
+      if (g in grades) {
+        grades[g] += count;
+        gradedTrades += count;
+      }
+    }
+    const topGradeCount = grades.A + grades.B;
+
+    return {
+      diaryEntries: parseInt(diary.total_entries, 10) || 0,
+      daysJournaled: parseInt(diary.days_journaled, 10) || 0,
+      planTrackedCount: planTracked,
+      planFollowedCount: planFollowed,
+      planFollowedRate: planTracked > 0 ? (planFollowed / planTracked) * 100 : null,
+      qualityGrades: {
+        ...grades,
+        gradedTrades,
+        topGradeRate: gradedTrades > 0 ? (topGradeCount / gradedTrades) * 100 : null
+      },
+      achievementsEarned: achievementResult.rows.length,
+      recentAchievements: achievementResult.rows.slice(0, 4).map(r => r.name)
+    };
+  }
+
+  /**
+   * Get trading patterns (day of week, time of day in user's timezone, strategy, setup, hold time)
+   */
+  static async getTradingPatterns(userId, year, timezone = 'UTC') {
+    const safeTz = sanitizeTimezone(timezone);
+    const usdPnl = fxUsd('pnl', '');
+
+    const [dayResult, bestDayResult, hourResult, strategyResult, setupResult, holdTimeResult] = await Promise.all([
+      // Most traded day of week
+      db.query(`
+        SELECT
+          EXTRACT(DOW FROM trade_date) as day_of_week,
+          COUNT(*) as trade_count,
+          COALESCE(SUM(${usdPnl}), 0) as total_pnl
+        FROM trades
+        WHERE user_id = $1
+          AND EXTRACT(YEAR FROM trade_date) = $2
+          AND exit_price IS NOT NULL
+        GROUP BY day_of_week
+        ORDER BY trade_count DESC
+        LIMIT 1
+      `, [userId, year]),
+      // Most profitable day of week
+      db.query(`
+        SELECT
+          EXTRACT(DOW FROM trade_date) as day_of_week,
+          COUNT(*) as trade_count,
+          COALESCE(SUM(${usdPnl}), 0) as total_pnl
+        FROM trades
+        WHERE user_id = $1
+          AND EXTRACT(YEAR FROM trade_date) = $2
+          AND exit_price IS NOT NULL
+        GROUP BY day_of_week
+        ORDER BY total_pnl DESC
+        LIMIT 1
+      `, [userId, year]),
+      // Most traded hour in user's configured timezone
+      db.query(`
+        SELECT
+          EXTRACT(HOUR FROM (entry_time AT TIME ZONE $3)) as hour,
+          COUNT(*) as trade_count
+        FROM trades
+        WHERE user_id = $1
+          AND EXTRACT(YEAR FROM trade_date) = $2
+          AND exit_price IS NOT NULL
+          AND entry_time IS NOT NULL
+        GROUP BY hour
+        ORDER BY trade_count DESC
+        LIMIT 1
+      `, [userId, year, safeTz]),
+      // Favorite strategy
+      db.query(`
+        SELECT
+          strategy,
+          COUNT(*) as trade_count,
+          COALESCE(SUM(${usdPnl}), 0) as total_pnl
+        FROM trades
+        WHERE user_id = $1
+          AND EXTRACT(YEAR FROM trade_date) = $2
+          AND exit_price IS NOT NULL
+          AND strategy IS NOT NULL
+          AND strategy != ''
+        GROUP BY strategy
+        ORDER BY trade_count DESC
+        LIMIT 1
+      `, [userId, year]),
+      // Top setup (by P&L among setups with at least 1 trade)
+      db.query(`
+        SELECT
+          setup,
+          COUNT(*) as trade_count,
+          COALESCE(SUM(${usdPnl}), 0) as total_pnl
+        FROM trades
+        WHERE user_id = $1
+          AND EXTRACT(YEAR FROM trade_date) = $2
+          AND exit_price IS NOT NULL
+          AND setup IS NOT NULL
+          AND setup != ''
+        GROUP BY setup
+        ORDER BY total_pnl DESC
+        LIMIT 1
+      `, [userId, year]),
+      // Average hold time
+      db.query(`
+        SELECT
+          AVG(EXTRACT(EPOCH FROM (exit_time - entry_time)) / 3600) as avg_hold_hours
+        FROM trades
+        WHERE user_id = $1
+          AND EXTRACT(YEAR FROM trade_date) = $2
+          AND exit_price IS NOT NULL
+          AND entry_time IS NOT NULL
+          AND exit_time IS NOT NULL
+          AND exit_time >= entry_time
+      `, [userId, year])
+    ]);
 
     const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
     return {
+      timezone: safeTz,
       mostTradedDay: dayResult.rows.length > 0 ? {
-        day: dayNames[parseInt(dayResult.rows[0].day_of_week)],
-        dayNumber: parseInt(dayResult.rows[0].day_of_week),
-        count: parseInt(dayResult.rows[0].trade_count)
+        day: dayNames[parseInt(dayResult.rows[0].day_of_week, 10)],
+        dayNumber: parseInt(dayResult.rows[0].day_of_week, 10),
+        count: parseInt(dayResult.rows[0].trade_count, 10),
+        totalPnL: parseFloat(dayResult.rows[0].total_pnl) || 0
+      } : null,
+
+      bestDayOfWeek: bestDayResult.rows.length > 0 ? {
+        day: dayNames[parseInt(bestDayResult.rows[0].day_of_week, 10)],
+        dayNumber: parseInt(bestDayResult.rows[0].day_of_week, 10),
+        count: parseInt(bestDayResult.rows[0].trade_count, 10),
+        totalPnL: parseFloat(bestDayResult.rows[0].total_pnl) || 0
       } : null,
 
       mostTradedHour: hourResult.rows.length > 0 ? {
-        hour: parseInt(hourResult.rows[0].hour),
-        count: parseInt(hourResult.rows[0].trade_count)
+        hour: parseInt(hourResult.rows[0].hour, 10),
+        count: parseInt(hourResult.rows[0].trade_count, 10)
       } : null,
 
       favoriteStrategy: strategyResult.rows.length > 0 ? {
         name: strategyResult.rows[0].strategy,
-        count: parseInt(strategyResult.rows[0].trade_count),
-        totalPnL: parseFloat(strategyResult.rows[0].total_pnl)
+        count: parseInt(strategyResult.rows[0].trade_count, 10),
+        totalPnL: parseFloat(strategyResult.rows[0].total_pnl) || 0
       } : null,
 
-      avgHoldTimeHours: holdTimeResult.rows[0]?.avg_hold_hours
+      bestSetup: setupResult.rows.length > 0 ? {
+        name: setupResult.rows[0].setup,
+        count: parseInt(setupResult.rows[0].trade_count, 10),
+        totalPnL: parseFloat(setupResult.rows[0].total_pnl) || 0
+      } : null,
+
+      avgHoldTimeHours: holdTimeResult.rows[0]?.avg_hold_hours !== null && holdTimeResult.rows[0]?.avg_hold_hours !== undefined
         ? parseFloat(holdTimeResult.rows[0].avg_hold_hours)
         : null
     };
@@ -556,7 +937,13 @@ class YearWrappedService {
   /**
    * Get login and trading streaks for the year
    */
-  static async getStreaks(userId, year) {
+  static async getStreaks(userId, year, precomputedBe = null) {
+    let be = precomputedBe;
+    if (!be) {
+      const { getBreakevenToleranceConfig } = require('../utils/breakeven');
+      be = buildBreakevenPredicate(await getBreakevenToleranceConfig(userId));
+    }
+
     // Login days and streak for the year
     const loginResult = await db.query(`
       WITH login_dates AS (
@@ -594,18 +981,20 @@ class YearWrappedService {
       ORDER BY trade_date
     `, [userId, year]);
 
-    // Calculate trading day streak accounting for weekends and holidays
     const tradingDates = tradingDatesResult.rows.map(r => parseDateOnly(r.trade_date));
-    console.log(`[YEAR_WRAPPED] Found ${tradingDates.length} unique trading dates for year ${year}`);
-    if (tradingDates.length > 0) {
-      console.log(`[YEAR_WRAPPED] Trading dates sample:`, tradingDates.slice(0, 10).map(d => d.toISOString().split('T')[0]));
-    }
     const longestTradingStreak = this.calculateTradingDayStreak(tradingDates, year);
-    console.log(`[YEAR_WRAPPED] Calculated trading day streak: ${longestTradingStreak}`);
 
-    // Get win/loss streaks (consecutive winning/losing trades)
+    // Get win/loss streaks respecting the user's breakeven tolerance
     const tradeStreaksResult = await db.query(`
-      SELECT id, pnl, trade_date, exit_time
+      SELECT
+        id,
+        pnl,
+        CASE
+          WHEN ${be.is} THEN 'breakeven'
+          WHEN pnl > 0 THEN 'win'
+          WHEN pnl < 0 THEN 'loss'
+          ELSE 'breakeven'
+        END as outcome
       FROM trades
       WHERE user_id = $1
         AND EXTRACT(YEAR FROM trade_date) = $2
@@ -613,13 +1002,7 @@ class YearWrappedService {
       ORDER BY trade_date ASC, exit_time ASC NULLS LAST, id ASC
     `, [userId, year]);
 
-    console.log(`[YEAR_WRAPPED] Trade streaks query returned ${tradeStreaksResult.rows.length} trades`);
-    if (tradeStreaksResult.rows.length > 0) {
-      console.log(`[YEAR_WRAPPED] First few trades P&L:`, tradeStreaksResult.rows.slice(0, 10).map(t => parseFloat(t.pnl)));
-    }
-
     const { longestWinStreak, longestLossStreak } = this.calculateTradeStreaks(tradeStreaksResult.rows);
-    console.log(`[YEAR_WRAPPED] Calculated streaks: win=${longestWinStreak}, loss=${longestLossStreak}`);
 
     // Get all-time streaks from gamification stats
     const allTimeResult = await db.query(`
@@ -635,86 +1018,49 @@ class YearWrappedService {
     const loginRow = loginResult.rows[0] || {};
     const allTimeRow = allTimeResult.rows[0] || {};
 
-    const result = {
-      loginDaysTotal: parseInt(loginRow.login_days_total) || 0,
-      longestLoginStreak: parseInt(loginRow.longest_login_streak) || 0,
+    return {
+      loginDaysTotal: parseInt(loginRow.login_days_total, 10) || 0,
+      longestLoginStreak: parseInt(loginRow.longest_login_streak, 10) || 0,
       tradingDaysTotal: tradingDates.length,
-      longestTradingStreak: longestTradingStreak,
-      longestWinStreak: longestWinStreak,
-      longestLossStreak: longestLossStreak,
-
-      // All-time stats
+      longestTradingStreak,
+      longestWinStreak,
+      longestLossStreak,
       allTime: {
-        currentLoginStreak: parseInt(allTimeRow.current_login_streak_days) || 0,
-        longestLoginStreak: parseInt(allTimeRow.longest_login_streak_days) || 0,
-        currentTradingStreak: parseInt(allTimeRow.current_trading_streak_days) || 0,
-        longestTradingStreak: parseInt(allTimeRow.longest_trading_streak_days) || 0
+        currentLoginStreak: parseInt(allTimeRow.current_login_streak_days, 10) || 0,
+        longestLoginStreak: parseInt(allTimeRow.longest_login_streak_days, 10) || 0,
+        currentTradingStreak: parseInt(allTimeRow.current_trading_streak_days, 10) || 0,
+        longestTradingStreak: parseInt(allTimeRow.longest_trading_streak_days, 10) || 0
       }
     };
-
-    console.log(`[YEAR_WRAPPED] getStreaks result:`, JSON.stringify(result));
-    return result;
   }
 
   /**
    * Calculate consecutive trading day streak, skipping weekends and US market holidays
    */
   static calculateTradingDayStreak(tradingDates, year) {
-    console.log(`[YEAR_WRAPPED] calculateTradingDayStreak called with ${tradingDates.length} dates for year ${year}`);
-
     if (tradingDates.length === 0) return 0;
     if (tradingDates.length === 1) return 1;
 
-    // Build holidays set using class methods directly
     const holidays = new Set();
-
-    // New Year's Day (Jan 1)
     holidays.add(`${year}-01-01`);
-
-    // MLK Day (3rd Monday of January)
-    const mlkDay = YearWrappedService.getNthWeekdayOfMonth(year, 0, 1, 3);
-    holidays.add(mlkDay);
-
-    // Presidents Day (3rd Monday of February)
-    const presidentsDay = YearWrappedService.getNthWeekdayOfMonth(year, 1, 1, 3);
-    holidays.add(presidentsDay);
-
-    // Good Friday (varies - 2 days before Easter Sunday)
+    holidays.add(YearWrappedService.getNthWeekdayOfMonth(year, 0, 1, 3));
+    holidays.add(YearWrappedService.getNthWeekdayOfMonth(year, 1, 1, 3));
     const goodFriday = YearWrappedService.getGoodFriday(year);
     if (goodFriday) holidays.add(goodFriday);
-
-    // Memorial Day (last Monday of May)
-    const memorialDay = YearWrappedService.getLastWeekdayOfMonth(year, 4, 1);
-    holidays.add(memorialDay);
-
-    // Juneteenth (June 19)
+    holidays.add(YearWrappedService.getLastWeekdayOfMonth(year, 4, 1));
     holidays.add(`${year}-06-19`);
-
-    // Independence Day (July 4)
     holidays.add(`${year}-07-04`);
-
-    // Labor Day (1st Monday of September)
-    const laborDay = YearWrappedService.getNthWeekdayOfMonth(year, 8, 1, 1);
-    holidays.add(laborDay);
-
-    // Thanksgiving (4th Thursday of November)
-    const thanksgiving = YearWrappedService.getNthWeekdayOfMonth(year, 10, 4, 4);
-    holidays.add(thanksgiving);
-
-    // Christmas (Dec 25)
+    holidays.add(YearWrappedService.getNthWeekdayOfMonth(year, 8, 1, 1));
+    holidays.add(YearWrappedService.getNthWeekdayOfMonth(year, 10, 4, 4));
     holidays.add(`${year}-12-25`);
 
-    console.log(`[YEAR_WRAPPED] Market holidays for ${year}:`, Array.from(holidays));
+    const toLocalDateStr = (d) =>
+      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
     const isMarketOpen = (date) => {
       const dayOfWeek = date.getDay();
-      // Weekend
       if (dayOfWeek === 0 || dayOfWeek === 6) return false;
-
-      // Holiday
-      const dateStr = date.toISOString().split('T')[0];
-      if (holidays.has(dateStr)) return false;
-
+      if (holidays.has(toLocalDateStr(date))) return false;
       return true;
     };
 
@@ -723,13 +1069,11 @@ class YearWrappedService {
       next.setDate(next.getDate() + 1);
       while (!isMarketOpen(next)) {
         next.setDate(next.getDate() + 1);
-        // Safety: don't loop more than 10 days
         if (next - date > 10 * 24 * 60 * 60 * 1000) break;
       }
       return next;
     };
 
-    // Sort dates
     const sortedDates = [...tradingDates].sort((a, b) => a - b);
 
     let longestStreak = 1;
@@ -745,7 +1089,6 @@ class YearWrappedService {
       const expectedNextTradingDay = getNextTradingDay(prevDate);
       expectedNextTradingDay.setHours(0, 0, 0, 0);
 
-      // Check if current date is the expected next trading day
       if (currDate.getTime() === expectedNextTradingDay.getTime()) {
         currentStreak++;
       } else {
@@ -772,25 +1115,24 @@ class YearWrappedService {
       date.setDate(date.getDate() + 1);
     }
 
-    return date.toISOString().split('T')[0];
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
   }
 
   /**
    * Get the last weekday of a month (e.g., last Monday of May)
    */
   static getLastWeekdayOfMonth(year, month, weekday) {
-    const date = new Date(year, month + 1, 0); // Last day of month
+    const date = new Date(year, month + 1, 0);
     while (date.getDay() !== weekday) {
       date.setDate(date.getDate() - 1);
     }
-    return date.toISOString().split('T')[0];
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
   }
 
   /**
    * Calculate Good Friday (2 days before Easter Sunday)
    */
   static getGoodFriday(year) {
-    // Anonymous Gregorian algorithm for Easter
     const a = year % 19;
     const b = Math.floor(year / 100);
     const c = year % 100;
@@ -810,17 +1152,16 @@ class YearWrappedService {
     const goodFriday = new Date(easter);
     goodFriday.setDate(goodFriday.getDate() - 2);
 
-    return goodFriday.toISOString().split('T')[0];
+    return `${goodFriday.getFullYear()}-${String(goodFriday.getMonth() + 1).padStart(2, '0')}-${String(goodFriday.getDate()).padStart(2, '0')}`;
   }
 
   /**
-   * Calculate consecutive win and loss streaks from trades
+   * Calculate consecutive win and loss streaks from trades.
+   * Respects trade.outcome ('win' | 'loss' | 'breakeven') when provided,
+   * falling back to raw pnl sign for legacy callers.
    */
   static calculateTradeStreaks(trades) {
-    console.log(`[YEAR_WRAPPED] calculateTradeStreaks called with ${trades.length} trades`);
-
     if (trades.length === 0) {
-      console.log(`[YEAR_WRAPPED] No trades, returning 0 streaks`);
       return { longestWinStreak: 0, longestLossStreak: 0 };
     }
 
@@ -830,44 +1171,40 @@ class YearWrappedService {
     let currentLossStreak = 0;
 
     for (const trade of trades) {
-      const pnl = parseFloat(trade.pnl);
+      let outcome = trade.outcome;
+      if (!outcome) {
+        const pnl = parseFloat(trade.pnl);
+        outcome = pnl > 0 ? 'win' : pnl < 0 ? 'loss' : 'breakeven';
+      }
 
-      if (pnl > 0) {
-        // Winning trade
+      if (outcome === 'win') {
         currentWinStreak++;
         longestLossStreak = Math.max(longestLossStreak, currentLossStreak);
         currentLossStreak = 0;
-      } else if (pnl < 0) {
-        // Losing trade
+      } else if (outcome === 'loss') {
         currentLossStreak++;
         longestWinStreak = Math.max(longestWinStreak, currentWinStreak);
         currentWinStreak = 0;
       }
-      // Breakeven trades (pnl === 0) don't break either streak
+      // Breakeven trades do not break either streak
     }
 
-    // Final check for streaks at the end
     longestWinStreak = Math.max(longestWinStreak, currentWinStreak);
     longestLossStreak = Math.max(longestLossStreak, currentLossStreak);
 
-    console.log(`[YEAR_WRAPPED] Trade streaks result: win=${longestWinStreak}, loss=${longestLossStreak}`);
     return { longestWinStreak, longestLossStreak };
   }
 
   /**
    * Get year-over-year comparison
    */
-  static async getYearOverYearComparison(userId, year) {
+  static async getYearOverYearComparison(userId, year, precomputedBe = null) {
     const prevYear = year - 1;
-
-    const { getBreakevenToleranceConfig, breakevenPredicate } = require('../utils/breakeven');
-    const be = breakevenPredicate({
-      gross: '(pnl + COALESCE(commission, 0) + COALESCE(fees, 0))',
-      tickSize: 'tick_size',
-      pointValue: 'point_value',
-      quantity: 'quantity',
-      underlying: 'underlying_asset'
-    }, await getBreakevenToleranceConfig(userId));
+    let be = precomputedBe;
+    if (!be) {
+      const { getBreakevenToleranceConfig } = require('../utils/breakeven');
+      be = buildBreakevenPredicate(await getBreakevenToleranceConfig(userId));
+    }
 
     const result = await db.query(`
       SELECT
@@ -888,8 +1225,8 @@ class YearWrappedService {
 
     const yearData = {};
     for (const row of result.rows) {
-      yearData[parseInt(row.year)] = {
-        totalTrades: parseInt(row.total_trades),
+      yearData[parseInt(row.year, 10)] = {
+        totalTrades: parseInt(row.total_trades, 10),
         totalPnL: parseFloat(row.total_pnl),
         winRate: parseFloat(row.win_rate)
       };
@@ -934,15 +1271,12 @@ class YearWrappedService {
   /**
    * Get monthly breakdown for the year
    */
-  static async getMonthlyBreakdown(userId, year) {
-    const { getBreakevenToleranceConfig, breakevenPredicate } = require('../utils/breakeven');
-    const be = breakevenPredicate({
-      gross: '(pnl + COALESCE(commission, 0) + COALESCE(fees, 0))',
-      tickSize: 'tick_size',
-      pointValue: 'point_value',
-      quantity: 'quantity',
-      underlying: 'underlying_asset'
-    }, await getBreakevenToleranceConfig(userId));
+  static async getMonthlyBreakdown(userId, year, precomputedBe = null) {
+    let be = precomputedBe;
+    if (!be) {
+      const { getBreakevenToleranceConfig } = require('../utils/breakeven');
+      be = buildBreakevenPredicate(await getBreakevenToleranceConfig(userId));
+    }
 
     const result = await db.query(`
       SELECT
@@ -971,17 +1305,17 @@ class YearWrappedService {
       'July', 'August', 'September', 'October', 'November', 'December'
     ];
 
-    // Create array with all 12 months (fill in zeros for missing months)
     const monthlyData = [];
     const monthMap = {};
 
     for (const row of result.rows) {
-      monthMap[parseInt(row.month)] = {
-        month: parseInt(row.month),
-        monthName: monthNames[parseInt(row.month) - 1],
-        trades: parseInt(row.total_trades),
-        wins: parseInt(row.wins),
-        losses: parseInt(row.losses),
+      const m = parseInt(row.month, 10);
+      monthMap[m] = {
+        month: m,
+        monthName: monthNames[m - 1],
+        trades: parseInt(row.total_trades, 10),
+        wins: parseInt(row.wins, 10),
+        losses: parseInt(row.losses, 10),
         pnl: parseFloat(row.total_pnl),
         avgPnl: parseFloat(row.avg_pnl),
         bestTrade: parseFloat(row.best_trade),
@@ -990,7 +1324,6 @@ class YearWrappedService {
       };
     }
 
-    // Fill in all 12 months
     for (let i = 1; i <= 12; i++) {
       monthlyData.push(monthMap[i] || {
         month: i,
