@@ -230,6 +230,34 @@ router.get('/portfolio/preferences', investmentsController.getPortfolioPreferenc
 router.put('/portfolio/preferences', investmentsController.updatePortfolioPreferences);
 
 /**
+ * @route GET /api/investments/portfolio/dca-reminder
+ * @desc Get recurring dollar-cost averaging reminder
+ * @access Pro
+ */
+router.get('/portfolio/dca-reminder', investmentsController.getDcaReminder);
+
+/**
+ * @route PUT /api/investments/portfolio/dca-reminder
+ * @desc Create or update recurring dollar-cost averaging reminder
+ * @access Pro
+ */
+router.put('/portfolio/dca-reminder', investmentsController.updateDcaReminder);
+
+/**
+ * @route POST /api/investments/portfolio/dca-reminder/complete
+ * @desc Mark current DCA reminder completed and advance next due date
+ * @access Pro
+ */
+router.post('/portfolio/dca-reminder/complete', investmentsController.completeDcaReminder);
+
+/**
+ * @route DELETE /api/investments/portfolio/dca-reminder
+ * @desc Delete recurring dollar-cost averaging reminder
+ * @access Pro
+ */
+router.delete('/portfolio/dca-reminder', investmentsController.deleteDcaReminder);
+
+/**
  * @route PUT /api/investments/portfolio/targets
  * @desc Set or clear the target allocation % for a symbol (any position)
  * @access Pro

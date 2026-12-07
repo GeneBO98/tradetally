@@ -7,6 +7,7 @@ const EightPillarsService = require('../services/eightPillarsService');
 const FundamentalDataService = require('../services/fundamentalDataService');
 const HoldingsService = require('../services/holdingsService');
 const PortfolioService = require('../services/portfolioService');
+const DcaReminderService = require('../services/dcaReminderService');
 const { parseReportDateRange } = require('../utils/reportDateRange');
 const RetirementService = require('../services/retirementService');
 const RetirementAffordabilityService = require('../services/retirementAffordabilityService');
@@ -1064,6 +1065,74 @@ const updatePortfolioPreferences = async (req, res) => {
 };
 
 /**
+ * Get DCA reminder settings
+ * GET /api/investments/portfolio/dca-reminder
+ */
+const getDcaReminder = async (req, res) => {
+  try {
+    const reminder = await DcaReminderService.getReminder(req.user.id);
+    res.json({ reminder });
+
+    if (reminder && reminder.is_due && reminder.notify_in_app) {
+      DcaReminderService.evaluateDueReminder(req.user.id).catch(error => {
+        console.warn('[INVESTMENTS] Background DCA reminder evaluation failed:', error.message);
+      });
+    }
+  } catch (error) {
+    console.error('[INVESTMENTS] Get DCA reminder error:', error);
+    res.status(error.status || 500).json({ error: error.message || 'Failed to get DCA reminder' });
+  }
+};
+
+/**
+ * Create or update DCA reminder settings
+ * PUT /api/investments/portfolio/dca-reminder
+ */
+const updateDcaReminder = async (req, res) => {
+  try {
+    const reminder = await DcaReminderService.upsertReminder(req.user.id, req.body || {});
+    res.json({ reminder });
+
+    if (reminder && reminder.is_due && reminder.notify_in_app) {
+      DcaReminderService.evaluateDueReminder(req.user.id).catch(error => {
+        console.warn('[INVESTMENTS] Background DCA reminder evaluation failed:', error.message);
+      });
+    }
+  } catch (error) {
+    console.error('[INVESTMENTS] Update DCA reminder error:', error);
+    res.status(error.status || 500).json({ error: error.message || 'Failed to update DCA reminder' });
+  }
+};
+
+/**
+ * Mark current DCA contribution as completed and advance next_due_date
+ * POST /api/investments/portfolio/dca-reminder/complete
+ */
+const completeDcaReminder = async (req, res) => {
+  try {
+    const reminder = await DcaReminderService.completeReminder(req.user.id);
+    res.json({ reminder });
+  } catch (error) {
+    console.error('[INVESTMENTS] Complete DCA reminder error:', error);
+    res.status(error.status || 500).json({ error: error.message || 'Failed to complete DCA reminder' });
+  }
+};
+
+/**
+ * Delete DCA reminder settings
+ * DELETE /api/investments/portfolio/dca-reminder
+ */
+const deleteDcaReminder = async (req, res) => {
+  try {
+    const result = await DcaReminderService.deleteReminder(req.user.id);
+    res.json(result);
+  } catch (error) {
+    console.error('[INVESTMENTS] Delete DCA reminder error:', error);
+    res.status(error.status || 500).json({ error: error.message || 'Failed to delete DCA reminder' });
+  }
+};
+
+/**
  * Set (or clear) the target allocation for a symbol. Works for any position,
  * including positions derived purely from open trades (no holding required).
  * PUT /api/investments/portfolio/targets
@@ -1863,6 +1932,10 @@ module.exports = {
   backfillPortfolioSnapshots,
   getPortfolioPreferences,
   updatePortfolioPreferences,
+  getDcaReminder,
+  updateDcaReminder,
+  completeDcaReminder,
+  deleteDcaReminder,
   setPortfolioTarget,
   getPortfolioSummary,
   refreshPrices,
