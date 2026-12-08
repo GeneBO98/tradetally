@@ -6,10 +6,17 @@
     aria-labelledby="calendar-feed-heading"
   >
     <div class="card-body">
-      <h3 id="calendar-feed-heading" class="heading-section">Calendar feed</h3>
-      <p class="mt-2 max-w-3xl text-sm leading-6 text-gray-600 dark:text-gray-400">
-        Subscribe in Google Calendar, Apple Calendar or Outlook to see upcoming earnings dates for your open positions and watchlists, plus an optional weekly review reminder. Calendar apps refresh the feed every few hours.
-      </p>
+      <div class="flex items-start justify-between gap-4">
+        <div>
+          <h3 id="calendar-feed-heading" class="heading-section">Calendar feed</h3>
+          <p class="mt-2 max-w-3xl text-sm leading-6 text-gray-600 dark:text-gray-400">
+            Subscribe in Google Calendar, Apple Calendar or Outlook to see upcoming earnings dates for your open positions and watchlists, plus an optional weekly review reminder. Calendar apps refresh the feed every few hours.
+          </p>
+        </div>
+        <CollapseToggle :open="open" label="Calendar feed" controls="integrations-calendar-feed-body" @toggle="toggle" />
+      </div>
+
+      <div v-show="open" id="integrations-calendar-feed-body">
 
       <!-- Link state -->
       <div class="mt-5">
@@ -173,15 +180,20 @@
           </p>
         </div>
       </fieldset>
+      </div>
     </div>
   </section>
 </template>
 
 <script setup>
+import CollapseToggle from '@/components/common/CollapseToggle.vue'
+import { useCollapsibleSection } from '@/composables/useCollapsibleSection'
 import { computed, onMounted, ref } from 'vue'
 import api from '@/services/api'
 import { useNotification } from '@/composables/useNotification'
 import BaseSelect from '@/components/common/BaseSelect.vue'
+
+const { open, toggle } = useCollapsibleSection('integrations.calendar-feed')
 
 const { showConfirmation, showError, showSuccess } = useNotification()
 

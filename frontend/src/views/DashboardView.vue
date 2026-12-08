@@ -1,7 +1,17 @@
 <template>
   <div class="content-wrapper py-8">
+    <!-- Date range has its own header control, so the bar adds it as a lead
+         chip and the advanced filters skip dates -->
+    <StickyFilterBar
+      :filters="stickyBarFilters"
+      :anchor="dashboardHeaderRef"
+      :extra-chips="stickyBarRangeChips"
+      :include-dates="false"
+      @open="showFiltersModal = true"
+    />
+
     <!-- Header with Filters -->
-    <div class="mb-8">
+    <div ref="dashboardHeaderRef" class="mb-8">
       <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 class="heading-page">Dashboard</h1>
@@ -1578,7 +1588,7 @@
           class="lg:w-80 xl:w-96 shrink-0"
         >
           <div
-            class="space-y-6 lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)] lg:overflow-y-auto lg:pr-1"
+            class="space-y-6 lg:sticky lg:top-16 lg:max-h-[calc(100vh-5rem)] lg:overflow-y-auto lg:pr-1"
           >
             <!-- Customize header on the rail — only visible in customize mode.
                  No drag handle (the rail isn't reorderable), just a title and
@@ -1680,6 +1690,8 @@ import { ref, onMounted, nextTick, watch, computed, onUnmounted, defineAsyncComp
 import { useAuthStore } from '@/stores/auth'
 import { useProAccess } from '@/composables/useProAccess'
 import { isProTradeFilterKey } from '@/utils/proTradeFilters'
+import { formatDateRange } from '@/utils/filterSummary'
+import StickyFilterBar from '@/components/common/StickyFilterBar.vue'
 import ProUpgradePrompt from '@/components/ProUpgradePrompt.vue'
 import { useRouter } from 'vue-router'
 import { format } from 'date-fns'
@@ -2067,6 +2079,26 @@ const timeRangeOptions = [
   { value: 'ytd', label: 'Year to Date' },
   { value: 'custom', label: 'Custom Range' }
 ]
+
+// Sticky filter bar: the advanced spec minus the keys the header owns
+// (dates, accounts); the bar adds the global account itself
+const dashboardHeaderRef = ref(null)
+const stickyBarFilters = computed(() => {
+  const spec = {}
+  for (const [k, v] of Object.entries(appliedFilters.value || {})) {
+    if (ADVANCED_FILTER_IGNORE_KEYS.has(k)) continue
+    spec[k] = v
+  }
+  return spec
+})
+const stickyBarRangeChips = computed(() => {
+  const range = filters.value.timeRange
+  if (!range || range === 'all') return []
+  if (range === 'custom') {
+    return [formatDateRange(filters.value.startDate, filters.value.endDate) || 'Custom range']
+  }
+  return [getSelectedTimeRangeText()]
+})
 
 function getSelectedTimeRangeText() {
   const option = timeRangeOptions.find(o => o.value === filters.value.timeRange)

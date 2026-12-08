@@ -41,7 +41,8 @@ export const SYNCED_KEYS = Object.freeze([
   'strategyOrder',
   'setupOrder',
   'tagOrder',
-  'backtestChartPreferences'
+  'backtestChartPreferences',
+  'collapsedSections'
 ])
 
 const SYNCED_KEY_SET = new Set(SYNCED_KEYS)

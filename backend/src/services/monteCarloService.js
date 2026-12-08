@@ -9,7 +9,7 @@
 
 const db = require('../config/database');
 const WhatIfSimulatorService = require('./whatIfSimulatorService');
-const { simulateEquity, simulatePropChallenge } = require('../utils/monteCarlo');
+const { simulateEquity, riskOfRuinBySize, simulatePropChallenge } = require('../utils/monteCarlo');
 
 // Below these sample sizes the simulation still runs but the UI warns that
 // resampling a short history mostly echoes it back.
@@ -109,6 +109,14 @@ class MonteCarloService {
       horizon: options.horizon,
       simulations: options.simulations,
       ruinPct: options.ruinPct,
+      sizeMultiplier: options.sizeMultiplier,
+      seed: options.seed
+    });
+    result.ruin_by_size = riskOfRuinBySize({
+      samples,
+      startingBalance,
+      horizon: result.inputs.horizon,
+      ruinPct: result.inputs.ruin_pct,
       seed: options.seed
     });
     return { ...base, trade_count: samples.length, result };

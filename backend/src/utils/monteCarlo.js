@@ -137,9 +137,11 @@ function simulateEquity({
   horizon = 100,
   simulations = 5000,
   ruinPct = 0.5,
+  sizeMultiplier = 1,
   seed = DEFAULT_SEED
 }) {
-  const pool = cleanSamples(samples);
+  const size = normalizeSize(sizeMultiplier);
+  const pool = cleanSamples(samples).map((value) => value * size);
   const start = Number(startingBalance);
   if (pool.length === 0) {
     throw Object.assign(new Error('No closed trades to simulate'), { statusCode: 422 });
@@ -229,6 +231,7 @@ function simulateEquity({
       simulations: runs,
       ruin_pct: round4(ruinFraction),
       ruin_level: round2(ruinLevel),
+      size_multiplier: size,
       seed: Number(seed) >>> 0
     },
     sample: describeSample(pool),
@@ -247,6 +250,61 @@ function simulateEquity({
     })),
     bands
   };
+}
+
+function normalizeSize(value) {
+  const size = Number(value);
+  return Number.isFinite(size) && size > 0 ? Math.min(size, 100) : 1;
+}
+
+const DEFAULT_SIZE_LADDER = [0.5, 1, 2, 3, 5, 10];
+
+/**
+ * Risk of ruin across a ladder of position sizes. Each rung rescales every
+ * historical trade by the multiplier (2 = twice the size on every trade) and
+ * re-runs a smaller simulation with the same seed, so rungs are comparable.
+ * This answers "how far can I size up before blowing up becomes likely",
+ * which is the useful reading of risk of ruin for a profitable trader whose
+ * current size makes ruin effectively impossible.
+ */
+function riskOfRuinBySize({
+  samples,
+  startingBalance,
+  horizon = 100,
+  ruinPct = 0.5,
+  multipliers = DEFAULT_SIZE_LADDER,
+  simulations = 2000,
+  seed = DEFAULT_SEED
+}) {
+  const base = cleanSamples(samples);
+  const start = Number(startingBalance);
+  if (base.length === 0 || !Number.isFinite(start) || start <= 0) return [];
+  const steps = clampInt(horizon, 1, MAX_EQUITY_HORIZON, 100);
+  const runs = clampInt(simulations, 100, MAX_SIMULATIONS, 2000);
+  const ruinFraction = Math.min(0.99, Math.max(0.01, Number(ruinPct) || 0.5));
+  const ruinLevel = start * (1 - ruinFraction);
+
+  return multipliers.map((multiplier) => {
+    const size = normalizeSize(multiplier);
+    const rng = createRng(seed);
+    let ruined = 0;
+    let profitable = 0;
+    for (let run = 0; run < runs; run++) {
+      let equity = start;
+      let hit = false;
+      for (let step = 0; step < steps; step++) {
+        equity += base[Math.floor(rng() * base.length)] * size;
+        if (!hit && equity <= ruinLevel) hit = true;
+      }
+      if (hit) ruined += 1;
+      if (equity > start) profitable += 1;
+    }
+    return {
+      multiplier: size,
+      risk_of_ruin: round4(ruined / runs),
+      probability_of_profit: round4(profitable / runs)
+    };
+  });
 }
 
 function normalizeRules(rules = {}) {
@@ -442,6 +500,7 @@ module.exports = {
   createRng,
   percentileSorted,
   simulateEquity,
+  riskOfRuinBySize,
   simulatePropChallenge,
   runChallenge,
   normalizeRules,

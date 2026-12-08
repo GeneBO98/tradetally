@@ -2,16 +2,25 @@
   <div v-if="isTierResolved">
     <div v-if="isProUser" class="card">
       <div class="card-body">
-        <div class="flex flex-col gap-1">
-          <h3 class="heading-card">Monte Carlo &amp; Risk of Ruin</h3>
-          <p class="text-sm text-gray-600 dark:text-gray-400">
-            Reshuffles your closed trades into thousands of alternative sequences to show the range of outcomes your
-            edge can produce, and how likely a deep drawdown or blown account is.
-          </p>
+        <div class="flex items-start justify-between gap-4">
+          <div>
+            <h3 class="heading-card">Monte Carlo &amp; Risk of Ruin</h3>
+            <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
+              Reshuffles your closed trades into thousands of alternative sequences to show the range of outcomes your
+              edge can produce, and how likely a deep drawdown or blown account is.
+            </p>
+          </div>
+          <CollapseToggle :open="open" label="Monte Carlo" controls="monte-carlo-body" @toggle="toggle" />
         </div>
 
+        <div v-if="open" id="monte-carlo-body">
+        <p class="mt-2 text-xs text-gray-500 dark:text-gray-400">
+          Uses the trades matching this page's filters and the account selector
+          <template v-if="response"> ({{ response.trade_count.toLocaleString() }} closed trades)</template>.
+        </p>
+
         <!-- Controls -->
-        <div class="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <div class="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <div>
             <label class="label" for="mc-balance">Starting balance</label>
             <input
@@ -25,6 +34,22 @@
             <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
               {{ balanceSourceLabel }}
             </p>
+          </div>
+          <div>
+            <span class="label">Position size</span>
+            <div class="flex flex-wrap gap-1.5">
+              <button
+                v-for="option in SIZE_OPTIONS"
+                :key="option"
+                type="button"
+                class="segment"
+                :class="sizeMultiplier === option ? 'segment-active' : ''"
+                @click="sizeMultiplier = option"
+              >
+                {{ option }}x
+              </button>
+            </div>
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">Scales every historical trade</p>
           </div>
           <div>
             <span class="label">Trades to simulate</span>
@@ -55,6 +80,7 @@
                 {{ Math.round(option * 100) }}%
               </button>
             </div>
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">of the starting balance</p>
           </div>
         </div>
 
@@ -109,6 +135,10 @@
               </div>
               <div class="text-xs text-gray-500 dark:text-gray-400">
                 equity falls to {{ formatMoney(result.inputs.ruin_level) }} within {{ result.inputs.horizon }} trades
+              </div>
+              <div v-if="result.risk_of_ruin < 0.001" class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                Your worst 1-in-20 drawdown ({{ formatMoney(result.max_drawdown.p95) }}) uses
+                {{ bufferUsedLabel }} of the {{ formatMoney(result.inputs.starting_balance - result.inputs.ruin_level) }} buffer.
               </div>
             </div>
             <div class="rounded-lg bg-gray-50 dark:bg-gray-800/60 px-4 py-3">
@@ -181,6 +211,24 @@
                 </div>
               </dl>
 
+              <h4 class="heading-sub mt-5">Risk of ruin by position size</h4>
+              <p class="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
+                Same balance, ruin level and trade count, every trade scaled
+              </p>
+              <dl class="mt-2 divide-y divide-gray-200 dark:divide-gray-700">
+                <div
+                  v-for="rung in result.ruin_by_size || []"
+                  :key="rung.multiplier"
+                  class="flex items-center justify-between py-1.5"
+                  :class="rung.multiplier === result.inputs.size_multiplier ? 'font-semibold' : ''"
+                >
+                  <dt class="text-sm text-gray-700 dark:text-gray-300">{{ rung.multiplier }}x size</dt>
+                  <dd class="text-sm tabular-nums" :class="ruinRateClass(rung.risk_of_ruin)">
+                    {{ formatPercent(rung.risk_of_ruin) }}
+                  </dd>
+                </div>
+              </dl>
+
               <h4 class="heading-sub mt-5">Sampled from</h4>
               <dl class="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 text-xs">
                 <dt class="text-gray-500 dark:text-gray-400">Trades</dt>
@@ -203,6 +251,7 @@
             shown. Past results do not guarantee future performance.
           </p>
         </div>
+        </div>
       </div>
     </div>
 
@@ -221,6 +270,8 @@ import api from '@/services/api'
 import { useProAccess } from '@/composables/useProAccess'
 import { useDarkMode } from '@/composables/useDarkMode'
 import ProLockedSection from '@/components/common/ProLockedSection.vue'
+import CollapseToggle from '@/components/common/CollapseToggle.vue'
+import { useCollapsibleSection } from '@/composables/useCollapsibleSection'
 
 const props = defineProps({
   filterParams: {
@@ -229,8 +280,9 @@ const props = defineProps({
   }
 })
 
-const HORIZON_OPTIONS = [50, 100, 250, 500]
-const RUIN_OPTIONS = [0.25, 0.5, 0.75]
+const HORIZON_OPTIONS = [50, 100, 250, 500, 1000]
+const RUIN_OPTIONS = [0.1, 0.2, 0.25, 0.5]
+const SIZE_OPTIONS = [0.5, 1, 2, 3, 5]
 
 const { isProUser, isTierResolved, showProLock } = useProAccess()
 const { isDark } = useDarkMode()
@@ -242,6 +294,10 @@ const response = ref(null)
 const startingBalance = ref(null)
 const horizon = ref(100)
 const ruinPct = ref(0.5)
+const sizeMultiplier = ref(1)
+const { open, toggle } = useCollapsibleSection('analytics.monte-carlo')
+// Filters can change while collapsed; refetch on the next expand
+let staleWhileCollapsed = false
 // Once the trader types a balance, keep it across filter changes
 const userSetBalance = ref(false)
 let applyingDefault = false
@@ -287,6 +343,21 @@ function formatPercent(value) {
   return `${(num * 100).toFixed(num < 0.1 && num > 0 ? 1 : 0)}%`
 }
 
+function ruinRateClass(value) {
+  if (value >= 0.1) return 'text-danger'
+  if (value >= 0.01) return 'text-warning'
+  return 'text-gray-900 dark:text-white'
+}
+
+const bufferUsedLabel = computed(() => {
+  const r = result.value
+  if (!r) return ''
+  const buffer = r.inputs.starting_balance - r.inputs.ruin_level
+  if (buffer <= 0) return ''
+  const pct = (r.max_drawdown.p95 / buffer) * 100
+  return pct < 1 ? 'under 1%' : `${Math.round(pct)}%`
+})
+
 function pnlClass(value) {
   const num = Number(value) || 0
   if (num > 0) return 'text-success'
@@ -296,6 +367,11 @@ function pnlClass(value) {
 
 async function fetchData() {
   if (!isTierResolved.value || !isProUser.value) return
+  if (!open.value) {
+    staleWhileCollapsed = true
+    return
+  }
+  staleWhileCollapsed = false
   const seq = ++fetchSeq
   loading.value = true
   loadError.value = ''
@@ -303,7 +379,8 @@ async function fetchData() {
     const params = {
       ...props.filterParams,
       horizon: horizon.value,
-      ruin_pct: ruinPct.value
+      ruin_pct: ruinPct.value,
+      size_multiplier: sizeMultiplier.value
     }
     if (userSetBalance.value && Number(startingBalance.value) > 0) {
       params.starting_balance = startingBalance.value
@@ -435,7 +512,22 @@ watch(
 )
 
 watch(() => JSON.stringify(props.filterParams || {}), () => scheduleFetch(0))
-watch([horizon, ruinPct], () => scheduleFetch(0))
+watch([horizon, ruinPct, sizeMultiplier], () => scheduleFetch(0))
+watch(open, async (isOpen) => {
+  if (!isOpen) {
+    if (chartInstance) {
+      chartInstance.destroy()
+      chartInstance = null
+    }
+    return
+  }
+  if (staleWhileCollapsed || !response.value) {
+    fetchData()
+  } else {
+    await nextTick()
+    renderChart()
+  }
+})
 watch(startingBalance, () => {
   if (applyingDefault) return
   userSetBalance.value = true

@@ -1,7 +1,13 @@
 <template>
   <div :class="[isFullWidth ? 'max-w-full px-4 sm:px-6 lg:px-12 mx-auto' : 'content-wrapper', 'py-8 transition-all duration-300']">
+    <StickyFilterBar
+      :filters="tradesStore.filters"
+      :anchor="titleRowRef"
+      @open="openFiltersModal"
+    />
+
     <!-- Title with filters + Add trade actions -->
-    <div class="mb-6 flex flex-wrap items-end justify-between gap-4">
+    <div ref="titleRowRef" class="mb-6 flex flex-wrap items-end justify-between gap-4">
       <div>
         <h1 class="heading-page">Trades</h1>
         <p class="mt-2 text-sm text-gray-700 dark:text-gray-300">
@@ -1199,6 +1205,7 @@ const BulkTradeEditModal = defineAsyncComponent(() => import('@/components/trade
 const BulkTradeStopsModal = defineAsyncComponent(() => import('@/components/trades/BulkTradeStopsModal.vue'))
 const BulkTradeChartsModal = defineAsyncComponent(() => import('@/components/trades/BulkTradeChartsModal.vue'))
 import TradeCommentsDialog from '@/components/trades/TradeCommentsDialog.vue'
+import StickyFilterBar from '@/components/common/StickyFilterBar.vue'
 import ConfidenceMeter from '@/components/common/ConfidenceMeter.vue'
 import EnrichmentStatus from '@/components/trades/EnrichmentStatus.vue'
 import ColumnCustomizer from '@/components/trades/ColumnCustomizer.vue'
@@ -1329,6 +1336,7 @@ const showBulkStopsModal = ref(false)
 
 // Filters modal
 const showFiltersModal = ref(false)
+const titleRowRef = ref(null)
 const hasActiveFilters = ref(false)
 // TradeFilters' onMounted auto-emits 'filter' when saved/store filters exist,
 // which would immediately close a freshly opened modal. Suppress the close

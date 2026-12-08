@@ -22,9 +22,16 @@
             cta-label="Done"
         />
 
+        <StickyFilterBar
+            v-model:overlay-open="filterOverlayOpen"
+            :filters="filters"
+            :anchor="filterCardRef"
+            overlay
+        />
+
         <!-- Filters: collapsed by default, mirrors the Performance page. Drives
              both the R-Multiple Performance chart and the trade list below. -->
-        <div class="card mb-8">
+        <div ref="filterCardRef" class="card mb-8">
             <div class="card-body">
                 <button
                     type="button"
@@ -47,7 +54,11 @@
                 </button>
 
                 <div v-show="filtersExpanded" class="mt-4">
-                    <TradeFilters @filter="handleFilter" />
+                    <!-- Moves into the sticky bar's overlay while it is open
+                         (same instance, so filter state is shared) -->
+                    <Teleport defer :to="`#${FILTER_OVERLAY_TARGET}`" :disabled="!filterOverlayOpen">
+                        <TradeFilters @filter="handleFilter" />
+                    </Teleport>
                 </div>
             </div>
         </div>
@@ -196,6 +207,7 @@ const authStore = useAuthStore();
 const tradesStore = useTradesStore();
 import { useGlobalAccountFilter } from "@/composables/useGlobalAccountFilter";
 import TradeFilters from "@/components/trades/TradeFilters.vue";
+import StickyFilterBar, { FILTER_OVERLAY_TARGET } from "@/components/common/StickyFilterBar.vue";
 import TradeSelector from "@/components/trade-management/TradeSelector.vue";
 import StopLossTakeProfitForm from "@/components/trade-management/StopLossTakeProfitForm.vue";
 import TradeManagementChart from "@/components/trade-management/TradeManagementChart.vue";
@@ -342,7 +354,11 @@ async function loadMoreTrades() {
     }
 }
 
+const filterOverlayOpen = ref(false);
+const filterCardRef = ref(null);
+
 function handleFilter(newFilters) {
+    filterOverlayOpen.value = false;
     // TradeFilters only emits non-empty values, so their count is the badge.
     activeFilterCount.value = Object.entries(newFilters || {}).filter(([key]) => key !== 'date_preset').map(([, value]) => value).filter(
         (v) =>

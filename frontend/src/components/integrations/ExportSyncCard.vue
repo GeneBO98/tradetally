@@ -5,11 +5,18 @@
     data-tour="integration-export-sync"
   >
     <div class="card-body">
-      <h3 class="heading-card">Spreadsheet and Notion sync</h3>
-      <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
-        Keep a Google Sheet or Notion database of your closed trades up to date. TradeTally adds new trades,
-        updates edited ones and removes deleted ones about every hour, and shortly after you change a trade.
-      </p>
+      <div class="flex items-start justify-between gap-4">
+        <div>
+          <h3 class="heading-card">Spreadsheet and Notion sync</h3>
+          <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
+            Keep a Google Sheet or Notion database of your closed trades up to date. TradeTally adds new trades,
+            updates edited ones and removes deleted ones about every hour, and shortly after you change a trade.
+          </p>
+        </div>
+        <CollapseToggle :open="open" label="Spreadsheet and Notion sync" controls="integrations-export-sync-body" @toggle="toggle" />
+      </div>
+
+      <div v-show="open" id="integrations-export-sync-body">
 
       <div
         v-if="banner"
@@ -141,13 +148,18 @@
           </div>
         </li>
       </ul>
+      </div>
     </div>
   </section>
 </template>
 
 <script setup>
+import CollapseToggle from '@/components/common/CollapseToggle.vue'
+import { useCollapsibleSection } from '@/composables/useCollapsibleSection'
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import api from '@/services/api'
+
+const { open, toggle } = useCollapsibleSection('integrations.export-sync')
 
 const PROVIDERS = [
   { id: 'google_sheets', name: 'Google Sheets' },

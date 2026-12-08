@@ -18,16 +18,20 @@
               Turn on rules you could follow tomorrow, or remove patterns from your history, and compare the equity curves.
             </p>
           </div>
-          <button
-            v-if="hasActiveSelection"
-            type="button"
-            class="btn-link text-xs text-gray-500 dark:text-gray-400 self-start"
-            @click="clearScenarios"
-          >
-            Reset
-          </button>
+          <div class="flex items-center gap-2 self-start">
+            <button
+              v-if="hasActiveSelection && open"
+              type="button"
+              class="btn-link text-xs text-gray-500 dark:text-gray-400"
+              @click="clearScenarios"
+            >
+              Reset
+            </button>
+            <CollapseToggle :open="open" label="What-If Mistake Simulator" controls="what-if-body" @toggle="toggle" />
+          </div>
         </div>
 
+        <div v-if="open" id="what-if-body">
         <!-- Loading -->
         <div v-if="loading" class="flex items-center justify-center py-14">
           <div class="spinner spinner-md"></div>
@@ -312,6 +316,7 @@
             <canvas ref="chartCanvas"></canvas>
           </div>
         </template>
+        </div>
       </div>
     </div>
 
@@ -331,6 +336,8 @@ import api from '@/services/api'
 import { useProAccess } from '@/composables/useProAccess'
 import { useDarkMode } from '@/composables/useDarkMode'
 import ProLockedSection from '@/components/common/ProLockedSection.vue'
+import CollapseToggle from '@/components/common/CollapseToggle.vue'
+import { useCollapsibleSection } from '@/composables/useCollapsibleSection'
 import {
   summarizeSimulation,
   ruleImpact,
@@ -351,6 +358,7 @@ const FALLBACK_CUTOFF_MINUTE = 11 * 60
 const CUTOFF_STEP_MINUTES = 30
 
 const { isProUser, isTierResolved, showProLock } = useProAccess()
+const { open, toggle } = useCollapsibleSection('analytics.what-if')
 const { isDark } = useDarkMode()
 
 const loading = ref(false)
@@ -702,6 +710,19 @@ async function fetchData() {
     }
   }
 }
+
+// The body (and its canvas) unmounts while collapsed; redraw on expand
+watch(open, async (isOpen) => {
+  if (!isOpen) {
+    if (chartInstance) {
+      chartInstance.destroy()
+      chartInstance = null
+    }
+    return
+  }
+  await nextTick()
+  if (isProUser.value && !loading.value && !loadError.value) renderChart()
+})
 
 watch(
   () => [isTierResolved.value, isProUser.value],

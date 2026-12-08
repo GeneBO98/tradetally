@@ -1081,6 +1081,7 @@ const analyticsController = {
         horizon: req.query.horizon,
         simulations: req.query.simulations,
         ruinPct: req.query.ruin_pct,
+        sizeMultiplier: req.query.size_multiplier,
         seed: req.query.seed
       });
       res.json(simulation);

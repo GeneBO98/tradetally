@@ -10,17 +10,26 @@
               your daily P&amp;L and replays your real history from every possible start day.
             </p>
           </div>
-          <div v-if="profiles.length" class="w-full sm:w-64 shrink-0">
-            <label class="label">Copy rules from</label>
-            <BaseSelect
-              v-model="copyFromId"
-              :options="profileOptions"
-              placeholder="A rule profile"
+          <div class="flex items-start gap-3 sm:shrink-0">
+            <div v-if="profiles.length && open" class="w-full sm:w-64">
+              <label class="label">Copy rules from</label>
+              <BaseSelect
+                v-model="copyFromId"
+                :options="profileOptions"
+                placeholder="A rule profile"
+              />
+            </div>
+            <CollapseToggle
+              :open="open"
+              label="Hypothetical Challenge"
+              controls="prop-challenge-body"
+              class="ml-auto"
+              @toggle="toggle"
             />
           </div>
         </div>
 
-        <div class="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-5">
+        <div v-if="open" id="prop-challenge-body" class="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-5">
           <!-- Rules -->
           <form class="lg:col-span-2 space-y-4" @submit.prevent="runSimulation">
             <div class="grid grid-cols-2 gap-3">
@@ -242,6 +251,8 @@ import { ref, reactive, computed, watch } from 'vue'
 import api from '@/services/api'
 import BaseSelect from '@/components/common/BaseSelect.vue'
 import ProLockedSection from '@/components/common/ProLockedSection.vue'
+import CollapseToggle from '@/components/common/CollapseToggle.vue'
+import { useCollapsibleSection } from '@/composables/useCollapsibleSection'
 import { useProAccess } from '@/composables/useProAccess'
 import { useGlobalAccountFilter } from '@/composables/useGlobalAccountFilter'
 
@@ -254,6 +265,7 @@ const props = defineProps({
 
 const { isProUser, isTierResolved, showProLock } = useProAccess()
 const { selectedAccount } = useGlobalAccountFilter()
+const { open, toggle } = useCollapsibleSection('prop-firm.hypothetical')
 
 const rules = reactive({
   account_size: 50000,

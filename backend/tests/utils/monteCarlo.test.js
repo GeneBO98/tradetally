@@ -2,6 +2,7 @@ const {
   createRng,
   percentileSorted,
   simulateEquity,
+  riskOfRuinBySize,
   simulatePropChallenge,
   runChallenge,
   normalizeRules
@@ -105,6 +106,34 @@ describe('monteCarlo engine', () => {
       const result = simulateEquity({ samples: [1, -1], startingBalance: 100, horizon: 99999, simulations: 5 });
       expect(result.inputs.horizon).toBe(1000);
       expect(result.inputs.simulations).toBe(100);
+    });
+  });
+
+  describe('position sizing', () => {
+    it('scales every trade by the size multiplier', () => {
+      const result = simulateEquity({ samples: [-100], startingBalance: 1000, horizon: 3, simulations: 100, sizeMultiplier: 2 });
+      expect(result.final_pnl.p50).toBe(-600);
+      expect(result.inputs.size_multiplier).toBe(2);
+    });
+
+    it('risk of ruin rises with size and is 0 at a size that cannot reach the ruin level', () => {
+      // Small edge, small size vs a 10k account: 1x can never lose 5k in 50 trades of at most -60
+      const ladder = riskOfRuinBySize({
+        samples: [50, -60, 40, -60, 70],
+        startingBalance: 10000,
+        horizon: 50,
+        ruinPct: 0.5,
+        multipliers: [1, 5, 20],
+        simulations: 1000
+      });
+      expect(ladder.map((r) => r.multiplier)).toEqual([1, 5, 20]);
+      expect(ladder[0].risk_of_ruin).toBe(0);
+      expect(ladder[2].risk_of_ruin).toBeGreaterThan(ladder[1].risk_of_ruin);
+      expect(ladder[2].risk_of_ruin).toBeGreaterThan(0);
+    });
+
+    it('returns an empty ladder without samples', () => {
+      expect(riskOfRuinBySize({ samples: [], startingBalance: 1000 })).toEqual([]);
     });
   });
 
