@@ -99,7 +99,6 @@ vi.mock('@/composables/useGlobalAccountFilter', async () => {
 vi.mock('@/components/dashboard/TradeNewsSection.vue', () => stub('TradeNewsSection'))
 vi.mock('@/components/dashboard/UpcomingEarningsSection.vue', () => stub('UpcomingEarningsSection'))
 vi.mock('@/components/diary/TodaysJournalEntry.vue', () => stub('TodaysJournalEntry'))
-vi.mock('@/components/dashboard/HeroMetricsRibbon.vue', () => stub('HeroMetricsRibbon'))
 vi.mock('@/components/dashboard/AiInsightCard.vue', () => stub('AiInsightCard'))
 vi.mock('@/components/dashboard/CalendarHeatmap.vue', () => stub('CalendarHeatmap'))
 vi.mock('@/components/dashboard/StreakMomentumCard.vue', () => stub('StreakMomentumCard'))
@@ -187,13 +186,38 @@ describe('DashboardView loading and advanced filter wiring', () => {
 
     wrapper = await mountDashboard()
 
-    const guide = wrapper.get('[data-stub="OnboardingCard"]')
-    expect(guide.text()).toContain('4 closed trades')
-    expect(guide.text()).toContain('75%')
-    expect(guide.text()).toContain('0.48×')
-    expect(guide.text()).toContain('$52.00')
-    expect(guide.text()).toContain('Review your largest loss')
-    expect(guide.text()).toContain('not enough to establish a pattern')
+    const guide = wrapper.get('[data-testid="first-analytics-guide"]')
+    const click = async (label) => guide.findAll('button').find(button => button.text() === label).trigger('click')
+    const highlighted = () => wrapper.get('[data-metric-spotlight]').attributes('data-onboarding-metric')
+    expect(guide.text()).toContain('How much trading experience')
+    expect(wrapper.find('[data-metric-spotlight]').exists()).toBe(false)
+
+    await click('Beginner')
+    expect(highlighted()).toBe('net-result')
+    expect(wrapper.get('[data-metric-spotlight]').text()).toContain('$52.00')
+    expect(guide.text()).toContain('trading costs')
+    await click('Next metric')
+    expect(highlighted()).toBe('win-rate')
+    expect(wrapper.get('[data-metric-spotlight]').text()).toMatch(/75(?:\.0)?%/)
+    for (const metric of ['profit-factor', 'streak', 'score']) {
+      await click('Next metric')
+      expect(highlighted()).toBe(metric)
+    }
+
+    await click('Change level')
+    await click('Intermediate')
+    expect(highlighted()).toBe('profit-factor')
+    expect(guide.text()).toContain('Above 1')
+    await click('Next metric')
+    expect(highlighted()).toBe('score')
+
+    await click('Change level')
+    await click('Advanced')
+    expect(highlighted()).toBe('net-result')
+    expect(guide.find('[data-testid="metric-explanation"]').exists()).toBe(false)
+    await click('Next metric')
+    expect(highlighted()).toBe('win-rate')
+    expect(guide.find('[data-testid="metric-explanation"]').exists()).toBe(false)
   })
 
   it('does not use mixed dashboard data when no real trades have closed', async () => {
@@ -212,8 +236,9 @@ describe('DashboardView loading and advanced filter wiring', () => {
     wrapper = await mountDashboard()
 
     const guide = wrapper.get('[data-testid="first-analytics-guide"]')
-    expect(guide.text()).toContain('No closed trades in your journal yet')
-    expect(guide.text()).not.toContain('What to review:')
+    await guide.findAll('button').find(button => button.text() === 'Beginner').trigger('click')
+    expect(guide.text()).toContain('No closed trades yet')
+    expect(wrapper.get('[data-metric-spotlight]').text()).not.toContain('999')
   })
 
   function getBadge(w) {

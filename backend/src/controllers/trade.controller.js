@@ -3880,7 +3880,7 @@ const tradeController = {
       // dashboard cache is still being invalidated after an import.
       if (req.query.excludeSample === 'true') {
         const analytics = await TradeQueries.getAnalytics(req.user.id, { ...filters, excludeSample: true });
-        return res.json(analytics);
+        return res.json(await withPerformanceScore(req, analytics));
       }
       const cacheKey = TradeQueries.cacheKey(req.user.id, filters);
 

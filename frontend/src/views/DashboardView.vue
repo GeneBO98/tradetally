@@ -163,7 +163,7 @@
       cta-label="Next: Trading Journal"
       cta-route="diary"
     >
-      <FirstAnalyticsGuide :summary="firstAnalyticsSummary" />
+      <FirstAnalyticsGuide :summary="firstAnalyticsData?.summary" :r-mode="dashboardRMode" @highlight="firstAnalyticsTarget = $event" />
     </OnboardingCard>
 
     <!-- Guided onboarding: step 1 of tour -->
@@ -444,7 +444,7 @@
         <template #item="{ element }">
           <div
             class="relative"
-            :class="{ 'opacity-50': isCustomizing && !element.visible, 'hidden': getSectionDefinition(element.id)?.location === 'rail' || (!element.visible && !isCustomizing) }"
+            :class="{ 'opacity-50': isCustomizing && !element.visible, 'hidden': getSectionDefinition(element.id)?.location === 'rail' || (!element.visible && !isCustomizing && !(element.id === 'hero-metrics' && firstAnalyticsTarget)) }"
           >
             <!-- Customize-mode header: drag handle, title, visibility toggle -->
             <div
@@ -495,10 +495,10 @@
             >
               Replaced by {{ legacyReplacementHint(element.id) }} — enable only if you want both.
             </div>
-            <template v-if="element.visible">
+            <template v-if="element.visible || (element.id === 'hero-metrics' && firstAnalyticsTarget)">
             <!-- Hero Metrics Ribbon -->
             <template v-if="element.id === 'hero-metrics'">
-              <HeroMetricsRibbon :analytics="analytics" :range-label="heroRangeLabel" :r-mode="dashboardRMode" @update:r-mode="setDashboardRMode" />
+              <HeroMetricsRibbon :analytics="firstAnalyticsTarget ? firstAnalyticsData || emptyTourAnalytics : analytics" :range-label="firstAnalyticsTarget ? 'All time · Your trades' : heroRangeLabel" :spotlight="firstAnalyticsTarget" :r-mode="dashboardRMode" @update:r-mode="setDashboardRMode" />
             </template>
 
             <!-- AI Insight of the Day -->
@@ -2285,18 +2285,20 @@ const removingSampleData = ref(false)
 const loadingSampleData = ref(false)
 const sampleDataError = ref('')
 const isDemoAccount = computed(() => String(authStore.user?.email || '').toLowerCase() === 'demo@example.com')
-const firstAnalyticsSummary = ref(null)
+const firstAnalyticsTarget = ref(null)
+const firstAnalyticsData = ref(null)
+const emptyTourAnalytics = { summary: {}, dailyPnL: [] }
 const showFirstAnalyticsGuide = computed(() => !isDemoAccount.value && onboardingStatus.value?.has_imported === true && (
   authStore.onboardingStep <= 2
 ))
 watch(showFirstAnalyticsGuide, async (show, _previous, onCleanup) => {
-  firstAnalyticsSummary.value = null
+  firstAnalyticsData.value = null
   if (!show) return
   let active = true
   onCleanup(() => { active = false })
   try {
     const { data } = await api.get('/trades/analytics?excludeSample=true')
-    if (active) firstAnalyticsSummary.value = data?.summary ?? null
+    if (active) firstAnalyticsData.value = data?.summary ? data : null
   } catch {
     // Leave the guide in its educational state when analytics are unavailable.
   }
