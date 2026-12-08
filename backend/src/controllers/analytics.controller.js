@@ -9,6 +9,7 @@ const Trade = require('../models/Trade');
 const finnhub = require('../utils/finnhub');
 const cache = require('../utils/cache');
 const WhatIfSimulatorService = require('../services/whatIfSimulatorService');
+const MonteCarloService = require('../services/monteCarloService');
 const MAEEstimator = require('../utils/maeEstimator');
 const symbolCategories = require('../utils/symbolCategories');
 const { sendV1NotImplemented } = require('../utils/apiResponse');
@@ -1068,6 +1069,25 @@ const analyticsController = {
       const simulation = await WhatIfSimulatorService.computeSimulation(req.user.id, filters, { includeRuleData: true });
       res.json(simulation);
     } catch (error) {
+      next(error);
+    }
+  },
+
+  async getMonteCarlo(req, res, next) {
+    try {
+      const filters = convertQueryToTradeFilters(req.query);
+      const simulation = await MonteCarloService.simulateEquity(req.user.id, filters, {
+        startingBalance: req.query.starting_balance,
+        horizon: req.query.horizon,
+        simulations: req.query.simulations,
+        ruinPct: req.query.ruin_pct,
+        seed: req.query.seed
+      });
+      res.json(simulation);
+    } catch (error) {
+      if (error.statusCode) {
+        return res.status(error.statusCode).json({ error: error.message });
+      }
       next(error);
     }
   },

@@ -193,6 +193,11 @@
               <WhatIfSimulatorCard data-tour="what-if-simulator" :filter-params="whatIfFilterParams" />
             </template>
 
+            <!-- Monte Carlo & Risk of Ruin -->
+            <template v-else-if="element.id === 'monte-carlo'">
+              <MonteCarloCard :filter-params="whatIfFilterParams" />
+            </template>
+
             <!-- Performance Chart -->
             <template v-else-if="element.id === 'performance-chart'">
       <div class="card">
@@ -740,6 +745,7 @@ import { useProAccess } from '@/composables/useProAccess'
 import OverviewStats from '@/components/analytics/OverviewStats.vue'
 import DetailedStats from '@/components/analytics/DetailedStats.vue'
 const WhatIfSimulatorCard = defineAsyncComponent(() => import('@/components/analytics/WhatIfSimulatorCard.vue'))
+const MonteCarloCard = defineAsyncComponent(() => import('@/components/analytics/MonteCarloCard.vue'))
 const TagPerformanceTable = defineAsyncComponent(() => import('@/components/analytics/TagPerformanceTable.vue'))
 const StrategyPerformanceTable = defineAsyncComponent(() => import('@/components/analytics/StrategyPerformanceTable.vue'))
 const HourOfDayTable = defineAsyncComponent(() => import('@/components/analytics/HourOfDayTable.vue'))
@@ -963,6 +969,7 @@ const chartDefinitions = [
   { id: 'overview', title: 'Overview Stats', defaultSize: 'full', category: 'stats', tab: 'overview' },
   { id: 'detailed-stats', title: 'Detailed Stats', defaultSize: 'full', category: 'stats', tab: 'overview' },
   { id: 'what-if-simulator', title: 'What-If Mistake Simulator', defaultSize: 'full', category: 'charts', tab: 'overview' },
+  { id: 'monte-carlo', title: 'Monte Carlo & Risk of Ruin', defaultSize: 'full', category: 'charts', tab: 'overview' },
   { id: 'performance-chart', title: 'Performance Over Time', defaultSize: 'full', category: 'charts', tab: 'time' },
   { id: 'sector-performance', title: 'Sector Performance', defaultSize: 'full', category: 'charts', tab: 'symbol' },
   { id: 'drawdown-chart', title: 'Drawdown Analysis', defaultSize: 'half', category: 'charts', tab: 'time' },
