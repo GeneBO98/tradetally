@@ -4,7 +4,7 @@ const userController = require('../controllers/user.controller');
 const { authenticate, requireAdmin } = require('../middleware/auth');
 const upload = require('../middleware/upload');
 const Joi = require('joi');
-const { validate } = require('../middleware/validation');
+const { validate, schemas } = require('../middleware/validation');
 const { createRateLimiter } = require('../utils/rateLimit');
 
 const deleteAccountLimiter = createRateLimiter({
@@ -131,7 +131,7 @@ router.get('/avatar/:filename', userController.getAvatar);
  *       200:
  *         description: Password changed successfully
  */
-router.put('/password', authenticate, userController.changePassword);
+router.put('/password', authenticate, validate(schemas.changePassword), userController.changePassword);
 
 /**
  * @swagger

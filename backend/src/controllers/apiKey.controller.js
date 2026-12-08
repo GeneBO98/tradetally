@@ -190,6 +190,15 @@ const apiKeyController = {
         return res.status(403).json({ error: 'Access denied' });
       }
 
+      // Keys revoked by a password change stay revoked: re-enabling one could
+      // restore a key an attacker created during a hijacked session.
+      if (isActive === true && existingKey.revoked_at) {
+        return res.status(409).json({
+          error: 'This API key was revoked when the account password changed. Create a new key instead.',
+          code: 'API_KEY_REVOKED'
+        });
+      }
+
       // Calculate new expiration date if provided
       let expiresAt = undefined;
       if (expiresIn !== undefined) {

@@ -2,6 +2,7 @@ const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 const { isV1Request, sendV1Error } = require('../utils/apiResponse');
 const { AUTH_COOKIE_NAME, clearAuthCookies } = require('../utils/authCookies');
+const authCacheBus = require('../utils/authCacheBus');
 
 const TOKEN_PURPOSES = Object.freeze({
   ACCESS: 'access',
@@ -23,7 +24,9 @@ function getAuthUserCacheTtlMs() {
 }
 
 async function findActiveUserForAuth(userId) {
-  const ttlMs = getAuthUserCacheTtlMs();
+  // When the cross-process invalidation bus is down, another process may have
+  // revoked this user's sessions without us hearing about it: skip the cache.
+  const ttlMs = authCacheBus.isCacheSafe() ? getAuthUserCacheTtlMs() : 0;
   const now = Date.now();
   const cached = ttlMs > 0 ? authUserCache.get(userId) : null;
 
@@ -60,7 +63,7 @@ async function findActiveUserForAuth(userId) {
   return lookup;
 }
 
-function clearAuthUserCache(userId = null) {
+function clearLocalAuthUserCache(userId = null) {
   authUserCacheGeneration += 1;
   if (userId) {
     authUserCache.delete(userId);
@@ -70,6 +73,21 @@ function clearAuthUserCache(userId = null) {
 
   authUserCache.clear();
   pendingAuthUserLookups.clear();
+}
+
+// Clears this process's cached user row and tells every other process to do
+// the same, so a revoked session stops working everywhere, not just here.
+function clearAuthUserCache(userId = null) {
+  clearLocalAuthUserCache(userId);
+  authCacheBus.publish(userId);
+}
+
+function startAuthCacheInvalidation() {
+  return authCacheBus.start(clearLocalAuthUserCache);
+}
+
+function stopAuthCacheInvalidation() {
+  return authCacheBus.stop();
 }
 
 class InvalidTokenPurposeError extends Error {
@@ -363,5 +381,7 @@ module.exports = {
   verifyJwtToken,
   isTokenSessionValid,
   clearAuthUserCache,
+  startAuthCacheInvalidation,
+  stopAuthCacheInvalidation,
   findActiveUserForAuth
 };

@@ -66,7 +66,7 @@ class ApiKey {
   static async findById(id) {
     const query = `
       SELECT id, user_id, name, key_prefix, permissions, scopes, last_used_at, 
-             expires_at, is_active, created_at, updated_at
+             expires_at, is_active, revoked_at, created_at, updated_at
       FROM api_keys 
       WHERE id = $1
     `;

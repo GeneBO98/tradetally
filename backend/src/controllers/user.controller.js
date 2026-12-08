@@ -10,7 +10,11 @@ const fs = require('fs').promises;
 const imageProcessor = require('../utils/imageProcessor');
 const refreshTokenService = require('../services/refreshToken.service');
 const BillingService = require('../services/billingService');
-const { clearAuthUserCache } = require('../middleware/auth');
+const { clearAuthUserCache, generateToken, TOKEN_PURPOSES } = require('../middleware/auth');
+const { generateCsrfToken } = require('../middleware/csrf');
+const { setAuthCookies } = require('../utils/authCookies');
+const { revokeAllUserCredentials } = require('../services/credentialRevocation.service');
+const bcrypt = require('bcryptjs');
 
 const PROTECTED_EMAIL = (process.env.DEMO_EMAIL || 'demo@example.com').toLowerCase();
 
@@ -57,6 +61,16 @@ function handleAccountDeletionError(error, res, next) {
 // Tour ids come from frontend/src/constants/featureTours.js.
 const FEATURE_TOUR_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const FEATURE_TOUR_STATUSES = new Set(['completed', 'dismissed']);
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// Bind a reissued mobile refresh token to the caller's device only when the
+// X-Device-ID header names a device this user actually owns.
+async function resolveOwnedDeviceId(deviceId, userId) {
+  if (!deviceId || !UUID_PATTERN.test(deviceId)) return null;
+  const result = await db.query('SELECT id FROM devices WHERE id = $1 AND user_id = $2', [deviceId, userId]);
+  return result.rows[0]?.id || null;
+}
 
 const userController = {
   /**
@@ -227,6 +241,9 @@ const userController = {
       }
 
       const user = await User.update(req.user.id, updates);
+      // Drop the cached auth user (in every process) so later requests see the
+      // new email/name instead of the cached row.
+      clearAuthUserCache(req.user.id);
 
       const response = { user };
       if (email !== undefined && email !== req.user.email) {
@@ -327,19 +344,59 @@ const userController = {
         return res.status(403).json({ error: 'This account is protected. Contact an administrator to change the password.' });
       }
 
-      const user = await User.findByEmail(req.user.email);
-      const isValid = await User.verifyPassword(user, currentPassword);
+      // Look up by id, not by req.user.email: req.user can come from the
+      // short-lived auth cache and carry a just-changed email address.
+      const user = await User.findByIdWithPasswordHash(req.user.id);
+      const isValid = user ? await User.verifyPassword(user, currentPassword) : false;
       
       if (!isValid) {
         return res.status(401).json({ error: 'Current password is incorrect' });
       }
 
-      await User.update(req.user.id, { password: newPassword });
-      await User.revokeSessions(req.user.id);
-      await refreshTokenService.revokeUserTokens(req.user.id, 'password_change');
+      // Change the password and revoke everything that could act as the user
+      // in one transaction: other sessions (session_version bump), refresh
+      // tokens, connected-app OAuth grants and API keys. If any step fails,
+      // the old password and credentials stay as they were.
+      const hashedPassword = await bcrypt.hash(newPassword, 10);
+      const revoked = await db.withTransaction(async (client) => {
+        await User.updatePassword(req.user.id, hashedPassword, client);
+        return revokeAllUserCredentials(req.user.id, 'password_change', client);
+      });
       clearAuthUserCache(req.user.id);
-      
-      res.json({ message: 'Password changed successfully' });
+
+      const response = {
+        message: 'Password changed successfully. All other sessions, connected apps and API keys have been signed out.',
+        revoked: {
+          connected_app_tokens: revoked.oauth_access_tokens + revoked.oauth_refresh_tokens,
+          api_keys: revoked.api_keys
+        }
+      };
+
+      // Keep the session that made the change signed in by issuing it fresh
+      // credentials at the new session_version. Every other session is out.
+      // The password has already changed, so a failure here must not turn
+      // into an error response: the caller just signs in again.
+      try {
+        const freshUser = await User.findById(req.user.id);
+        if (req.authSource === 'cookie') {
+          setAuthCookies(req, res, generateToken(freshUser, { purpose: TOKEN_PURPOSES.ACCESS }), generateCsrfToken());
+        } else {
+          const deviceId = await resolveOwnedDeviceId(req.deviceId, req.user.id);
+          const refreshTokenData = await refreshTokenService.generateRefreshToken(req.user.id, deviceId);
+          response.tokens = {
+            accessToken: refreshTokenService.generateAccessToken(freshUser),
+            refreshToken: refreshTokenData.token,
+            expiresIn: refreshTokenService.getAccessTokenSeconds(),
+            tokenType: 'Bearer'
+          };
+        }
+      } catch (reissueError) {
+        console.error('[AUTH] Password changed but session reissue failed:', reissueError.message);
+        response.requires_login = true;
+        response.message = 'Password changed successfully. Please sign in again with your new password.';
+      }
+
+      res.json(response);
     } catch (error) {
       next(error);
     }

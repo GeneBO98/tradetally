@@ -114,7 +114,7 @@ const { isV1Request, sendV1Error } = require('./utils/apiResponse');
 const { ensureCsrfCookie, requireCsrf } = require('./middleware/csrf');
 const { createRateLimiter } = require('./utils/rateLimit');
 const { isBackgroundJobsDisabled } = require('./utils/runtimeScope');
-const { requireAdmin } = require('./middleware/auth');
+const { requireAdmin, startAuthCacheInvalidation, stopAuthCacheInvalidation } = require('./middleware/auth');
 
 const app = express();
 const PORT = process.env.PORT || 5001;
@@ -978,6 +978,13 @@ async function startServer() {
       await BillingService.initialize();
     }
 
+    // Broadcast auth cache invalidations (session revocation, deactivation)
+    // to every backend process. LISTEN/NOTIFY is unavailable on a standby,
+    // which cannot revoke sessions anyway.
+    if (!standbyMode) {
+      await startAuthCacheInvalidation();
+    }
+
     // Opt-in anonymous error reporting (off unless an admin enables it).
     // Never starts on a read-only standby.
     await errorTelemetry.start({ standbyMode, backgroundJobsDisabled });
@@ -1031,6 +1038,7 @@ process.on('SIGTERM', async () => {
   watchlistPillarsScheduler.stop();
   await backgroundWorker.stop();
   await errorTelemetry.stop();
+  await stopAuthCacheInvalidation();
   await shutdownPostHogTelemetry();
   process.exit(0);
 });
@@ -1066,6 +1074,7 @@ process.on('SIGINT', async () => {
   watchlistPillarsScheduler.stop();
   await backgroundWorker.stop();
   await errorTelemetry.stop();
+  await stopAuthCacheInvalidation();
   await shutdownPostHogTelemetry();
   process.exit(0);
 });
