@@ -26,6 +26,7 @@
           <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
             {{ description }}
           </p>
+          <slot />
           <div class="mt-4 flex flex-wrap gap-2">
             <button
               v-if="ctaRoute"

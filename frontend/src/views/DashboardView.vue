@@ -154,9 +154,21 @@
     <!-- Year Wrapped Banner -->
     <YearWrappedBanner />
 
+    <!-- First real-trade review can resume after the import step. -->
+    <OnboardingCard
+      v-if="showFirstAnalyticsGuide"
+      :next-step="3"
+      title="Your trades are in"
+      description="Start with what your closed trades tell you, then continue the tour."
+      cta-label="Next: Trading Journal"
+      cta-route="diary"
+    >
+      <FirstAnalyticsGuide :summary="firstAnalyticsSummary" />
+    </OnboardingCard>
+
     <!-- Guided onboarding: step 1 of tour -->
     <OnboardingCard
-      v-if="authStore.onboardingStep === 0 || authStore.onboardingStep === 1"
+      v-else-if="authStore.onboardingStep === 0 || authStore.onboardingStep === 1"
       :step="1"
       :total-steps="5"
       :next-step="2"
@@ -1696,6 +1708,7 @@ import { mdiCheckCircle } from '@mdi/js'
 import { getRefreshInterval, shouldRefreshPrices, getMarketStatus } from '@/utils/marketHours'
 import YearWrappedBanner from '@/components/yearWrapped/YearWrappedBanner.vue'
 import OnboardingCard from '@/components/onboarding/OnboardingCard.vue'
+import FirstAnalyticsGuide from '@/components/onboarding/FirstAnalyticsGuide.vue'
 import StockLogo from '@/components/common/StockLogo.vue'
 // Below-the-fold dashboard sections and modal-only panels are lazy-loaded so
 // their code (and deps like the news/earnings and chart helpers) drops out of
@@ -2272,6 +2285,22 @@ const removingSampleData = ref(false)
 const loadingSampleData = ref(false)
 const sampleDataError = ref('')
 const isDemoAccount = computed(() => String(authStore.user?.email || '').toLowerCase() === 'demo@example.com')
+const firstAnalyticsSummary = ref(null)
+const showFirstAnalyticsGuide = computed(() => !isDemoAccount.value && onboardingStatus.value?.has_imported === true && (
+  authStore.onboardingStep <= 2
+))
+watch(showFirstAnalyticsGuide, async (show, _previous, onCleanup) => {
+  firstAnalyticsSummary.value = null
+  if (!show) return
+  let active = true
+  onCleanup(() => { active = false })
+  try {
+    const { data } = await api.get('/trades/analytics?excludeSample=true')
+    if (active) firstAnalyticsSummary.value = data?.summary ?? null
+  } catch {
+    // Leave the guide in its educational state when analytics are unavailable.
+  }
+})
 const billingAvailable = ref(false)
 const subscription = ref(null)
 const trialBannerDismissed = ref(false)

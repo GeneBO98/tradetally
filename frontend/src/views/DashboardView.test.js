@@ -109,7 +109,10 @@ vi.mock('@/components/dashboard/WinLossPulse.vue', () => stub('WinLossPulse'))
 vi.mock('@/components/MdiIcon.vue', () => stub('MdiIcon'))
 vi.mock('@/components/yearWrapped/YearWrappedBanner.vue', () => stub('YearWrappedBanner'))
 vi.mock('@/components/yearWrapped/YearWrappedModal.vue', () => stub('YearWrappedModal'))
-vi.mock('@/components/onboarding/OnboardingCard.vue', () => stub('OnboardingCard'))
+vi.mock('@/components/onboarding/OnboardingCard.vue', () => ({
+  __esModule: true,
+  default: { name: 'OnboardingCard', template: '<div data-stub="OnboardingCard"><slot /></div>' }
+}))
 vi.mock('@/components/common/StockLogo.vue', () => stub('StockLogo'))
 
 // TradeFilters is stubbed but keeps its `filter` emit contract so the test
@@ -168,6 +171,50 @@ describe('DashboardView loading and advanced filter wiring', () => {
     expect(mounted.findAll('pre').map(node => node.text())).toEqual([])
     return mounted
   }
+
+  it('explains what the first closed trades mean before continuing the tour', async () => {
+    apiMock.get.mockImplementation((url) => {
+      if (url === '/users/onboarding-status') return Promise.resolve({ data: { has_imported: true } })
+      if (url === '/trades/sample-data/check') return Promise.resolve({ data: { has_sample_data: false } })
+      if (url === '/trades/analytics?excludeSample=true') {
+        return defaultGetImplementation(url).then(({ data }) => ({ data: {
+          ...data,
+          summary: { totalTrades: 4, totalNetPnL: -52, winningTrades: 3, losingTrades: 0, winRate: 75, worstTrade: -100, profitFactor: 0.48 }
+        } }))
+      }
+      return defaultGetImplementation(url)
+    })
+
+    wrapper = await mountDashboard()
+
+    const guide = wrapper.get('[data-stub="OnboardingCard"]')
+    expect(guide.text()).toContain('4 closed trades')
+    expect(guide.text()).toContain('75%')
+    expect(guide.text()).toContain('0.48×')
+    expect(guide.text()).toContain('$52.00')
+    expect(guide.text()).toContain('Review your largest loss')
+    expect(guide.text()).toContain('not enough to establish a pattern')
+  })
+
+  it('does not use mixed dashboard data when no real trades have closed', async () => {
+    apiMock.get.mockImplementation((url) => {
+      if (url === '/users/onboarding-status') return Promise.resolve({ data: { has_imported: true } })
+      if (url === '/trades/sample-data/check') return Promise.resolve({ data: { has_sample_data: false } })
+      if (url.startsWith('/trades/analytics')) {
+        const summary = url === '/trades/analytics?excludeSample=true'
+          ? { totalTrades: 0 }
+          : { totalTrades: 10, totalNetPnL: 999, winRate: 75, worstTrade: -50, profitFactor: 2 }
+        return defaultGetImplementation(url).then(({ data }) => ({ data: { ...data, summary } }))
+      }
+      return defaultGetImplementation(url)
+    })
+
+    wrapper = await mountDashboard()
+
+    const guide = wrapper.get('[data-testid="first-analytics-guide"]')
+    expect(guide.text()).toContain('No closed trades in your journal yet')
+    expect(guide.text()).not.toContain('What to review:')
+  })
 
   function getBadge(w) {
     // The button also contains a visible "Filters" label span; the count

@@ -60,6 +60,14 @@ describe('ImportResultsModal first leak diagnosis', () => {
     expect(wrapper.emitted('close')).toBeTruthy()
   })
 
+  it('offers the onboarding review immediately after a first successful import', async () => {
+    const wrapper = mountModal({ showOnboardingReview: true })
+    const button = wrapper.findAll('button').find(button => button.text() === 'Review my first analytics')
+    expect(button).toBeDefined()
+    await button.trigger('click')
+    expect(wrapper.emitted('view-analytics')).toBeTruthy()
+  })
+
   it('labels account-history fallback scope explicitly when import has fewer than 5 closed trades', () => {
     const wrapper = mountModal({
       tradesImported: 2,
