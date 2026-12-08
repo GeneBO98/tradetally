@@ -717,6 +717,25 @@
                   <span v-else class="text-sm text-gray-500 dark:text-gray-400">-</span>
                 </td>
 
+                <!-- Playbook Review Column (issue #435) -->
+                <td v-else-if="column.visible && column.key === 'playbookReview'"
+                    :class="[getCellPadding, 'whitespace-nowrap cursor-pointer']"
+                    data-testid="playbook-review-cell"
+                    :title="playbookReviewTitle(trade.playbookReview)"
+                    @click="$router.push(`/trades/${trade.id}`)">
+                  <!-- Wrapped in a div: the scoped `td > span` rule would turn
+                       the badge into an inline-block and stack the icon. -->
+                  <div v-if="trade.playbookReview">
+                    <span
+                      class="max-w-[14rem]"
+                      :class="trade.playbookReview.followedPlan === false ? 'badge-warning' : 'badge-primary'">
+                      <CheckIcon class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span class="truncate min-w-0">{{ playbookReviewLabel(trade.playbookReview) }}</span>
+                    </span>
+                  </div>
+                  <span v-else class="text-sm text-gray-500 dark:text-gray-400">Not reviewed</span>
+                </td>
+
                 <!-- Sector Column -->
                 <td v-else-if="column.visible && column.key === 'sector'" 
                     :class="[getCellPadding, 'whitespace-nowrap cursor-pointer']" 
@@ -1171,7 +1190,7 @@ import { useUiPreferencesStore } from '@/stores/uiPreferences'
 import { useGlobalAccountFilter } from '@/composables/useGlobalAccountFilter'
 import { useUserTimezone } from '@/composables/useUserTimezone'
 import { useNotification } from '@/composables/useNotification'
-import { DocumentTextIcon, ChatBubbleLeftIcon, FunnelIcon, XMarkIcon, ExclamationTriangleIcon } from '@heroicons/vue/24/outline'
+import { DocumentTextIcon, ChatBubbleLeftIcon, FunnelIcon, XMarkIcon, ExclamationTriangleIcon, CheckIcon } from '@heroicons/vue/24/outline'
 // TradeFilters only ever renders inside the filters modal (v-if="showFiltersModal"),
 // so lazy-load it to keep its ~50 KB out of the TradeListView entry chunk.
 const TradeFilters = defineAsyncComponent(() => import('@/components/trades/TradeFilters.vue'))
@@ -1713,6 +1732,28 @@ function formatDate(date) {
   }
 }
 
+// Playbook Review column: "Playbook · score" for checklist reviews, the grade
+// for 0-5 score playbooks.
+function playbookReviewLabel(review) {
+  if (!review) return ''
+  const name = review.playbookName || 'Playbook'
+  let result = null
+  if (review.reviewMode === 'score' && review.grade) {
+    result = review.grade
+  } else if (review.adherenceScore !== null && review.adherenceScore !== undefined && Number.isFinite(Number(review.adherenceScore))) {
+    result = Math.round(Number(review.adherenceScore))
+  }
+  return result === null ? name : `${name} · ${result}`
+}
+
+function playbookReviewTitle(review) {
+  if (!review) return 'No playbook review yet'
+  const parts = [review.playbookName || 'Playbook']
+  if (review.reviewedAt) parts.push(`reviewed ${formatDate(review.reviewedAt)}`)
+  if (review.followedPlan === false) parts.push('broke plan')
+  return parts.join(' · ')
+}
+
 function formatDateMonthDay(date) {
   if (!date) return 'N/A'
   try {
@@ -1976,6 +2017,7 @@ function buildFiltersFromQuery(query) {
   if (query.instrumentTypes) f.instrumentTypes = String(query.instrumentTypes).split(',').filter(Boolean)
   if (query.optionTypes) f.optionTypes = String(query.optionTypes).split(',').filter(Boolean)
   if (query.qualityGrades) f.qualityGrades = String(query.qualityGrades).split(',').filter(Boolean)
+  if (query.playbook_review === 'reviewed' || query.playbook_review === 'unreviewed') f.playbook_review = query.playbook_review
   if (query.importId) f.importId = query.importId
   if (query.includeArchived === 'true' || query.includeArchived === true) f.includeArchived = true
   return f
@@ -2006,6 +2048,7 @@ onMounted(() => {
   // the loading spinner forever. The view owns the initial fetch instead.
   const urlFilters = buildFiltersFromQuery(route.query)
   if (Object.keys(urlFilters).length > 0) {
+    hasActiveFilters.value = Object.entries(urlFilters).some(([key, value]) => isMeaningfulFilter(key, value))
     // setFilters already folds in the global account from localStorage when the
     // URL doesn't specify accounts, so this branch is covered.
     tradesStore.setFilters(urlFilters)

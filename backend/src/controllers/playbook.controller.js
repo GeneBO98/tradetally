@@ -1,4 +1,5 @@
 const Playbook = require('../models/Playbook');
+const AnalyticsCache = require('../services/analyticsCache');
 const { convertForDisplay } = require('../utils/displayCurrency');
 const PlaybookAdherenceService = require('../services/playbookAdherence.service');
 const AchievementService = require('../services/achievementService');
@@ -198,6 +199,10 @@ const playbookController = {
       });
 
       const hydratedReview = await Playbook.getTradeReviewByTradeId(review.trade_id, req.user.id, reviewType);
+
+      // Trade list analytics can be filtered by review status, so a new or
+      // changed review must not leave a cached summary behind.
+      await AnalyticsCache.invalidate(req.user.id);
 
       try {
         await AchievementService.checkAndAwardAchievements(req.user.id);

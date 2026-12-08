@@ -99,8 +99,13 @@
           <div class="card-body">
             <div class="flex items-center justify-between mb-4">
               <h2 class="heading-card">Adherence Analytics</h2>
-              <router-link to="/trades" class="text-sm text-primary-700 hover:text-primary-800 dark:text-primary-400">
-                Review trades
+              <router-link
+                :to="{ path: '/trades', query: { playbook_review: 'unreviewed' } }"
+                class="text-sm text-primary-700 hover:text-primary-800 dark:text-primary-400"
+                data-testid="review-trades-link"
+              >
+                <template v-if="unreviewedTradeCount > 0">Review {{ unreviewedTradeCount }} unreviewed {{ unreviewedTradeCount === 1 ? 'trade' : 'trades' }}</template>
+                <template v-else>Review trades</template>
               </router-link>
             </div>
 
@@ -650,7 +655,25 @@ function removeChecklistItem(index) {
 
 const { selectedAccount } = useGlobalAccountFilter()
 
+// Trades still waiting for a playbook review, shown on the "Review trades"
+// link. Same filter the link applies on the trade list (issue #435).
+const unreviewedTradeCount = ref(0)
+
+async function loadUnreviewedTradeCount() {
+  try {
+    const params = { playbook_review: 'unreviewed', limit: 1 }
+    if (selectedAccount.value) params.accounts = selectedAccount.value
+    const response = await api.get('/trades', { params })
+    const total = Number(response.data?.total)
+    unreviewedTradeCount.value = Number.isFinite(total) ? total : 0
+  } catch (error) {
+    console.warn('[PLAYBOOKS] Unreviewed trade count failed:', error.message)
+    unreviewedTradeCount.value = 0
+  }
+}
+
 async function loadData() {
+  loadUnreviewedTradeCount()
   try {
     loading.value = true
     const analyticsParams = {}

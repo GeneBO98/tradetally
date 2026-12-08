@@ -761,6 +761,35 @@
               </div>
             </div>
           </div>
+
+          <!-- Playbook Review -->
+          <div>
+            <label class="label">Playbook Review</label>
+            <div class="relative" data-dropdown="playbookReview">
+              <button
+                @click.stop="showPlaybookReviewDropdown = !showPlaybookReviewDropdown"
+                class="input w-full text-left flex items-center justify-between"
+                type="button"
+                data-testid="playbook-review-filter"
+              >
+                <span class="truncate">{{ getSelectedPlaybookReviewText() }}</span>
+                <svg class="h-4 w-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
+                </svg>
+              </button>
+              <div v-if="showPlaybookReviewDropdown" class="dropdown-menu absolute z-10 mt-1 w-full max-h-60 overflow-auto focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500">
+                <div
+                  v-for="option in playbookReviewOptions"
+                  :key="option.value"
+                  @click="selectPlaybookReview(option.value)"
+                  class="px-3 py-2 cursor-pointer text-sm"
+                  :class="filters.playbook_review === option.value ? 'bg-primary-50 dark:bg-primary-900/20 text-primary-700 dark:text-primary-300' : 'text-gray-900 dark:text-white hover:bg-gray-100 dark:hover:bg-gray-700'"
+                >
+                  {{ option.label }}
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
     </div>
@@ -883,6 +912,7 @@ const showSideDropdown = ref(false)
 const showHoldTimeDropdown = ref(false)
 const showNewsDropdown = ref(false)
 const showPnlTypeDropdown = ref(false)
+const showPlaybookReviewDropdown = ref(false)
 
 // Day of week options (weekdays only - markets are closed weekends)
 const dayOfWeekOptions = [
@@ -972,6 +1002,13 @@ const newsOptions = [
   { value: '', label: 'All Trades' },
   { value: 'true', label: 'With News' },
   { value: 'false', label: 'No News' }
+]
+
+// Playbook review status options (issue #435)
+const playbookReviewOptions = [
+  { value: '', label: 'All Trades' },
+  { value: 'unreviewed', label: 'Not reviewed' },
+  { value: 'reviewed', label: 'Reviewed' }
 ]
 
 // P&L type options
@@ -1090,7 +1127,8 @@ const defaultFilters = {
   market_sessions: [],
   instrumentTypes: [], // New multi-select array for instrument types
   optionTypes: [], // New multi-select array for option types (call/put)
-  qualityGrades: [] // New multi-select array for quality grades
+  qualityGrades: [], // New multi-select array for quality grades
+  playbook_review: '' // 'reviewed' | 'unreviewed' | '' (all)
 }
 
 function urlHasFilterParams() {
@@ -1101,7 +1139,8 @@ function urlHasFilterParams() {
     route.query.maxPrice || route.query.minQuantity || route.query.maxQuantity ||
     route.query.holdTime || route.query.broker || route.query.brokers ||
     route.query.minHoldTime || route.query.maxHoldTime || route.query.pnlType ||
-    route.query.importId || route.query.tags || route.query.market_sessions
+    route.query.importId || route.query.tags || route.query.market_sessions ||
+    route.query.playbook_review
   )
 }
 
@@ -1350,6 +1389,16 @@ function selectNews(value) {
   showNewsDropdown.value = false
 }
 
+function getSelectedPlaybookReviewText() {
+  const option = playbookReviewOptions.find(o => o.value === filters.value.playbook_review)
+  return option ? option.label : 'All Trades'
+}
+
+function selectPlaybookReview(value) {
+  filters.value.playbook_review = value
+  showPlaybookReviewDropdown.value = false
+}
+
 function getSelectedPnlTypeText() {
   const option = pnlTypeOptions.find(o => o.value === filters.value.pnlType)
   return option ? option.label : 'All'
@@ -1391,6 +1440,7 @@ const activeFiltersCount = computed(() => {
   if (filters.value.market_sessions && filters.value.market_sessions.length > 0) count++
   if (filters.value.optionTypes && filters.value.optionTypes.length > 0) count++
   if (filters.value.qualityGrades && filters.value.qualityGrades.length > 0) count++
+  if (filters.value.playbook_review) count++
   return count
 })
 
@@ -1412,6 +1462,7 @@ const activeAdvancedCount = computed(() => {
   if (filters.value.market_sessions && filters.value.market_sessions.length > 0) count++
   if (filters.value.optionTypes && filters.value.optionTypes.length > 0) count++
   if (filters.value.qualityGrades && filters.value.qualityGrades.length > 0) count++
+  if (filters.value.playbook_review) count++
   return count
 })
 
@@ -1500,6 +1551,8 @@ function applyFilters() {
   if (filters.value.qualityGrades.length > 0) {
     cleanFilters.qualityGrades = filters.value.qualityGrades.join(',')
   }
+
+  if (filters.value.playbook_review) cleanFilters.playbook_review = filters.value.playbook_review
 
   // Save only non-empty filters to localStorage for persistence
   try {
@@ -1783,6 +1836,12 @@ function handleClickOutside(event) {
       showPnlTypeDropdown.value = false
     }
   }
+
+  if (showPlaybookReviewDropdown.value) {
+    if (!target.closest('[data-dropdown="playbookReview"]')) {
+      showPlaybookReviewDropdown.value = false
+    }
+  }
 }
 
 // Watch for global account filter changes and re-apply filters
@@ -2053,13 +2112,18 @@ onMounted(() => {
     shouldApply = true
   }
 
+  if (route.query.playbook_review) {
+    filters.value.playbook_review = String(route.query.playbook_review)
+    shouldApply = true
+  }
+
   if (route.query.importId) {
     filters.value.importId = route.query.importId
     shouldApply = true
   }
 
   // Auto-expand advanced filters if any advanced filter is set
-  if (route.query.minPrice || route.query.maxPrice || route.query.minQuantity || route.query.maxQuantity || route.query.holdTime || route.query.broker || route.query.minHoldTime || route.query.maxHoldTime || route.query.daysOfWeek || route.query.market_sessions || route.query.instrumentTypes || route.query.optionTypes || route.query.qualityGrades) {
+  if (route.query.minPrice || route.query.maxPrice || route.query.minQuantity || route.query.maxQuantity || route.query.holdTime || route.query.broker || route.query.minHoldTime || route.query.maxHoldTime || route.query.daysOfWeek || route.query.market_sessions || route.query.instrumentTypes || route.query.optionTypes || route.query.qualityGrades || route.query.playbook_review) {
     showAdvanced.value = true
   }
   
