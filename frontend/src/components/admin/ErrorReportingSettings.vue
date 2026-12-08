@@ -59,7 +59,7 @@
             href="https://github.com/GeneBO98/tradetally/blob/main/TELEMETRY.md"
             target="_blank"
             rel="noopener noreferrer"
-            class="mt-3 inline-flex items-center gap-1 text-sm font-medium text-primary-600 hover:text-primary-700 dark:text-primary-400"
+            class="mt-3 inline-flex items-center gap-1 text-sm font-medium text-primary-700 hover:text-primary-800 dark:text-primary-400 dark:hover:text-primary-300"
           >
             Full field list
             <ArrowTopRightOnSquareIcon class="h-4 w-4" />
