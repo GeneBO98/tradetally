@@ -1525,10 +1525,11 @@
                 />
             </template>
 
-            <!-- System Logs Tab (Admin Only) -->
+            <!-- System Tab (Admin Only) -->
             <template
                 v-if="activeTab === 'admin' && authStore.user?.role === 'admin'"
             >
+                <ErrorReportingSettings />
                 <LogsViewer />
             </template>
         </div>
@@ -1558,6 +1559,7 @@ import {
     ArrowTopRightOnSquareIcon,
 } from "@heroicons/vue/24/outline";
 import LogsViewer from "@/components/admin/LogsViewer.vue";
+import ErrorReportingSettings from "@/components/admin/ErrorReportingSettings.vue";
 import BaseSelect from "@/components/common/BaseSelect.vue";
 import AIAnalysisSettings from "@/components/settings/AIAnalysisSettings.vue";
 import AiProviderSettings from "@/components/settings/AiProviderSettings.vue";
@@ -1590,9 +1592,9 @@ const tabs = computed(() => {
         { id: "data", label: "Data Management" },
     ];
 
-    // Add System Logs tab for admin users
+    // Add System tab (error reporting + logs) for admin users
     if (authStore.user?.role === "admin") {
-        baseTabs.push({ id: "admin", label: "System Logs" });
+        baseTabs.push({ id: "admin", label: "System" });
     }
 
     return baseTabs;

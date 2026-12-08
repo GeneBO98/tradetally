@@ -93,6 +93,10 @@ services:
       POSTHOG_KEY: ${POSTHOG_KEY:-}
       POSTHOG_HOST: ${POSTHOG_HOST:-}
       POSTHOG_LOG_LEVEL: ${POSTHOG_LOG_LEVEL:-}
+      # Anonymous error reporting kill switches (see TELEMETRY.md)
+      TELEMETRY_DISABLED: ${TELEMETRY_DISABLED:-false}
+      DO_NOT_TRACK: ${DO_NOT_TRACK:-}
+      TELEMETRY_ENDPOINT: ${TELEMETRY_ENDPOINT:-}
       # Registration Control
       REGISTRATION_MODE: ${REGISTRATION_MODE:-open}
       # API Documentation

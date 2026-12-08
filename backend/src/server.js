@@ -11,6 +11,7 @@ const { validateEnv } = require('./config/env');
 const { migrate } = require('./utils/migrate');
 const { ensurePostExitSchema } = require('./utils/ensurePostExitSchema');
 const { initializePostHogTelemetry, shutdown: shutdownPostHogTelemetry } = require('./posthog-telemetry');
+const errorTelemetry = require('./services/errorTelemetry');
 const { securityMiddleware } = require('./middleware/security');
 const logger = require('./utils/logger');
 const authRoutes = require('./routes/auth.routes');
@@ -977,6 +978,10 @@ async function startServer() {
       await BillingService.initialize();
     }
 
+    // Opt-in anonymous error reporting (off unless an admin enables it).
+    // Never starts on a read-only standby.
+    await errorTelemetry.start({ standbyMode, backgroundJobsDisabled });
+
     // Start the server
     app.listen(PORT, () => {
       logger.info(`✓ TradeTally server running on port ${PORT}`);
@@ -1025,6 +1030,7 @@ process.on('SIGTERM', async () => {
   stockScannerScheduler.stop();
   watchlistPillarsScheduler.stop();
   await backgroundWorker.stop();
+  await errorTelemetry.stop();
   await shutdownPostHogTelemetry();
   process.exit(0);
 });
@@ -1059,6 +1065,7 @@ process.on('SIGINT', async () => {
   stockScannerScheduler.stop();
   watchlistPillarsScheduler.stop();
   await backgroundWorker.stop();
+  await errorTelemetry.stop();
   await shutdownPostHogTelemetry();
   process.exit(0);
 });

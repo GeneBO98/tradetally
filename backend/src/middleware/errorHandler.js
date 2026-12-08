@@ -1,4 +1,5 @@
 const { isV1Request, sendV1Error } = require('../utils/apiResponse');
+const errorTelemetry = require('../services/errorTelemetry');
 
 const errorHandler = (err, req, res, next) => {
   // Skip logging for benign client disconnect errors
@@ -70,6 +71,7 @@ const errorHandler = (err, req, res, next) => {
       return sendV1Error(res, 400, 'BAD_REQUEST', 'Invalid reference');
     }
 
+    errorTelemetry.recordHttpError(err, req, 500);
     return sendV1Error(
       res,
       500,
@@ -106,6 +108,7 @@ const errorHandler = (err, req, res, next) => {
     });
   }
 
+  errorTelemetry.recordHttpError(err, req, 500);
   res.status(500).json({
     error: 'Internal Server Error',
     message: process.env.NODE_ENV === 'development' ? err.message : 'Something went wrong'

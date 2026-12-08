@@ -27,6 +27,11 @@ class Logger {
       }
     });
 
+    // Observers notified when an error is logged with an Error object.
+    // Used by the opt-in anonymous error telemetry (services/errorTelemetry.js),
+    // which only reads the error's name, code and stack frames, never the message.
+    this.errorListeners = [];
+
     this.retentionTimer = null;
     if (process.env.NODE_ENV !== 'test') {
       // Retention sweep: deferred so it does not block boot, then every 24h.
@@ -410,6 +415,28 @@ class Logger {
       logMessage += `\nError: ${sanitizedError.message}\nStack: ${sanitizedError.stack}`;
     }
     this.writeLog(logMessage, 'ERROR', type);
+    this.notifyErrorListeners(error, type);
+  }
+
+  addErrorListener(listener) {
+    if (typeof listener === 'function' && !this.errorListeners.includes(listener)) {
+      this.errorListeners.push(listener);
+    }
+  }
+
+  removeErrorListener(listener) {
+    this.errorListeners = this.errorListeners.filter((fn) => fn !== listener);
+  }
+
+  notifyErrorListeners(error, type) {
+    if (!(error instanceof Error) || this.errorListeners.length === 0) return;
+    for (const listener of this.errorListeners) {
+      try {
+        listener(error, typeof type === 'string' ? type : null);
+      } catch (_) {
+        // Listeners must never break logging
+      }
+    }
   }
 
   // Legacy methods for backward compatibility
@@ -459,6 +486,7 @@ class Logger {
     if (error) {
       console.error(sanitizeErrorForLogging(error));
     }
+    this.notifyErrorListeners(error, 'error');
   }
 
   logDebug(message) {

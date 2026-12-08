@@ -1,0 +1,22 @@
+name = "tradetally-telemetry"
+main = "src/index.js"
+compatibility_date = "2026-06-01"
+
+# Serve on telemetry.tradetally.io (the default TELEMETRY_ENDPOINT host).
+routes = [
+  { pattern = "telemetry.tradetally.io", custom_domain = true }
+]
+
+# Delete rows older than the retention window once a day.
+[triggers]
+crons = ["17 4 * * *"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "tradetally-telemetry"
+# Replace with the id printed by `npx wrangler d1 create tradetally-telemetry`
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+
+# Request logs would include connecting IPs; keep them off.
+[observability]
+enabled = false
