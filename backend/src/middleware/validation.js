@@ -1116,7 +1116,29 @@ const schemas = {
     min_trading_days: Joi.number().integer().positive().allow(null),
     start_date: Joi.string().pattern(/^\d{4}-\d{2}-\d{2}$/),
     is_active: Joi.boolean()
-  }).min(1)
+  }).min(1),
+
+  propFirmSimulate: Joi.object({
+    rules: Joi.object({
+      account_size: Joi.number().positive().max(100000000).required(),
+      profit_target: Joi.number().positive().max(100000000).required(),
+      max_daily_loss: Joi.number().positive().max(100000000).allow(null),
+      max_drawdown: Joi.number().positive().max(100000000).allow(null),
+      drawdown_mode: Joi.string().valid('static', 'trailing').default('static'),
+      trailing_locks_at_start: Joi.boolean().default(false),
+      min_trading_days: Joi.number().integer().min(0).max(500).allow(null),
+      max_trading_days: Joi.number().integer().min(1).max(500).allow(null)
+    }).or('max_daily_loss', 'max_drawdown').required(),
+    size_multiplier: Joi.number().positive().max(100).default(1),
+    simulations: Joi.number().integer().min(100).max(10000).default(5000),
+    filters: Joi.object({
+      accounts: Joi.alternatives().try(Joi.string().max(2000), Joi.array().items(Joi.string().max(255)).max(100)),
+      startDate: Joi.string().pattern(/^\d{4}-\d{2}-\d{2}$/).allow('', null),
+      endDate: Joi.string().pattern(/^\d{4}-\d{2}-\d{2}$/).allow('', null),
+      strategies: Joi.alternatives().try(Joi.string().max(2000), Joi.array().items(Joi.string().max(255)).max(100)),
+      tags: Joi.alternatives().try(Joi.string().max(2000), Joi.array().items(Joi.string().max(255)).max(100))
+    }).default({})
+  })
 };
 
 schemas.trade = schemas.createTrade;

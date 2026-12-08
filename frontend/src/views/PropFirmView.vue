@@ -5,7 +5,7 @@
       <div>
         <h1 class="heading-page">Prop Firm</h1>
         <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
-          Track evaluation rules per account: daily loss, drawdown, profit target, and minimum days.
+          Track evaluation rules per account, or test a hypothetical challenge against your own trading history.
         </p>
       </div>
       <button class="btn-primary" @click="openCreate">
@@ -178,6 +178,9 @@
       </div>
     </div>
 
+    <!-- Hypothetical challenge (Monte Carlo over the trader's daily P&L) -->
+    <PropChallengeSimulator v-if="!initialLoading" class="mt-8" :profiles="profiles" />
+
     <!-- Create/Edit modal -->
     <BaseModal v-model="showFormModal" :title="editingProfile ? 'Edit rule profile' : 'Add rule profile'" size="lg">
       <form class="space-y-4" @submit.prevent="saveProfile">
@@ -265,6 +268,7 @@ import { ShieldCheckIcon } from '@heroicons/vue/24/outline'
 import api from '@/services/api'
 import BaseModal from '@/components/common/BaseModal.vue'
 import BaseSelect from '@/components/common/BaseSelect.vue'
+import PropChallengeSimulator from '@/components/propFirm/PropChallengeSimulator.vue'
 import { formatTradeDate } from '@/utils/date'
 import { useNotification } from '@/composables/useNotification'
 
