@@ -1,4 +1,17 @@
 {
+  "schwab_spread_close_cases": [
+    {
+      "id": "ccl_bear_put_spread_close_repeated_legs",
+      "description": "Close of a 2-lot CCL bear put spread reported as one transaction per leg, each listing both legs. Each leg must close once at its own price.",
+      "account_identifier": "****1234",
+      "contracts": 2,
+      "legs": [
+        { "symbol": "CCL   270115P00022000", "strike": 22, "side": "long", "open_price": 1.10, "close_price": 0.35, "close_action": "sell", "expected_gross_pnl": -150 },
+        { "symbol": "CCL   270115P00020000", "strike": 20, "side": "short", "open_price": 0.40, "close_price": 0.07, "close_action": "buy", "expected_gross_pnl": 66 }
+      ],
+      "expected_spread_gross_pnl": -84
+    }
+  ],
   "schwab_closing_remainder_cases": [
     {
       "id": "seventy_matched_thirty_unmatched",

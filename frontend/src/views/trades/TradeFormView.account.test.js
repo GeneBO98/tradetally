@@ -138,6 +138,23 @@ describe('manual trade account assignment', () => {
     }))
   })
 
+  it('saves a synced close-only trade without demanding an entry price', async () => {
+    mocks.route.params = { id: 'trade-1' }
+    mocks.fetchTrade.mockResolvedValue({
+      id: 'trade-1', symbol: 'CCL', side: 'long', instrument_type: 'option',
+      underlying_symbol: 'CCL', option_type: 'put', strike_price: 22, expiration_date: '2027-01-15',
+      entry_time: '2026-12-01T09:30:00Z', entry_price: null, exit_time: '2026-12-01T16:00:00Z', exit_price: 0.35,
+      quantity: 2, strategy: '', account_identifier: '****6987',
+      executions: [{ datetime: '2026-12-01T16:00:00Z', price: 0.35, quantity: 2, action: 'sell', type: 'exit', orderId: '6001' }]
+    })
+    await mountForm()
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(mocks.updateTrade).toHaveBeenLastCalledWith('trade-1', expect.objectContaining({
+      entryPrice: null, quantity: 2, exitPrice: 0.35
+    }))
+  })
+
   it('disables R entry until a stop defines positive risk', async () => {
     mocks.route.params = { id: 'trade-1' }
     await mountForm()

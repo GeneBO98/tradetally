@@ -335,8 +335,13 @@ class Trade {
     let manualOverride = false;
     let shouldQueueClassification = false;
 
+    // A close-only trade (opened before the import window) has no entry, so
+    // its hold time is unknown: the entry time is only a 09:30 placeholder.
+    // Classifying it by that hold time labelled every such close day_trading.
+    const entryUnknown = computedEntryPrice === null || computedEntryPrice === undefined || computedEntryPrice === '';
+
     if (!strategy || strategy.trim() === '') {
-      if (options.skipStrategyClassification) {
+      if (options.skipStrategyClassification || entryUnknown) {
         finalStrategy = '';
         classificationMethod = 'none';
         classificationMetadata = { intentionallyLeftBlank: true };
@@ -1392,6 +1397,9 @@ class Trade {
       }
     }
 
+    // An unknown entry price (a close-only broker trade) is not an edit.
+    if (updates.entryPrice === null || updates.entryPrice === '') delete updates.entryPrice;
+
     // Convert empty strings to null for optional fields
     if (updates.exitTime === '') updates.exitTime = null;
     if (updates.exitPrice === '') updates.exitPrice = null;
@@ -1608,7 +1616,12 @@ class Trade {
     // Check if we need to re-classify strategy
     // Skip reclassification if skipApiCalls is set (e.g., during bulk imports)
     // Also skip if user is manually setting strategy (already handled above)
-    const shouldReclassify = !options.skipApiCalls && !currentTrade.manual_override && !updates.strategy && (
+    // Without an entry price the hold time is a placeholder, so there is
+    // nothing to classify (the user's own strategy choice stands).
+    const entryKnownAfterUpdate = (updates.entryPrice !== undefined && updates.entryPrice !== null && updates.entryPrice !== '')
+      || (currentTrade.entry_price !== null && currentTrade.entry_price !== undefined);
+    const shouldReclassify = !options.skipApiCalls && !currentTrade.manual_override && !updates.strategy &&
+      entryKnownAfterUpdate && (
       updates.exitTime || updates.exitPrice || updates.entryTime || updates.entryPrice
     );
 
@@ -2064,7 +2077,11 @@ class Trade {
       // Run both deletes in a single transaction on one dedicated client so
       // the trade and its associated jobs are removed together.
       const deletedTrade = await db.withTransaction(async (client) => {
-        await BrokerTradeExclusions.recordDeleted(client, userId, [id]);
+        // Sync reconciliation removes rows the broker no longer reports;
+        // those must not become exclusions that block a future import.
+        if (!options.skipExclusion) {
+          await BrokerTradeExclusions.recordDeleted(client, userId, [id]);
+        }
         // First, delete associated jobs to prevent orphaned jobs
         const jobDeleteQuery = `
           DELETE FROM job_queue

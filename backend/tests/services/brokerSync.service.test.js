@@ -161,7 +161,7 @@ describe('broker sync duplicate protection', () => {
           ]
         }
       );
-      expect(importSpy).toHaveBeenCalledWith('user-1', 'connection-1', []);
+      expect(importSpy).toHaveBeenCalledWith('user-1', 'connection-1', [], { coverage: expect.any(Map) });
     } finally {
       ensureTokenSpy.mockRestore();
       accountNumbersSpy.mockRestore();

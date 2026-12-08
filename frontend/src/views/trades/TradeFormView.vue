@@ -2531,8 +2531,9 @@ async function handleSubmit(opts = {}) {
         if (totalExitQty > 0 && netPosition <= 0) {
           // Fully closed - set exit time to latest execution
           calculatedExitTime = sortedByTime[sortedByTime.length - 1].datetime
-          // Quantity is the total entry quantity (what was traded)
-          calculatedQuantity = totalEntryQty
+          // Quantity is the total entry quantity (what was traded). A broker
+          // close-only trade has no entry fills, so its size is what closed.
+          calculatedQuantity = totalEntryQty > 0 ? totalEntryQty : totalExitQty
         } else {
           // Open position (no exits or partial exits)
           calculatedExitTime = null
@@ -2568,7 +2569,10 @@ async function handleSubmit(opts = {}) {
       originalCurrency: (form.value.originalCurrency || 'USD').toUpperCase(),
       entryTime: finalEntryTime,
       exitTime: finalExitTime || null,
-      entryPrice: calculatedEntryPrice,
+      // A synced close-only trade has no known entry price. Editing its
+      // strategy or tags must not require inventing one, so send null and the
+      // server leaves the entry as it is.
+      entryPrice: isEdit.value && !(calculatedEntryPrice > 0) ? null : calculatedEntryPrice,
       exitPrice: calculatedExitPrice,
       quantity: calculatedQuantity,
       commission: calculatedCommission,

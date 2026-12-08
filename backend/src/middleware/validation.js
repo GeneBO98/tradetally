@@ -410,7 +410,9 @@ const schemas = {
     symbol: Joi.string().max(20),
     entryTime: Joi.date().iso(),
     exitTime: Joi.date().iso().allow(null, ''),
-    entryPrice: Joi.number().positive(),
+    // null: a close-only broker trade has no known entry; editing its other
+    // fields must not require inventing one.
+    entryPrice: Joi.number().positive().allow(null),
     exitPrice: Joi.number().min(0).allow(null, ''),
     quantity: Joi.number().positive(),
     side: Joi.string().valid('long', 'short'),
