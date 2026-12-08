@@ -178,6 +178,8 @@ const backtestController = {
         to_ts: window.toTs
       });
 
+      const chartState = backtestService.normalizeChartState(req.body.chart_state);
+
       const stats = backtestService.computeSessionStats(fills, multiplier);
       if (stats.position !== 0) {
         return res.status(400).json({
@@ -192,7 +194,8 @@ const backtestController = {
         multiplier,
         fills,
         notes,
-        stats
+        stats,
+        chartState
       });
 
       res.status(201).json({ session });
@@ -241,6 +244,28 @@ const backtestController = {
     } catch (error) {
       if (sendKnownError(res, error)) return;
       console.error('[BACKTEST] Failed to load session:', error);
+      next(error);
+    }
+  },
+
+  /**
+   * Replace a saved session's chart state (drawings, studies, timeframe),
+   * so a run can be annotated while reviewing it.
+   */
+  async updateChartState(req, res, next) {
+    try {
+      const sessionId = req.params.id;
+      if (!UUID_REGEX.test(sessionId)) {
+        return res.status(400).json({ error: 'Invalid session ID format' });
+      }
+      const chartState = backtestService.normalizeChartState(req.body.chart_state);
+      const updated = await backtestService.updateChartState(sessionId, req.user.id, chartState);
+      if (!updated) {
+        return res.status(404).json({ error: 'Backtest session not found' });
+      }
+      res.json({ chart_state: chartState });
+    } catch (error) {
+      if (sendKnownError(res, error)) return;
       next(error);
     }
   },

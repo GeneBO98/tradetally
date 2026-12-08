@@ -25,6 +25,7 @@ router.get('/session-data', backtestLimiter, backtestController.getSessionData);
 router.get('/sessions', backtestController.listSessions);
 router.post('/sessions', backtestController.saveSession);
 router.get('/sessions/:id', backtestLimiter, backtestController.getSession);
+router.put('/sessions/:id/chart-state', backtestController.updateChartState);
 router.delete('/sessions/:id', backtestController.deleteSession);
 
 module.exports = router;

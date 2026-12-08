@@ -192,28 +192,84 @@
       <!-- Chart card -->
       <div class="card mb-4">
         <div class="card-body">
-          <div class="flex flex-wrap items-center justify-end gap-1.5 mb-3">
-            <span class="text-label mr-1">Indicators</span>
-            <button
-              v-for="option in indicatorOptions"
-              :key="option.key"
-              @click="indicators[option.key] = !indicators[option.key]"
-              class="segment"
-              :class="indicators[option.key] ? 'segment-active' : ''"
-            >
-              {{ option.label }}
-            </button>
+          <div class="flex flex-wrap items-center justify-between gap-3 mb-3">
+            <div class="segmented" role="group" aria-label="Chart timeframe">
+              <button
+                v-for="option in TIMEFRAMES"
+                :key="option.seconds"
+                type="button"
+                class="segment"
+                :class="timeframe === option.seconds ? 'segment-active' : ''"
+                @click="timeframe = option.seconds"
+              >
+                {{ option.label }}
+              </button>
+            </div>
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span class="text-label mr-1">Draw</span>
+              <div class="segmented" role="group" aria-label="Drawing tools">
+                <button
+                  v-for="tool in DRAWING_TOOLS"
+                  :key="tool.key"
+                  type="button"
+                  class="segment"
+                  :class="drawingTool === tool.key ? 'segment-active' : ''"
+                  :title="tool.key === 'cursor' ? 'Select and move drawings' : `Draw ${tool.label.toLowerCase()} (Esc to cancel)`"
+                  @click="drawingTool = tool.key"
+                >
+                  {{ tool.label }}
+                </button>
+              </div>
+              <button
+                type="button"
+                class="btn-ghost btn-sm"
+                :disabled="!selectedDrawingId"
+                title="Delete selected drawing (Delete)"
+                @click="chartRef?.deleteSelected()"
+              >
+                Delete
+              </button>
+              <button
+                v-if="!confirmClearDrawings"
+                type="button"
+                class="btn-ghost btn-sm"
+                :disabled="drawings.length === 0"
+                @click="confirmClearDrawings = true"
+              >
+                Clear all
+              </button>
+              <button
+                v-else
+                type="button"
+                class="btn-ghost btn-sm text-red-600 dark:text-red-400"
+                @click="clearDrawings"
+              >
+                Confirm clear
+              </button>
+            </div>
           </div>
+          <ChartStudiesMenu v-model="studies" class="mb-3" />
           <ReplayChart
+            ref="chartRef"
+            v-model:drawings="drawings"
+            v-model:drawing-tool="drawingTool"
             :candles="bars"
+            :warmup-candles="sessionData.warmup_candles || []"
             :fills="fills"
             :executed-fills="executedFills"
             :cursor="cursor"
             :trade="chartTrade"
             :display-offset-seconds="sessionData.session.display_offset_seconds"
-            :indicators="indicators"
+            :studies="studies"
+            :timeframe-seconds="timeframe"
+            :session-anchor-offset-seconds="isFuturesSession ? FUTURES_SESSION_ANCHOR_SECONDS : 0"
             :height="480"
+            @selection-change="selectedDrawingId = $event"
           />
+          <p v-if="sessionData.warmup_session_date" class="text-xs text-gray-500 dark:text-gray-400 mt-2">
+            Bars before this session are from {{ formatSessionDate(sessionData.warmup_session_date) }}, shown for context
+            and indicator history. Orders only fill on this session's bars.
+          </p>
           <div class="mt-4">
             <ReplayControls
               :playing="playing"
@@ -369,6 +425,21 @@
               <dd class="font-medium text-gray-900 dark:text-white tabular-nums">{{ fills.length }}</dd>
             </div>
           </div>
+          <div class="mt-4 pt-4 border-t border-gray-200 dark:border-gray-700 flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              class="btn-secondary btn-sm"
+              :disabled="!chartDirty || savingChart"
+              @click="saveChartState"
+            >
+              <span v-if="savingChart">Saving...</span>
+              <span v-else>Save chart</span>
+            </button>
+            <p class="text-xs text-gray-500 dark:text-gray-400">
+              {{ chartDirty ? 'Drawings or indicators changed since this session was saved.' : 'Drawings and indicators are saved with this session.' }}
+            </p>
+            <p v-if="chartSaveError" class="text-xs text-red-600 dark:text-red-400">{{ chartSaveError }}</p>
+          </div>
           <div v-if="reviewedSession.notes" class="mt-4 pt-4 border-t border-gray-200 dark:border-gray-700">
             <p class="text-label mb-1">Notes</p>
             <p class="text-sm text-gray-700 dark:text-gray-300 whitespace-pre-wrap">{{ reviewedSession.notes }}</p>
@@ -380,11 +451,15 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
+import { ref, reactive, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import api from '@/services/api'
 import { useReplayEngine } from '@/composables/useReplayEngine'
 import { useCurrencyFormatter } from '@/composables/useCurrencyFormatter'
+import { useUiPreferencesStore } from '@/stores/uiPreferences'
+import { TIMEFRAMES, createStudy, normalizeStudies } from '@/utils/chartIndicators'
+import { DRAWING_TOOLS, normalizeDrawings } from '@/utils/chartDrawings'
 import ReplayChart from '@/components/replay/ReplayChart.vue'
+import ChartStudiesMenu from '@/components/replay/ChartStudiesMenu.vue'
 import ReplayControls from '@/components/replay/ReplayControls.vue'
 import ReplayStatsBar from '@/components/replay/ReplayStatsBar.vue'
 import ProUpgradePrompt from '@/components/ProUpgradePrompt.vue'
@@ -417,13 +492,57 @@ const saveError = ref(null)
 const saveSuccess = ref(false)
 const reviewedSession = ref(null)
 
-const indicators = reactive({ vwap: true, ema9: false, ema20: false, volume: true })
-const indicatorOptions = [
-  { key: 'vwap', label: 'VWAP' },
-  { key: 'ema9', label: 'EMA 9' },
-  { key: 'ema20', label: 'EMA 20' },
-  { key: 'volume', label: 'Volume' }
-]
+// Chart layout: timeframe + indicator studies persist as the user's default
+// (synced UI preference); drawings belong to a session and save with it.
+const CHART_PREFS_KEY = 'backtestChartPreferences'
+// VWAP resets at 18:00 ET for a futures Globex session (6h before midnight)
+const FUTURES_SESSION_ANCHOR_SECONDS = 6 * 3600
+const VALID_TIMEFRAMES = new Set(TIMEFRAMES.map((option) => option.seconds))
+const uiPreferencesStore = useUiPreferencesStore()
+
+function defaultStudies() {
+  const vwapStudy = createStudy('vwap')
+  return [vwapStudy, createStudy('volume', {}, [vwapStudy])]
+}
+
+function readChartPrefs() {
+  try {
+    const raw = localStorage.getItem(CHART_PREFS_KEY)
+    const parsed = raw ? JSON.parse(raw) : null
+    if (parsed && typeof parsed === 'object') {
+      return {
+        timeframe: VALID_TIMEFRAMES.has(parsed.timeframe) ? parsed.timeframe : 60,
+        studies: Array.isArray(parsed.studies) ? normalizeStudies(parsed.studies) : defaultStudies()
+      }
+    }
+  } catch {
+    // fall through to defaults
+  }
+  return { timeframe: 60, studies: defaultStudies() }
+}
+
+function writeChartPrefs() {
+  const value = { timeframe: timeframe.value, studies: studies.value }
+  try {
+    localStorage.setItem(CHART_PREFS_KEY, JSON.stringify(value))
+  } catch {
+    // storage unavailable; preference just won't persist
+  }
+  uiPreferencesStore.notifyChanged(CHART_PREFS_KEY, value)
+}
+
+const initialPrefs = readChartPrefs()
+const timeframe = ref(initialPrefs.timeframe)
+const studies = ref(initialPrefs.studies)
+const drawings = ref([])
+const drawingTool = ref('cursor')
+const selectedDrawingId = ref(null)
+const confirmClearDrawings = ref(false)
+const chartRef = ref(null)
+const chartDirty = ref(false)
+const savingChart = ref(false)
+const chartSaveError = ref(null)
+let applyingChartState = false
 
 const maxSessionDate = computed(() => {
   const yesterday = new Date(Date.now() - 24 * 60 * 60 * 1000)
@@ -517,6 +636,77 @@ function startPlayback(payload, savedFills) {
   }
 }
 
+function buildChartState() {
+  return {
+    timeframe: timeframe.value,
+    studies: studies.value.map(({ id, type, params, color }) => ({ id, type, params, color })),
+    drawings: drawings.value
+  }
+}
+
+// Swap in a layout without it counting as a user edit (dirty / preference)
+function applyChartLayout({ timeframe: nextTimeframe, studies: nextStudies, drawings: nextDrawings }) {
+  applyingChartState = true
+  timeframe.value = nextTimeframe
+  studies.value = nextStudies
+  drawings.value = nextDrawings
+  drawingTool.value = 'cursor'
+  selectedDrawingId.value = null
+  confirmClearDrawings.value = false
+  chartDirty.value = false
+  chartSaveError.value = null
+  // Pre-flush watchers run before nextTick resolves; release the guard after
+  nextTick(() => {
+    applyingChartState = false
+  })
+}
+
+function applySavedChartState(state) {
+  if (!state || typeof state !== 'object') {
+    applyChartLayout({ ...readChartPrefs(), drawings: [] })
+    return
+  }
+  applyChartLayout({
+    timeframe: VALID_TIMEFRAMES.has(state.timeframe) ? state.timeframe : 60,
+    studies: normalizeStudies(state.studies),
+    drawings: normalizeDrawings(state.drawings)
+  })
+}
+
+watch([timeframe, studies], () => {
+  if (applyingChartState) return
+  if (mode.value === 'review') chartDirty.value = true
+  else writeChartPrefs()
+}, { deep: true })
+
+watch(drawings, () => {
+  confirmClearDrawings.value = false
+  if (!applyingChartState && mode.value === 'review') chartDirty.value = true
+}, { deep: true })
+
+function clearDrawings() {
+  drawings.value = []
+  selectedDrawingId.value = null
+  confirmClearDrawings.value = false
+}
+
+async function saveChartState() {
+  if (!reviewedSession.value || savingChart.value) return
+  savingChart.value = true
+  chartSaveError.value = null
+  try {
+    const response = await api.put(`/backtest/sessions/${reviewedSession.value.id}/chart-state`, {
+      chart_state: buildChartState()
+    })
+    reviewedSession.value = { ...reviewedSession.value, chart_state: response.data.chart_state }
+    chartDirty.value = false
+  } catch (err) {
+    chartSaveError.value = err.response?.data?.error || 'Failed to save chart'
+  } finally {
+    savingChart.value = false
+  }
+}
+
 async function loadSessionData() {
   loading.value = true
   error.value = null
@@ -531,8 +721,9 @@ async function loadSessionData() {
     notes.value = ''
     saveError.value = null
     saveSuccess.value = false
-    startPlayback(response.data, [])
     mode.value = 'sandbox'
+    applyChartLayout({ ...readChartPrefs(), drawings: [] })
+    startPlayback(response.data, [])
   } catch (err) {
     if (err.response?.status === 403 && err.response.data?.upgrade_required) {
       upgradeRequired.value = true
@@ -552,8 +743,9 @@ async function reviewSession(session) {
   try {
     const response = await api.get(`/backtest/sessions/${session.id}`)
     reviewedSession.value = response.data.saved_session
-    startPlayback(response.data, response.data.saved_session.fills)
     mode.value = 'review'
+    applySavedChartState(response.data.saved_session.chart_state)
+    startPlayback(response.data, response.data.saved_session.fills)
   } catch (err) {
     error.value = err.response?.data?.error || 'Failed to load saved session'
   } finally {
@@ -601,7 +793,8 @@ async function saveSession() {
       session_date: sessionData.value.session.date,
       instrument_type: sessionData.value.instrument_type || 'stock',
       fills: fills.value,
-      notes: notes.value.trim() || null
+      notes: notes.value.trim() || null,
+      chart_state: buildChartState()
     })
     saveSuccess.value = true
     await loadSessions()
@@ -645,10 +838,13 @@ function exitSession() {
   saveSuccess.value = false
   saveError.value = null
   error.value = null
+  applyChartLayout({ ...readChartPrefs(), drawings: [] })
 }
 
 function handleKeydown(event) {
-  if (event.target.tagName === 'INPUT' || event.target.tagName === 'TEXTAREA') return
+  const target = event.target
+  if (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable) return
+  if (event.metaKey || event.ctrlKey || event.altKey) return
   if (mode.value === 'setup') return
   if (event.code === 'Space') {
     event.preventDefault()
