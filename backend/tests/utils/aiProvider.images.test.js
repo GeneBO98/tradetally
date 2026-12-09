@@ -41,8 +41,27 @@ describe('AI provider screenshot inputs', () => {
     await expect(AIProvider.generateResponse('Review', { provider: 'openai', apiKey: 'test-key' }, { images })).rejects.toMatchObject({ code: 'AI_IMAGE_INPUT_REJECTED', status: 400 });
     expect(fetchAiProviderUrl).toHaveBeenCalledTimes(1);
   });
+  test.each([
+    ['ollama', 'http://localhost:11434', 'gemma3'],
+    ['lmstudio', 'http://localhost:1234', 'qwen2.5-vl'],
+    ['local', 'http://localhost:8080/v1', 'llava'],
+    ['custom', 'https://inference.example.com/v1', 'vision-model']
+  ])('self-hosted/custom provider %s sends labelled base64 images via OpenAI-compatible payload', async (provider, apiUrl, modelName) => {
+    await AIProvider.generateResponse('Review this trade', { provider, apiUrl, modelName }, { images });
+    const body = JSON.parse(fetchAiProviderUrl.mock.calls[0][2].body);
+    expect(body.messages[1].content).toEqual([
+      { type: 'text', text: 'Review this trade' }, { type: 'text', text: 'Image 1: Chart.jpg' },
+      { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,aW1hZ2U=', detail: 'high' } }
+    ]);
+  });
+  test('self-hosted non-vision model rejection returns AI_IMAGE_INPUT_REJECTED', async () => {
+    fetchAiProviderUrl.mockResolvedValue({ ok: false, json: async () => ({ error: { message: 'image input is not supported - hint: if this is unexpected, you may need to provide the mmproj' } }) });
+    await expect(AIProvider.generateResponse('Review', { provider: 'ollama', apiUrl: 'http://localhost:11434', modelName: 'llama3.1' }, { images }))
+      .rejects.toMatchObject({ code: 'AI_IMAGE_INPUT_REJECTED', status: 400 });
+    expect(fetchAiProviderUrl).toHaveBeenCalledTimes(1);
+  });
   test('unsupported provider cannot silently discard image input', async () => {
-    await expect(AIProvider.generateResponse('Review', { provider: 'custom' }, { images })).rejects.toThrow('unavailable');
+    await expect(AIProvider.generateResponse('Review', { provider: 'deepseek', apiKey: 'test-key' }, { images })).rejects.toThrow('unavailable');
     expect(fetchAiProviderUrl).not.toHaveBeenCalled();
   });
 });

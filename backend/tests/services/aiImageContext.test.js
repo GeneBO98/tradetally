@@ -56,9 +56,17 @@ test('a different user gets no screenshot bytes', async () => {
   expect(context.metadata.skipped_count).toBe(1);
 });
 
+test.each(['ollama', 'lmstudio', 'local', 'custom'])('self-hosted and custom provider %s includes screenshots', async provider => {
+  db.query.mockResolvedValue({ rows: [attachment] });
+  const context = await loadImageContext('owner', 'trade-1', provider, null, directory);
+  expect(context.images).toHaveLength(1);
+  expect(context.metadata.included_count).toBe(1);
+  expect(context.metadata.skipped_count).toBe(0);
+});
+
 test('unsupported providers report skipped screenshots', async () => {
   db.query.mockResolvedValue({ rows: [attachment] });
-  const context = await loadImageContext('owner', 'trade-1', 'ollama', null, directory);
+  const context = await loadImageContext('owner', 'trade-1', 'deepseek', null, directory);
   expect(context.images).toEqual([]);
   expect(context.metadata.skipped_images[0].reason).toContain('unavailable for this provider');
 });
