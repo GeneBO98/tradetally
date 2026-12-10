@@ -210,6 +210,10 @@ class TradeQueries {
       )`;
     }
 
+    if (filters.excludeSample === true) {
+      whereClause += ` AND NOT COALESCE('sample' = ANY(t.tags), false)`;
+    }
+
     if (filters.symbol) {
       if (filters.symbolExact) {
         whereClause += ` AND (

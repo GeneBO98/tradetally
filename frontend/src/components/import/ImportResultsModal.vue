@@ -379,7 +379,7 @@
             class="btn-primary w-full sm:w-auto"
             @click="$emit('view-analytics')"
           >
-            View Analytics
+            {{ props.tradesImported > 0 && props.showOnboardingReview ? 'Review my first analytics' : 'View Analytics' }}
           </button>
         </div>
       </div>
@@ -424,6 +424,10 @@ const props = defineProps({
   achievements: {
     type: Array,
     default: () => []
+  },
+  showOnboardingReview: {
+    type: Boolean,
+    default: false
   },
   importInsight: {
     type: Object,

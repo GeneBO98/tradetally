@@ -19,7 +19,7 @@
              (never truncated) and a length-aware size class so it always
              reads completely. The bar chart is hidden below xl since the
              number takes priority for available space. -->
-        <div class="@3xl:flex-[2] min-w-0 flex flex-col">
+        <div class="@3xl:flex-[2] min-w-0 flex flex-col" data-onboarding-metric="net-result" :data-metric-spotlight="spotlight === 'net-result' ? '' : undefined">
           <div class="flex items-baseline justify-between mb-1 gap-2">
             <span class="text-label whitespace-nowrap">{{ rMode ? 'Net R' : 'Net P&L' }}</span>
             <div class="flex items-center gap-2 min-w-0">
@@ -93,7 +93,7 @@
              narrow widths. Labels are allowed to wrap (no whitespace-nowrap)
              to keep them from overflowing into adjacent cells. -->
         <div class="grid grid-cols-2 gap-3 @md:grid-cols-[1.5fr_1fr_1fr_1fr] @sm:gap-4 @3xl:flex-[4] @3xl:gap-6 @3xl:border-l @3xl:border-gray-200 @3xl:dark:border-gray-700 @3xl:pl-4 @4xl:pl-6">
-          <div class="flex flex-col min-w-0">
+          <div class="flex flex-col min-w-0" data-onboarding-metric="win-rate" :data-metric-spotlight="spotlight === 'win-rate' ? '' : undefined">
             <div class="text-label mb-1">Win Rate</div>
             <div class="mt-auto pt-1">
               <div class="text-mono-num text-lg @sm:text-xl @3xl:text-2xl @4xl:text-3xl font-semibold tracking-tight" :class="winRateClass">
@@ -106,7 +106,7 @@
             </div>
           </div>
 
-          <div class="flex flex-col min-w-0 @3xl:border-l @3xl:border-gray-200 @3xl:dark:border-gray-700 @3xl:pl-4 @4xl:pl-6">
+          <div class="flex flex-col min-w-0 @3xl:border-l @3xl:border-gray-200 @3xl:dark:border-gray-700 @3xl:pl-4 @4xl:pl-6" data-onboarding-metric="profit-factor" :data-metric-spotlight="spotlight === 'profit-factor' ? '' : undefined">
             <div class="text-label mb-1">Profit Factor</div>
             <div class="mt-auto pt-1">
               <div class="text-mono-num text-lg @sm:text-xl @3xl:text-2xl @4xl:text-3xl font-semibold tracking-tight" :class="profitFactorClass">
@@ -122,7 +122,7 @@
             </div>
           </div>
 
-          <div class="flex flex-col min-w-0 @3xl:border-l @3xl:border-gray-200 @3xl:dark:border-gray-700 @3xl:pl-4 @4xl:pl-6">
+          <div class="flex flex-col min-w-0 @3xl:border-l @3xl:border-gray-200 @3xl:dark:border-gray-700 @3xl:pl-4 @4xl:pl-6" data-onboarding-metric="streak" :data-metric-spotlight="spotlight === 'streak' ? '' : undefined">
             <div class="text-label mb-1">Streak</div>
             <div class="mt-auto pt-1">
               <div class="flex items-baseline gap-1 min-w-0">
@@ -156,6 +156,8 @@
             :title="scoreReady ? 'Show what makes up your performance score' : scorePendingTitle"
             data-testid="performance-score"
             data-tour="performance-score"
+            data-onboarding-metric="score"
+            :data-metric-spotlight="spotlight === 'score' ? '' : undefined"
             @click="toggleScore"
           >
             <div class="text-label mb-1">Score</div>
@@ -217,6 +219,7 @@ import { formatDecimal, formatPercent } from '@/utils/formatters'
 import { formatR } from '@/utils/rFormat'
 
 const props = defineProps({
+  spotlight: { type: String, default: null },
   analytics: {
     type: Object,
     required: true,
@@ -482,3 +485,11 @@ const dailyBarLabels = computed(() =>
   })
 )
 </script>
+
+<style scoped>
+[data-metric-spotlight] {
+  border-radius: 0.375rem;
+  box-shadow: 0 0 0 2px #0d9488, 0 0 0 5px #2dd4bf66;
+  outline: 2px solid transparent;
+}
+</style>

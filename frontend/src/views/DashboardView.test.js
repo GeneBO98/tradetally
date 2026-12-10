@@ -99,7 +99,6 @@ vi.mock('@/composables/useGlobalAccountFilter', async () => {
 vi.mock('@/components/dashboard/TradeNewsSection.vue', () => stub('TradeNewsSection'))
 vi.mock('@/components/dashboard/UpcomingEarningsSection.vue', () => stub('UpcomingEarningsSection'))
 vi.mock('@/components/diary/TodaysJournalEntry.vue', () => stub('TodaysJournalEntry'))
-vi.mock('@/components/dashboard/HeroMetricsRibbon.vue', () => stub('HeroMetricsRibbon'))
 vi.mock('@/components/dashboard/AiInsightCard.vue', () => stub('AiInsightCard'))
 vi.mock('@/components/dashboard/CalendarHeatmap.vue', () => stub('CalendarHeatmap'))
 vi.mock('@/components/dashboard/StreakMomentumCard.vue', () => stub('StreakMomentumCard'))
@@ -109,7 +108,10 @@ vi.mock('@/components/dashboard/WinLossPulse.vue', () => stub('WinLossPulse'))
 vi.mock('@/components/MdiIcon.vue', () => stub('MdiIcon'))
 vi.mock('@/components/yearWrapped/YearWrappedBanner.vue', () => stub('YearWrappedBanner'))
 vi.mock('@/components/yearWrapped/YearWrappedModal.vue', () => stub('YearWrappedModal'))
-vi.mock('@/components/onboarding/OnboardingCard.vue', () => stub('OnboardingCard'))
+vi.mock('@/components/onboarding/OnboardingCard.vue', () => ({
+  __esModule: true,
+  default: { name: 'OnboardingCard', template: '<div data-stub="OnboardingCard"><slot /></div>' }
+}))
 vi.mock('@/components/common/StockLogo.vue', () => stub('StockLogo'))
 
 // TradeFilters is stubbed but keeps its `filter` emit contract so the test
@@ -168,6 +170,76 @@ describe('DashboardView loading and advanced filter wiring', () => {
     expect(mounted.findAll('pre').map(node => node.text())).toEqual([])
     return mounted
   }
+
+  it('explains what the first closed trades mean before continuing the tour', async () => {
+    apiMock.get.mockImplementation((url) => {
+      if (url === '/users/onboarding-status') return Promise.resolve({ data: { has_imported: true } })
+      if (url === '/trades/sample-data/check') return Promise.resolve({ data: { has_sample_data: false } })
+      if (url === '/trades/analytics?excludeSample=true') {
+        return defaultGetImplementation(url).then(({ data }) => ({ data: {
+          ...data,
+          summary: { totalTrades: 4, totalNetPnL: -52, winningTrades: 3, losingTrades: 0, winRate: 75, worstTrade: -100, profitFactor: 0.48 }
+        } }))
+      }
+      return defaultGetImplementation(url)
+    })
+
+    wrapper = await mountDashboard()
+
+    const guide = wrapper.get('[data-testid="first-analytics-guide"]')
+    const click = async (label) => guide.findAll('button').find(button => button.text() === label).trigger('click')
+    const highlighted = () => wrapper.get('[data-metric-spotlight]').attributes('data-onboarding-metric')
+    expect(guide.text()).toContain('How much trading experience')
+    expect(wrapper.find('[data-metric-spotlight]').exists()).toBe(false)
+
+    await click('Beginner')
+    expect(highlighted()).toBe('net-result')
+    expect(wrapper.get('[data-metric-spotlight]').text()).toContain('$52.00')
+    expect(guide.text()).toContain('trading costs')
+    await click('Next metric')
+    expect(highlighted()).toBe('win-rate')
+    expect(wrapper.get('[data-metric-spotlight]').text()).toMatch(/75(?:\.0)?%/)
+    for (const metric of ['profit-factor', 'streak', 'score']) {
+      await click('Next metric')
+      expect(highlighted()).toBe(metric)
+    }
+
+    await click('Change level')
+    await click('Intermediate')
+    expect(highlighted()).toBe('profit-factor')
+    expect(guide.text()).toContain('Above 1')
+    await click('Next metric')
+    expect(highlighted()).toBe('score')
+
+    await click('Change level')
+    await click('Advanced')
+    expect(highlighted()).toBe('net-result')
+    expect(guide.find('[data-testid="metric-explanation"]').exists()).toBe(false)
+    await click('Next metric')
+    expect(highlighted()).toBe('win-rate')
+    expect(guide.find('[data-testid="metric-explanation"]').exists()).toBe(false)
+  })
+
+  it('does not use mixed dashboard data when no real trades have closed', async () => {
+    apiMock.get.mockImplementation((url) => {
+      if (url === '/users/onboarding-status') return Promise.resolve({ data: { has_imported: true } })
+      if (url === '/trades/sample-data/check') return Promise.resolve({ data: { has_sample_data: false } })
+      if (url.startsWith('/trades/analytics')) {
+        const summary = url === '/trades/analytics?excludeSample=true'
+          ? { totalTrades: 0 }
+          : { totalTrades: 10, totalNetPnL: 999, winRate: 75, worstTrade: -50, profitFactor: 2 }
+        return defaultGetImplementation(url).then(({ data }) => ({ data: { ...data, summary } }))
+      }
+      return defaultGetImplementation(url)
+    })
+
+    wrapper = await mountDashboard()
+
+    const guide = wrapper.get('[data-testid="first-analytics-guide"]')
+    await guide.findAll('button').find(button => button.text() === 'Beginner').trigger('click')
+    expect(guide.text()).toContain('No closed trades yet')
+    expect(wrapper.get('[data-metric-spotlight]').text()).not.toContain('999')
+  })
 
   function getBadge(w) {
     // The button also contains a visible "Filters" label span; the count
