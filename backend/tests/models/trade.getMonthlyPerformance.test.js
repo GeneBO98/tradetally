@@ -2,6 +2,7 @@
 // positions instead of legs when analytics_position_grouping is enabled,
 // while the per-leg SQL stays unchanged when it is off.
 
+jest.mock('../../src/utils/timezone', () => ({ getUserTimezone: async () => 'America/Chicago' }));
 jest.mock('../../src/config/database', () => ({ query: jest.fn() }));
 jest.mock('../../src/utils/positionGrouping', () => {
   const actual = jest.requireActual('../../src/utils/positionGrouping');
@@ -64,7 +65,7 @@ describe('Trade.getMonthlyPerformance position grouping', () => {
     await Trade.getMonthlyPerformance('user-1', 2026);
 
     const [sql, params] = db.query.mock.calls[0];
-    expect(params).toEqual(['user-1', 2026]);
+    expect(params).toEqual(['user-1', 2026, 'America/Chicago']);
     expect(sql).not.toContain('position_trades');
     expect(sql).not.toContain('COALESCE(position_group_id::text');
     expect(sql).toContain('FROM trades');
@@ -77,7 +78,7 @@ describe('Trade.getMonthlyPerformance position grouping', () => {
     await Trade.getMonthlyPerformance('user-1', 2026, ['ACC1'], { tags: ['spread'] });
 
     const [sql, params] = db.query.mock.calls[0];
-    expect(params).toEqual(['user-1', 2026, 'ACC1', ['spread']]);
+    expect(params).toEqual(['user-1', 2026, 'ACC1', ['spread'], 'America/Chicago']);
     expect(sql).toContain('position_trades AS (');
     expect(sql).toContain('GROUP BY COALESCE(position_group_id::text');
     expect(sql).toContain('FROM position_trades');
@@ -102,4 +103,17 @@ describe('Trade.getMonthlyPerformance position grouping', () => {
     expect(sql).toContain('as gross_pnl');
     expect(sql).toContain('ABS(gross_pnl) <= (20)');
   });
+});
+
+test('monthly totals attribute overnight exits and partial closes to their local months', async () => {
+  db.query.mockResolvedValueOnce({ rows: [monthlyRow(1), monthlyRow(2)] })
+    .mockResolvedValueOnce({ rows: [{
+      side: 'long', risk_amount: 100, executions: [
+        { entry_price: 10, exit_price: 11, quantity: 50, exit_time: '2026-02-01T01:00:00Z' },
+        { entry_price: 10, exit_price: 12, quantity: 50, exit_time: '2026-02-02T15:00:00Z' }
+      ]
+    }] });
+  const { monthly, yearTotals } = await Trade.getMonthlyPerformance('user-1', 2026);
+  expect(monthly.map(row => row.pnl.total)).toEqual([50, 100]);
+  expect(yearTotals.metrics.totalRValue).toBe(1.5);
 });

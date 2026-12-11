@@ -3,6 +3,7 @@ const { insertRestTrade } = require('../services/restTradeCreation');
 const AchievementService = require('../services/achievementService');
 const { getUserLocalDate, getUserTimezone } = require('../utils/timezone');
 const { getFuturesPointValue, getFuturesTickSize, extractUnderlyingFromFuturesSymbol } = require('../utils/futuresUtils');
+const { applyExecutionEdits } = require('../services/executionEdits');
 const { computeTradePnl } = require('../services/pnlEngine');
 const logger = require('../utils/logger');
 const { toSnakeCase } = require('../utils/caseConvert');
@@ -182,8 +183,8 @@ class Trade {
     const finalPostExitMfe = rawPostExitMfe === '' ? null : rawPostExitMfe;
 
     // Convert empty strings to null for optional fields
-    const cleanExitTime = exitTime === '' ? null : exitTime;
-    const cleanExitPrice = exitPrice === '' ? null : exitPrice;
+    let cleanExitTime = exitTime === '' ? null : exitTime;
+    let cleanExitPrice = exitPrice === '' ? null : exitPrice;
 
     // Validate expiration date has 4-digit year (safety net for parser bugs)
     let cleanExpirationDate = expirationDate || null;
@@ -301,7 +302,12 @@ class Trade {
     const pnl = aggregate.pnl;
     const pnlPercent = aggregate.pnl_percent;
     const computedEntryPrice = aggregate.entry_price != null ? aggregate.entry_price : entryPrice;
-    const computedExitPrice = aggregate.exit_price != null ? aggregate.exit_price : cleanExitPrice;
+    // Supplied fills, including partial closes, determine position state.
+    if (aggregate.quantity > 0 && Array.isArray(rawExecutions) && rawExecutions.length) {
+      cleanExitTime = aggregate.is_fully_closed ? (aggregate.exit_time ?? cleanExitTime) : null;
+      cleanExitPrice = aggregate.is_fully_closed ? aggregate.exit_price : null;
+    }
+    const computedExitPrice = aggregate.exit_price ?? cleanExitPrice;
     const computedQuantity = aggregate.quantity > 0 ? aggregate.quantity : quantity;
     const computedCommission = aggregate.commission;
     const computedFees = aggregate.fees;
@@ -372,7 +378,7 @@ class Trade {
         };
         
         // Mark for background processing if complete trade
-        if (cleanExitTime && cleanExitPrice) {
+        if (cleanExitTime && cleanExitPrice != null) {
           shouldQueueClassification = true;
         }
       } else {
@@ -392,7 +398,7 @@ class Trade {
 
         try {
           // Use enhanced classification if trade is complete, otherwise basic classification
-          const classification = cleanExitTime && cleanExitPrice ? 
+          const classification = cleanExitTime && cleanExitPrice != null ?
             await this.classifyTradeStrategyWithAnalysis(tempTrade, userId) :
             await this.classifyTradeBasic(tempTrade);
           
@@ -440,7 +446,7 @@ class Trade {
     };
 
     // Only check news for complete trades and if not skipping API calls
-    if (!options.skipApiCalls && cleanExitTime && cleanExitPrice) {
+    if (!options.skipApiCalls && cleanExitTime && cleanExitPrice != null) {
       try {
         newsData = await this.checkNewsForTrade({
           symbol: symbol.toUpperCase(),
@@ -613,11 +619,11 @@ class Trade {
 
     // Calculate R-Multiple if stop loss and exit price are provided
     // R-Multiple = Profit / Risk (where Risk = distance from entry to stop loss)
-    if (finalStopLoss && cleanExitPrice && entryPrice && side) {
-      rValue = this.calculateRValue(entryPrice, finalStopLoss, cleanExitPrice, side, {
-        quantity,
-        commission,
-        fees,
+    if (finalStopLoss && computedExitPrice != null && computedEntryPrice && side) {
+      rValue = this.calculateRValue(computedEntryPrice, finalStopLoss, computedExitPrice, side, {
+        quantity: computedQuantity,
+        commission: computedCommission,
+        fees: computedFees,
         instrumentType,
         contractSize,
         pointValue: finalPointValue,
@@ -999,8 +1005,8 @@ class Trade {
       });
       const totalExitQty = existingExitFills.reduce((sum, e) => sum + parseFloat(e.quantity), 0);
 
-      if (totalExitQty + quantity > totalEntryQty) {
-        const error = new Error(`Exit quantity (${totalExitQty + quantity}) would exceed entry quantity (${totalEntryQty})`);
+      if (roundToDbPrecision(totalExitQty + Number(quantity)) > roundToDbPrecision(totalEntryQty)) {
+        const error = new Error(`Exit quantity (${totalExitQty + Number(quantity)}) would exceed entry quantity (${totalEntryQty})`);
         error.status = 400;
         throw error;
       }
@@ -1033,7 +1039,7 @@ class Trade {
     const aggregates = engineResult.aggregate;
 
     let rValue = null;
-    if (trade.stop_loss && aggregates.exit_price && aggregates.entry_price) {
+    if (trade.stop_loss && aggregates.exit_price != null && aggregates.entry_price) {
       rValue = this.calculateRValue(
         aggregates.entry_price, trade.stop_loss, aggregates.exit_price, trade.side,
         {
@@ -1353,6 +1359,7 @@ class Trade {
 
     // First get the current trade data for calculations
     const currentTrade = await this.findById(id, userId);
+    if (!currentTrade) return null;
 
     // Auto-set point value and underlying asset for futures trades if not provided
     const instrumentType = updates.instrumentType || currentTrade.instrument_type || 'stock';
@@ -1632,7 +1639,7 @@ class Trade {
         entry_time: updates.entryTime || currentTrade.entry_time,
         exit_time: updates.exitTime || currentTrade.exit_time,
         entry_price: updates.entryPrice || currentTrade.entry_price,
-        exit_price: updates.exitPrice || currentTrade.exit_price,
+        exit_price: updates.exitPrice !== undefined ? updates.exitPrice : currentTrade.exit_price,
         quantity: updates.quantity || currentTrade.quantity,
         side: updates.side || currentTrade.side,
         pnl: null, // Will be calculated
@@ -1661,7 +1668,7 @@ class Trade {
 
       try {
         // Re-classify with enhanced analysis if complete, otherwise basic
-        const classification = updatedTrade.exit_time && updatedTrade.exit_price ? 
+        const classification = updatedTrade.exit_time && updatedTrade.exit_price != null ?
           await this.classifyTradeStrategyWithAnalysis(updatedTrade, userId) :
           await this.classifyTradeBasic(updatedTrade);
 
@@ -1761,12 +1768,14 @@ class Trade {
     // Always remove executions from updates since we handle it separately
     delete updates.executions;
 
-    const roundForChange = (num, decimals = 6) => {
+    const roundForChange = (num, decimals = 8) => {
       if (num === null || num === undefined || isNaN(num)) return null;
       return Math.round(parseFloat(num) * Math.pow(10, decimals)) / Math.pow(10, decimals);
     };
 
     const hasPnLAffectingChange = (
+      (updates.entryTime !== undefined && +new Date(updates.entryTime) !== +new Date(currentTrade.entry_time)) ||
+      (updates.exitTime !== undefined && +new Date(updates.exitTime) !== +new Date(currentTrade.exit_time)) ||
       (updates.entryPrice !== undefined && roundForChange(updates.entryPrice) !== roundForChange(currentTrade.entry_price)) ||
       (updates.exitPrice !== undefined && roundForChange(updates.exitPrice) !== roundForChange(currentTrade.exit_price)) ||
       (updates.quantity !== undefined && roundForChange(updates.quantity) !== roundForChange(currentTrade.quantity)) ||
@@ -1775,8 +1784,8 @@ class Trade {
       (updates.fees !== undefined && roundForChange(updates.fees) !== roundForChange(currentTrade.fees)) ||
       (updates.instrumentType !== undefined && updates.instrumentType !== currentTrade.instrument_type) ||
       (updates.contractSize !== undefined && roundForChange(updates.contractSize) !== roundForChange(currentTrade.contract_size)) ||
-      (updates.pointValue !== undefined && roundForChange(updates.pointValue) !== roundForChange(currentTrade.point_value)) ||
-      (updates.tickSize !== undefined && roundForChange(updates.tickSize) !== roundForChange(currentTrade.tick_size))
+      // Tick size affects tolerance and price increments, not fill economics.
+      (updates.pointValue !== undefined && roundForChange(updates.pointValue) !== roundForChange(currentTrade.point_value))
     );
 
     if (executionsToSet !== null || hasPnLAffectingChange) {
@@ -1796,6 +1805,9 @@ class Trade {
       let engineExecs = (executionsToSet !== null) ? executionsToSet : parsedCurrentExecs;
       if (!Array.isArray(engineExecs)) engineExecs = [];
 
+      if (executionsToSet === null && engineExecs.length > 0) {
+        engineExecs = applyExecutionEdits(currentTrade, updates, engineExecs);
+      }
       if (engineExecs.length === 0) {
         const entryPriceFinal = updates.entryPrice !== undefined ? updates.entryPrice : currentTrade.entry_price;
         const exitPriceFinal = updates.exitPrice !== undefined ? updates.exitPrice : currentTrade.exit_price;
@@ -1821,6 +1833,9 @@ class Trade {
         }
       }
 
+      if (!engineExecs.length && currentTrade.exit_price != null) {
+        throw new AppError(400, { error: 'Supply the missing entry and executions before changing this trade.' });
+      }
       const updateTz = await getUserTimezone(userId);
       const engineResult = computeTradePnl({
         side,
@@ -1840,10 +1855,10 @@ class Trade {
       updates.commission = engineResult.aggregate.commission;
       updates.fees = engineResult.aggregate.fees;
       if (engineResult.aggregate.entry_price != null) updates.entryPrice = engineResult.aggregate.entry_price;
-      if (engineResult.aggregate.exit_price != null) updates.exitPrice = engineResult.aggregate.exit_price;
+      updates.exitPrice = engineResult.aggregate.is_fully_closed ? engineResult.aggregate.exit_price : null;
       if (engineResult.aggregate.quantity > 0) updates.quantity = engineResult.aggregate.quantity;
       if (engineResult.aggregate.entry_time) updates.entryTime = engineResult.aggregate.entry_time;
-      if (engineResult.aggregate.is_fully_closed && engineResult.aggregate.exit_time) updates.exitTime = engineResult.aggregate.exit_time;
+      updates.exitTime = engineResult.aggregate.is_fully_closed ? (engineResult.aggregate.exit_time ?? updates.exitTime ?? currentTrade.exit_time) : null;
       if (engineResult.aggregate.trade_date) updates.tradeDate = engineResult.aggregate.trade_date;
     }
 
@@ -1991,7 +2006,7 @@ class Trade {
 
       // Calculate R-Multiple if stop loss and exit price are provided
       // R-Multiple = Profit / Risk (where Risk = distance from entry to stop loss)
-      const rValue = (stopLoss && exitPrice && entryPrice && side)
+      const rValue = (stopLoss && exitPrice != null && entryPrice && side)
         ? this.calculateRValue(entryPrice, stopLoss, exitPrice, side, {
           quantity,
           commission,
@@ -2425,14 +2440,17 @@ class Trade {
    */
   static calculateRValue(entryPrice, stopLoss, exitPrice, side, options = {}) {
     // Validate inputs - all required for calculation
-    if (!entryPrice || !stopLoss || !exitPrice || !side) {
+    if (!entryPrice || !stopLoss || exitPrice == null || exitPrice === '' || !side) {
       console.warn('[R-MULTIPLE] Missing required inputs:', { entryPrice, stopLoss, exitPrice, side });
       return null;
     }
 
-    // Ensure all values are positive
-    if (entryPrice <= 0 || stopLoss <= 0 || exitPrice <= 0) {
-      console.warn('[R-MULTIPLE] All values must be positive:', { entryPrice, stopLoss, exitPrice });
+    // PostgreSQL numeric columns can be strings. Compare prices numerically.
+    entryPrice = Number(entryPrice);
+    stopLoss = Number(stopLoss);
+    exitPrice = Number(exitPrice);
+    if (![entryPrice, stopLoss, exitPrice].every(Number.isFinite) || entryPrice <= 0 || stopLoss <= 0 || exitPrice < 0) {
+      console.warn('[R-MULTIPLE] Invalid trade prices:', { entryPrice, stopLoss, exitPrice });
       return null;
     }
 
@@ -2756,7 +2774,7 @@ class Trade {
           continue;
         }
 
-        const rValue = trade.exit_price
+        const rValue = trade.exit_price != null
           ? this.calculateRValue(trade.entry_price, newStopLoss, trade.exit_price, trade.side, {
             quantity: trade.quantity,
             commission: trade.commission,
@@ -3248,7 +3266,7 @@ class Trade {
 
     const { getBreakevenToleranceConfig, breakevenPredicate, groupedBreakevenPredicate } = require('../utils/breakeven');
     const { POSITION_GROUP_KEY, isPositionGroupingEnabled } = require('../utils/positionGrouping');
-const { fxUsd: fxUsdTrade } = require('../utils/tradeFx');
+    const { fxUsd: fxUsdTrade } = require('../utils/tradeFx');
     const breakevenConfig = await getBreakevenToleranceConfig(userId);
     // Whole-trade win rate (issue #339): when enabled, collapse multi-leg
     // positions before the monthly aggregation so counts and win rate match
@@ -3299,10 +3317,14 @@ const { fxUsd: fxUsdTrade } = require('../utils/tradeFx');
               AND reporting_account.include_in_reports = false
           )`;
 
+    const timezone = (await getUserTimezone(userId)) || 'UTC';
+    params.push(timezone);
+    const close_day = `COALESCE((exit_time AT TIME ZONE $${params.length})::date, trade_date)`;
+    const month_day = groupByPosition ? 'trade_date' : close_day;
     const whereBody = `
         WHERE user_id = $1
-          AND trade_date >= make_date($2::int, 1, 1)
-          AND trade_date < make_date($2::int + 1, 1, 1)
+          AND ${close_day} >= make_date($2::int, 1, 1)
+          AND ${close_day} < make_date($2::int + 1, 1, 1)
           AND exit_price IS NOT NULL
           AND pnl IS NOT NULL${reportingAccountCondition}${extraFilter}`;
 
@@ -3310,7 +3332,7 @@ const { fxUsd: fxUsdTrade } = require('../utils/tradeFx');
     // the position-level sum, gated on any leg having a stop (has_stop).
     const sourceCte = groupByPosition ? `position_trades AS (
         SELECT
-          MIN(trade_date) as trade_date,
+          MAX(${close_day}) as trade_date,
           MIN(COALESCE(NULLIF(underlying_symbol, ''), symbol)) as symbol,
           SUM(${fxUsdTrade('pnl', '')}) as pnl,
           SUM(COALESCE(${fxUsdTrade('pnl', '')}, 0) + COALESCE(${fxUsdTrade('commission', '')}, 0) + COALESCE(${fxUsdTrade('fees', '')}, 0)) as gross_pnl,
@@ -3338,7 +3360,7 @@ const { fxUsd: fxUsdTrade } = require('../utils/tradeFx');
     const monthlyQuery = `
       WITH ${sourceCte}monthly_trades AS (
         SELECT
-          EXTRACT(MONTH FROM trade_date) as month,
+          EXTRACT(MONTH FROM ${month_day}) as month,
           COUNT(*)::integer as total_trades,
           -- Breakeven = gross P&L within tolerance; wins/losses by NET P&L.
           COUNT(*) FILTER (WHERE ${be.isNot} AND pnl > 0)::integer as winning_trades,
@@ -3353,9 +3375,9 @@ const { fxUsd: fxUsdTrade } = require('../utils/tradeFx');
           COALESCE(AVG(r_value) FILTER (WHERE ${rValueFilter}), 0)::numeric as avg_r_value,
           COALESCE(SUM(r_value) FILTER (WHERE ${rValueFilter}), 0)::numeric as total_r_value,
           COUNT(DISTINCT symbol)::integer as symbols_traded,
-          COUNT(DISTINCT trade_date)::integer as trading_days
+          COUNT(DISTINCT ${month_day})::integer as trading_days
         ${monthlySource}
-        GROUP BY EXTRACT(MONTH FROM trade_date)
+        GROUP BY EXTRACT(MONTH FROM ${month_day})
       ),
       all_months AS (
         SELECT generate_series(1, 12) as month
@@ -3391,7 +3413,22 @@ const { fxUsd: fxUsdTrade } = require('../utils/tradeFx');
     `;
 
     try {
-      const result = await db.query(monthlyQuery, params);
+      const TradeQueries = require('../services/tradeQueries');
+      const settings = await require('./User').getSettings(userId);
+      const dollars = Number(settings?.default_stop_loss_dollars);
+      const fallback = settings?.default_stop_loss_type === 'dollar' && Number.isFinite(dollars) && dollars > 0 ? dollars : null;
+      const daily_query = await TradeQueries.prepareDailyQuery(userId, {
+        accounts, tags: filters.tags, strategies: filters.strategies, includeArchived: filters.includeArchived,
+        startDate: `${year}-01-01`, endDate: `${year}-12-31`
+      }, timezone, groupByPosition, fallback, breakevenConfig);
+      const [result, daily] = await Promise.all([db.query(monthlyQuery, params), daily_query()]);
+      const realized = Array.from({ length: 13 }, () => ({ pnl: 0, r: 0, days: 0 }));
+      for (const day of daily) {
+        const month = realized[Number(day.trade_date.slice(5, 7))];
+        month.pnl += day.daily_pnl;
+        month.r += day.r_value;
+        month.days++;
+      }
 
       // Format the data for easier consumption
       const monthlyData = result.rows.map(row => ({
@@ -3404,7 +3441,7 @@ const { fxUsd: fxUsdTrade } = require('../utils/tradeFx');
           breakeven: parseInt(row.breakeven_trades) || 0
         },
         pnl: {
-          total: parseFloat(row.total_pnl) || 0,
+          total: realized[row.month].pnl,
           average: parseFloat(row.avg_pnl) || 0,
           avgWin: parseFloat(row.avg_win) || 0,
           avgLoss: parseFloat(row.avg_loss) || 0,
@@ -3415,9 +3452,9 @@ const { fxUsd: fxUsdTrade } = require('../utils/tradeFx');
           winRate: parseFloat(row.win_rate) || 0,
           winRateExcludingBreakeven: parseFloat(row.win_rate_excluding_breakeven) || 0,
           avgRValue: parseFloat(row.avg_r_value) || 0,
-          totalRValue: parseFloat(row.total_r_value) || 0,
+          totalRValue: realized[row.month].r,
           symbolsTraded: parseInt(row.symbols_traded) || 0,
-          tradingDays: parseInt(row.trading_days) || 0
+          tradingDays: realized[row.month].days
         }
       }));
 
@@ -3430,23 +3467,21 @@ const { fxUsd: fxUsdTrade } = require('../utils/tradeFx');
         acc.pnl.total += month.pnl.total;
 
         // Track best/worst across all months
-        if (month.pnl.best > acc.pnl.best) {
+        if (month.trades.total && (acc.pnl.best == null || month.pnl.best > acc.pnl.best)) {
           acc.pnl.best = month.pnl.best;
         }
-        if (month.pnl.worst < acc.pnl.worst) {
+        if (month.trades.total && (acc.pnl.worst == null || month.pnl.worst < acc.pnl.worst)) {
           acc.pnl.worst = month.pnl.worst;
         }
 
         // Accumulate for averaging
-        if (month.trades.total > 0) {
-          acc.monthsWithTrades++;
-          acc.totalRValue += month.metrics.totalRValue;
-        }
+        if (month.metrics.tradingDays > 0) acc.monthsWithTrades++;
+        acc.totalRValue += month.metrics.totalRValue;
 
         return acc;
       }, {
         trades: { total: 0, wins: 0, losses: 0, breakeven: 0 },
-        pnl: { total: 0, best: 0, worst: 0 },
+        pnl: { total: 0, best: null, worst: null },
         monthsWithTrades: 0,
         totalRValue: 0
       });
@@ -3477,8 +3512,8 @@ const { fxUsd: fxUsdTrade } = require('../utils/tradeFx');
           trades: yearTotals.trades,
           pnl: {
             total: yearTotals.pnl.total,
-            best: yearTotals.pnl.best,
-            worst: yearTotals.pnl.worst,
+            best: yearTotals.pnl.best ?? 0,
+            worst: yearTotals.pnl.worst ?? 0,
             avgMonthly: yearTotals.metrics.avgMonthlyPnL
           },
           metrics: yearTotals.metrics

@@ -60,6 +60,7 @@ describe('buildExecutionDailyPnlRows', () => {
       {
         trade_date: '2026-07-20',
         daily_pnl: 200,
+        daily_gross_pnl: 200,
         cumulative_pnl: 200,
         r_value: 0.8,
         cumulative_r_value: 0.8,
@@ -68,6 +69,7 @@ describe('buildExecutionDailyPnlRows', () => {
       {
         trade_date: '2026-07-23',
         daily_pnl: 200,
+        daily_gross_pnl: 200,
         cumulative_pnl: 400,
         r_value: 0.7,
         cumulative_r_value: 1.5,
@@ -137,4 +139,23 @@ describe('buildExecutionDailyPnlRows', () => {
       trade_count: 1
     }));
   });
+});
+
+test('offsetting exits still contribute R to each day', () => {
+  const rows = buildExecutionDailyPnlRows([{
+    side: 'long', risk_amount: 200, derived_r_value: 0, executions: [
+      { entry_price: 100, exit_price: 110, quantity: 10, exit_time: '2026-01-02T12:00:00Z' },
+      { entry_price: 100, exit_price: 90, quantity: 10, exit_time: '2026-01-03T12:00:00Z' }
+    ]
+  }], 'UTC');
+  expect(rows.map(row => row.r_value)).toEqual([0.5, -0.5]);
+});
+
+test('legacy futures use a recognized multiplier or preserve reported results', () => {
+  const trade = { instrument_type: 'future', side: 'long', exit_time: '2026-01-02T16:00:00Z',
+    executions: [{ entry_price: 1, exit_price: 1.01, quantity: 1, exit_time: '2026-01-02T16:00:00Z' }] };
+  const rows = buildExecutionDailyPnlRows([{ ...trade, symbol: '6EH26' }], 'UTC');
+  expect(rows[0].daily_pnl).toBeCloseTo(1250);
+  const unknown = buildExecutionDailyPnlRows([{ ...trade, symbol: 'UNKNOWN', pnl: 123 }], 'UTC');
+  expect(unknown[0].daily_pnl).toBe(123);
 });

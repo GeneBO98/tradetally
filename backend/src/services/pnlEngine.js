@@ -473,7 +473,9 @@ function processFillBased(input, executions, timezone, tradeId) {
     delete exec._originalIndex;
   }
 
-  const isFullyClosed = totalEntryQty > 0 && totalExitQty >= totalEntryQty;
+  // FIFO already discards sub-precision residuals. Independently summing
+  // 0.1 + 0.2 and comparing against 0.3 can incorrectly reopen a flat book.
+  const isFullyClosed = totalEntryQty > 0 && anyClosed && entryQueue.length === 0;
   const entryPriceAvg = totalEntryQty > 0 ? totalEntryNotional / totalEntryQty : null;
   const exitPriceAvg = isFullyClosed && totalExitQty > 0 ? totalExitNotional / totalExitQty : null;
   const pnl = anyClosed ? totalRealizedPnl : null;
@@ -553,5 +555,8 @@ module.exports = {
   dateInTimezone,
   isBuyAction,
   isSellAction,
-  normalizeAction
+  normalizeAction,
+  hasGroupedShape,
+  deriveAction,
+  isOpeningFill
 };

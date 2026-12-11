@@ -454,6 +454,21 @@
   ],
   "pnl_engine_cases": [
     {
+      "id": "fractional_fifo_flat",
+      "input": {
+        "side": "long", "instrumentType": "stock",
+        "executions": [
+          { "action": "buy", "quantity": 0.1, "price": 100, "datetime": "2026-01-01T10:00:00Z" },
+          { "action": "buy", "quantity": 0.2, "price": 110, "datetime": "2026-01-01T10:01:00Z" },
+          { "action": "sell", "quantity": 0.3, "price": 120, "datetime": "2026-01-01T10:02:00Z" }
+        ]
+      },
+      "expected": {
+        "aggregate": { "quantity": 0.3, "exit_price": 120, "pnl": 4, "is_fully_closed": true },
+        "realized_pnl": [null, null, 4]
+      }
+    },
+    {
       "id": "stock_long_round_trip",
       "description": "Long stock trade deducts entry and exit costs from gross price P&L.",
       "input": {
