@@ -10,7 +10,7 @@
         <div>
           <h3 id="calendar-feed-heading" class="heading-section">Calendar feed</h3>
           <p class="mt-2 max-w-3xl text-sm leading-6 text-gray-600 dark:text-gray-400">
-            Subscribe in Google Calendar, Apple Calendar or Outlook to see upcoming earnings dates for your open positions and watchlists, plus an optional weekly review reminder. Calendar apps refresh the feed every few hours.
+            Subscribe in Google Calendar, Apple Calendar or Outlook to see upcoming earnings dates for your open positions and watchlists, your DCA investment reminders, plus an optional weekly review reminder. Calendar apps refresh the feed every few hours.
           </p>
         </div>
         <CollapseToggle :open="open" label="Calendar feed" controls="integrations-calendar-feed-body" @toggle="toggle" />
@@ -145,6 +145,22 @@
           <input
             type="checkbox"
             class="checkbox mt-0.5"
+            :checked="settings.includeDcaReminders"
+            data-testid="calendar-feed-dca"
+            @change="updateSetting('includeDcaReminders', $event.target.checked)"
+          />
+          <span>
+            <span class="block text-sm text-gray-900 dark:text-gray-100">DCA investment reminders</span>
+            <span class="block text-xs text-gray-500 dark:text-gray-400">
+              Upcoming contribution dates from your DCA reminder on the Investments page.
+            </span>
+          </span>
+        </label>
+
+        <label class="mt-3 flex cursor-pointer items-start gap-3">
+          <input
+            type="checkbox"
+            class="checkbox mt-0.5"
             :checked="settings.weeklyReviewEnabled"
             data-testid="calendar-feed-review"
             @change="updateSetting('weeklyReviewEnabled', $event.target.checked)"
@@ -200,6 +216,7 @@ const { showConfirmation, showError, showSuccess } = useNotification()
 const DEFAULT_SETTINGS = {
   includeEarnings: true,
   includeWatchlists: true,
+  includeDcaReminders: true,
   weeklyReviewEnabled: false,
   weeklyReviewDay: 0,
   weeklyReviewTime: '17:00'

@@ -33,6 +33,7 @@ function status(overrides = {}) {
     settings: {
       includeEarnings: true,
       includeWatchlists: true,
+      includeDcaReminders: true,
       weeklyReviewEnabled: false,
       weeklyReviewDay: 0,
       weeklyReviewTime: '17:00'
@@ -135,6 +136,10 @@ describe('CalendarFeedCard', () => {
     await flushPromises()
     expect(mocks.api.put).toHaveBeenLastCalledWith('/calendar-feed/settings', { includeEarnings: false })
     expect(wrapper.find('[data-testid="calendar-feed-watchlists"]').attributes('disabled')).toBeDefined()
+
+    await wrapper.find('[data-testid="calendar-feed-dca"]').setValue(false)
+    await flushPromises()
+    expect(mocks.api.put).toHaveBeenLastCalledWith('/calendar-feed/settings', { includeDcaReminders: false })
   })
 
   it('reverts a toggle when saving fails', async () => {

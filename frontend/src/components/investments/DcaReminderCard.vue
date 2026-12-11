@@ -253,6 +253,9 @@
               Edit Schedule
             </button>
           </div>
+          <p class="text-xs text-gray-500 dark:text-gray-400">
+            Upcoming dates also appear in your Calendar feed (Integrations).
+          </p>
         </div>
       </template>
 
