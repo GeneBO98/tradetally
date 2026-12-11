@@ -42,6 +42,7 @@
         <div v-if="isOwner" class="grid grid-cols-[1fr_auto_auto] gap-2 sm:flex sm:flex-wrap sm:gap-3 sm:justify-end">
           <button
             @click="toggleAIPanel"
+            data-tour="screenshot-trade-analysis"
             class="btn-primary inline-flex items-center justify-center gap-2"
           >
             <SparklesIcon class="h-4 w-4" />

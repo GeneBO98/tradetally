@@ -738,6 +738,78 @@ async function getTradeReplayData(trade, userId) {
  * @param {string} sessionDate - YYYY-MM-DD calendar date (exchange time)
  * @param {string} userId
  */
+// Warmup: the previous session's bars give indicators (SMA 200, higher
+// timeframes) history before the backtest day opens. Best effort only.
+const WARMUP_MAX_ATTEMPTS = 2;
+const WARMUP_TIMEOUT_MS = 8000;
+
+function previousWeekday(year, month, day) {
+  let date = new Date(Date.UTC(year, month - 1, day) - 24 * 60 * 60 * 1000);
+  while (date.getUTCDay() === 0 || date.getUTCDay() === 6) {
+    date = new Date(date.getTime() - 24 * 60 * 60 * 1000);
+  }
+  return { year: date.getUTCFullYear(), month: date.getUTCMonth() + 1, day: date.getUTCDate() };
+}
+
+function withTimeout(promise, ms) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`timed out after ${ms}ms`)), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+/**
+ * Load the most recent prior session's 1-min bars as non-tradable chart
+ * history for a backtest. Never throws; returns null when nothing is
+ * available.
+ *
+ * - Stocks: global cache first, then one provider fetch made WITHOUT the
+ *   user id, so it is not metered against the user's per-user candle quota
+ *   (and the backtest quota only counts the session itself). The result is
+ *   cached globally like any closed session. Up to two prior weekdays are
+ *   tried so a market holiday does not leave the chart without history.
+ * - Futures: cache only. Databento bills per request, so warmup never
+ *   triggers a new purchase; it appears once the prior day was loaded.
+ */
+async function loadWarmupBars(symbol, sessionParts, sessionFromTs, isFutures) {
+  let parts = sessionParts;
+  for (let attempt = 0; attempt < WARMUP_MAX_ATTEMPTS; attempt += 1) {
+    parts = previousWeekday(parts.year, parts.month, parts.day);
+    const window = isFutures
+      ? futuresSessionWindowForDate(parts.year, parts.month, parts.day)
+      : sessionWindowForDate(parts.year, parts.month, parts.day);
+    try {
+      let candles;
+      if (isFutures) {
+        const cacheSymbol = databento.getContinuousSymbol(symbol);
+        const coverage = await getCoverage(cacheSymbol, window.date);
+        candles = coverage ? await getCachedBars(cacheSymbol, window.fromTs, window.toTs) : [];
+      } else {
+        const loaded = await withTimeout(
+          loadBarsWithCache(
+            symbol,
+            window,
+            () => fetchIntradayBars(symbol, window.fromTs, window.toTs, null),
+            marketData.providerName
+          ),
+          WARMUP_TIMEOUT_MS
+        );
+        candles = loaded.candles;
+      }
+      const prior = (candles || []).filter((bar) => bar.time < sessionFromTs);
+      if (prior.length > 0) {
+        return { date: window.date, candles: prior };
+      }
+    } catch (error) {
+      console.warn(`[BACKTEST] Warmup bars unavailable for ${symbol} ${window.date}: ${error.message}`);
+      // A failing provider will fail again for the day before; stop here
+      if (!isFutures) return null;
+    }
+  }
+  return null;
+}
+
 async function getBacktestSessionData(symbol, sessionDate, userId, options = {}) {
   const instrument = options.instrument === 'future' ? 'future' : 'stock';
   const isFutures = instrument === 'future';
@@ -810,6 +882,12 @@ async function getBacktestSessionData(symbol, sessionDate, userId, options = {})
     throw error;
   }
 
+  // Loaded after the session itself so a bad symbol/day never spends a
+  // provider call on history nobody will see
+  const warmup = options.includeWarmup === false
+    ? null
+    : await loadWarmupBars(symbol, { year, month, day }, session.fromTs, isFutures);
+
   return {
     symbol,
     instrument_type: instrument,
@@ -825,7 +903,11 @@ async function getBacktestSessionData(symbol, sessionDate, userId, options = {})
       timezone: NY_TZ,
       display_offset_seconds: Math.floor(tzOffsetMs(session.fromTs * 1000, NY_TZ) / 1000)
     },
-    candles: loaded.candles
+    candles: loaded.candles,
+    // Prior-session bars for chart context and indicator history only:
+    // never tradable (fills are validated against the session window)
+    warmup_candles: warmup ? warmup.candles : [],
+    warmup_session_date: warmup ? warmup.date : null
   };
 }
 
@@ -869,5 +951,6 @@ module.exports = {
   futuresSessionWindowForDate,
   toEpochSeconds,
   aggregateBars,
-  futuresRootForTrade
+  futuresRootForTrade,
+  previousWeekday
 };

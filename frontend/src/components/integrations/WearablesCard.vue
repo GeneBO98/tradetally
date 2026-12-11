@@ -5,10 +5,17 @@
     data-tour="integration-wearables"
   >
     <div class="card-body">
-      <h3 class="heading-card">Wearables</h3>
-      <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
-        Sync sleep, resting heart rate and HRV each day so health analytics can compare them with your trading.
-      </p>
+      <div class="flex items-start justify-between gap-4">
+        <div>
+          <h3 class="heading-card">Wearables</h3>
+          <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
+            Sync sleep, resting heart rate and HRV each day so health analytics can compare them with your trading.
+          </p>
+        </div>
+        <CollapseToggle :open="open" label="Wearables" controls="integrations-wearables-body" @toggle="toggle" />
+      </div>
+
+      <div v-show="open" id="integrations-wearables-body">
 
       <p
         v-if="!status.allowed"
@@ -98,13 +105,18 @@
           Connecting imports the last 30 days. Disconnecting stops syncing and keeps data already imported.
         </p>
       </template>
+      </div>
     </div>
   </section>
 </template>
 
 <script setup>
+import CollapseToggle from '@/components/common/CollapseToggle.vue'
+import { useCollapsibleSection } from '@/composables/useCollapsibleSection'
 import { computed, onMounted, reactive, ref } from 'vue'
 import api from '@/services/api'
+
+const { open, toggle } = useCollapsibleSection('integrations.wearables')
 
 const status = ref(null)
 const error = ref('')

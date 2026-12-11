@@ -294,11 +294,11 @@
 
       <div class="card" v-if="excludedTrades.length">
         <div class="card-body">
-          <h3 class="heading-card">Trades excluded from IBKR sync</h3>
+          <h3 class="heading-card">Trades excluded from broker sync</h3>
           <p class="mt-1 text-sm text-gray-600 dark:text-gray-300">Deleted trades stay excluded from future syncs. Restore eligibility to import one again on the next sync.</p>
           <div class="mt-4 max-h-64 overflow-auto divide-y divide-gray-200 dark:divide-gray-700">
             <div v-for="entry in excludedTrades" :key="entry.id" class="flex items-center justify-between gap-3 py-2 text-sm">
-              <span class="text-gray-800 dark:text-gray-200">{{ entry.symbol }} · {{ entry.side }}<template v-if="entry.account_identifier"> · {{ entry.account_identifier }}</template> · {{ formatDate(entry.entry_time) }}</span>
+              <span class="text-gray-800 dark:text-gray-200"><template v-if="entry.broker_type">{{ formatExclusionBroker(entry.broker_type) }} · </template>{{ entry.symbol }} · {{ entry.side }}<template v-if="entry.account_identifier"> · {{ entry.account_identifier }}</template> · {{ formatDate(entry.entry_time) }}</span>
               <button type="button" class="btn-link"
                 :disabled="restoringExclusion === entry.id" @click="restoreExclusion(entry.id)">
                 {{ restoringExclusion === entry.id ? 'Restoring…' : 'Allow future import' }}
@@ -1045,6 +1045,11 @@ async function fetchHistoryLogs(append = false) {
 
 async function refreshLogs() {
   await fetchHistoryLogs()
+}
+
+function formatExclusionBroker(brokerType) {
+  const names = { ibkr: 'IBKR', schwab: 'Schwab' }
+  return names[brokerType] || brokerType
 }
 
 async function fetchExcludedTrades() {

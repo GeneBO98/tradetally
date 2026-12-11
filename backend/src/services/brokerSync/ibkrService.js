@@ -1201,7 +1201,7 @@ class IBKRService {
     let duplicates = 0;
 
     const existingTrades = await this.getExistingTradesForDuplicateCheck(userId, trades);
-    const exclusions = await BrokerTradeExclusions.list(userId);
+    const exclusions = await BrokerTradeExclusions.list(userId, { brokerType: 'ibkr' });
 
     for (const tradeData of trades) {
       try {

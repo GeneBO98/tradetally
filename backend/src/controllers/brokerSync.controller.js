@@ -1262,7 +1262,9 @@ const brokerSyncController = {
           'SELECT id FROM trades WHERE user_id = $1 AND broker_connection_id = $2',
           [userId, id]
         );
-        await BrokerTradeExclusions.recordDeleted(client, userId, current.rows.map(row => row.id));
+        // Deleting every trade of a connection is a reset: only IBKR keeps
+        // its exclusions across one, so a Schwab re-sync imports everything.
+        await BrokerTradeExclusions.recordDeleted(client, userId, current.rows.map(row => row.id), { brokerTypes: ['ibkr'] });
         const result = await client.query(
           'DELETE FROM trades WHERE user_id = $1 AND broker_connection_id = $2 RETURNING id',
           [userId, id]
@@ -1274,7 +1276,7 @@ const brokerSyncController = {
               AND broker_connection_id IS NULL AND LOWER(broker) = LOWER($2)
               AND import_id IS NULL`, [userId, connection.brokerType]
           );
-          await BrokerTradeExclusions.recordDeleted(client, userId, legacy.rows.map(row => row.id));
+          await BrokerTradeExclusions.recordDeleted(client, userId, legacy.rows.map(row => row.id), { brokerTypes: ['ibkr'] });
           const deletedLegacy = await client.query(
             `DELETE FROM trades WHERE user_id = $1
               AND broker_connection_id IS NULL AND LOWER(broker) = LOWER($2)

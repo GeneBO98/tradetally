@@ -5,6 +5,8 @@
  * Calendar, Outlook) subscribe to. The feed carries:
  *   - upcoming earnings dates (today .. +60 days) for symbols in the user's
  *     open positions, investment holdings and, optionally, watchlists;
+ *   - upcoming recurring DCA investment reminder dates from the user's
+ *     configured DCA schedule;
  *   - an optional weekly review reminder at a local weekday/time.
  *
  * Security: the token is 32 random bytes (hex) and only its SHA-256 hash is
@@ -20,6 +22,7 @@ const crypto = require('crypto');
 const db = require('../config/database');
 const TierService = require('./tierService');
 const TradeQueries = require('./tradeQueries');
+const DcaReminderService = require('./dcaReminderService');
 const { getUserTimezone, getDateInTimezone, localToUTC } = require('../utils/timezone');
 const { buildCalendar, addDays } = require('../utils/icalendar');
 
@@ -29,6 +32,8 @@ const TOKEN_PATTERN = /^[a-f0-9]{64}$/;
 const FEED_PATH_PREFIX = '/api/calendar-feed';
 const EARNINGS_WINDOW_DAYS = 60;
 const MAX_EARNINGS_EVENTS = 250;
+const MAX_DCA_EVENTS = 20;
+const DCA_OVERDUE_LOOKBACK_DAYS = 30;
 const MAX_SYMBOLS = 500;
 const WEEKLY_REVIEW_DURATION_MINUTES = 30;
 const REFRESH_INTERVAL = 'PT6H';
@@ -43,9 +48,16 @@ const EARNINGS_REQUIRED_TIER = 'pro';
 const DEFAULT_SETTINGS = Object.freeze({
   includeEarnings: true,
   includeWatchlists: true,
+  includeDcaReminders: true,
   weeklyReviewEnabled: false,
   weeklyReviewDay: 0,
   weeklyReviewTime: '17:00'
+});
+
+const DCA_CADENCE_LABELS = Object.assign(Object.create(null), {
+  weekly: 'Weekly',
+  biweekly: 'Biweekly',
+  monthly: 'Monthly'
 });
 
 // Null prototype: lookups must not resolve "constructor", "__proto__", etc.
@@ -95,6 +107,7 @@ function rowToSettings(row) {
   return {
     includeEarnings: row.include_earnings !== false,
     includeWatchlists: row.include_watchlists !== false,
+    includeDcaReminders: row.include_dca_reminders !== false,
     weeklyReviewEnabled: row.weekly_review_enabled === true,
     weeklyReviewDay: Number.isInteger(row.weekly_review_day) ? row.weekly_review_day : DEFAULT_SETTINGS.weeklyReviewDay,
     weeklyReviewTime: row.weekly_review_time || DEFAULT_SETTINGS.weeklyReviewTime
@@ -111,7 +124,7 @@ function validateSettingsInput(input, current = DEFAULT_SETTINGS) {
   }
 
   const next = { ...current };
-  const booleanFields = ['includeEarnings', 'includeWatchlists', 'weeklyReviewEnabled'];
+  const booleanFields = ['includeEarnings', 'includeWatchlists', 'includeDcaReminders', 'weeklyReviewEnabled'];
   for (const field of booleanFields) {
     if (input[field] === undefined) continue;
     if (typeof input[field] !== 'boolean') {
@@ -150,8 +163,8 @@ async function canIncludeEarnings(userId) {
 async function getFeedRow(userId) {
   const result = await db.query(
     `SELECT user_id, token_hash, include_earnings, include_watchlists,
-            weekly_review_enabled, weekly_review_day, weekly_review_time,
-            token_created_at, last_accessed_at
+            include_dca_reminders, weekly_review_enabled, weekly_review_day,
+            weekly_review_time, token_created_at, last_accessed_at
        FROM calendar_feeds
       WHERE user_id = $1`,
     [userId]
@@ -197,8 +210,8 @@ async function rotateToken(userId) {
            last_accessed_at = NULL,
            updated_at = NOW()
      RETURNING user_id, token_hash, include_earnings, include_watchlists,
-               weekly_review_enabled, weekly_review_day, weekly_review_time,
-               token_created_at, last_accessed_at`,
+               include_dca_reminders, weekly_review_enabled, weekly_review_day,
+               weekly_review_time, token_created_at, last_accessed_at`,
     [userId, tokenHash]
   );
   const status = await buildStatus(userId, result.rows[0]);
@@ -211,8 +224,8 @@ async function revokeToken(userId) {
         SET token_hash = NULL, token_created_at = NULL, last_accessed_at = NULL, updated_at = NOW()
       WHERE user_id = $1
       RETURNING user_id, token_hash, include_earnings, include_watchlists,
-                weekly_review_enabled, weekly_review_day, weekly_review_time,
-                token_created_at, last_accessed_at`,
+                include_dca_reminders, weekly_review_enabled, weekly_review_day,
+                weekly_review_time, token_created_at, last_accessed_at`,
     [userId]
   );
   return buildStatus(userId, result.rows[0] || null);
@@ -227,22 +240,25 @@ async function updateSettings(userId, input) {
 
   const result = await db.query(
     `INSERT INTO calendar_feeds (user_id, include_earnings, include_watchlists,
-                                 weekly_review_enabled, weekly_review_day, weekly_review_time, updated_at)
-     VALUES ($1, $2, $3, $4, $5, $6, NOW())
+                                 include_dca_reminders, weekly_review_enabled,
+                                 weekly_review_day, weekly_review_time, updated_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
      ON CONFLICT (user_id) DO UPDATE
        SET include_earnings = EXCLUDED.include_earnings,
            include_watchlists = EXCLUDED.include_watchlists,
+           include_dca_reminders = EXCLUDED.include_dca_reminders,
            weekly_review_enabled = EXCLUDED.weekly_review_enabled,
            weekly_review_day = EXCLUDED.weekly_review_day,
            weekly_review_time = EXCLUDED.weekly_review_time,
            updated_at = NOW()
      RETURNING user_id, token_hash, include_earnings, include_watchlists,
-               weekly_review_enabled, weekly_review_day, weekly_review_time,
-               token_created_at, last_accessed_at`,
+               include_dca_reminders, weekly_review_enabled, weekly_review_day,
+               weekly_review_time, token_created_at, last_accessed_at`,
     [
       userId,
       settings.includeEarnings,
       settings.includeWatchlists,
+      settings.includeDcaReminders,
       settings.weeklyReviewEnabled,
       settings.weeklyReviewDay,
       settings.weeklyReviewTime
@@ -262,7 +278,8 @@ async function findFeedByToken(token) {
   const tokenHash = hashToken(token);
   const result = await db.query(
     `SELECT user_id, token_hash, include_earnings, include_watchlists,
-            weekly_review_enabled, weekly_review_day, weekly_review_time
+            include_dca_reminders, weekly_review_enabled, weekly_review_day,
+            weekly_review_time
        FROM calendar_feeds
       WHERE token_hash = $1`,
     [tokenHash]
@@ -484,6 +501,92 @@ function buildWeeklyReviewEvents(settings, { timezone, todayLocal, windowEnd, fr
   return events;
 }
 
+function formatDcaAmount(amount) {
+  const num = Number(amount);
+  if (amount === null || amount === undefined || !Number.isFinite(num) || num <= 0) return null;
+  return Number.isInteger(num)
+    ? `$${num.toLocaleString('en-US')}`
+    : `$${num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+function formatDcaSummary(reminder) {
+  const formattedAmount = formatDcaAmount(reminder.amount);
+  const symbols = Array.isArray(reminder.symbols) ? reminder.symbols : [];
+  const symbolSnippet = symbols.length > 3
+    ? `${symbols.slice(0, 3).join(', ')} +${symbols.length - 3}`
+    : symbols.join(', ');
+
+  if (formattedAmount && symbolSnippet) {
+    return `DCA reminder: ${formattedAmount} (${symbolSnippet})`;
+  }
+  if (formattedAmount) {
+    return `DCA reminder: ${formattedAmount}`;
+  }
+  if (symbolSnippet) {
+    return `DCA reminder: ${symbolSnippet}`;
+  }
+  return 'DCA reminder';
+}
+
+/**
+ * Recurring DCA reminder occurrences from next_due_date through windowEnd.
+ * Emits all-day events matching the Investments DCA schedule. If the current
+ * due date is recently overdue (within DCA_OVERDUE_LOOKBACK_DAYS), keeps that
+ * uncompleted date on the calendar and then advances to upcoming dates in
+ * [todayLocal, windowEnd] without flooding missed intermediate dates.
+ */
+function buildDcaReminderEvents(reminder, { todayLocal, windowEnd, frontendUrl, uidKey }) {
+  if (!reminder || !reminder.enabled || !reminder.next_due_date) {
+    return [];
+  }
+  const cadence = DCA_CADENCE_LABELS[reminder.cadence] ? reminder.cadence : 'monthly';
+  const addPeriod = DcaReminderService._helpers.addOneCadencePeriod;
+  const overdueFloor = addDays(todayLocal, -DCA_OVERDUE_LOOKBACK_DAYS);
+
+  const dates = [];
+  let date = String(reminder.next_due_date).slice(0, 10);
+
+  if (date < todayLocal) {
+    if (date >= overdueFloor) {
+      dates.push({ date, overdue: true });
+    }
+    let guard = 0;
+    while (date < todayLocal && guard < 520) {
+      date = addPeriod(date, cadence);
+      guard += 1;
+    }
+  }
+
+  while (date <= windowEnd && dates.length < MAX_DCA_EVENTS) {
+    dates.push({ date, overdue: false });
+    date = addPeriod(date, cadence);
+  }
+
+  const url = `${frontendUrl}/investments`;
+  const summary = formatDcaSummary(reminder);
+  const formattedAmount = formatDcaAmount(reminder.amount);
+  const symbols = Array.isArray(reminder.symbols) ? reminder.symbols : [];
+
+  return dates.map(({ date: occurrenceDate, overdue }) => {
+    const lines = [`Cadence: ${DCA_CADENCE_LABELS[cadence]}`];
+    if (overdue) lines.push('Status: Overdue (mark completed on Investments after logging your purchase)');
+    if (formattedAmount) lines.push(`Target amount: ${formattedAmount}`);
+    if (symbols.length > 0) lines.push(`Symbols: ${symbols.join(', ')}`);
+    if (reminder.notes) lines.push(`Notes: ${reminder.notes}`);
+    lines.push('');
+    lines.push(`Open in TradeTally: ${url}`);
+
+    return {
+      uid: `dca-reminder-${occurrenceDate}-${uidKey}@${UID_DOMAIN}`,
+      summary,
+      description: lines.join('\n'),
+      url,
+      categories: ['DCA', 'Investments'],
+      allDay: { date: occurrenceDate }
+    };
+  });
+}
+
 /**
  * Render the full .ics document for a feed row.
  */
@@ -514,12 +617,23 @@ async function renderFeed(row, { now = new Date() } = {}) {
     }
   }
 
+  let dcaIncluded = false;
+  if (settings.includeDcaReminders) {
+    const reminder = await DcaReminderService.getReminder(userId, { referenceDate: todayLocal });
+    const dcaEvents = buildDcaReminderEvents(reminder, { todayLocal, windowEnd, frontendUrl, uidKey });
+    if (dcaEvents.length > 0) {
+      dcaIncluded = true;
+      events.push(...dcaEvents);
+    }
+  }
+
   if (settings.weeklyReviewEnabled) {
     events.push(...buildWeeklyReviewEvents(settings, { timezone, todayLocal, windowEnd, frontendUrl, uidKey }));
   }
 
   const parts = [];
   if (earningsIncluded) parts.push('upcoming earnings for your positions');
+  if (dcaIncluded) parts.push('your DCA investment reminders');
   if (settings.weeklyReviewEnabled) {
     parts.push(`a weekly review reminder on ${WEEKDAY_NAMES[settings.weeklyReviewDay]}s`);
   }
@@ -554,6 +668,7 @@ module.exports = {
   touchLastAccessed,
   collectSymbols,
   buildEarningsEvent,
+  buildDcaReminderEvents,
   buildWeeklyReviewEvents,
   renderFeed
 };

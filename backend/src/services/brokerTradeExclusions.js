@@ -60,29 +60,40 @@ function matches(exclusion, trade) {
     && Math.abs(Number(exclusion.quantity) - Number(trade.quantity)) < 0.0001;
 }
 
-async function recordDeleted(client, userId, tradeIds) {
-  if (!tradeIds.length) return;
+// Brokers whose sync honors deletions. A trade deleted from one of these
+// connections is remembered so the next sync does not import it again.
+const EXCLUDING_BROKERS = ['ibkr', 'schwab'];
+
+/**
+ * Remember deleted broker-synced trades. `brokerTypes` limits which
+ * connections are tombstoned (a whole-connection reset passes only the
+ * brokers that keep their exclusions across a reset).
+ */
+async function recordDeleted(client, userId, tradeIds, { brokerTypes = EXCLUDING_BROKERS } = {}) {
+  if (!tradeIds.length || !brokerTypes.length) return;
   await client.query(`
     INSERT INTO broker_trade_exclusions
       (user_id, source_trade_id, broker_type, account_identifier, symbol, side, entry_time, entry_price, quantity, executions)
-    SELECT user_id, id, 'ibkr', account_identifier, symbol, side, entry_time, entry_price, quantity,
-           COALESCE(executions, '[]'::jsonb)
-    FROM trades
-    WHERE user_id = $1 AND id = ANY($2::uuid[])
-      AND (broker_connection_id IN (
-        SELECT id FROM broker_connections WHERE user_id = $1 AND broker_type = 'ibkr'
-      ) OR (broker_connection_id IS NULL AND lower(broker) = 'ibkr' AND import_id IS NULL))
+    SELECT t.user_id, t.id, COALESCE(bc.broker_type, 'ibkr'), t.account_identifier, t.symbol, t.side,
+           t.entry_time, t.entry_price, t.quantity, COALESCE(t.executions, '[]'::jsonb)
+    FROM trades t
+    LEFT JOIN broker_connections bc ON bc.id = t.broker_connection_id AND bc.user_id = t.user_id
+    WHERE t.user_id = $1 AND t.id = ANY($2::uuid[])
+      AND (bc.broker_type = ANY($3::text[])
+        OR ('ibkr' = ANY($3::text[]) AND t.broker_connection_id IS NULL
+            AND lower(t.broker) = 'ibkr' AND t.import_id IS NULL))
     ON CONFLICT (user_id, source_trade_id) DO NOTHING
-  `, [userId, tradeIds]);
+  `, [userId, tradeIds, brokerTypes]);
 }
 
-async function list(userId) {
+async function list(userId, { brokerType } = {}) {
+  const types = brokerType ? [brokerType] : EXCLUDING_BROKERS;
   const result = await db.query(`
     SELECT id, user_id, broker_type, account_identifier, symbol, side,
            entry_time, entry_price, quantity, executions, created_at
-    FROM broker_trade_exclusions WHERE user_id = $1 AND broker_type = 'ibkr'
+    FROM broker_trade_exclusions WHERE user_id = $1 AND broker_type = ANY($2::text[])
     ORDER BY created_at DESC
-  `, [userId]);
+  `, [userId, types]);
   return result.rows;
 }
 

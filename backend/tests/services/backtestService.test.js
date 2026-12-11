@@ -129,3 +129,51 @@ describe('computeSessionStats', () => {
     expect(stock.total_pnl).toBeCloseTo(20);
   });
 });
+
+describe('normalizeChartState', () => {
+  const { normalizeChartState } = require('../../src/services/backtestService');
+  const T = 1781000000;
+
+  it('returns null when no chart state was sent', () => {
+    expect(normalizeChartState(undefined)).toBeNull();
+    expect(normalizeChartState(null)).toBeNull();
+  });
+
+  it('rejects non-object payloads', () => {
+    expect(() => normalizeChartState('nope')).toThrow('must be an object');
+    expect(() => normalizeChartState([])).toThrow('must be an object');
+  });
+
+  it('keeps valid studies and drawings and drops bad entries', () => {
+    const state = normalizeChartState({
+      timeframe: 300,
+      studies: [
+        { id: 'sma-1', type: 'sma', params: { period: 50 }, color: '#0ea5e9' },
+        { id: 'bad', type: 'sma', params: { period: -1 } },
+        { id: 'x', type: 'script', params: {} },
+        { id: 'macd-1', type: 'macd', params: { fast: 12, slow: 26, signal: 9 }, color: 'red' }
+      ],
+      drawings: [
+        { id: 'd1', type: 'fib', points: [{ time: T, price: 100 }, { time: T + 60, price: 110 }], color: '#0891b2' },
+        { id: 'd2', type: 'hline', points: [{ time: 12, price: 100 }] },
+        { id: 'd3', type: 'trend', points: [{ time: T, price: 'abc' }, { time: T, price: 1 }] },
+        { id: '<script>', type: 'hline', points: [{ time: T, price: 5 }] }
+      ]
+    });
+    expect(state.version).toBe(1);
+    expect(state.timeframe).toBe(300);
+    expect(state.studies.map((s) => s.id)).toEqual(['sma-1', 'macd-1']);
+    expect(state.studies[1].color).toBeNull();
+    expect(state.drawings.map((d) => d.type)).toEqual(['fib', 'hline']);
+    expect(state.drawings[1].id).not.toBe('<script>');
+  });
+
+  it('falls back to the 1-minute timeframe for unknown values', () => {
+    expect(normalizeChartState({ timeframe: 7 }).timeframe).toBe(60);
+  });
+
+  it('caps list lengths', () => {
+    const drawings = Array.from({ length: 500 }, (_, i) => ({ id: `d${i}`, type: 'hline', points: [{ time: T, price: i }] }));
+    expect(normalizeChartState({ drawings }).drawings).toHaveLength(200);
+  });
+});

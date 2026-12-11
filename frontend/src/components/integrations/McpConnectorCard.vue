@@ -6,10 +6,17 @@
     aria-labelledby="mcp-connector-heading"
   >
     <div class="card-body">
-      <h3 id="mcp-connector-heading" class="heading-section">AI assistants (MCP)</h3>
-      <p class="mt-2 max-w-3xl text-sm leading-6 text-gray-600 dark:text-gray-400">
-        Connect TradeTally to Claude, ChatGPT, Cursor or any app that supports remote MCP servers, then ask questions about your own trades, journal and performance. The connection is read-only: assistants can look at your data but cannot change it.
-      </p>
+      <div class="flex items-start justify-between gap-4">
+        <div>
+          <h3 id="mcp-connector-heading" class="heading-section">AI assistants (MCP)</h3>
+          <p class="mt-2 max-w-3xl text-sm leading-6 text-gray-600 dark:text-gray-400">
+            Connect TradeTally to Claude, ChatGPT, Cursor or any app that supports remote MCP servers, then ask questions about your own trades, journal and performance. The connection is read-only: assistants can look at your data but cannot change it.
+          </p>
+        </div>
+        <CollapseToggle :open="open" label="AI assistants" controls="integrations-mcp-body" @toggle="toggle" />
+      </div>
+
+      <div v-show="open" id="integrations-mcp-body">
 
       <p
         v-if="!info.tierOk"
@@ -96,13 +103,18 @@
       <p class="mt-4 text-xs text-gray-500 dark:text-gray-400">
         Each connection only sees your own journal. Remove the connector in the assistant's settings to stop it, or delete the API key you gave it.
       </p>
+      </div>
     </div>
   </section>
 </template>
 
 <script setup>
+import CollapseToggle from '@/components/common/CollapseToggle.vue'
+import { useCollapsibleSection } from '@/composables/useCollapsibleSection'
 import { computed, onMounted, ref } from 'vue'
 import api from '@/services/api'
+
+const { open, toggle } = useCollapsibleSection('integrations.mcp')
 
 const info = ref(null)
 const copied = ref(false)

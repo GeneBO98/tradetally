@@ -205,5 +205,32 @@ router.get('/logs/recent', requireAdmin, async (req, res, next) => {
   }
 });
 
+// Anonymous error reporting (opt-in). See TELEMETRY.md.
+const errorTelemetry = require('../services/errorTelemetry');
+
+router.get('/telemetry', requireAdmin, async (req, res, next) => {
+  try {
+    res.json(await errorTelemetry.getStatus());
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.put('/telemetry', requireAdmin, async (req, res, next) => {
+  try {
+    const { enabled } = req.body || {};
+    if (typeof enabled !== 'boolean') {
+      return res.status(400).json({ error: 'enabled must be true or false' });
+    }
+    const status = await errorTelemetry.setEnabled(enabled);
+    logger.info(`[TELEMETRY] Anonymous error reporting turned ${enabled ? 'on' : 'off'} by an admin`, 'telemetry');
+    res.json(status);
+  } catch (error) {
+    if (error.code === 'TELEMETRY_LOCKED') {
+      return res.status(409).json({ error: error.message });
+    }
+    next(error);
+  }
+});
 
 module.exports = router;

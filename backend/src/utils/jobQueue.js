@@ -463,7 +463,9 @@ class JobQueue {
         // manual bulk edit) lack manual_override, so they fall through to
         // the UPDATE below, whose `manual_override = false` write condition
         // is the authoritative guard.
-        if (trade && !trade.manual_override && (!trade.strategy || trade.strategy === 'day_trading' ||
+        // A trade with no entry price has no real hold time to classify.
+        if (trade && !trade.manual_override && trade.entry_price !== null &&
+            (!trade.strategy || trade.strategy === 'day_trading' ||
             (trade.classification_metadata && JSON.parse(trade.classification_metadata).needsFullClassification))) {
           
           const classification = await Trade.classifyTradeStrategyWithAnalysis(trade);

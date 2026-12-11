@@ -17,7 +17,8 @@ export const PRO_TRADE_FILTER_KEYS = new Set([
   'daysOfWeek',
   'market_sessions',
   'optionTypes',
-  'qualityGrades'
+  'qualityGrades',
+  'playbook_review'
 ])
 
 export function isProTradeFilterKey(key) {

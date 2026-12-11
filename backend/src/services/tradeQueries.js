@@ -463,6 +463,14 @@ class TradeQueries {
       paramCount += filters.qualityGrades.length;
     }
 
+    // Playbook review status. Same predicate as
+    // Playbook.getTradeReviewSummaries (the trade list's Playbook Review
+    // column), so the filter and the column always agree.
+    if (filters.playbook_review === 'reviewed' || filters.playbook_review === 'unreviewed') {
+      const existence = filters.playbook_review === 'reviewed' ? 'EXISTS' : 'NOT EXISTS';
+      whereClause += ` AND ${existence} (SELECT 1 FROM trade_playbook_reviews tpr WHERE tpr.trade_id = t.id AND tpr.user_id = t.user_id AND tpr.review_type = 'adherence')`;
+    }
+
     if (filters.holdTime) {
       whereClause += Trade.getHoldTimeFilter(filters.holdTime);
     }

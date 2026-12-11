@@ -6,10 +6,17 @@
     aria-labelledby="trade-intake-heading"
   >
     <div class="card-body">
-      <h3 id="trade-intake-heading" class="heading-section">Trade intake webhook</h3>
-      <p class="mt-2 max-w-3xl text-sm leading-6 text-gray-600 dark:text-gray-400">
-        A private URL that accepts fills or whole trades as JSON. Point TradingView strategy alerts, NinjaTrader or MetaTrader scripts, Zapier, Make or n8n at it. Fills are grouped into round-trip trades as they arrive.
-      </p>
+      <div class="flex items-start justify-between gap-4">
+        <div>
+          <h3 id="trade-intake-heading" class="heading-section">Trade intake webhook</h3>
+          <p class="mt-2 max-w-3xl text-sm leading-6 text-gray-600 dark:text-gray-400">
+            A private URL that accepts fills or whole trades as JSON. Point TradingView strategy alerts, NinjaTrader or MetaTrader scripts, Zapier, Make or n8n at it. Fills are grouped into round-trip trades as they arrive.
+          </p>
+        </div>
+        <CollapseToggle :open="open" label="Trade intake webhook" controls="integrations-trade-intake-body" @toggle="toggle" />
+      </div>
+
+      <div v-show="open" id="integrations-trade-intake-body">
 
       <p
         v-if="!status.tier_allowed && !endpoint"
@@ -208,15 +215,20 @@
           </li>
         </ul>
       </div>
+      </div>
     </div>
   </section>
 </template>
 
 <script setup>
+import CollapseToggle from '@/components/common/CollapseToggle.vue'
+import { useCollapsibleSection } from '@/composables/useCollapsibleSection'
 import { computed, onMounted, ref } from 'vue'
 import api from '@/services/api'
 import { getApiBasePath, getApiOrigin } from '@/config/apiBaseUrl'
 import { useNotification } from '@/composables/useNotification'
+
+const { open, toggle } = useCollapsibleSection('integrations.trade-intake')
 
 const { showConfirmation, showError, showSuccess } = useNotification()
 

@@ -12,10 +12,22 @@
       </div>
     </div>
 
+    <StickyFilterBar
+      v-model:overlay-open="filterOverlayOpen"
+      :filters="filters"
+      :anchor="filterCardRef"
+      :extra-chips="partialChips"
+      overlay
+    />
+
     <!-- Filters -->
-    <div class="card mb-6">
+    <div ref="filterCardRef" class="card mb-6">
       <div class="card-body">
-        <TradeFilters @filter="handleFilter" />
+        <!-- Moves into the sticky bar's overlay while it is open
+             (same instance, so filter state is shared) -->
+        <Teleport defer :to="`#${FILTER_OVERLAY_TARGET}`" :disabled="!filterOverlayOpen">
+          <TradeFilters @filter="handleFilter" />
+        </Teleport>
 
         <!-- Partial-specific filters -->
         <div class="mt-4 border-t border-gray-200 dark:border-gray-700 pt-4">
@@ -220,6 +232,7 @@ import { resolveMonthlyFilterParams } from '@/utils/datePresets'
 import { ref, computed, onMounted, watch } from 'vue'
 import api from '@/services/api'
 import TradeFilters from '@/components/trades/TradeFilters.vue'
+import StickyFilterBar, { FILTER_OVERLAY_TARGET } from '@/components/common/StickyFilterBar.vue'
 import BaseSelect from '@/components/common/BaseSelect.vue'
 import { useGlobalAccountFilter } from '@/composables/useGlobalAccountFilter'
 import { formatDecimal } from '@/utils/formatters'
@@ -255,7 +268,23 @@ const filteredPartials = computed(() => {
   return analytics.value.partials.filter(p => p.eligible_trades >= minEligibleTrades.value)
 })
 
+const filterOverlayOpen = ref(false)
+const filterCardRef = ref(null)
+
+// The page's own partial-count controls, shown alongside the trade filters
+const partialChips = computed(() => {
+  const min = minPartials.value
+  const max = maxPartials.value
+  const chips = []
+  if (min !== '' && min != null && max !== '' && max != null) chips.push(`Partials: ${min} to ${max}`)
+  else if (min !== '' && min != null) chips.push(`Partials: ${min}+`)
+  else if (max !== '' && max != null) chips.push(`Partials: up to ${max}`)
+  if (Number(minEligibleTrades.value) > 0) chips.push(`Min ${minEligibleTrades.value} trades per level`)
+  return chips
+})
+
 const handleFilter = (newFilters) => {
+  filterOverlayOpen.value = false
   filters.value = newFilters
   loadData()
 }

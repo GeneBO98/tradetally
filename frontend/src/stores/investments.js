@@ -13,6 +13,8 @@ export const useInvestmentsStore = defineStore('investments', () => {
   const portfolioRebalance = ref(null)
   const portfolioAlertSummary = ref(null)
   const portfolioPreferences = ref(null)
+  const dcaReminder = ref(null)
+  const dcaReminderLoading = ref(false)
   const searchHistory = ref([])
   // Starter lists for the screener landing state (lowest P/E, most pillars, earnings)
   const screenerDiscover = ref(null)
@@ -472,6 +474,70 @@ export const useInvestmentsStore = defineStore('investments', () => {
     }
   }
 
+  async function fetchDcaReminder() {
+    dcaReminderLoading.value = true
+    error.value = null
+
+    try {
+      const response = await api.get('/investments/portfolio/dca-reminder')
+      dcaReminder.value = response.data?.reminder ?? null
+      return dcaReminder.value
+    } catch (err) {
+      error.value = err.response?.data?.error || 'Failed to fetch DCA reminder'
+      throw err
+    } finally {
+      dcaReminderLoading.value = false
+    }
+  }
+
+  async function saveDcaReminder(data) {
+    dcaReminderLoading.value = true
+    error.value = null
+
+    try {
+      const response = await api.put('/investments/portfolio/dca-reminder', data)
+      dcaReminder.value = response.data?.reminder ?? null
+      return dcaReminder.value
+    } catch (err) {
+      error.value = err.response?.data?.error || 'Failed to save DCA reminder'
+      throw err
+    } finally {
+      dcaReminderLoading.value = false
+    }
+  }
+
+  async function completeDcaReminder() {
+    dcaReminderLoading.value = true
+    error.value = null
+
+    try {
+      const response = await api.post('/investments/portfolio/dca-reminder/complete')
+      dcaReminder.value = response.data?.reminder ?? null
+      return dcaReminder.value
+    } catch (err) {
+      error.value = err.response?.data?.error || 'Failed to complete DCA reminder'
+      throw err
+    } finally {
+      dcaReminderLoading.value = false
+    }
+  }
+
+  async function deleteDcaReminder() {
+    dcaReminderLoading.value = true
+    error.value = null
+
+    try {
+      await api.delete('/investments/portfolio/dca-reminder')
+      dcaReminder.value = null
+      return true
+    } catch (err) {
+      error.value = err.response?.data?.error || 'Failed to delete DCA reminder'
+      throw err
+    } finally {
+      dcaReminderLoading.value = false
+    }
+  }
+
   async function refreshPrices() {
     loading.value = true
     error.value = null
@@ -664,6 +730,8 @@ export const useInvestmentsStore = defineStore('investments', () => {
     portfolioRebalance.value = null
     portfolioAlertSummary.value = null
     portfolioPreferences.value = null
+    dcaReminder.value = null
+    dcaReminderLoading.value = false
     searchHistory.value = []
     screenerDiscover.value = null
     screenerDiscoverLoading.value = false
@@ -690,6 +758,8 @@ export const useInvestmentsStore = defineStore('investments', () => {
     portfolioRebalance,
     portfolioAlertSummary,
     portfolioPreferences,
+    dcaReminder,
+    dcaReminderLoading,
     searchHistory,
     screenerDiscover,
     screenerDiscoverLoading,
@@ -745,6 +815,10 @@ export const useInvestmentsStore = defineStore('investments', () => {
     fetchPortfolioAlerts,
     fetchPortfolioPreferences,
     updatePortfolioPreferences,
+    fetchDcaReminder,
+    saveDcaReminder,
+    completeDcaReminder,
+    deleteDcaReminder,
     refreshPrices,
 
     // Screener

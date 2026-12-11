@@ -13,6 +13,8 @@ const { generateCsrfToken } = require('../middleware/csrf');
 const { clearAuthCookies, setAuthCookies } = require('../utils/authCookies');
 const jobQueue = require('../utils/jobQueue');
 const { queueVerificationEmail, applyNewUserTrial } = require('../services/newUserSetup');
+const { revokeAllUserCredentials } = require('../services/credentialRevocation.service');
+const db = require('../config/database');
 
 const PROTECTED_EMAIL = (process.env.DEMO_EMAIL || 'demo@example.com').toLowerCase();
 
@@ -732,8 +734,12 @@ const authController = {
       }
 
       const hashedPassword = await bcrypt.hash(password, 10);
-      await User.updatePassword(user.id, hashedPassword);
-      await refreshTokenService.revokeUserTokens(user.id, 'password_reset');
+      // Atomically set the new password, revoke every session (session_version
+      // bump) and every refresh token, OAuth grant and API key.
+      await db.withTransaction(async (client) => {
+        await User.updatePassword(user.id, hashedPassword, client);
+        await revokeAllUserCredentials(user.id, 'password_reset', client);
+      });
       clearAuthUserCache(user.id);
 
       res.json({ message: 'Password has been reset successfully' });

@@ -26,6 +26,7 @@ function feedRow(overrides = {}) {
     token_hash: 'a'.repeat(64),
     include_earnings: true,
     include_watchlists: true,
+    include_dca_reminders: true,
     weekly_review_enabled: false,
     weekly_review_day: 0,
     weekly_review_time: '17:00',
@@ -121,12 +122,13 @@ describe('settings', () => {
     const base = service.DEFAULT_SETTINGS;
     expect(service.validateSettingsInput(null, base).error).toBeTruthy();
     expect(service.validateSettingsInput({ includeEarnings: 'yes' }, base).error).toMatch(/includeEarnings/);
+    expect(service.validateSettingsInput({ includeDcaReminders: 'yes' }, base).error).toMatch(/includeDcaReminders/);
     expect(service.validateSettingsInput({ weeklyReviewDay: 7 }, base).error).toMatch(/weeklyReviewDay/);
     expect(service.validateSettingsInput({ weeklyReviewDay: 1.5 }, base).error).toMatch(/weeklyReviewDay/);
     expect(service.validateSettingsInput({ weeklyReviewTime: '24:00' }, base).error).toMatch(/weeklyReviewTime/);
     expect(service.validateSettingsInput({ weeklyReviewTime: '9:00' }, base).error).toMatch(/weeklyReviewTime/);
-    expect(service.validateSettingsInput({ weeklyReviewEnabled: true, weeklyReviewDay: 5, weeklyReviewTime: '16:30' }, base).settings)
-      .toEqual({ ...base, weeklyReviewEnabled: true, weeklyReviewDay: 5, weeklyReviewTime: '16:30' });
+    expect(service.validateSettingsInput({ includeDcaReminders: false, weeklyReviewEnabled: true, weeklyReviewDay: 5, weeklyReviewTime: '16:30' }, base).settings)
+      .toEqual({ ...base, includeDcaReminders: false, weeklyReviewEnabled: true, weeklyReviewDay: 5, weeklyReviewTime: '16:30' });
   });
 
   test('updateSettings merges a partial update with the stored row', async () => {
@@ -137,8 +139,9 @@ describe('settings', () => {
     ]);
     const { status, error } = await service.updateSettings(USER_ID, { weeklyReviewEnabled: true });
     expect(error).toBeUndefined();
-    expect(params).toEqual([USER_ID, true, false, true, 0, '17:00']);
+    expect(params).toEqual([USER_ID, true, false, true, true, 0, '17:00']);
     expect(status.settings.weeklyReviewEnabled).toBe(true);
+    expect(status.settings.includeDcaReminders).toBe(true);
   });
 
   test('updateSettings returns a validation error without writing', async () => {
@@ -302,5 +305,110 @@ describe('renderFeed', () => {
       { now: new Date('2026-12-05T20:00:00Z') }
     );
     expect(logicalLines(ics)).toContain('DTSTART:20261206T000000Z'); // 09:00 JST
+  });
+
+  test('renders recurring DCA reminder occurrences as all-day events', async () => {
+    routeQueries([
+      [/FROM dca_reminders/, () => ({
+        rows: [{
+          id: 'dca-1',
+          user_id: USER_ID,
+          enabled: true,
+          cadence: 'biweekly',
+          next_due_date: '2026-12-05',
+          amount: '500.00',
+          symbols: ['VTI', 'VXUS'],
+          notes: 'Roth IRA recurring buy',
+          notify_in_app: true
+        }]
+      })]
+    ]);
+
+    const ics = await service.renderFeed(
+      feedRow({ include_earnings: false, include_dca_reminders: true }),
+      { now }
+    );
+    const lines = logicalLines(ics);
+
+    expect(lines).toContain('SUMMARY:DCA reminder: $500 (VTI\\, VXUS)');
+    expect(lines).toContain('DTSTART;VALUE=DATE:20261205');
+    expect(lines).toContain('DTSTART;VALUE=DATE:20261219');
+    expect(lines).toContain('DTSTART;VALUE=DATE:20270102');
+    expect(lines).toContain('DTSTART;VALUE=DATE:20270116');
+    expect(lines).toContain('DTSTART;VALUE=DATE:20270130');
+    expect(lines).toContain('URL:https://app.example.com/investments');
+    const desc = lines.find(l => l.startsWith('DESCRIPTION:Cadence: Biweekly'));
+    expect(desc).toContain('Target amount: $500');
+    expect(desc).toContain('Symbols: VTI\\, VXUS');
+    expect(desc).toContain('Notes: Roth IRA recurring buy');
+    expect(desc).toContain('Open in TradeTally: https://app.example.com/investments');
+
+    const uids = lines.filter(l => l.startsWith('UID:dca-reminder-'));
+    expect(uids).toHaveLength(5);
+    expect(uids[0]).toMatch(/^UID:dca-reminder-2026-12-05-[a-f0-9]{16}@calendar\.tradetally$/);
+  });
+
+  test('keeps a recently overdue DCA reminder and advances without flooding skipped periods', async () => {
+    routeQueries([
+      [/FROM dca_reminders/, () => ({
+        rows: [{
+          id: 'dca-1',
+          user_id: USER_ID,
+          enabled: true,
+          cadence: 'weekly',
+          next_due_date: '2026-11-15', // 16 days overdue relative to 2026-12-01
+          amount: '250.50',
+          symbols: ['VOO', 'QQQ', 'BND', 'SCHD'],
+          notes: null,
+          notify_in_app: true
+        }]
+      })]
+    ]);
+
+    const ics = await service.renderFeed(
+      feedRow({ include_earnings: false, include_dca_reminders: true }),
+      { now }
+    );
+    const lines = logicalLines(ics);
+
+    expect(lines).toContain('SUMMARY:DCA reminder: $250.50 (VOO\\, QQQ\\, BND +1)');
+    // Keeps the actual overdue due date, skips Nov 22 & Nov 29, then resumes Dec 6
+    expect(lines).toContain('DTSTART;VALUE=DATE:20261115');
+    expect(lines).not.toContain('DTSTART;VALUE=DATE:20261122');
+    expect(lines).not.toContain('DTSTART;VALUE=DATE:20261129');
+    expect(lines).toContain('DTSTART;VALUE=DATE:20261206');
+    expect(lines.some(l => l.includes('Status: Overdue'))).toBe(true);
+  });
+
+  test('omits DCA reminders when paused or turned off in feed settings', async () => {
+    routeQueries([
+      [/FROM dca_reminders/, () => ({
+        rows: [{
+          id: 'dca-1',
+          user_id: USER_ID,
+          enabled: false,
+          cadence: 'monthly',
+          next_due_date: '2026-12-10',
+          amount: '500',
+          symbols: ['VOO'],
+          notes: null,
+          notify_in_app: true
+        }]
+      })]
+    ]);
+
+    const pausedIcs = await service.renderFeed(
+      feedRow({ include_earnings: false, include_dca_reminders: true }),
+      { now }
+    );
+    expect(pausedIcs).not.toContain('DCA reminder');
+
+    db.query.mockClear();
+    const optedOutIcs = await service.renderFeed(
+      feedRow({ include_earnings: false, include_dca_reminders: false }),
+      { now }
+    );
+    expect(optedOutIcs).not.toContain('DCA reminder');
+    expect(db.query.mock.calls.some(([sql]) => /dca_reminders/.test(sql))).toBe(false);
   });
 });

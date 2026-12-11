@@ -44,6 +44,14 @@
             cta-route="markets"
         />
 
+        <StickyFilterBar
+            v-if="hasAccess"
+            v-model:overlay-open="filterOverlayOpen"
+            :filters="filters"
+            :anchor="filterCardRef"
+            overlay
+        />
+
         <!-- Pro Tier Gate -->
         <ProUpgradePrompt
             v-if="!hasAccess"
@@ -74,9 +82,13 @@
                 </div>
             </div>
             <!-- Filters -->
-            <div class="card">
+            <div ref="filterCardRef" class="card">
                 <div class="card-body">
-                    <TradeFilters @filter="handleFilter" />
+                    <!-- Moves into the sticky bar's overlay while it is open
+                         (same instance, so filter state is shared) -->
+                    <Teleport defer :to="`#${FILTER_OVERLAY_TARGET}`" :disabled="!filterOverlayOpen">
+                        <TradeFilters @filter="handleFilter" />
+                    </Teleport>
 
                     <!-- Analyze History Button -->
                     <div
@@ -1490,6 +1502,7 @@ import { useGlobalAccountFilter } from "@/composables/useGlobalAccountFilter";
 import ProUpgradePrompt from "@/components/ProUpgradePrompt.vue";
 import MdiIcon from "@/components/MdiIcon.vue";
 import TradeFilters from "@/components/trades/TradeFilters.vue";
+import StickyFilterBar, { FILTER_OVERLAY_TARGET } from "@/components/common/StickyFilterBar.vue";
 import BaseSelect from "@/components/common/BaseSelect.vue";
 import BehavioralRevengeTrading from "@/components/behavioral/BehavioralRevengeTrading.vue";
 import SessionActivityTimeline from "@/components/behavioral/SessionActivityTimeline.vue";
@@ -1739,7 +1752,11 @@ const applyFilters = async () => {
 };
 
 // Handle filter changes from TradeFilters component
+const filterOverlayOpen = ref(false);
+const filterCardRef = ref(null);
+
 const handleFilter = (newFilters) => {
+    filterOverlayOpen.value = false;
     // Directly apply the filters from TradeFilters component
     filters.value = { ...newFilters };
 

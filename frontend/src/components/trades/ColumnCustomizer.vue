@@ -165,6 +165,7 @@ const defaultColumns = [
   { key: 'unrealizedPnl', label: 'Unrealized', visible: false },
   { key: 'confidence', label: 'Confidence', visible: true },
   { key: 'quality', label: 'Quality', visible: true },
+  { key: 'playbookReview', label: 'Playbook Review', visible: false },
   { key: 'sector', label: 'Sector', visible: false },
   { key: 'status', label: 'Status', visible: true },
   { key: 'comments', label: 'Comments', visible: false },

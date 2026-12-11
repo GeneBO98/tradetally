@@ -1,5 +1,11 @@
 <template>
   <div class="content-wrapper py-8">
+    <StickyFilterBar
+      v-model:overlay-open="filterOverlayOpen"
+      :filters="filters"
+      :anchor="filterCardRef"
+      overlay
+    />
     <div class="mb-8">
       <h1 class="heading-page">Analytics</h1>
       <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
@@ -12,7 +18,7 @@
     <div class="space-y-8">
       <!-- Filters: collapsed by default so the charts (the point of this
            page) aren't pushed below the fold by a permanently open panel. -->
-      <div class="card">
+      <div ref="filterCardRef" class="card">
         <div class="card-body">
           <button
             type="button"
@@ -34,11 +40,14 @@
             />
           </button>
 
-          <div v-if="filtersExpanded" class="mt-4">
+          <div v-if="filtersExpanded || filterOverlayOpen" :class="filtersExpanded ? 'mt-4' : ''">
             <!-- :auto-apply-on-mount="false" prevents the mount-time emit from
                  double-fetching: loadData() already restores saved filters from
                  localStorage and runs the full fetch batch via applyFilters(). -->
-            <TradeFilters :auto-apply-on-mount="false" @filter="handleFilter" />
+            <!-- Moves into the sticky bar's overlay while it is open (same instance, same state). -->
+            <Teleport defer :to="`#${FILTER_OVERLAY_TARGET}`" :disabled="!filterOverlayOpen">
+              <TradeFilters :auto-apply-on-mount="false" @filter="handleFilter" />
+            </Teleport>
           </div>
 
           <!-- Toolbar: display mode on the left, layout and AI actions on the right. -->
@@ -191,6 +200,11 @@
             <!-- What-If Mistake Simulator -->
             <template v-else-if="element.id === 'what-if-simulator'">
               <WhatIfSimulatorCard data-tour="what-if-simulator" :filter-params="whatIfFilterParams" />
+            </template>
+
+            <!-- Monte Carlo & Risk of Ruin -->
+            <template v-else-if="element.id === 'monte-carlo'">
+              <MonteCarloCard :filter-params="whatIfFilterParams" />
             </template>
 
             <!-- Performance Chart -->
@@ -740,11 +754,13 @@ import { useProAccess } from '@/composables/useProAccess'
 import OverviewStats from '@/components/analytics/OverviewStats.vue'
 import DetailedStats from '@/components/analytics/DetailedStats.vue'
 const WhatIfSimulatorCard = defineAsyncComponent(() => import('@/components/analytics/WhatIfSimulatorCard.vue'))
+const MonteCarloCard = defineAsyncComponent(() => import('@/components/analytics/MonteCarloCard.vue'))
 const TagPerformanceTable = defineAsyncComponent(() => import('@/components/analytics/TagPerformanceTable.vue'))
 const StrategyPerformanceTable = defineAsyncComponent(() => import('@/components/analytics/StrategyPerformanceTable.vue'))
 const HourOfDayTable = defineAsyncComponent(() => import('@/components/analytics/HourOfDayTable.vue'))
 const TagManagement = defineAsyncComponent(() => import('@/components/trades/TagManagement.vue'))
 const TradeFilters = defineAsyncComponent(() => import('@/components/trades/TradeFilters.vue'))
+import StickyFilterBar, { FILTER_OVERLAY_TARGET } from '@/components/common/StickyFilterBar.vue'
 import OnboardingCard from '@/components/onboarding/OnboardingCard.vue'
 const AIReportRenderer = defineAsyncComponent(() => import('@/components/ai/AIReportRenderer.vue'))
 const AIConversationPanel = defineAsyncComponent(() => import('@/components/ai/AIConversationPanel.vue'))
@@ -777,6 +793,8 @@ const rValueMode = ref(false)
 // Filter panel collapse state + badge count (matches the Trades/Dashboard
 // labeled-button pattern).
 const filtersExpanded = ref(false)
+const filterOverlayOpen = ref(false)
+const filterCardRef = ref(null)
 const activeFilterCount = ref(0)
 const performancePeriod = ref('daily')
 const userSettings = ref(null)
@@ -963,6 +981,7 @@ const chartDefinitions = [
   { id: 'overview', title: 'Overview Stats', defaultSize: 'full', category: 'stats', tab: 'overview' },
   { id: 'detailed-stats', title: 'Detailed Stats', defaultSize: 'full', category: 'stats', tab: 'overview' },
   { id: 'what-if-simulator', title: 'What-If Mistake Simulator', defaultSize: 'full', category: 'charts', tab: 'overview' },
+  { id: 'monte-carlo', title: 'Monte Carlo & Risk of Ruin', defaultSize: 'full', category: 'charts', tab: 'overview' },
   { id: 'performance-chart', title: 'Performance Over Time', defaultSize: 'full', category: 'charts', tab: 'time' },
   { id: 'sector-performance', title: 'Sector Performance', defaultSize: 'full', category: 'charts', tab: 'symbol' },
   { id: 'drawdown-chart', title: 'Drawdown Analysis', defaultSize: 'half', category: 'charts', tab: 'time' },
@@ -2296,6 +2315,7 @@ async function fetchDrawdownData() {
 // TradeFilters only sends non-empty values, so we need to treat newFilters as the complete active filter set
 async function handleFilter(newFilters) {
   console.log('[AnalyticsView] handleFilter received:', newFilters)
+  filterOverlayOpen.value = false
 
   // TradeFilters only emits non-empty values, so their count is the badge.
   activeFilterCount.value = Object.entries(newFilters || {}).filter(([key]) => key !== 'date_preset').map(([, value]) => value).filter(

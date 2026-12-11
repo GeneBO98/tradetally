@@ -37,7 +37,7 @@
     </div>
 
     <p v-if="tradeId && !aiStore.hasActiveSession" class="text-sm text-gray-600 dark:text-gray-400 mb-4">
-      Attached screenshots will be sent to your configured AI provider for visual analysis when using Gemini, OpenAI, or Claude. Up to five recent screenshots are included. Other providers use text and attachment references.
+      Attached screenshots will be sent to your configured AI provider for visual analysis when using Gemini, OpenAI, Claude, or a vision-capable self-hosted/OpenAI-compatible provider (Ollama, LM Studio, Local, Custom). Up to five recent screenshots are included. Other providers use text and attachment references.
     </p>
     <div v-if="screenshot_context" class="text-sm text-gray-600 dark:text-gray-400 mb-4" role="status">
       <p>Screenshots included: {{ screenshot_context.included_count }}. Skipped: {{ screenshot_context.skipped_count }}.</p>

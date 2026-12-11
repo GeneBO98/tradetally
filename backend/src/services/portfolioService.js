@@ -5,6 +5,7 @@ const alphaVantage = require('../utils/alphaVantage');
 const historicalPriceCache = require('../utils/historicalPriceCache');
 const HoldingsService = require('./holdingsService');
 const NotificationService = require('./notificationService');
+const DcaReminderService = require('./dcaReminderService');
 const TierService = require('./tierService');
 const { calculateTimeWeightedReturn } = require('./retirementCalculator');
 
@@ -1006,6 +1007,12 @@ class PortfolioService {
       snapshots.push({ accountIdentifier, snapshotDate: effectiveDate });
     }
 
+    try {
+      await DcaReminderService.evaluateDueReminder(userId, { referenceDate: effectiveDate });
+    } catch (error) {
+      console.warn('[PORTFOLIO] Daily DCA reminder evaluation failed:', error.message);
+    }
+
     return {
       userId,
       snapshotDate: effectiveDate,
@@ -1113,16 +1120,25 @@ class PortfolioService {
 
   static async evaluateAlerts(userId, options = {}) {
     const preferences = await this.getPreferences(userId);
+    const alerts = [];
+
+    try {
+      const dcaAlert = await DcaReminderService.evaluateDueReminder(userId);
+      if (dcaAlert) {
+        alerts.push(dcaAlert);
+      }
+    } catch (error) {
+      console.warn('[PORTFOLIO] DCA reminder evaluation failed:', error.message);
+    }
+
     if (!preferences.alertsEnabled) {
-      return [];
+      return alerts;
     }
 
     const [rebalance, performance] = await Promise.all([
       this.getRebalancePlan(userId, options),
       this.getPerformance(userId, { ...options, period: '6M' })
     ]);
-
-    const alerts = [];
 
     for (const position of rebalance.positions) {
       if (position.driftPercent === null || Math.abs(position.driftPercent) < preferences.driftThresholdPercent) {

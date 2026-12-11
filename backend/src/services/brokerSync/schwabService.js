@@ -16,6 +16,8 @@ const Trade = require('../../models/Trade');
 const BrokerConnection = require('../../models/BrokerConnection');
 const AnalyticsCache = require('../analyticsCache');
 const OptionStrategyGroupingService = require('../optionStrategyGroupingService');
+const BrokerTradeExclusions = require('../brokerTradeExclusions');
+const { executionIdentityMatches } = require('../../utils/csv/dedup');
 const db = require('../../config/database');
 
 // 8 alphanumerics + check digit; matches the pattern Trade.create uses to
@@ -138,8 +140,27 @@ class SchwabService {
 
   _getPositionKey(tx) {
     const accountIdentifier = tx.accountIdentifier || 'default';
-    const instrumentIdentifier = tx.matchingSymbol || tx.symbol;
-    return JSON.stringify([accountIdentifier, instrumentIdentifier]);
+    return JSON.stringify([accountIdentifier, this._instrumentIdentifier(tx)]);
+  }
+
+  /**
+   * Options are keyed by contract terms rather than Schwab's padded OCC
+   * symbol, so a lot rebuilt from a stored row (which keeps the underlying
+   * ticker as its symbol) lines up with the broker's closing fill.
+   */
+  _instrumentIdentifier(tx) {
+    if (tx.instrumentType === 'option' && tx.underlyingSymbol && tx.expirationDate &&
+        tx.optionType && tx.strikePrice !== null && tx.strikePrice !== undefined &&
+        Number.isFinite(Number(tx.strikePrice))) {
+      return [
+        'OPTION',
+        String(tx.underlyingSymbol).toUpperCase(),
+        this._extractDateString(tx.expirationDate),
+        String(tx.optionType).toLowerCase(),
+        Number(tx.strikePrice)
+      ].join('|');
+    }
+    return tx.matchingSymbol || tx.symbol;
   }
 
   _parseSchwabOptionSymbol(symbol) {
@@ -351,6 +372,7 @@ class SchwabService {
     const allTransactions = [];
     const maxYears = 25;
     let consecutiveEmptyYears = 0;
+    let hadFetchError = false;
     const today = new Date();
 
     for (let yearOffset = 0; yearOffset < maxYears; yearOffset++) {
@@ -398,6 +420,7 @@ class SchwabService {
       } catch (error) {
         // If we get an error (like "no data available"), treat as empty year
         console.error(`[SCHWAB] Year ${yearOffset + 1} fetch error:`, error.response?.data?.message || error.message);
+        hadFetchError = true;
         consecutiveEmptyYears++;
         if (consecutiveEmptyYears >= 2) {
           console.log(`[SCHWAB] 2 consecutive empty/error years - stopping search`);
@@ -407,6 +430,11 @@ class SchwabService {
     }
 
     console.log(`[SCHWAB] Total fetched for account: ${allTransactions.length} transactions`);
+    // A year that failed leaves a hole in the history, so callers must not
+    // treat a fill missing from this result as gone at the broker.
+    if (hadFetchError) {
+      Object.defineProperty(allTransactions, 'incomplete', { value: true });
+    }
     return allTransactions;
   }
 
@@ -502,17 +530,22 @@ class SchwabService {
    * @param {Array} transactions - Raw Schwab transactions
    * @returns {Array} - Parsed trades (matched with entry and exit)
    */
-  parseTransactions(transactions) {
-    // First, extract valid trade transactions
-    const validTransactions = [];
-    for (const tx of transactions) {
-      const parsed = this.parseTransactionDetails(tx);
-      if (parsed) {
-        validTransactions.push(parsed);
-      }
-    }
+  parseTransactions(transactions, options = {}) {
+    // A multi-leg order (a vertical spread) can carry every leg in one
+    // transaction, so each security transfer item becomes its own fill.
+    const parsedByTransaction = transactions.map(tx => ({ tx, legs: this.parseTransactionLegs(tx) }));
+    const validTransactions = this._collapseRepeatedOrderLegs(parsedByTransaction);
 
     console.log(`[SCHWAB] Found ${validTransactions.length} valid trade transactions`);
+
+    // Open lots stored by an earlier sync whose opening fill is outside this
+    // fetch window. Without them a close inside the window has nothing to
+    // match and lands as a standalone close-only trade.
+    const seeded = this._seedStoredOpenLots(options.storedOpenRows || [], validTransactions, options.coverage);
+    if (seeded.length > 0) {
+      console.log(`[SCHWAB] Seeded ${seeded.length} stored open lots from earlier syncs`);
+      validTransactions.push(...seeded);
+    }
 
     // Sort by time (oldest first for FIFO matching)
     validTransactions.sort((a, b) => this._compareTransactionsForMatching(a, b));
@@ -523,6 +556,150 @@ class SchwabService {
     console.log(`[SCHWAB] Matched into ${trades.length} complete trades`);
 
     return trades;
+  }
+
+  _legSignature(leg) {
+    return [leg.matchingSymbol, leg.positionEffect || '', leg.side, leg.quantity, leg.price].join('|');
+  }
+
+  /**
+   * Schwab can report a multi-leg order as one transaction per leg where
+   * every transaction lists all of the order's legs. Reading only the first
+   * leg of each turned a spread close (sell .35 / buy .07) into two identical
+   * sells at .35, and reading every leg of each would double the order. When
+   * all of an order's transactions list the same legs and there is one
+   * transaction per leg, keep each leg once and pool the order's costs.
+   */
+  _collapseRepeatedOrderLegs(parsedByTransaction) {
+    const groups = new Map();
+    const ungrouped = [];
+    for (const entry of parsedByTransaction) {
+      if (entry.legs.length === 0) continue;
+      const orderId = entry.tx.orderId;
+      if (orderId === undefined || orderId === null || orderId === '') {
+        ungrouped.push(entry);
+        continue;
+      }
+      const key = `${entry.tx._accountIdentifier || ''}|${orderId}`;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(entry);
+    }
+
+    const legs = ungrouped.flatMap(entry => entry.legs);
+    for (const entries of groups.values()) {
+      const signatures = entries.map(entry => entry.legs.map(leg => this._legSignature(leg)).sort().join(';'));
+      const legCount = entries[0].legs.length;
+      const repeated = entries.length > 1 && legCount > 1 && entries.length === legCount &&
+        signatures.every(signature => signature === signatures[0]);
+      if (!repeated) {
+        legs.push(...entries.flatMap(entry => entry.legs));
+        continue;
+      }
+
+      const sum = field => entries.reduce((total, entry) => total + entry.legs.reduce((legTotal, leg) => legTotal + (Number(leg[field]) || 0), 0), 0);
+      const hasNetAmount = entries.some(entry => entry.tx.netAmount !== undefined && entry.tx.netAmount !== null);
+      const totals = {
+        commission: sum('commission'),
+        fees: sum('fees'),
+        netAmount: hasNetAmount
+          ? entries.reduce((total, entry) => total + (Number(entry.tx.netAmount) || 0), 0)
+          : entries[0].tx.netAmount
+      };
+      const kept = entries[0].legs.map(leg => ({ ...leg }));
+      this._apportionLegCosts(kept, totals);
+      console.log(`[SCHWAB] Order ${entries[0].tx.orderId}: ${entries.length} transactions repeat the same ${legCount} legs; keeping each leg once`);
+      legs.push(...kept);
+    }
+    return legs;
+  }
+
+  /** Split an order's commission, fees and net amount across its legs by notional. */
+  _apportionLegCosts(legs, totals) {
+    const weights = legs.map(leg =>
+      Math.abs(leg.price * leg.quantity * (leg.instrumentType === 'option' ? 100 : 1)));
+    const totalWeight = weights.reduce((sum, weight) => sum + weight, 0);
+    legs.forEach((leg, index) => {
+      const share = legs.length === 1 ? 1 : (totalWeight > 0 ? weights[index] / totalWeight : 1 / legs.length);
+      leg.commission = totals.commission * share;
+      leg.fees = totals.fees * share;
+      leg.netAmount = totals.netAmount === undefined || totals.netAmount === null
+        ? totals.netAmount
+        : (legs.length === 1 ? totals.netAmount : totals.netAmount * share);
+    });
+  }
+
+  /**
+   * Turn this connection's stored open rows into OPENING fills for the FIFO
+   * matcher, but only when the opening order is not already in the fetched
+   * window (that would double the lot). Rows a user partly closed by hand or
+   * that carry no broker order IDs are left alone.
+   */
+  _seedStoredOpenLots(storedOpenRows, fetchedTransactions, coverage = null) {
+    const fetchedOpenings = new Set(fetchedTransactions
+      .filter(tx => tx.positionEffect === 'OPENING' && tx.orderId)
+      .map(tx => `${this._getPositionKey(tx)}|${tx.orderId}`));
+    const seeded = [];
+
+    for (const row of storedOpenRows) {
+      let executions = row.executions;
+      if (typeof executions === 'string') {
+        try { executions = JSON.parse(executions); } catch { executions = []; }
+      }
+      if (!Array.isArray(executions) || executions.length === 0) continue;
+      const entries = executions.filter(execution =>
+        execution.type === 'entry' && this._executionOrderId(execution) && execution.datetime);
+      const exits = executions.filter(execution => execution.type === 'exit');
+      if (entries.length + exits.length !== executions.length) continue;
+      // A lot the user closed by hand is seeded too, so its broker close
+      // finds it and is recognised as already recorded. Only whole hand
+      // closes qualify: a partly hand-closed open row is ambiguous.
+      if (exits.length > 0) {
+        if (exits.some(execution => this._executionOrderId(execution))) continue;
+        if (this._isOpenRow(row)) continue;
+        const exitQuantity = exits.reduce((sum, execution) => sum + Number(execution.quantity || 0), 0);
+        if (Math.abs(exitQuantity - Number(row.quantity)) > 0.0001) continue;
+        // Only when the hand close falls inside this fetch: a lot whose broker
+        // close predates the window would otherwise sit in the queue and
+        // swallow a later close of the same contract. A day of slack covers
+        // hand-typed times.
+        const window = coverage?.get?.(row.account_identifier);
+        const latestExit = Math.max(...exits.map(execution => new Date(execution.datetime).getTime()));
+        if (!window || !Number.isFinite(latestExit) || latestExit < window.from - 24 * 60 * 60 * 1000) continue;
+      }
+      const entryQuantity = entries.reduce((sum, execution) => sum + Number(execution.quantity || 0), 0);
+      if (Math.abs(entryQuantity - Number(row.quantity)) > 0.0001) continue;
+
+      const instrumentType = row.instrument_type || 'stock';
+      const lots = entries.map(execution => {
+        const time = new Date(execution.datetime);
+        if (Number.isNaN(time.getTime())) return null;
+        return {
+          symbol: String(row.symbol).toUpperCase(),
+          side: row.side,
+          quantity: Number(execution.quantity),
+          price: Number(execution.price),
+          time: time.toISOString(),
+          matchingSymbol: String(row.symbol).toUpperCase(),
+          positionEffect: 'OPENING',
+          commission: Number(execution.commission) || 0,
+          fees: Number(execution.fees) || 0,
+          netAmount: null,
+          instrumentType,
+          optionType: row.option_type || null,
+          strikePrice: row.strike_price != null ? Number(row.strike_price) : null,
+          expirationDate: row.expiration_date ? this._extractDateString(row.expiration_date) : null,
+          underlyingSymbol: instrumentType === 'option' ? (row.underlying_symbol || row.symbol) : null,
+          cusip: null,
+          orderId: String(execution.orderId ?? execution.order_id),
+          accountIdentifier: row.account_identifier || undefined,
+          seeded: true
+        };
+      });
+      if (lots.some(lot => !lot || !(lot.quantity > 0) || !(lot.price > 0))) continue;
+      if (lots.some(lot => fetchedOpenings.has(`${this._getPositionKey(lot)}|${lot.orderId}`))) continue;
+      seeded.push(...lots);
+    }
+    return seeded;
   }
 
   /**
@@ -599,7 +776,9 @@ class SchwabService {
           cusip: tx.cusip,
           orderId: tx.orderId,
           accountIdentifier: tx.accountIdentifier,
-          roundTripId: roundTripCounters[positionKey]
+          roundTripId: roundTripCounters[positionKey],
+          seeded: tx.seeded === true,
+          originalQty: tx.quantity
         });
       } else if (positionEffect === 'CLOSING') {
         // Match against open positions using FIFO
@@ -725,6 +904,8 @@ class SchwabService {
     // Add remaining open positions as open trades
     for (const [positionKey, positions] of Object.entries(openPositions)) {
       for (const pos of positions) {
+        // A stored lot nothing closed is already in the database as is.
+        if (pos.seeded && Math.abs(pos.qty - pos.originalQty) < 0.0001) continue;
         if (pos.qty > 0) {
           console.log(`[SCHWAB] Remaining open position: ${positionKey} qty=${pos.qty} side=${pos.side} time=${pos.time}`);
           rawTrades.push({
@@ -950,37 +1131,64 @@ class SchwabService {
   }
 
   /**
-   * Parse a single Schwab transaction into structured data
+   * Parse a single Schwab transaction into structured data. Returns its first
+   * security leg; parseTransactionLegs returns every leg.
    * @param {object} tx - Raw transaction from Schwab API
    * @returns {object|null} - Parsed transaction details or null if not valid
    */
   parseTransactionDetails(tx) {
+    return this.parseTransactionLegs(tx)[0] || null;
+  }
+
+  /**
+   * Parse every security leg of a Schwab transaction. A multi-leg option
+   * order can list each leg as its own transfer item; the transaction's fee
+   * items and net amount are split across the legs so totals are unchanged.
+   * @param {object} tx - Raw transaction from Schwab API
+   * @returns {Array} - Parsed legs (empty when the transaction is not a trade)
+   */
+  parseTransactionLegs(tx) {
     // Only process TRADE type transactions
     if (tx.type !== 'TRADE') {
       // Log non-TRADE transactions to help debug TOS issues
       if (tx.type && tx.transferItems?.[0]?.instrument?.symbol) {
         console.log(`[SCHWAB] Skipping non-TRADE transaction: type=${tx.type}, symbol=${tx.transferItems[0].instrument.symbol}`);
       }
-      return null;
+      return [];
     }
 
     // Get the transfer items (contains instrument and trade details)
     const transferItems = tx.transferItems || [];
     if (transferItems.length === 0) {
-      return null;
+      return [];
     }
 
-    // Find the actual security transfer item (not fees/commissions)
-    const item = transferItems.find(ti =>
-      ti.instrument &&
-      ti.instrument.assetType &&
-      !ti.feeType
-    );
-
-    if (!item) {
-      return null;
+    // Security transfer items (not fees/commissions), one per leg
+    const legs = transferItems
+      .filter(ti => ti.instrument && ti.instrument.assetType && !ti.feeType)
+      .map(item => this._parseTransferItem(tx, item))
+      .filter(Boolean);
+    if (legs.length === 0) {
+      return [];
     }
 
+    // Extract commission from transferItems with feeType = COMMISSION
+    let commission = 0;
+    let fees = 0;
+    for (const ti of transferItems) {
+      if (ti.feeType === 'COMMISSION') {
+        commission += Math.abs(parseFloat(ti.cost) || 0);
+      } else if (ti.feeType) {
+        fees += Math.abs(parseFloat(ti.cost) || 0);
+      }
+    }
+
+    // Net amount from transaction (includes P&L for closing trades)
+    this._apportionLegCosts(legs, { commission, fees, netAmount: tx.netAmount });
+    return legs;
+  }
+
+  _parseTransferItem(tx, item) {
     const instrument = item.instrument || {};
     const assetType = instrument.assetType?.toUpperCase();
 
@@ -1019,22 +1227,13 @@ class SchwabService {
       return null;
     }
 
-    // Determine side from positionEffect and amount
-    let side;
-    const positionEffect = item.positionEffect;
-
+    // Side is the fill direction, from the amount sign:
     // OPENING with positive amount = buy/long entry
     // OPENING with negative amount = short entry
     // CLOSING with positive amount = buy to cover (closing short)
     // CLOSING with negative amount = sell (closing long)
-    if (positionEffect === 'OPENING') {
-      side = amount > 0 ? 'long' : 'short';
-    } else if (positionEffect === 'CLOSING') {
-      side = amount > 0 ? 'long' : 'short';
-    } else {
-      // Default based on amount sign
-      side = amount > 0 ? 'long' : 'short';
-    }
+    const positionEffect = item.positionEffect;
+    const side = amount > 0 ? 'long' : 'short';
 
     // Determine instrument type
     let instrumentType = 'stock';
@@ -1061,24 +1260,9 @@ class SchwabService {
     }
 
     const quantity = Math.abs(amount);
-
-    // Extract commission from transferItems with feeType = COMMISSION
-    let commission = 0;
-    let fees = 0;
-    for (const ti of transferItems) {
-      if (ti.feeType === 'COMMISSION') {
-        commission += Math.abs(parseFloat(ti.cost) || 0);
-      } else if (ti.feeType) {
-        fees += Math.abs(parseFloat(ti.cost) || 0);
-      }
-    }
-
     const time = this._getTransactionTime(tx);
 
-    // Net amount from transaction (includes P&L for closing trades)
-    const netAmount = tx.netAmount;
-
-    // Return transaction details for matching
+    // Costs and net amount are filled in by parseTransactionLegs.
     return {
       symbol,
       side,
@@ -1087,9 +1271,9 @@ class SchwabService {
       time,
       matchingSymbol,
       positionEffect, // OPENING or CLOSING
-      commission,
-      fees,
-      netAmount,
+      commission: 0,
+      fees: 0,
+      netAmount: tx.netAmount,
       instrumentType,
       optionType,
       strikePrice,
@@ -1149,6 +1333,9 @@ class SchwabService {
 
     // Fetch transactions only from included accounts, tagging each with the account identifier
     let allTransactions = [];
+    // Accounts whose fetch succeeded, with the earliest and latest trade time
+    // seen. Stale close-only rows are only reconciled inside this coverage.
+    const coverage = new Map();
     for (const account of includedAccounts) {
       const redactedAccount = this.redactAccountNumber(account.accountNumber);
       console.log(`[SCHWAB] Fetching transactions for account ${redactedAccount}...`);
@@ -1166,6 +1353,13 @@ class SchwabService {
         }));
         console.log(`[SCHWAB] Account ${redactedAccount}: ${transactions.length} transactions`);
         allTransactions = allTransactions.concat(taggedTransactions);
+        const tradeTimes = taggedTransactions
+          .filter(tx => tx.type === 'TRADE')
+          .map(tx => this._getTimeValue(this._getTransactionTime(tx)))
+          .filter(time => time !== null);
+        if (tradeTimes.length > 0 && !transactions.incomplete) {
+          coverage.set(redactedAccount, { from: Math.min(...tradeTimes), to: Math.max(...tradeTimes) });
+        }
       } catch (error) {
         console.error(`[SCHWAB] Failed to fetch account ${redactedAccount}:`, error.message);
         // Continue with other accounts
@@ -1181,8 +1375,10 @@ class SchwabService {
       });
     }
 
-    // Parse transactions to trades
-    const trades = this.parseTransactions(allTransactions);
+    // Parse transactions to trades, letting closes match lots stored by
+    // earlier syncs whose opening fills fall outside this window.
+    const storedOpenRows = await this.getStoredOpenRows(connection.userId, connection.id);
+    const trades = this.parseTransactions(allTransactions, { storedOpenRows, coverage });
     console.log(`[SCHWAB] Parsed ${trades.length} trades from ${allTransactions.length} transactions`);
 
     // Log trade breakdown for debugging TOS issues
@@ -1202,7 +1398,7 @@ class SchwabService {
     }
 
     // Import trades with connection ID for tracking
-    const result = await this.importTrades(connection.userId, connection.id, trades);
+    const result = await this.importTrades(connection.userId, connection.id, trades, { coverage });
 
     console.log(`[SCHWAB] Sync complete: ${result.imported} imported, ${result.duplicates} duplicates`);
 
@@ -1214,28 +1410,68 @@ class SchwabService {
    * @param {string} userId - User ID
    * @param {string} connectionId - Broker connection ID for tracking synced trades
    * @param {Array} trades - Parsed trades
+   * @param {object} options - { coverage: Map<account, {from, to}> of fetched trade times }
    */
-  async importTrades(userId, connectionId, trades) {
+  async importTrades(userId, connectionId, trades, options = {}) {
     let imported = 0;
+    let updated = 0;
     let skipped = 0;
     let failed = 0;
     let duplicates = 0;
 
     const existingTrades = await this.getExistingTrades(userId, trades);
     await this.annotateCusipAliases(userId, trades);
+    const exclusions = await BrokerTradeExclusions.list(userId, { brokerType: 'schwab' });
+    const connectionRows = await this.getConnectionPositionRows(userId, connectionId, trades);
+    const claimed = new Set();
 
-    for (const tradeData of trades) {
+    // A close claims the stored open snapshot of its lot before the open
+    // remainder of the same lot is considered.
+    const ordered = [...trades].sort((a, b) =>
+      Number(a.exitPrice === null || a.exitPrice === undefined) -
+      Number(b.exitPrice === null || b.exitPrice === undefined));
+
+    for (const tradeData of ordered) {
       try {
+        // A synced trade the user deleted stays deleted.
+        if (this.isExcludedTrade(tradeData, exclusions)) {
+          skipped++;
+          continue;
+        }
+
         // Check for duplicates
-        const isDuplicate = this.isDuplicateTrade(tradeData, existingTrades);
+        const isDuplicate = this.isDuplicateTrade(tradeData, existingTrades, connectionId);
 
         if (isDuplicate) {
           duplicates++;
           continue;
         }
 
+        const link = this.findStoredPosition(tradeData, connectionRows, claimed);
+
+        // The user already closed this lot by hand; a second synced close
+        // would count its P&L twice.
+        if (link?.type === 'manually_closed') {
+          console.log(`[SCHWAB] ${tradeData.symbol}: lot already closed by hand on trade ${link.row.id}; not importing a second close`);
+          duplicates++;
+          continue;
+        }
+
+        // Update the stored open position in place so it keeps its id,
+        // notes, tags and strategy instead of gaining a separate close.
+        if (link?.type === 'attach') {
+          await this.attachToStoredTrade(userId, link.row, tradeData);
+          claimed.add(link.row.id);
+          updated++;
+          existingTrades.push(this._existingTradeShape(tradeData, connectionId));
+          continue;
+        }
+
         // Add broker connection ID to track synced trades
         tradeData.brokerConnectionId = connectionId;
+        if (link?.type === 'inherit') {
+          this._inheritJournalFields(tradeData, link.row);
+        }
 
         // Create trade
         await Trade.create(userId, tradeData, {
@@ -1247,24 +1483,7 @@ class SchwabService {
         imported++;
 
         // Add the newly imported trade to existingTrades to prevent duplicates within same batch
-        existingTrades.push({
-          symbol: tradeData.symbol,
-          side: tradeData.side,
-          quantity: tradeData.quantity,
-          entry_price: tradeData.entryPrice,
-          exit_price: tradeData.exitPrice,
-          entry_time: tradeData.entryTime,
-          exit_time: tradeData.exitTime,
-          trade_date: tradeData.tradeDate,
-          pnl: tradeData.pnl,
-          executions: tradeData.executionData,
-          instrument_type: tradeData.instrumentType || 'stock',
-          strike_price: tradeData.strikePrice || null,
-          expiration_date: tradeData.expirationDate || null,
-          option_type: tradeData.optionType || null,
-          underlying_symbol: tradeData.underlyingSymbol || null,
-          account_identifier: tradeData.accountIdentifier || null
-        });
+        existingTrades.push(this._existingTradeShape(tradeData, connectionId));
       } catch (error) {
         console.error(`[SCHWAB] Failed to import trade:`, error.message);
         console.error(`[SCHWAB] Trade details:`, {
@@ -1280,6 +1499,24 @@ class SchwabService {
 
     await this.removeFullyClosedOpenSnapshots(userId, connectionId, trades);
 
+    // Only reconcile when every incoming trade landed: a failed insert must
+    // never cost the user the row it would have replaced.
+    let removed = 0;
+    if (failed === 0 && options.coverage) {
+      removed = await this.removeStaleCloseOnlyTrades(userId, connectionId, trades, options.coverage);
+    }
+
+    if (updated > 0) {
+      await db.query(`
+        INSERT INTO job_queue (type, data, priority, user_id, status)
+        SELECT kind, jsonb_build_object('userId', $1::text), 4, $1::uuid, 'pending'
+        FROM unnest(ARRAY['mae_recalc', 'quality_backfill']) AS kind
+        WHERE NOT EXISTS (
+          SELECT 1 FROM job_queue WHERE type = kind AND user_id = $1::uuid AND status = 'pending'
+        )
+      `, [userId]);
+    }
+
     await OptionStrategyGroupingService.rebuildUserGroupsSafe(userId, 'Schwab broker sync');
     console.log(`[SCHWAB] Invalidating analytics cache for user ${userId}`);
     await AnalyticsCache.invalidate(userId);
@@ -1292,7 +1529,326 @@ class SchwabService {
       });
     }
 
-    return { imported, skipped, failed, duplicates };
+    return { imported, updated, skipped, failed, duplicates, removed };
+  }
+
+  _existingTradeShape(tradeData, connectionId) {
+    return {
+      symbol: tradeData.symbol,
+      side: tradeData.side,
+      quantity: tradeData.quantity,
+      entry_price: tradeData.entryPrice,
+      exit_price: tradeData.exitPrice,
+      entry_time: tradeData.entryTime,
+      exit_time: tradeData.exitTime,
+      trade_date: tradeData.tradeDate,
+      pnl: tradeData.pnl,
+      executions: tradeData.executionData,
+      instrument_type: tradeData.instrumentType || 'stock',
+      strike_price: tradeData.strikePrice || null,
+      expiration_date: tradeData.expirationDate || null,
+      option_type: tradeData.optionType || null,
+      underlying_symbol: tradeData.underlyingSymbol || null,
+      account_identifier: tradeData.accountIdentifier || null,
+      broker_connection_id: connectionId
+    };
+  }
+
+  _parseExecutions(value) {
+    if (Array.isArray(value)) return value;
+    if (typeof value === 'string') {
+      try {
+        const parsed = JSON.parse(value);
+        return Array.isArray(parsed) ? parsed : [];
+      } catch {
+        return [];
+      }
+    }
+    return [];
+  }
+
+  _executionOrderId(execution) {
+    const orderId = execution?.orderId ?? execution?.order_id;
+    return orderId === undefined || orderId === null || orderId === '' ? null : String(orderId);
+  }
+
+  _isOpenRow(row) {
+    return (row.exit_price === null || row.exit_price === undefined) &&
+      (row.exit_time === null || row.exit_time === undefined);
+  }
+
+  /** Same account (when both know it) and the same instrument or option contract. */
+  _rowMatchesTrade(row, trade) {
+    const tradeAccount = trade.accountIdentifier || null;
+    const rowAccount = row.account_identifier || null;
+    if (tradeAccount && rowAccount && tradeAccount !== rowAccount) return false;
+    if (String(row.side) !== String(trade.side)) return false;
+    if (!this._tradeSymbolsMatch(trade, row)) return false;
+
+    const tradeInstrument = trade.instrumentType || 'stock';
+    if ((row.instrument_type || 'stock') !== tradeInstrument) return false;
+    if (tradeInstrument !== 'option') return true;
+
+    return Boolean(row.option_type) && Boolean(trade.optionType) &&
+      String(row.option_type).toLowerCase() === String(trade.optionType).toLowerCase() &&
+      row.strike_price !== null && trade.strikePrice !== null && trade.strikePrice !== undefined &&
+      Math.abs(Number(row.strike_price) - Number(trade.strikePrice)) < 0.0001 &&
+      this._extractDateString(row.expiration_date) === this._extractDateString(trade.expirationDate);
+  }
+
+  /**
+   * Find the stored trade from this connection that holds the incoming
+   * trade's opening fills (matched by broker order ID):
+   * - attach: an open snapshot of the lot, to be updated in place
+   * - manually_closed: the lot was closed by hand (exit fills with no broker
+   *   order ID), so the synced close is already represented
+   * - inherit: a snapshot this sync already attached; the incoming trade is
+   *   another piece of the same lot (a partial exit or open remainder)
+   */
+  findStoredPosition(tradeData, rows, claimed) {
+    const entryIds = new Set((tradeData.executionData || [])
+      .filter(execution => execution.type === 'entry')
+      .map(execution => this._executionOrderId(execution))
+      .filter(Boolean));
+    if (entryIds.size === 0 || !Array.isArray(rows) || rows.length === 0) return null;
+
+    const candidates = rows.filter(row => {
+      if (!this._rowMatchesTrade(row, tradeData)) return false;
+      return this._parseExecutions(row.executions).some(execution =>
+        execution.type === 'entry' && entryIds.has(this._executionOrderId(execution)));
+    });
+    if (candidates.length === 0) return null;
+
+    const open = candidates.find(row => this._isOpenRow(row) && !claimed.has(row.id));
+    if (open) return { type: 'attach', row: open };
+
+    const isClosed = tradeData.exitPrice !== null && tradeData.exitPrice !== undefined;
+    if (isClosed) {
+      const manual = candidates.find(row => {
+        if (this._isOpenRow(row)) return false;
+        const exits = this._parseExecutions(row.executions).filter(execution => execution.type === 'exit');
+        return exits.length > 0 && exits.every(execution => !this._executionOrderId(execution));
+      });
+      if (manual) return { type: 'manually_closed', row: manual };
+    }
+
+    const sibling = candidates.find(row => claimed.has(row.id));
+    return sibling ? { type: 'inherit', row: sibling } : null;
+  }
+
+  async attachToStoredTrade(userId, row, tradeData) {
+    const isClosed = tradeData.exitPrice !== null && tradeData.exitPrice !== undefined;
+    // Keep what the user added to a stored fill (a per-fill stop or targets)
+    // while the broker's own values (price, quantity, time, costs) win.
+    const storedByOrderId = new Map();
+    for (const execution of this._parseExecutions(row.executions)) {
+      const orderId = this._executionOrderId(execution);
+      if (orderId && execution.type) storedByOrderId.set(`${execution.type}|${orderId}`, execution);
+    }
+    const executions = (tradeData.executionData || []).map(execution => {
+      const stored = storedByOrderId.get(`${execution.type}|${this._executionOrderId(execution)}`);
+      return stored ? { ...stored, ...execution } : execution;
+    });
+    await Trade.update(row.id, userId, {
+      quantity: tradeData.quantity,
+      entryPrice: tradeData.entryPrice,
+      exitPrice: isClosed ? tradeData.exitPrice : null,
+      entryTime: tradeData.entryTime,
+      exitTime: isClosed ? tradeData.exitTime : null,
+      tradeDate: tradeData.tradeDate,
+      commission: tradeData.commission,
+      fees: tradeData.fees,
+      executions
+    }, {
+      skipApiCalls: true,
+      skipAchievements: true,
+      skipOptionGrouping: true
+    });
+    // Trade.update dates a trade by its first fill; a synced Schwab close is
+    // dated by its exit like every imported one, which keeps calendar P&L on
+    // the close day and lets the next sync's date-ranged dedup find it.
+    // The new fills change the candle window, so the derived metrics are
+    // stale: NULL is the worker's recalculation marker (queued after the batch).
+    await db.query(`
+      UPDATE trades
+      SET trade_date = COALESCE($1::date, trade_date),
+          mae = NULL, mfe = NULL, post_exit_mae = NULL, post_exit_mfe = NULL,
+          quality_grade = NULL, quality_score = NULL, quality_metrics = NULL
+      WHERE id = $2 AND user_id = $3
+    `, [tradeData.tradeDate || null, row.id, userId]);
+    console.log(`[SCHWAB] Attached ${isClosed ? 'closing fills' : 'updated position'} for ${tradeData.symbol} to stored trade ${row.id}`);
+  }
+
+  /** Carry the user's journal fields onto another piece of a lot they already annotated. */
+  _inheritJournalFields(tradeData, row) {
+    if (!tradeData.strategy && row.manual_override && row.strategy) tradeData.strategy = row.strategy;
+    if (!tradeData.setup && row.setup) tradeData.setup = row.setup;
+    if ((!tradeData.tags || tradeData.tags.length === 0) && Array.isArray(row.tags) && row.tags.length > 0) {
+      tradeData.tags = [...row.tags];
+    }
+  }
+
+  /**
+   * Whether the user deleted this synced trade. Partial exits of one lot
+   * share its entry fill, so a closed trade is identified by its exit fills
+   * and an open one by its entry fills (the same rule isDuplicateTrade uses);
+   * matching on any shared fill would let one deleted partial block every
+   * later exit of the lot. A tombstone also only matches a trade of the same
+   * shape: deleting a standalone close-only row must not block that close
+   * from attaching to its open position later.
+   */
+  isExcludedTrade(tradeData, exclusions) {
+    if (!Array.isArray(exclusions) || exclusions.length === 0) return false;
+    const incomingHasEntry = tradeData.entryPrice !== null && tradeData.entryPrice !== undefined;
+    const incomingClosed = tradeData.exitPrice !== null && tradeData.exitPrice !== undefined;
+    const identityType = incomingClosed ? 'exit' : 'entry';
+    const incomingFills = (tradeData.executionData || []).filter(execution => execution.type === identityType);
+    if (incomingFills.length === 0) return false;
+    const symbols = new Set([tradeData.symbol, tradeData.resolvedSymbol]
+      .filter(Boolean).map(symbol => String(symbol).toUpperCase()));
+
+    return exclusions.some(exclusion => {
+      const excludedHasEntry = exclusion.entry_price !== null && exclusion.entry_price !== undefined;
+      if (excludedHasEntry !== incomingHasEntry) return false;
+      if (!symbols.has(String(exclusion.symbol).toUpperCase())) return false;
+      if (String(exclusion.side).toLowerCase() !== String(tradeData.side).toLowerCase()) return false;
+      const account = tradeData.accountIdentifier || null;
+      if (exclusion.account_identifier && account && exclusion.account_identifier !== account) return false;
+
+      const excludedFills = this._parseExecutions(exclusion.executions)
+        .filter(execution => execution.type === identityType);
+      return incomingFills.some(incoming =>
+        excludedFills.some(excluded => executionIdentityMatches(incoming, excluded)));
+    });
+  }
+
+  /**
+   * Rows this connection holds that may own the incoming trades' fills:
+   * open snapshots to attach to and hand-closed lots to respect.
+   */
+  async getConnectionPositionRows(userId, connectionId, trades) {
+    if (!connectionId || !Array.isArray(trades) || trades.length === 0) return [];
+    const symbols = new Set();
+    for (const trade of trades) {
+      if (trade.symbol) symbols.add(String(trade.symbol).toUpperCase());
+      if (trade.resolvedSymbol) symbols.add(String(trade.resolvedSymbol).toUpperCase());
+    }
+    if (symbols.size === 0) return [];
+
+    const result = await db.query(`
+      SELECT id, symbol, side, quantity, account_identifier, instrument_type,
+             option_type, strike_price, expiration_date, underlying_symbol,
+             entry_price, exit_price, exit_time, executions,
+             strategy, setup, tags, manual_override
+      FROM trades
+      WHERE user_id = $1 AND broker_connection_id = $2
+        AND UPPER(symbol) = ANY($3::text[])
+    `, [userId, connectionId, Array.from(symbols)]);
+    return result?.rows || [];
+  }
+
+  /**
+   * Rows this connection stored that can seed the FIFO matcher: open lots,
+   * and lots closed only by hand (no exit fill carries a broker order ID).
+   */
+  async getStoredOpenRows(userId, connectionId) {
+    if (!connectionId) return [];
+    const result = await db.query(`
+      SELECT id, symbol, side, quantity, account_identifier, instrument_type,
+             option_type, strike_price, expiration_date, underlying_symbol,
+             exit_price, exit_time, executions
+      FROM trades
+      WHERE user_id = $1 AND broker_connection_id = $2
+        AND entry_price IS NOT NULL
+        AND jsonb_typeof(executions) = 'array'
+        AND NOT jsonb_path_exists(executions,
+          '$[*] ? (@.type == "exit" && (exists(@.orderId) || exists(@.order_id)))')
+    `, [userId, connectionId]);
+    return result?.rows || [];
+  }
+
+  _exitKeys(trade, execution) {
+    const time = new Date(execution.datetime).getTime();
+    const orderId = this._executionOrderId(execution);
+    if (!orderId || !Number.isFinite(time)) return [];
+    const account = trade.accountIdentifier ?? trade.account_identifier ?? '';
+    const instrumentType = trade.instrumentType ?? trade.instrument_type ?? 'stock';
+    const identifiers = new Set();
+    if (instrumentType === 'option') {
+      identifiers.add(this._instrumentIdentifier({
+        instrumentType,
+        underlyingSymbol: trade.underlyingSymbol ?? trade.underlying_symbol ?? trade.symbol,
+        expirationDate: trade.expirationDate ?? trade.expiration_date,
+        optionType: trade.optionType ?? trade.option_type,
+        strikePrice: trade.strikePrice ?? trade.strike_price,
+        matchingSymbol: trade.symbol
+      }));
+    } else {
+      for (const symbol of [trade.symbol, trade.resolvedSymbol, trade.cusip]) {
+        if (symbol) identifiers.add(String(symbol).toUpperCase());
+      }
+    }
+    return [...identifiers].map(identifier => `${account}|${identifier}|${orderId}|${time}`);
+  }
+
+  /**
+   * Close-only rows (no entry) that an earlier sync created but this sync no
+   * longer produces: the close now matched its opening lot and was attached,
+   * or the row came from a mis-read leg of a multi-leg order. Only rows inside
+   * a cleanly fetched account window are considered, and rows the user has
+   * annotated are kept.
+   */
+  async removeStaleCloseOnlyTrades(userId, connectionId, trades, coverage) {
+    if (!coverage || coverage.size === 0) return 0;
+
+    const produced = new Set();
+    for (const trade of trades) {
+      if (trade.entryPrice !== null && trade.entryPrice !== undefined) continue;
+      for (const execution of trade.executionData || []) {
+        if (execution.type !== 'exit') continue;
+        for (const key of this._exitKeys(trade, execution)) produced.add(key);
+      }
+    }
+
+    const result = await db.query(`
+      SELECT id, symbol, account_identifier, instrument_type, option_type, strike_price,
+             expiration_date, underlying_symbol, executions, notes, setup, tags, manual_override
+      FROM trades
+      WHERE user_id = $1 AND broker_connection_id = $2
+        AND entry_price IS NULL AND exit_time IS NOT NULL
+    `, [userId, connectionId]);
+
+    let removed = 0;
+    for (const row of result?.rows || []) {
+      if ((row.notes && String(row.notes).trim()) || (row.setup && String(row.setup).trim()) ||
+          (Array.isArray(row.tags) && row.tags.length > 0) || row.manual_override) {
+        continue;
+      }
+      const window = coverage.get(row.account_identifier);
+      if (!window) continue;
+
+      const executions = this._parseExecutions(row.executions);
+      if (executions.some(execution => execution.type === 'entry')) continue;
+      const exits = executions.filter(execution => execution.type === 'exit');
+      if (exits.length === 0) continue;
+
+      let stale = true;
+      for (const execution of exits) {
+        const time = new Date(execution.datetime).getTime();
+        const keys = this._exitKeys(row, execution);
+        if (keys.length === 0 || time < window.from || time > window.to ||
+            keys.some(key => produced.has(key))) {
+          stale = false;
+          break;
+        }
+      }
+      if (!stale) continue;
+
+      await Trade.delete(row.id, userId, { skipExclusion: true, skipOptionGrouping: true });
+      removed++;
+      console.log(`[SCHWAB] Removed stale close-only trade ${row.id} (${row.symbol}); the broker no longer reports it as an unmatched close`);
+    }
+    return removed;
   }
 
   /** Remove an earlier open snapshot after this sync proves its broker lot fully closed. */
@@ -1317,7 +1873,7 @@ class SchwabService {
     if (closedQuantities.size === 0) return;
 
     const openRows = await db.query(`
-      SELECT id, symbol, account_identifier, quantity, executions, notes
+      SELECT id, symbol, account_identifier, quantity, executions, notes, setup, tags, manual_override
       FROM trades
       WHERE user_id = $1 AND broker_connection_id = $2
         AND exit_time IS NULL AND exit_price IS NULL
@@ -1326,7 +1882,12 @@ class SchwabService {
     for (const row of openRows.rows) {
       const entries = (Array.isArray(row.executions) ? row.executions : [])
         .filter(execution => execution.type === 'entry' && execution.orderId);
-      if (entries.length === 0 || row.notes) continue;
+      // Never delete a snapshot the user has journaled on (notes, setup,
+      // tags or a strategy they chose); only notes used to be checked, so
+      // tags and a hand-set strategy were silently lost.
+      const annotated = (row.notes && String(row.notes).trim()) || (row.setup && String(row.setup).trim()) ||
+        (Array.isArray(row.tags) && row.tags.length > 0) || row.manual_override;
+      if (entries.length === 0 || annotated) continue;
 
       const fullyClosed = entries.every(execution => {
         const key = `${row.symbol}|${row.account_identifier || ''}|${execution.orderId}`;
@@ -1370,7 +1931,8 @@ class SchwabService {
     let query = `
       SELECT symbol, side, quantity, entry_price, exit_price, entry_time, exit_time,
              executions, trade_date, pnl, instrument_type, strike_price,
-             expiration_date, option_type, underlying_symbol, account_identifier
+             expiration_date, option_type, underlying_symbol, account_identifier,
+             broker_connection_id
       FROM trades
       WHERE user_id = $1
     `;
@@ -1395,7 +1957,7 @@ class SchwabService {
    * Check if trade is a duplicate
    * Matches against both broker-synced and CSV-imported trades
    */
-  isDuplicateTrade(newTrade, existingTrades) {
+  isDuplicateTrade(newTrade, existingTrades, connectionId = null) {
     // Guard against invalid input
     if (!newTrade || !existingTrades || !Array.isArray(existingTrades)) {
       return false;
@@ -1411,9 +1973,19 @@ class SchwabService {
     const newPnL = parseFloat(newTrade.pnl) || 0;
     const newInstrumentType = newTrade.instrumentType || 'stock';
     const newAccountIdentifier = newTrade.accountIdentifier || null;
+    const newIsClosed = newTrade.exitPrice !== null && newTrade.exitPrice !== undefined;
 
     for (const existing of existingTrades) {
       if (!this._tradeSymbolsMatch(newTrade, existing)) continue;
+
+      // A close is never a copy of this connection's own open snapshot: the
+      // snapshot is where the close gets attached. Matching them by
+      // date/qty/price used to drop same-day closes and leave the lot open.
+      if (connectionId && newIsClosed && existing.broker_connection_id === connectionId &&
+          (existing.exit_price === null || existing.exit_price === undefined) &&
+          (existing.exit_time === null || existing.exit_time === undefined)) {
+        continue;
+      }
 
       if (newAccountIdentifier && existing.account_identifier && newAccountIdentifier !== existing.account_identifier) {
         continue;

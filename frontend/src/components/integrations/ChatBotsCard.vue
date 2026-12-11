@@ -6,10 +6,17 @@
     aria-labelledby="chat-bots-heading"
   >
     <div class="card-body">
-      <h3 id="chat-bots-heading" class="heading-section">Telegram and Discord</h3>
-      <p class="mt-2 max-w-3xl text-sm leading-6 text-gray-600 dark:text-gray-400">
-        Check your P&amp;L, see recent trades, add journal notes and get a share card from a private chat with the TradeTally bot. Optionally receive a daily recap after your session.
-      </p>
+      <div class="flex items-start justify-between gap-4">
+        <div>
+          <h3 id="chat-bots-heading" class="heading-section">Telegram and Discord</h3>
+          <p class="mt-2 max-w-3xl text-sm leading-6 text-gray-600 dark:text-gray-400">
+            Check your P&amp;L, see recent trades, add journal notes and get a share card from a private chat with the TradeTally bot. Optionally receive a daily recap after your session.
+          </p>
+        </div>
+        <CollapseToggle :open="open" label="Telegram and Discord" controls="integrations-chat-bots-body" @toggle="toggle" />
+      </div>
+
+      <div v-show="open" id="integrations-chat-bots-body">
 
       <div
         v-for="platform in platformList"
@@ -199,14 +206,19 @@
           </label>
         </fieldset>
       </div>
+      </div>
     </div>
   </section>
 </template>
 
 <script setup>
+import CollapseToggle from '@/components/common/CollapseToggle.vue'
+import { useCollapsibleSection } from '@/composables/useCollapsibleSection'
 import { computed, onMounted, reactive, ref } from 'vue'
 import api from '@/services/api'
 import { useNotification } from '@/composables/useNotification'
+
+const { open, toggle } = useCollapsibleSection('integrations.chat-bots')
 
 const { showConfirmation, showError, showSuccess } = useNotification()
 

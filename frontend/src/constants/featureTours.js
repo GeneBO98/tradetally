@@ -134,6 +134,78 @@ export const FEATURE_TOURS = [
         fallbackBody: 'Broker Sync now connects ProjectX (TopstepX), TradeLocker, tastytrade, Coinbase, Kraken and Hyperliquid. Look for them in the list of brokers you can add.'
       }
     ]
+  },
+  {
+    id: '2026-12-release-2-18-0',
+    releasedAt: '2026-12-11',
+    title: 'New in TradeTally 2.18',
+    summary: 'Explore risk simulations, enhanced backtest charts, DCA reminders, playbook review filters and vision-capable AI providers.',
+    steps: [
+      {
+        id: 'monte-carlo-risk',
+        route: { name: 'metrics' },
+        target: 'monte-carlo-risk',
+        audience: 'pro',
+        title: 'See the range of outcomes for your edge',
+        body: 'Monte Carlo reshuffles your closed trades to project equity ranges and estimate risk of ruin. Adjust position size to see how it changes drawdown risk. The simulation uses your current trade and account filters.',
+        fallbackBody: 'On the analytics Overview tab, open Monte Carlo & Risk of Ruin. If you have hidden the card, enable it in layout settings. Choose a date range with closed trades to run a simulation.'
+      },
+      {
+        id: 'prop-challenge-simulator',
+        route: { name: 'prop-firm' },
+        target: 'prop-challenge-simulator',
+        audience: 'pro',
+        title: 'Test a challenge before paying for it',
+        body: "Enter an evaluation's profit target and loss limits, or copy a saved rule profile. Hypothetical Challenge tests those rules against your trading history and simulated sequences of daily results.",
+        fallbackBody: 'Open Hypothetical Challenge below your rule profiles to test evaluation rules against your own trading days. You can enter rules without first creating a profile.'
+      },
+      {
+        id: 'backtest-chart-tools',
+        route: { name: 'backtest' },
+        target: 'backtest-chart-tools',
+        title: 'Study and annotate your backtests',
+        body: 'Start or reopen a session to change chart timeframes, add indicator studies and draw on the chart. Chart settings and drawings are saved with the session.',
+        fallbackBody: 'In Backtest Sandbox, start or reopen a session to use chart timeframes, indicator studies and drawing tools. Your chart state is saved with the session.'
+      },
+      {
+        id: 'dca-reminder',
+        route: { name: 'analysis', query: { tab: 'holdings' } },
+        target: 'dca-reminder',
+        audience: 'pro',
+        title: 'Keep recurring investments on schedule',
+        body: 'Set a weekly, biweekly or monthly contribution reminder, with an optional amount and symbols. Mark it completed after logging your purchase. Upcoming dates can also appear in your calendar subscription from Integrations.',
+        fallbackBody: 'On Investments, open the Holdings tab and find DCA Reminder. Set a schedule and, in Integrations, enable DCA investment reminders for your calendar feed.'
+      },
+      {
+        id: 'playbook-review-filter',
+        route: { name: 'trades' },
+        target: 'playbook-review-filter',
+        title: 'Find trades that still need a review',
+        body: 'Use Playbook Review in the advanced filters to separate unreviewed trades from completed reviews. You can also add the review-status column to your trade list.',
+        fallbackBody: 'Open the trade filters and expand advanced filters to find Playbook Review. Filter for unreviewed trades, or add the review-status column from the column settings.'
+      },
+      {
+        id: 'sticky-trade-filters',
+        route: { name: 'trades' },
+        target: 'sticky-trade-filters',
+        title: 'Keep filters within reach',
+        body: 'As you scroll past the main filters, a compact filter bar keeps your active selections and filter controls within reach. You can also collapse cards on supported dashboard, analytics and integration sections.',
+        fallbackBody: 'Scroll below the main trade filters to see the compact filter bar. Collapse controls on supported dashboard, analytics and integration cards let you keep frequently used sections in view.'
+      },
+      {
+        id: 'screenshot-trade-analysis',
+        resolveRoute: async ({ api }) => {
+          const response = await api.get('/trades', { params: { limit: 1 } })
+          const trade = response?.data?.trades?.[0]
+          return trade?.id ? { name: 'trade-detail', params: { id: trade.id } } : null
+        },
+        target: 'screenshot-trade-analysis',
+        audience: 'pro',
+        title: 'Analyze screenshots with your chosen AI provider',
+        body: 'Attach screenshots to a trade and choose Analyze Trade. Vision-capable Ollama, LM Studio, Local and Custom providers now support screenshot analysis alongside Gemini, OpenAI and Claude. Choose a model that accepts image input.',
+        fallbackBody: 'Open a trade, attach screenshots and choose Analyze Trade. Vision-capable Ollama, LM Studio, Local and Custom providers now support images. Configure your provider in Settings under AI & Integrations.'
+      }
+    ]
   }
 ]
 
