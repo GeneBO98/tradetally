@@ -1,7 +1,7 @@
 <template>
   <div class="content-wrapper py-8">
     <!-- Header -->
-    <div class="flex flex-wrap items-center justify-between gap-3 mb-6">
+    <div class="flex flex-wrap items-center justify-between gap-3 mb-6" data-tour="backtest-chart-tools">
       <div class="flex items-center space-x-3">
         <button
           v-if="mode !== 'setup'"

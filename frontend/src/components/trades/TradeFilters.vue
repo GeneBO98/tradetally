@@ -771,6 +771,7 @@
                 class="input w-full text-left flex items-center justify-between"
                 type="button"
                 data-testid="playbook-review-filter"
+                data-tour="playbook-review-filter"
               >
                 <span class="truncate">{{ getSelectedPlaybookReviewText() }}</span>
                 <svg class="h-4 w-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">

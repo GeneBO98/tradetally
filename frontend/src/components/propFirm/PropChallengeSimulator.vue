@@ -1,6 +1,6 @@
 <template>
   <div v-if="isTierResolved">
-    <div v-if="isProUser" class="card">
+    <div v-if="isProUser" class="card" data-tour="prop-challenge-simulator">
       <div class="card-body">
         <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div>

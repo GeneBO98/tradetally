@@ -15,6 +15,7 @@
         v-show="visible"
         class="flex items-center gap-2 rounded-lg border border-gray-200 bg-white/95 px-3 py-1.5 shadow-sm backdrop-blur-sm dark:border-gray-700 dark:bg-gray-800/95"
         data-testid="sticky-filter-bar"
+        data-tour="sticky-trade-filters"
       >
         <FunnelIcon class="h-4 w-4 shrink-0 text-gray-500 dark:text-gray-400" aria-hidden="true" />
         <div class="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto whitespace-nowrap py-0.5">

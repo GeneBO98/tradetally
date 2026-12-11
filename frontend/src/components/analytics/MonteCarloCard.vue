@@ -1,6 +1,6 @@
 <template>
   <div v-if="isTierResolved">
-    <div v-if="isProUser" class="card">
+    <div v-if="isProUser" class="card" data-tour="monte-carlo-risk">
       <div class="card-body">
         <div class="flex items-start justify-between gap-4">
           <div>

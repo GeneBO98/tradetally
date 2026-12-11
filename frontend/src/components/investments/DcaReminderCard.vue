@@ -1,5 +1,5 @@
 <template>
-  <section class="card overflow-hidden">
+  <section class="card overflow-hidden" data-tour="dca-reminder">
     <div class="px-4 py-3 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between gap-2">
       <h2 class="heading-sub">
         DCA Reminder
