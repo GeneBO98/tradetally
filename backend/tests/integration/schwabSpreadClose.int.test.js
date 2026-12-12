@@ -300,7 +300,9 @@ test('the edit form payload for a close-only trade saves through PUT /api/trades
   expect(saved.entry_price).toBeNull();
   expect(Number(saved.quantity)).toBe(2);
   expect(Number(saved.exit_price)).toBeCloseTo(0.25, 8);
+  expect(new Date(saved.exit_time).toISOString()).toBe(new Date(exit.datetime).toISOString());
   expect(saved.pnl).toBe(closeOnly.pnl);
+  expect(saved.pnl).toBeNull();
   expect(saved).toMatchObject({ strategy: 'bear_call_spread', manual_override: true, tags: ['spread'] });
 
   // A re-sync neither duplicates nor removes the edited row.

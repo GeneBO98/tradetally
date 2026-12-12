@@ -41,6 +41,10 @@ CI runs this automatically with a Postgres service container. Never point
 
 ## Reporting dates and partial exits
 
+The shared `close_only_edit_cases` fixtures cover saves of imported exits whose
+opening history is missing. Preserve their close fields and leave P&L unknown;
+an unmatched exit does not establish an open position or a zero-cost entry.
+
 Trade search matches either endpoint of a position. The dashboard and monthly
 performance reports attribute net and gross P&L and total R to individual
 realized exits in the journal timezone. A partially closed position can
