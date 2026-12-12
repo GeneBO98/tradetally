@@ -50,6 +50,7 @@ test('signs requests exactly like Kraken\'s documented test vector', () => {
 test('maps wsname pairs to canonical assets', () => {
   expect(kraken.pairFromWsname('XBT/USD')).toEqual({ base: 'BTC', quote: 'USD' });
   expect(kraken.pairFromWsname('XDG/EUR')).toEqual({ base: 'DOGE', quote: 'EUR' });
+  expect(kraken.pairFromWsname('NANO/USD')).toEqual({ base: 'XNO', quote: 'USD' });
   expect(kraken.pairFromWsname('bad')).toBeNull();
 });
 

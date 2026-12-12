@@ -58,7 +58,8 @@ const CRYPTO_ASSETS = Object.freeze([
   { symbol: 'RPL', name: 'Rocket Pool', coin_gecko_id: 'rocket-pool' },
   { symbol: 'GMX', name: 'GMX', coin_gecko_id: 'gmx' },
   { symbol: 'PEPE', name: 'Pepe', coin_gecko_id: 'pepe' },
-  { symbol: 'SUI', name: 'Sui', coin_gecko_id: 'sui' }
+  { symbol: 'SUI', name: 'Sui', coin_gecko_id: 'sui' },
+  { symbol: 'XNO', name: 'Nano', coin_gecko_id: 'nano' }
 ]);
 
 const CRYPTO_ASSETS_BY_SYMBOL = new Map(
