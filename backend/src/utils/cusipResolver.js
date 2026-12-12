@@ -98,6 +98,12 @@ class CusipResolver {
         
         // Try individual lookups for remaining CUSIPs (slower but more thorough)
         const additionalResolved = await this.individualResolveCusips(stillUnresolved, userId);
+        const remaining = stillUnresolved.filter(code => !additionalResolved[code]);
+        if (remaining.length) {
+          const key = require('crypto').createHash('sha256').update(remaining.sort().join(',')).digest('hex');
+          await require('../services/inAppEvents').send(userId, 'symbols_pending', key,
+            `Automatic lookup couldn’t match ${remaining.length} security identifier(s). Review unresolved symbols in Imports.`);
+        }
         
         if (Object.keys(additionalResolved).length > 0) {
           // Store AI-resolved mappings as user-specific with lower confidence

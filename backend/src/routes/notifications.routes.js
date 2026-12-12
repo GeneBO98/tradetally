@@ -11,6 +11,18 @@ router.get('/stream', sseAuthenticate, requiresTier('pro'), notificationsControl
 // All other routes require standard authentication
 router.use(authenticate);
 
+// A foreground import already shows a results modal. Acknowledge it before
+// the background completion scan so a second notification isn't necessary.
+router.post('/imports/:id/seen', async (req, res, next) => {
+  try {
+    await require('../config/database').query(`
+      UPDATE import_logs SET result_seen_at=now()
+      WHERE id=$1 AND user_id=$2 AND status='completed' AND result_seen_at IS NULL
+    `, [req.params.id, req.user.id]);
+    res.sendStatus(204);
+  } catch (err) { next(err); }
+});
+
 // Basic notification routes — available to all tiers so free users can still
 // see, read, and dismiss in-app notifications (achievements, comments, etc.)
 router.get('/', notificationsController.getUserNotifications);

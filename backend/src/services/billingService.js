@@ -777,13 +777,18 @@ class BillingService {
 
   // Handle successful payment
   static async handlePaymentSucceeded(invoice) {
-    console.log("[BILLING] Payment succeeded for invoice:", invoice.id);
+    const userId = await this.resolveUserIdForInvoice(invoice);
+    if (userId) await require('./inAppEvents').resolve(userId, 'payment_failed', invoice.id);
   }
 
   // Handle failed payment
   static async handlePaymentFailed(invoice) {
     console.log('Payment failed for invoice:', invoice.id);
-    // Could add logic for handling failed payments, notifications, etc.
+    const userId = await this.resolveUserIdForInvoice(invoice);
+    if (userId && invoice.id && !invoice.paid) {
+      await require('./inAppEvents').send(userId, 'payment_failed', invoice.id,
+        'A subscription payment failed. Check your payment method in Billing.');
+    }
   }
 
 

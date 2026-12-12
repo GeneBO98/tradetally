@@ -1497,6 +1497,7 @@ const importResultsData = ref({
 })
 const showManualReviewModal = ref(false)
 const manualReviewItems = ref([])
+const reviewImportId = ref(null)
 const manualReviewLoading = ref(false)
 const manualReviewError = ref('')
 const activeImportStartedAt = ref(null)
@@ -2813,7 +2814,7 @@ async function handleManualReviewSubmit(decisions) {
   manualReviewError.value = ''
 
   try {
-    const response = await api.post('/trades/import/manual-review', { decisions })
+    const response = await api.post('/trades/import/manual-review', { decisions, importId: reviewImportId.value })
     const result = response.data || {}
 
     if (result.failed > 0) {
@@ -2843,6 +2844,7 @@ function openImportManualReview() {
   const items = importResultsData.value.manualReviewItems || []
   if (items.length === 0) return
 
+  reviewImportId.value = importResultsData.value.importId
   manualReviewItems.value = items
   manualReviewError.value = ''
   showManualReviewModal.value = true
@@ -3468,7 +3470,31 @@ function handleResolutionStarted(data) {
   }, 5 * 60 * 1000)
 }
 
-// Poll import status for achievements
+// Reopen a completed result without replaying completion tracking or rewards.
+watch(() => router.currentRoute?.value?.query, async (query, _, onCleanup) => {
+  if (query?.symbols === 'unmapped') showUnmappedModal.value = true
+  const id = query?.result
+  if (typeof id !== 'string' || !/^[a-f0-9-]{36}$/i.test(id)) return
+  let current = true
+  onCleanup(() => { current = false })
+  try {
+    const { data } = await api.get('/trades/import/status/' + id)
+    if (!current) return
+    const log = data.importLog
+    const details = log.error_details || {}
+    importResultsData.value = {
+      importId: id, tradesImported: log.trades_imported || 0,
+      duplicatesSkipped: details.duplicates || 0, diagnostics: details.diagnostics || null,
+      failedTrades: details.failedTrades || [], manualReviewItems: details.manual_review_items || [],
+      achievements: [], insight: null
+    }
+    showImportResultsModal.value = true
+    router.replace({ path: '/import' })
+  } catch {
+    if (current) showError('Import unavailable', 'Check Import History for the latest results.')
+  }
+}, { immediate: true })
+
 function pollImportStatus(importId) {
   const poll = async () => {
     try {
@@ -3478,6 +3504,9 @@ function pollImportStatus(importId) {
       const status = importLog?.status
 
       if (status === 'completed' || status === 'failed') {
+        if (status === 'completed' && !document.hidden && router.currentRoute?.value?.path === '/import') {
+          api.post(`/notifications/imports/${importId}/seen`).catch(() => {})
+        }
         // Show import results modal with diagnostics
         const errorDetails = importLog?.error_details || {}
         const diagnostics = errorDetails.diagnostics || null

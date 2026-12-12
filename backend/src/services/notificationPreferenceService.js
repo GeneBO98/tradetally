@@ -14,7 +14,7 @@ class NotificationPreferenceService {
         'notify_news_open_positions',
         'notify_earnings_announcements',
         'notify_price_alerts',
-        'notify_trade_reminders'
+        'notify_trade_reminders', 'notify_engagement', 'notify_product_updates'
       ];
 
       if (!validPreferences.includes(preferenceType)) {
@@ -54,7 +54,7 @@ class NotificationPreferenceService {
           notify_news_open_positions,
           notify_earnings_announcements,
           notify_price_alerts,
-          notify_trade_reminders
+          notify_trade_reminders, notify_engagement, notify_product_updates
         FROM users 
         WHERE id = $1
       `;
@@ -80,6 +80,8 @@ class NotificationPreferenceService {
         notify_news_open_positions: convertPgBoolean(preferences.notify_news_open_positions),
         notify_earnings_announcements: convertPgBoolean(preferences.notify_earnings_announcements),
         notify_price_alerts: convertPgBoolean(preferences.notify_price_alerts),
+        notify_engagement: convertPgBoolean(preferences.notify_engagement),
+        notify_product_updates: convertPgBoolean(preferences.notify_product_updates),
         notify_trade_reminders: convertPgBoolean(preferences.notify_trade_reminders)
       };
     } catch (error) {
@@ -100,7 +102,7 @@ class NotificationPreferenceService {
         'notify_news_open_positions',
         'notify_earnings_announcements',
         'notify_price_alerts',
-        'notify_trade_reminders'
+        'notify_trade_reminders', 'notify_engagement', 'notify_product_updates'
       ];
 
       if (!validPreferences.includes(preferenceType)) {

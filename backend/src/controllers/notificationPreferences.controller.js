@@ -13,6 +13,8 @@ function formatPreferences(preferences) {
     notify_earnings_announcements: convertPgBoolean(preferences.notify_earnings_announcements),
     notify_price_alerts: convertPgBoolean(preferences.notify_price_alerts),
     notify_trade_reminders: convertPgBoolean(preferences.notify_trade_reminders),
+    notify_engagement: convertPgBoolean(preferences.notify_engagement),
+    notify_product_updates: convertPgBoolean(preferences.notify_product_updates),
     marketing_consent: convertPgBoolean(preferences.marketing_consent)
   };
 }
@@ -30,7 +32,7 @@ class NotificationPreferencesController {
           notify_news_open_positions,
           notify_earnings_announcements,
           notify_price_alerts,
-          notify_trade_reminders,
+          notify_trade_reminders, notify_engagement, notify_product_updates,
           marketing_consent
         FROM users 
         WHERE id = $1
@@ -62,6 +64,7 @@ class NotificationPreferencesController {
         'notify_earnings_announcements', 
         'notify_price_alerts',
         'notify_trade_reminders',
+        'notify_engagement', 'notify_product_updates',
         'marketing_consent'
       ];
 
@@ -73,6 +76,11 @@ class NotificationPreferencesController {
           error: 'At least one notification preference must be provided',
           validFields
         });
+      }
+
+      if (providedFields.some(field => ['notify_engagement', 'notify_product_updates'].includes(field) &&
+        typeof body[field] !== 'boolean')) {
+        return res.status(400).json({ error: 'In-app preferences must be true or false' });
       }
 
       // Build dynamic query based on provided fields
@@ -101,7 +109,7 @@ class NotificationPreferencesController {
           notify_news_open_positions,
           notify_earnings_announcements,
           notify_price_alerts,
-          notify_trade_reminders,
+          notify_trade_reminders, notify_engagement, notify_product_updates,
           marketing_consent
       `;
 
@@ -147,6 +155,14 @@ class NotificationPreferencesController {
           description: 'Receive notifications when your price alerts and watchlist triggers are activated',
           category: 'Alerts'
         },
+        notify_engagement: {
+          label: 'Journal and progress', category: 'In-app',
+          description: 'Journal reminders, milestones, weekly reports and behavioral insights'
+        },
+        notify_product_updates: {
+          label: 'Product updates', category: 'In-app',
+          description: 'Announcements about features you use'
+        },
         notify_trade_reminders: {
           label: 'Trade Reminders',
           description: 'Receive behavioral analytics alerts for patterns like revenge trading and overconfidence warnings',
@@ -174,7 +190,7 @@ class NotificationPreferencesController {
         'notify_news_open_positions',
         'notify_earnings_announcements',
         'notify_price_alerts', 
-        'notify_trade_reminders'
+        'notify_trade_reminders', 'notify_engagement', 'notify_product_updates'
       ];
 
       if (!validPreferences.includes(preference)) {

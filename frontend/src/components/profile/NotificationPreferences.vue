@@ -170,6 +170,21 @@
           </div>
         </section>
 
+        <section>
+          <h4 class="text-label bg-gray-100 dark:bg-gray-800/60 px-4 py-2.5 rounded-md">In-app notifications</h4>
+          <label v-for="item in inAppOptions" :key="item.key" class="flex items-center justify-between gap-4 px-4 py-3 cursor-pointer">
+            <span class="text-sm font-medium">{{ item.label }}
+              <span class="block mt-1 text-xs font-normal text-gray-500 dark:text-gray-400">{{ item.description }}</span>
+            </span>
+            <span class="relative inline-flex shrink-0">
+              <input type="checkbox" v-model="preferences[item.key]" :disabled="updating"
+                class="sr-only peer" @change="updatePreference(item.key)" />
+              <span class="switch-track"></span>
+            </span>
+          </label>
+          <p class="px-4 text-xs text-gray-500 dark:text-gray-400">Import, sync and billing notices stay on.</p>
+        </section>
+
         <!-- Email Preferences -->
         <section>
           <div class="bg-gray-100 dark:bg-gray-800/60 px-4 py-2.5 rounded-md mb-2">
@@ -269,7 +284,14 @@ const checkIcon = mdiCheck
 const infoIcon = mdiInformation
 
 // Data
+const inAppOptions = [
+  { key: 'notify_engagement', label: 'Journal and progress', description: 'Journal reminders, milestones, weekly reports and behavioral insights.' },
+  { key: 'notify_product_updates', label: 'Product updates', description: 'New features related to the tools you use. This doesn’t change your email preferences.' }
+]
+
 const preferences = ref({
+  notify_engagement: true,
+  notify_product_updates: false,
   notify_news_open_positions: true,
   notify_earnings_announcements: true,
   notify_price_alerts: true,
