@@ -1,3 +1,4 @@
+jest.mock('../../src/config/database', () => ({ query: jest.fn(async () => ({ rows: [{ role: 'admin' }] })) }));
 jest.mock('../../src/utils/urlSecurity', () => ({
   fetchAiProviderUrl: jest.fn()
 }));
@@ -58,7 +59,7 @@ describe('AIProvider system message option', () => {
 
   test('CLI providers get the system text prepended to the prompt', async () => {
     AICliProvider.generateResponse.mockResolvedValueOnce('hi');
-    await AIProvider.generateResponse('DATA', { provider: 'claude_cli', modelName: 'x' }, { system: 'RULES' });
+    await AIProvider.generateResponse('DATA', { user_id: 'actor', provider: 'claude_cli', modelName: 'x' }, { system: 'RULES' });
     expect(AICliProvider.generateResponse).toHaveBeenCalledWith('RULES\n\nDATA', { provider: 'claude_cli', modelName: 'x' });
   });
 });

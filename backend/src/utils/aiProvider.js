@@ -84,8 +84,20 @@ class AIProvider {
         return this.generateClaude(prompt, apiKey, modelName, options);
 
       case 'codex_cli':
-      case 'claude_cli':
+      case 'claude_cli': {
+        // Stored settings can outlive a role change. Check the actor at dispatch.
+        const db = require('../config/database');
+        const actor = settings.user_id && await db.query(
+          'SELECT role FROM users WHERE id = $1 AND is_active = TRUE',
+          [settings.user_id]
+        );
+        if (!['admin', 'owner'].includes(actor?.rows?.[0]?.role)) {
+          const error = new Error('Host CLI AI providers require an active admin or owner');
+          error.status = 403;
+          throw error;
+        }
         return AICliProvider.generateResponse(this.withInlineSystem(prompt, options), { provider, modelName });
+      }
 
       case 'lmstudio':
       case 'ollama':

@@ -75,6 +75,7 @@ class AISessionService {
 
     return {
       provider,
+      user_id: aiSettings.user_id,
       apiKey: classifier.apiKey || (sameProviderAsWorkModel ? aiSettings.apiKey : ''),
       apiUrl: classifier.apiUrl || (sameProviderAsWorkModel ? aiSettings.apiUrl : ''),
       modelName: classifier.modelName || this.getClassifierModelName(provider) || aiSettings.modelName
@@ -2469,6 +2470,7 @@ Please provide a helpful, specific response to the user's question. Reference th
     }
 
     return {
+      user_id: userId,
       ai_analysis_instructions,
       apiKey,
       modelName,
