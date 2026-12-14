@@ -11,7 +11,7 @@
  *
  * Symbols: the bare base asset ticker ("BTC", "ETH"), which is what the app's
  * crypto price/chart paths recognise (cryptoAssets.js, finnhubClient
- * isCryptoSymbol -> CoinGecko). Kraken's XBT/XDG are mapped to BTC/DOGE.
+ * isCryptoSymbol -> CoinGecko). Kraken's XBT/XDG/NANO are mapped to BTC/DOGE/XNO.
  * instrument_type is 'crypto'. Pairing is keyed on the exchange market, not
  * the display symbol, so BTC-USD, BTC-EUR, spot BTC and a BTC perpetual never
  * net against each other.
@@ -43,7 +43,7 @@ const {
   toIso
 } = require('./positionCycles');
 
-const ASSET_ALIASES = Object.freeze({ XBT: 'BTC', XDG: 'DOGE' });
+const ASSET_ALIASES = Object.freeze({ XBT: 'BTC', XDG: 'DOGE', NANO: 'XNO' });
 
 // Quotes treated as US dollars. Stablecoins trade within a fraction of a
 // percent of USD; treating them as USD keeps P&L in a currency the app sums.

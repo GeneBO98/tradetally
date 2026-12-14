@@ -22,4 +22,10 @@ describe('crypto assets catalog', () => {
       expect.objectContaining({ symbol: 'BTC', name: 'Bitcoin' })
     ]));
   });
+
+  test('prices Nano under its XNO ticker with the CoinGecko id nano', () => {
+    expect(getCryptoAsset('xno')).toMatchObject({ symbol: 'XNO', name: 'Nano', coin_gecko_id: 'nano' });
+    expect(CRYPTO_TO_COINGECKO.XNO).toBe('nano');
+    expect(searchCryptoAssets('nano')[0]).toMatchObject({ symbol: 'XNO' });
+  });
 });
