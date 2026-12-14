@@ -1,3 +1,4 @@
+const { localToUTC } = require('../utils/timezone');
 const Trade = require('../models/Trade');
 const Diary = require('../models/Diary');
 const Account = require('../models/Account');
@@ -205,36 +206,46 @@ class SampleDataService {
 
     // Create all trades
     const allTrades = [...closedTrades, openTrade];
-    let created = 0;
+    const saved = [];
 
     for (const trade of allTrades) {
       try {
-        await Trade.create(userId, {
+        const record = await Trade.create(userId, {
           ...trade,
+          entryTime: localToUTC(trade.entryTime, 'America/New_York'),
+          exitTime: trade.exitTime && localToUTC(trade.exitTime, 'America/New_York'),
           broker: 'Sample',
           tags: ['sample'],
           account_identifier: SAMPLE_ACCOUNT_IDENTIFIER,
         }, { skipApiCalls: true });
-        created++;
+        saved.push({ ...trade, id: record?.id });
       } catch (err) {
         console.log(`[SAMPLE-DATA] Failed to create trade ${trade.symbol}: ${err.message}`);
       }
     }
 
-    console.log(`[SAMPLE-DATA] Created ${created}/${allTrades.length} sample trades`);
+    console.log(`[SAMPLE-DATA] Created ${saved.length}/${allTrades.length} sample trades`);
 
     // Create sample journal entry for today
     try {
+      const open = saved.find(t => !t.exitTime);
+      const recent = saved.filter(t => t.exitTime).slice(-2);
+      const levels = open
+        ? `${open.symbol} entry $${Number(open.entryPrice).toFixed(2)}, stop $${Number(open.stopLoss).toFixed(2)}, target $${Number(open.takeProfit).toFixed(2)}`
+        : '';
+      const recap = recent.map(t =>
+        `${t.symbol} ${t.side} on ${t.tradeDate} · $${Number(t.entryPrice).toFixed(2)} to $${Number(t.exitPrice).toFixed(2)}`
+      );
       await Diary.create(userId, {
         entryDate: todayStr,
         entryType: 'diary',
         title: SAMPLE_DIARY_TITLE,
-        content: SAMPLE_DIARY_CONTENT_START + ' Use this space to document your pre-market analysis, trade plan, and post-market reflections.\n\nPre-market thoughts:\n- Watching SPY for a breakout above 575\n- AAPL holding strong, keeping my swing position open\n- NVDA earnings coming up, staying cautious on size\n\nEnd of day reflection:\n- Stuck to my plan today, avoided overtrading\n- Need to work on taking profits earlier on day trades',
-        marketBias: 'bullish',
-        keyLevels: 'SPY 575 resistance, AAPL 220 target, NVDA 125 support',
-        watchlist: ['SPY', 'AAPL', 'NVDA', 'TSLA'],
-        followedPlan: true,
-        lessonsLearned: 'Patience with swing trades is paying off. The AAPL position is working because I gave it room with a wider stop.',
+        content: [SAMPLE_DIARY_CONTENT_START, levels, ...recap,
+          'Review how each exit compared with the original trade plan.'].filter(Boolean).join('\n\n'),
+        keyLevels: levels,
+        watchlist: [...new Set(saved.map(t => t.symbol))],
+        linkedTrades: [...recent, open].map(t => t?.id).filter(Boolean),
+        lessonsLearned: 'Compare planned risk with the actual exit before changing the next position size.',
         tags: ['sample'],
       });
       console.log('[SAMPLE-DATA] Created sample journal entry');

@@ -1,3 +1,4 @@
+const sectorBreakdown = require('../utils/sectorBreakdown');
 const { instructionsForPrompt } = require('../utils/aiAnalysisInstructions');
 const AITraderContext = require('../services/aiTraderContext');
 const { sendAIUnavailable } = require('../utils/aiErrorResponse');
@@ -2823,33 +2824,13 @@ const analyticsController = {
             `SELECT symbol, finnhub_industry FROM symbol_categories WHERE symbol = ANY($1::text[])`,
             [symbolList]
           );
-          const industryMap = new Map(catResult.rows.map(r => [r.symbol, r.finnhub_industry]));
-
-          const sectorMap = new Map();
-          for (const symbolInfo of symbolData) {
-            const industry = industryMap.get(symbolInfo.symbol);
-            if (!industry) continue;
-
-            if (!sectorMap.has(industry)) {
-              sectorMap.set(industry, {
-                industry: industry,
-                total_trades: 0,
-                total_pnl: 0,
-                winning_trades: 0,
-                symbols: []
-              });
-            }
-
-            const sector = sectorMap.get(industry);
-            sector.total_trades += parseInt(symbolInfo.total_trades);
-            sector.total_pnl += parseFloat(symbolInfo.total_pnl);
-            sector.winning_trades += parseInt(symbolInfo.winning_trades);
-            sector.symbols.push(symbolInfo.symbol);
-          }
+          const categories = new Map(catResult.rows.map(row => [row.symbol, row]));
+          const { sectorMap } = sectorBreakdown(symbolData, categories);
 
           // Convert to array with calculated metrics
           sectorData = Array.from(sectorMap.values()).map(sector => ({
             ...sector,
+            symbols: sector.symbols.map(row => row.symbol),
             win_rate: sector.total_trades > 0 ? ((sector.winning_trades / sector.total_trades) * 100).toFixed(1) : 0,
             avg_pnl: sector.total_trades > 0 ? (sector.total_pnl / sector.total_trades).toFixed(2) : 0
           })).sort((a, b) => b.total_pnl - a.total_pnl);
@@ -2985,52 +2966,8 @@ const analyticsController = {
 
       console.log(`[DATA] Found ${storedCategories.size} stored symbols in permanent storage`);
 
-      const sectorMap = new Map();
-      let categorizedCount = 0;
-      let uncategorizedSymbols = [];
-      let failedSymbols = 0;
-
-      // Process symbols with stored categories first
-      for (const symbolInfo of symbolData) {
-        const category = storedCategories.get(symbolInfo.symbol.toUpperCase());
-
-        if (category) {
-          // Symbol has been processed
-          if (category.finnhub_industry) {
-            // Successfully categorized
-            const industry = category.finnhub_industry;
-            categorizedCount++;
-
-            if (!sectorMap.has(industry)) {
-              sectorMap.set(industry, {
-                industry: industry,
-                total_trades: 0,
-                total_pnl: 0,
-                winning_trades: 0,
-                symbols: []
-              });
-            }
-
-            const sector = sectorMap.get(industry);
-            sector.total_trades += parseInt(symbolInfo.total_trades);
-            sector.total_pnl += parseFloat(symbolInfo.total_pnl);
-            sector.winning_trades += parseInt(symbolInfo.winning_trades);
-            sector.symbols.push({
-              symbol: symbolInfo.symbol,
-              trades: parseInt(symbolInfo.total_trades),
-              pnl: parseFloat(symbolInfo.total_pnl)
-            });
-          } else {
-            // Processed but no industry data available
-            failedSymbols++;
-          }
-        } else {
-          // Not yet processed
-          uncategorizedSymbols.push(symbolInfo.symbol);
-        }
-      }
-
-      console.log(`[STATS] Immediate sector analysis: ${categorizedCount} categorized, ${uncategorizedSymbols.length} uncategorized`);
+      const { sectorMap, categorizedCount, failedSymbols, uncategorizedSymbols } =
+        sectorBreakdown(symbolData, storedCategories);
 
       // Convert map to array and calculate additional metrics
       const sectors = Array.from(sectorMap.values()).map(sector => ({
@@ -3127,7 +3064,7 @@ const analyticsController = {
       `;
 
       const result = await db.query(query);
-      const sectors = result.rows.map(row => row.finnhub_industry);
+      const sectors = [...new Set([...result.rows.map(row => row.finnhub_industry), 'Index ETFs', 'Unclassified'])].sort();
       cache.set(cacheKey, sectors, 5 * 60 * 1000);
 
       res.json({ sectors });
@@ -3239,50 +3176,8 @@ const analyticsController = {
         storedCategories.set(row.symbol, row);
       }
 
-      const sectorMap = new Map();
-      let categorizedCount = 0;
-      let uncategorizedSymbols = [];
-      let failedSymbols = 0;
-
-      // Process all symbols with their categories
-      for (const symbolInfo of symbolData) {
-        const category = storedCategories.get(symbolInfo.symbol.toUpperCase());
-
-        if (category) {
-          // Symbol has been processed
-          if (category.finnhub_industry) {
-            // Successfully categorized
-            const industry = category.finnhub_industry;
-            categorizedCount++;
-
-            if (!sectorMap.has(industry)) {
-              sectorMap.set(industry, {
-                industry: industry,
-                total_trades: 0,
-                total_pnl: 0,
-                winning_trades: 0,
-                symbols: []
-              });
-            }
-
-            const sector = sectorMap.get(industry);
-            sector.total_trades += parseInt(symbolInfo.total_trades);
-            sector.total_pnl += parseFloat(symbolInfo.total_pnl);
-            sector.winning_trades += parseInt(symbolInfo.winning_trades);
-            sector.symbols.push({
-              symbol: symbolInfo.symbol,
-              trades: parseInt(symbolInfo.total_trades),
-              pnl: parseFloat(symbolInfo.total_pnl)
-            });
-          } else {
-            // Processed but no industry data available
-            failedSymbols++;
-          }
-        } else {
-          // Not yet processed
-          uncategorizedSymbols.push(symbolInfo.symbol);
-        }
-      }
+      const { sectorMap, categorizedCount, failedSymbols, uncategorizedSymbols } =
+        sectorBreakdown(symbolData, storedCategories);
 
       // Convert map to array and calculate additional metrics
       const sectors = Array.from(sectorMap.values()).map(sector => ({
@@ -3672,6 +3567,7 @@ const analyticsController = {
              AVG(${fxUsd('entry_price', '')})::numeric AS avg_entry,
              COALESCE(MIN(side), 'long') AS side,
              MIN(entry_time) AS opened_at,
+             BOOL_OR(LOWER(strategy) IN ('swing_trading', 'swing', 'position_trading')) AS planned_multi_day,
              COUNT(*)::integer AS legs,
              COUNT(*) FILTER (WHERE stop_loss IS NULL)::integer AS legs_without_stop,
              SUM(ABS(quantity) * ${fxUsd('entry_price', '')} * CASE
@@ -3997,9 +3893,10 @@ const analyticsController = {
     if (!positions.length) return insights;
     const HOUR_MS = 60 * 60 * 1000;
     const durationLabel = hours => {
-      if (hours < 1) return `${Math.max(1, Math.round(hours * 60))} minutes`;
-      if (hours < 48) return `${Math.round(hours)} hours`;
-      return `${Math.round(hours / 24)} days`;
+      const [value, unit] = hours < 1 ? [hours * 60, 'minute']
+        : hours < 48 ? [hours, 'hour'] : [hours / 24, 'day'];
+      const count = Math.max(1, Math.round(value));
+      return `${count} ${unit}${count === 1 ? '' : 's'}`;
     };
 
     // Held well past the trader's own norm: for a day trader anything carried
@@ -4008,7 +3905,7 @@ const analyticsController = {
       const thresholdHours = medianHoldHours < 24 ? 24 : medianHoldHours * 3;
       const aged = positions
         .map(pos => ({ pos, ageHours: pos.opened_at ? (now - new Date(pos.opened_at).getTime()) / HOUR_MS : 0 }))
-        .filter(({ ageHours }) => ageHours >= thresholdHours)
+        .filter(({ pos, ageHours }) => !pos.planned_multi_day && ageHours >= thresholdHours)
         .sort((a, b) => b.ageHours - a.ageHours)
         .slice(0, 2);
       for (const { pos, ageHours } of aged) {

@@ -551,6 +551,22 @@ class PortfolioService {
     const targetPositions = positions.filter(position => position.targetAllocationPercent !== null && position.targetAllocationPercent !== undefined);
     const rawTargetPercent = targetPositions.reduce((sum, position) => sum + (position.targetAllocationPercent || 0), 0);
 
+    // Only combine complete, disjoint mandates. Shared symbols have one saved
+    // target and cannot reliably be attributed to either account.
+    const accounts = new Map();
+    for (const row of positions) {
+      if (row.accountIdentifiers?.length !== 1 || row.currentValue == null) continue;
+      const id = row.accountIdentifiers[0];
+      const group = accounts.get(id) || { value: 0, target: 0 };
+      group.value += row.currentValue;
+      group.target += row.targetAllocationPercent || 0;
+      accounts.set(id, group);
+    }
+    const mandates = [...accounts.values()].filter(group => group.target > 0);
+    const combined = mandates.length > 1 && positions.every(row =>
+      row.accountIdentifiers?.length === 1 && row.currentValue != null
+    ) && mandates.every(group => group.value > 0 && Math.abs(group.target - 100) < 0.01);
+
     const rebalancePositions = positions.map(position => {
       const actualPercent = totalValue > 0 && position.currentValue !== null
         ? (position.currentValue / totalValue) * 100
@@ -564,8 +580,13 @@ class PortfolioService {
       let action = 'hold';
 
       if (position.targetAllocationPercent !== null && position.targetAllocationPercent !== undefined && rawTargetPercent > 0) {
-        normalizedTargetPercent = (position.targetAllocationPercent / rawTargetPercent) * 100;
-        targetValue = (normalizedTargetPercent / 100) * totalValue;
+        const mandate = combined && accounts.get(position.accountIdentifiers[0]);
+        targetValue = mandate
+          ? mandate.value * position.targetAllocationPercent / 100
+          : totalValue * position.targetAllocationPercent / rawTargetPercent;
+        normalizedTargetPercent = totalValue > 0
+          ? 100 * targetValue / totalValue
+          : 100 * position.targetAllocationPercent / rawTargetPercent;
         valueDelta = targetValue - (position.currentValue || 0);
         driftPercent = actualPercent - normalizedTargetPercent;
 
@@ -603,7 +624,8 @@ class PortfolioService {
     return {
       totalValue: round(totalValue),
       targetCoveragePercent: round(totalValue > 0 ? (targetedValue / totalValue) * 100 : 0),
-      targetTotalPercent: round(rawTargetPercent),
+      targetTotalPercent: combined ? 100 : round(rawTargetPercent),
+      account_weighted_targets: combined,
       driftThresholdPercent: preferences.driftThresholdPercent,
       positions: rebalancePositions
     };

@@ -180,8 +180,27 @@
                 </div>
             </div>
 
-            <!-- Overview Cards -->
-            <div v-if="activeBehavioralTab === 'overview'" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+            <div v-if="activeBehavioralTab === 'overview' && overview" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+                <div v-for="metric in overviewMetrics" :key="metric.label" class="card">
+                    <div class="card-body">
+                        <p class="text-sm text-gray-600 dark:text-gray-400">{{ metric.label }}</p>
+                        <p class="mt-2 text-2xl font-semibold tabular-nums">{{ metric.value }}</p>
+                    </div>
+                </div>
+            </div>
+
+            <div v-if="activeBehavioralTab === 'patterns' && overview?.post_loss_entries_60d != null" class="card">
+                <div class="card-body">
+                    <h3 class="heading-card">Post-loss entries · {{ overview.post_loss_entries_60d }}</h3>
+                    <p class="mt-2 text-sm text-gray-600 dark:text-gray-400">
+                        Each closed trade opened within 30 minutes of a loss counts once.
+                        This timing signal covers the last 60 days within your filters.
+                        Revenge detection evaluates additional criteria.
+                    </p>
+                </div>
+            </div>
+
+            <div v-if="activeBehavioralTab === 'overview' && Number(revengeAnalysis?.statistics?.total_events) > 0" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
                 <!-- Revenge Trading Score -->
                 <div class="card">
                     <div class="card-body">
@@ -1596,6 +1615,17 @@ const pagination = ref({
     totalPages: 0,
     hasNextPage: false,
     hasPreviousPage: false,
+});
+
+const overviewMetrics = computed(() => {
+    const patterns = overview.value?.patterns || [];
+    const total = (key) => patterns.reduce((sum, row) => sum + Number(row[key] || 0), 0);
+    return [
+        { label: "Behavioral signals", value: total("total_occurrences") },
+        { label: "High severity", value: total("high_severity_count") },
+        { label: "Post-loss entries (60 days)", value: overview.value?.post_loss_entries_60d ?? "—" },
+        { label: "Overconfidence signals", value: Number(patterns.find(row => row.pattern_type === "overconfidence_bias")?.total_occurrences || 0) },
+    ];
 });
 
 const riskComponentRows = computed(() => {
