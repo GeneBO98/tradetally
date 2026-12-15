@@ -1,3 +1,4 @@
+const nse_directory = require('../services/nseDirectory');
 const db = require('../config/database');
 const finnhub = require('../utils/finnhub');
 const cache = require('../utils/cache');
@@ -81,6 +82,7 @@ async function searchSymbols(req, res) {
       return res.json({ results: cached });
     }
 
+    const nse_matches = nse_directory.search(query);
     const results = [];
     const seenSymbols = new Set();
 
@@ -204,6 +206,17 @@ async function searchSymbols(req, res) {
       } catch (err) {
         // Graceful degradation - return local results only
         console.warn(`[SYMBOLS] ${finnhub.displayName || 'Market data'} search failed for "${query}": ${err.message}`);
+      }
+    }
+
+    // Keep existing ticker matches ahead of Indian namesakes.
+    for (const match of await nse_matches) {
+      const existing = results.find(item => item.symbol === match.symbol);
+      if (existing) {
+        existing.exchange = match.exchange;
+        existing.company_name ||= match.company_name;
+      } else {
+        results.push(match);
       }
     }
 
