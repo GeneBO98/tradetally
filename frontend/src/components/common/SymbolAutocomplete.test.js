@@ -53,9 +53,12 @@ describe('SymbolAutocomplete', () => {
     expect(wrapper.text()).toContain('Traded')
   })
 
-  it('selects a highlighted suggestion with the keyboard', async () => {
+  it.each([
+    ['MSFT', 'Microsoft Corp.', 'NASDAQ'],
+    ['TCS.NS', 'Tata Consultancy Services', 'NSE']
+  ])('selects %s with the keyboard', async (symbol, company_name, exchange) => {
     vi.useFakeTimers()
-    const suggestion = { symbol: 'MSFT', company_name: 'Microsoft Corp.' }
+    const suggestion = { symbol, company_name, exchange }
     api.get.mockResolvedValueOnce({ data: { results: [suggestion] } })
 
     const wrapper = mount(SymbolAutocomplete, {
@@ -65,14 +68,15 @@ describe('SymbolAutocomplete', () => {
     })
 
     await wrapper.get('input').trigger('focus')
-    await wrapper.get('input').setValue('ms')
+    await wrapper.get('input').setValue(symbol.slice(0, 2))
     await vi.advanceTimersByTimeAsync(300)
     await nextTick()
 
+    if (exchange === 'NSE') expect(wrapper.text()).toContain('NSE')
     await wrapper.get('input').trigger('keydown', { key: 'ArrowDown' })
     await wrapper.get('input').trigger('keydown', { key: 'Enter' })
 
-    expect(wrapper.emitted('update:modelValue').at(-1)).toEqual(['MSFT'])
+    expect(wrapper.emitted('update:modelValue').at(-1)).toEqual([symbol])
     expect(wrapper.emitted('select')[0]).toEqual([suggestion])
   })
 

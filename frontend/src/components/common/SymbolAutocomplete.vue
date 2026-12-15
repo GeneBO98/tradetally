@@ -71,6 +71,7 @@
               fallback-text-class="text-xs font-semibold"
             />
             <span class="font-medium flex-shrink-0">{{ item.symbol }}</span>
+            <span v-if="item.exchange === 'NSE'" class="text-xs font-medium text-gray-500 dark:text-gray-400">NSE</span>
             <span
               v-if="item.company_name"
               class="text-gray-500 dark:text-gray-400 truncate text-xs"
