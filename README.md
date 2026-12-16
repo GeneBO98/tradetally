@@ -157,7 +157,7 @@ Comprehensive documentation is available at [docs.tradetally.io](https://docs.tr
 
 ## Star History
 
-[![TradeTally GitHub star history](.github/assets/star-history.svg)](https://github.com/GeneBO98/tradetally)
+[![TradeTally GitHub star history](https://raw.githubusercontent.com/GeneBO98/tradetally/star-history-assets/star-history.svg)](https://github.com/GeneBO98/tradetally)
 
 ## License
 
