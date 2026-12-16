@@ -80,6 +80,22 @@ describe('FeatureTourHost', () => {
     document.body.innerHTML = ''
   })
 
+  it('only offers a tour on the dashboard and respects dismissal across navigation', async () => {
+    const router = makeRouter()
+    const wrapper = await mountHost(router, '/metrics')
+    const prompt = () => document.querySelector('[data-testid="feature-tour-prompt"]')
+    expect(prompt()).toBeNull()
+    await router.push('/dashboard')
+    await flushPromises()
+    prompt().querySelector('[aria-label="Dismiss what\'s new"]').click()
+    await flushPromises()
+    await router.push('/metrics')
+    await router.push('/dashboard')
+    await flushPromises()
+    expect(prompt()).toBeNull()
+    wrapper.unmount()
+  })
+
   it('does not render a prompt until tour state is known', async () => {
     authState.user = { id: 'u1', email: 'trader@example.com', feature_tours: null }
     const router = makeRouter()

@@ -76,7 +76,6 @@ backend/src/services/sequenzyMarketingService.js
 backend/src/services/sequenzySubscriberSyncService.js
 backend/src/services/tradeVerificationService.js
 backend/src/services/trialActivationService.js
-backend/src/services/trialExperimentService.js
 backend/src/services/trialFeedbackService.js
 backend/src/services/trialFeedbackTokenService.js
 backend/src/services/trialLossRecapService.js
@@ -108,7 +107,6 @@ backend/tests/services/sequenzyMarketingService.test.js
 backend/tests/services/sequenzySubscriberSyncService.test.js
 backend/tests/services/tradeVerificationService.test.js
 backend/tests/services/trialActivationService.test.js
-backend/tests/services/trialExperimentService.test.js
 backend/tests/services/trialFeedbackService.test.js
 backend/tests/services/trialFeedbackTokenService.test.js
 backend/tests/services/trialLossRecapService.sampleData.test.js
@@ -236,8 +234,41 @@ scripts/update-cloud-boundaries.sh
 scripts/verify-n8n-content-dedupe.cjs
 frontend/public/sitemap.xml
 backend/tests/routes/internal.routes.test.js
+# Private support operations; never port to the public SMTP-only application.
+backend/migrations/913_support_agent_workflow.sql
+backend/migrations/922_support_investigation.sql
+backend/src/routes/supportAdmin.routes.js
+backend/src/routes/supportDiscord.routes.js
+backend/src/routes/supportChatwoot.routes.js
+backend/src/routes/supportInternal.routes.js
+backend/src/services/support
+backend/tests/integration/supportWorkflow.int.test.js
+backend/tests/integration/supportInvestigation.int.test.js
+backend/tests/services/supportSecurity.test.js
+backend/tests/services/supportPublisher.test.js
+backend/tests/services/supportInvestigation.test.js
+backend/tests/services/supportChatwootTriage.test.js
+frontend/src/views/admin/SupportView.vue
+frontend/src/views/admin/SupportView.test.js
+services/support-agent
+documentation/SUPPORT_WORKFLOW.md
+documentation/support
+scripts/support-source-bundle.cjs
+scripts/support-deployment-handoff.cjs
+scripts/systemd/tradetally-support-worker.service
+scripts/systemd/tradetally-support-dispatcher.service
+scripts/systemd/tradetally-support-publisher.service
+scripts/n8n/support-notifications.example.json
+scripts/security/codex-seccomp.json
+scripts/security/tradetally-support-runner.apparmor
+scripts/security/README.md
+scripts/security/MOBY-LICENSE
 
-# Hosted Jev classification stays private; these are guard entries only.
+scripts/support-egress.cjs
+scripts/support-review-evidence.cjs
+scripts/security/support-egress.haproxy.cfg
+
+# Hosted Jev news classification and held-position insights.
 backend/migrations/914_create_news_classification_cache.sql
 backend/src/services/newsClassificationService.js
 backend/src/services/positionNewsService.js
@@ -247,5 +278,53 @@ backend/tests/integration/positionNews.int.test.js
 backend/tests/services/newsClassificationService.test.js
 backend/tests/services/positionNewsService.test.js
 backend/tests/services/newsService.classificationRetry.test.js
+backend/tests/services/newsService.cleanNewsItem.test.js
 frontend/src/components/dashboard/TradeNewsSection.test.js
 documentation/JEV_NEWS_CLASSIFICATION.md
+
+# Reconcile the shared OANDA migration after hosted migration 908.
+backend/migrations/916_reconcile_oanda_cloud_broker_types.sql
+
+# Hosted public-to-cloud update orchestration regressions.
+tests/update-native.test.sh
+
+# Hosted release deploys: build per commit, check, switch, roll back.
+scripts/release.sh
+scripts/ecosystem.release.config.js
+tests/release.test.sh
+docs/maintenance/release-deploys.md
+
+# Homepage hero product tour (video, component and the pipeline that records it).
+frontend/public/images/hero-tour-poster.webp
+frontend/public/images/hero-tour-poster-mobile.webp
+frontend/public/videos/hero-tour.av1.mp4
+frontend/public/videos/hero-tour.mp4
+frontend/public/videos/hero-tour-mobile.av1.mp4
+frontend/public/videos/hero-tour-mobile.mp4
+frontend/src/components/marketing/HeroTour.vue
+frontend/src/components/marketing/HeroTour.test.js
+scripts/hero-tour/.gitignore
+scripts/hero-tour/README.md
+scripts/hero-tour/capture.js
+scripts/hero-tour/comp.html
+scripts/hero-tour/encode.sh
+scripts/hero-tour/render.js
+scripts/hero-tour/replayseq.js
+scripts/hero-tour/session.js
+
+# Additional hosted-only paths
+.github/workflows/shared-drift.yml
+backend/src/services/trialExperimentService.js
+backend/tests/routes/well-known.openaiChallenge.test.js
+backend/tests/services/newUserSetup.cloud.test.js
+backend/tests/services/trialExperimentService.test.js
+frontend/src/components/common/NavDropdown.vue
+frontend/src/components/layout/UserMenu.vue
+frontend/src/utils/auditHandoff.js
+frontend/src/utils/auditHandoff.test.js
+frontend/src/utils/tradeAudit.js
+frontend/src/views/TermsOfServiceView.vue
+frontend/src/views/tools/TradingAuditView.vue
+integrations/openai-plugin
+scripts/check-shared-drift.py
+tests/shared-drift.py

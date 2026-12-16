@@ -818,12 +818,46 @@ describe('IBKR parser', () => {
     }));
     expect(result.trades[0].pnl).toBeCloseTo(22.52, 2);
   });
+
+  test('reads the contract month of Eurex futures from the Expiry column or symbol', async () => {
+    const eurexCSV = [
+      'AssetClass,Symbol,UnderlyingSymbol,Strike,Expiry,Put/Call,Multiplier,Buy/Sell,Date/Time,Quantity,Price,Commission',
+      'FUT,FDXM 20261218 M,DAX,,20261218,,5,BUY,20260925;022927,1,25629,-1.80',
+      'FUT,FDXM 20261218 M,DAX,,20261218,,5,SELL,20260925;025739,1,25618,-1.80',
+      'FUT,FESX 20260918 M,ESTX50,,,,10,BUY,20260910;100000,1,5400,-1.00',
+      'FUT,FESX 20260918 M,ESTX50,,,,10,SELL,20260910;110000,1,5410,-1.00'
+    ].join('\n');
+
+    const { trades } = await parseCSV(buf(eurexCSV), 'ibkr_trade_confirmation', {});
+
+    expect(trades).toHaveLength(2);
+    const dax = trades.find(trade => trade.symbol === 'FDXM 20261218 M');
+    const estx = trades.find(trade => trade.symbol === 'FESX 20260918 M');
+    expect(dax).toMatchObject({ instrumentType: 'future', underlyingAsset: 'DAX', contractMonth: '12', contractYear: 2026, pointValue: 5 });
+    expect(dax.pnl).toBeCloseTo(-58.6, 2);
+    // No Expiry value: the month comes from the YYYYMMDD inside the symbol.
+    expect(estx).toMatchObject({ contractMonth: '09', contractYear: 2026, pointValue: 10 });
+  });
 });
 
 // ──────────────────────────────────────────────
 // TradingView Parser
 // ──────────────────────────────────────────────
 describe('TradingView parser', () => {
+  test('falls back to Qty when a filled order leaves Filled Qty blank (IG)', async () => {
+    const igCSV = [
+      'Symbol,Side,Type,Qty,Filled Qty,Limit Price,Stop Price,Avg Fill Price,Status,Update Time,Order ID',
+      'ETHUSD.SB,Sell,Market,0.5,,,,1429.7,Filled,2026-12-06 14:14:26,O2',
+      'ETHUSD.SB,Buy,Limit,0.5,,1411.9,,1411.9,Filled,2026-12-06 13:41:21,O1',
+      'ETHUSD.SB,Buy,Limit,0.32,,1412.58,,,Rejected,2026-12-06 13:25:32,O0'
+    ].join('\n');
+
+    const { trades } = await parseCSV(buf(igCSV), 'tradingview', {});
+
+    expect(trades).toHaveLength(1);
+    expect(trades[0]).toMatchObject(require('../../../tests/fixtures/trading-calculation-contracts.json').tradingview_blank_filled_qty);
+  });
+
   const tvFuturesCSV = [
     'Symbol,Side,Qty,Fill Price,Order ID,Leverage,Placing Time,Closing Time,Status',
     'ESM24,Buy,1,5000.00,123,,2025-01-01 09:30:00,2025-01-01 09:30:00,Filled',
@@ -1350,6 +1384,34 @@ describe('Tastytrade parser', () => {
 
     expect(result.trades).toHaveLength(1);
     expect(result.trades[0].tradeDate).toBe('2026-07-20');
+  });
+
+  test('imports futures with a one-digit contract year and fills the contract fields', async () => {
+    const header = 'Date,Type,Sub Type,Action,Symbol,Instrument Type,Description,Value,Quantity,Average Price,Commissions,Fees,Multiplier,Root Symbol,Underlying Symbol,Expiration Date,Strike Price,Call or Put,Order #,Total,Currency';
+    for (const rootSymbol of ['', '/MNQ']) {
+      const futuresCSV = [
+        header,
+        `2026-11-23T10:00:00-0700,Trade,Buy to Open,BUY_TO_OPEN,/MNQZ6,Future,Bought 1 /MNQZ6 @ 25000.00,0.00,1,0.00,-0.62,-0.37,,${rootSymbol},,12/18/26,,,1001,0.00,USD`,
+        `2026-11-23T11:00:00-0700,Trade,Sell to Close,SELL_TO_CLOSE,/MNQZ6,Future,Sold 1 /MNQZ6 @ 25010.50,0.00,1,0.00,-0.62,-0.37,,${rootSymbol},,12/18/26,,,1002,0.00,USD`
+      ].join('\n');
+
+      const result = await parseCSV(buf(futuresCSV), 'tastytrade', {});
+
+      expect(result.diagnostics.skippedReasons).toEqual([]);
+      expect(result.trades).toHaveLength(1);
+      expect(result.trades[0]).toMatchObject({
+        symbol: '/MNQZ6',
+        instrumentType: 'future',
+        underlyingAsset: 'MNQ',
+        contractMonth: '12',
+        contractYear: 2026,
+        pointValue: 2,
+        entryPrice: 25000,
+        exitPrice: 25010.5
+      });
+      // 10.5 points x $2, less $0.99 of costs on each side.
+      expect(result.trades[0].pnl).toBeCloseTo(19.02, 2);
+    }
   });
 });
 

@@ -82,7 +82,7 @@ const authV1Controller = {
 
       const existingEmail = await User.findByEmail(email);
       if (existingEmail) {
-        return res.status(409).json({ error: 'Email already registered' });
+        return res.status(409).json({ error: 'An account with this email already exists. Sign in or reset your password.' });
       }
 
       // Auto-generate username if not provided
@@ -90,7 +90,7 @@ const authV1Controller = {
       if (providedUsername) {
         const existingUsername = await User.findByUsername(providedUsername);
         if (existingUsername) {
-          return res.status(409).json({ error: 'Username already taken' });
+          return res.status(409).json({ error: 'This username is already taken. Choose a different username.' });
         }
         username = providedUsername;
       } else {

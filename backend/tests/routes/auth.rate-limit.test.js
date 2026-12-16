@@ -41,7 +41,7 @@ describe('auth route rate limiting', () => {
     expect(limited.headers['retry-after']).toBe('900');
     expect(limited.body).toEqual({
       error: 'Too many requests',
-      message: 'Too many attempts. Please try again later.',
+      message: 'Too many sign-in or signup attempts. Please try again in 15 minutes.',
       retryAfter: 900
     });
   });

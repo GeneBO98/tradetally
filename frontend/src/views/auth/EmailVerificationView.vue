@@ -24,9 +24,12 @@
             <CheckIcon class="h-6 w-6 text-green-700 dark:text-green-400" />
           </div>
           <h3 class="heading-card mt-4">
-            Email Verified!
+            {{ alreadyVerified ? 'Email already verified' : 'Email Verified!' }}
           </h3>
-          <p class="mt-2 text-sm text-gray-600 dark:text-gray-400">
+          <p v-if="alreadyVerified" class="mt-2 text-sm text-gray-600 dark:text-gray-400">
+            This link was already used and your email is verified. There is nothing else to do.
+          </p>
+          <p v-else class="mt-2 text-sm text-gray-600 dark:text-gray-400">
             Your email has been successfully verified. You can now sign in to your account.
           </p>
           <div class="mt-6">
@@ -45,7 +48,13 @@
           <p class="mt-2 text-sm text-gray-600 dark:text-gray-400">
             {{ error }}
           </p>
+          <p class="mt-2 text-sm text-gray-600 dark:text-gray-400">
+            Each link works once. If you already verified your email, just sign in.
+          </p>
           <div class="mt-6 space-y-3">
+            <router-link to="/login" class="btn-secondary w-full" data-testid="verify-sign-in">
+              Sign In
+            </router-link>
             <router-link to="/register" class="btn-secondary w-full">
               Create New Account
             </router-link>
@@ -110,6 +119,7 @@ const authStore = useAuthStore()
 const loading = ref(true)
 const initialLoading = ref(true)
 const verified = ref(false)
+const alreadyVerified = ref(false)
 const error = ref(null)
 const showResendForm = ref(false)
 const resendEmail = ref('')
@@ -149,11 +159,32 @@ async function verifyEmail() {
     }
     showSuccess('Success', response.data.message)
   } catch (err) {
+    // A link that was already used fails exactly like a bad one, because the
+    // token is cleared on first use. When this browser is signed in to an
+    // account that is verified, say so instead of "Verification Failed".
+    if (await signedInAccountIsVerified()) {
+      alreadyVerified.value = true
+      verified.value = true
+      return
+    }
     error.value = err.response?.data?.error || 'Verification failed'
   } finally {
     loading.value = false
     initialLoading.value = false
   }
+}
+
+async function signedInAccountIsVerified() {
+  if (!authStore.isAuthenticated) return false
+  try {
+    await authStore.fetchUser({
+      redirectOnUnauthorized: false,
+      skipAuthRedirect: true
+    })
+  } catch (refreshErr) {
+    console.warn('[AUTH] Failed to refresh user after a rejected verification link:', refreshErr?.message)
+  }
+  return authStore.user?.is_verified === true
 }
 
 async function resendVerification() {

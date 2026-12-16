@@ -29,10 +29,11 @@ class AlpacaService extends OAuthBrokerBase {
     });
   }
 
+  // Alpaca's parameter is `env` (live or paper). Without it the consent
+  // screen asks the user to authorize a live and a paper account together,
+  // so each card names the one it is for.
   applyAuthorizationParams(url, options = {}) {
-    if (options.environment === 'paper') {
-      url.searchParams.set('environment', 'paper');
-    }
+    url.searchParams.set('env', options.environment === 'paper' ? 'paper' : 'live');
   }
 
   async fetchConnectionProfile(accessToken, options = {}) {

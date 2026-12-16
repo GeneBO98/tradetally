@@ -16,6 +16,7 @@ const AITraderContext = require('../aiTraderContext');
 const AICurrency = require('../aiCurrency');
 const Diary = require('../../models/Diary');
 const Account = require('../../models/Account');
+const db = require('../../config/database');
 const Playbook = require('../../models/Playbook');
 const { computeUnrealized } = require('../openPositionPricing');
 const { fxUsd, tradeBaseCurrency } = require('../../utils/tradeFx');
@@ -664,19 +665,49 @@ async function getCalendarPnl(args, ctx) {
   return { text, structured: result };
 }
 
+/**
+ * Saved accounts first, then account identifiers that only exist on imported
+ * trades (no user_accounts row), so every value the account filter accepts is
+ * listed.
+ */
+async function listAccounts(userId) {
+  const [saved, fromTrades] = await Promise.all([
+    Account.findByUser(userId).catch(() => []),
+    Promise.resolve().then(() => db.query(
+      `SELECT account_identifier, MAX(broker) AS broker, COUNT(*) AS trade_count
+         FROM trades
+        WHERE user_id = $1 AND account_identifier IS NOT NULL AND account_identifier <> ''
+        GROUP BY account_identifier
+        ORDER BY COUNT(*) DESC`,
+      [userId]
+    )).then(result => result?.rows || []).catch(() => [])
+  ]);
+
+  const accounts = saved
+    .filter(account => account.account_identifier)
+    .map(account => ({
+      name: account.account_name || null,
+      identifier: account.account_identifier,
+      broker: account.broker || null,
+      trades: Number(account.trade_count) || 0
+    }));
+  const seen = new Set(accounts.map(account => account.identifier));
+  for (const row of fromTrades) {
+    if (seen.has(row.account_identifier)) continue;
+    seen.add(row.account_identifier);
+    accounts.push({
+      name: null,
+      identifier: row.account_identifier,
+      broker: row.broker || null,
+      trades: Number(row.trade_count) || 0
+    });
+  }
+  return accounts.slice(0, 50);
+}
+
 async function getTradingVocabulary(args, ctx) {
   const known = await AIChatTradeQuery.getKnownTerms(ctx.userId);
-  const accounts = hasScope(ctx.scopes, 'accounts:read')
-    ? (await Account.findByUser(ctx.userId).catch(() => []))
-      .filter(account => account.account_identifier)
-      .slice(0, 50)
-      .map(account => ({
-        name: account.account_name || null,
-        identifier: account.account_identifier,
-        broker: account.broker || null,
-        trades: Number(account.trade_count) || 0
-      }))
-    : null;
+  const accounts = hasScope(ctx.scopes, 'accounts:read') ? await listAccounts(ctx.userId) : null;
 
   const result = {
     timezone: ctx.timezone,
