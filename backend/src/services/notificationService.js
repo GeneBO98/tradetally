@@ -197,7 +197,7 @@ class NotificationService {
   }
   
   // Save notification to database for offline users
-  static async saveNotification(userId, type, data) {
+  static async saveNotification(userId, type, data, { mobile = true } = {}) {
     try {
       // Check if we have a notifications table
       const tableExists = await db.query(`
@@ -232,7 +232,7 @@ class NotificationService {
       `, [userId, type, data]);
 
       const saved = result.rows[0] || null;
-      if (saved) await this.sendMobileNotification(userId, type, data, saved.id);
+      if (saved && mobile) await this.sendMobileNotification(userId, type, data, saved.id);
       return saved;
       
     } catch (error) {

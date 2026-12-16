@@ -3,6 +3,7 @@ jest.mock('../../src/utils/timezone', () => ({ getUserTimezone: async () => 'Ame
 const Trade = require('../../src/models/Trade');
 const db = require('../../src/config/database');
 const { computeTradePnl } = require('../../src/services/pnlEngine');
+const { close_only_edit_cases } = require('../../../tests/fixtures/trading-calculation-contracts.json');
 
 const fills = [
   { action: 'buy', price: 100, quantity: 10, datetime: '2026-01-01T12:00:00Z', commission: 1 },
@@ -74,4 +75,31 @@ test('editing costs without a reconstructible opening fill cannot erase stored P
   Trade.findById.mockResolvedValue({ ...stored(fills), entry_price: null, executions: [] });
   await expect(edit({ fees: 5 })).rejects.toMatchObject({ statusCode: 400 });
   expect(db.query.mock.calls.some(([sql]) => sql.includes('UPDATE trades'))).toBe(false);
+});
+
+test.each(close_only_edit_cases)('saving $id preserves its close without inventing entry P&L', async (fixture) => {
+  const execution = {
+    action: fixture.side === 'long' ? 'sell' : 'buy', type: 'exit',
+    price: fixture.exit_price, quantity: fixture.quantity,
+    datetime: fixture.exit_time, commission: fixture.commission
+  };
+  Trade.findById.mockResolvedValue({
+    symbol: 'TEST', side: fixture.side, instrument_type: 'option', contract_size: 100,
+    option_type: 'call', strike_price: 25, expiration_date: '2027-01-15', underlying_symbol: 'TEST',
+    entry_price: null, entry_time: null, exit_price: fixture.exit_price,
+    exit_time: fixture.exit_time, quantity: fixture.quantity,
+    pnl: fixture.expected_pnl, commission: fixture.commission, fees: 0,
+    executions: [execution]
+  });
+  const result = await edit({
+    entryPrice: null, exitPrice: fixture.exit_price, exitTime: fixture.exit_time,
+    quantity: fixture.quantity, strategy: 'spread',
+    executions: [{ ...execution, take_profit_targets: [] }]
+  });
+  expect(result).toMatchObject({
+    exit_price: fixture.exit_price, exit_time: fixture.exit_time,
+    quantity: fixture.quantity, pnl: fixture.expected_pnl, commission: fixture.commission
+  });
+  expect(result.entry_price ?? null).toBeNull();
+  expect(result.executions[0].realized_pnl).toBeNull();
 });

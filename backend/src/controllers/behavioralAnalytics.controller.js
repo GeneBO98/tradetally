@@ -111,6 +111,27 @@ function parseDateFilter(query) {
   return dateFilter;
 }
 
+// One entry can follow several losses. Timing alone does not establish intent.
+async function countPostLossEntries(userWhere, values) {
+  const revenge = await db.query(`
+    WITH closed AS (
+      SELECT t.id, t.entry_time, t.exit_time, t.pnl
+      FROM trades t
+      ${userWhere}
+        AND t.exit_price IS NOT NULL
+        AND t.pnl IS NOT NULL
+        AND t.trade_date >= CURRENT_DATE - INTERVAL '60 days'
+    )
+    SELECT COUNT(DISTINCT t2.id)::integer AS hits
+    FROM closed t1
+    JOIN closed t2
+      ON t2.entry_time > t1.exit_time
+     AND t2.entry_time <= t1.exit_time + INTERVAL '30 minutes'
+    WHERE t1.pnl < 0
+  `, values);
+  return parseInt(revenge.rows[0]?.hits) || 0;
+}
+
 const behavioralAnalyticsController = {
   
   // Get behavioral analytics overview
@@ -120,10 +141,18 @@ const behavioralAnalyticsController = {
       const dateFilter = parseDateFilter(req.query);
 
       const overview = await BehavioralAnalyticsService.getBehavioralOverview(userId, dateFilter);
+      let postLossEntries = null;
+      try {
+        const TradeQueries = require('../services/tradeQueries');
+        const { whereClause, values } = await TradeQueries._buildWhereClause(userId, dateFilter);
+        postLossEntries = await countPostLossEntries(whereClause, values);
+      } catch (error) {
+        console.warn('[BEHAVIORAL] Post-loss entry count unavailable:', error.message);
+      }
       
       await sendInDisplayCurrency(req, res, {
         success: true,
-        data: overview
+        data: { ...overview, post_loss_entries_60d: postLossEntries }
       });
     } catch (error) {
       return handleAnalyticsError(error, res, next);
@@ -592,31 +621,15 @@ const behavioralAnalyticsController = {
 
     // --- 1. Revenge-trade proxy: trade opened within 30 min of a losing exit.
     try {
-      const revenge = await db.query(`
-        WITH closed AS (
-          SELECT t.id, t.entry_time, t.exit_time, t.pnl
-          FROM trades t
-          ${userWhere}
-            AND t.exit_price IS NOT NULL
-            AND t.pnl IS NOT NULL
-            AND t.trade_date >= CURRENT_DATE - INTERVAL '60 days'
-        )
-        SELECT COUNT(*)::integer AS hits
-        FROM closed t1
-        JOIN closed t2
-          ON t2.entry_time > t1.exit_time
-         AND t2.entry_time <= t1.exit_time + INTERVAL '30 minutes'
-        WHERE t1.pnl < 0
-      `, values);
-      const hits = parseInt(revenge.rows[0]?.hits) || 0;
+      const hits = await countPostLossEntries(userWhere, values);
       if (hits >= 2) {
         signals.push({
           key: 'revenge_proxy',
-          label: 'Revenge-trade pattern',
+          label: 'Post-loss entries',
           severity: hits >= 8 ? 'high' : hits >= 4 ? 'medium' : 'low',
           value: hits,
           unit: 'within 30m of a loss · 60 days',
-          message: `You've opened ${hits} trade${hits === 1 ? '' : 's'} within 30 minutes of a loss in the last 60 days. Set a cooling-off rule of at least 15 minutes after any loss before entering a new position.`
+          message: `You've opened ${hits} trade${hits === 1 ? '' : 's'} within 30 minutes of a loss in the last 60 days. Timing alone does not establish revenge trading.`
         });
       }
     } catch (err) {
@@ -897,6 +910,18 @@ const behavioralAnalyticsController = {
       }
     }
     
+    for (const pattern of overview.patterns || []) {
+      if (pattern.pattern_type === 'overconfidence_bias' && Number(pattern.total_occurrences) > 0) {
+        insights.push({
+          type: 'pattern',
+          title: 'Overconfidence',
+          message: `${pattern.total_occurrences} overconfidence signals, including ${Number(pattern.high_severity_count) || 0} rated high severity.`,
+          recommendation: 'Review position sizes and entry decisions after winning streaks.',
+          severity: Number(pattern.high_severity_count) > 0 ? 'high' : 'medium'
+        });
+      }
+    }
+
     // Pattern frequency insights
     const revengePattern = overview.patterns?.find(p => p.pattern_type === 'revenge_trading');
     if (revengePattern && revengePattern.total_occurrences > 5) {
@@ -920,23 +945,16 @@ const behavioralAnalyticsController = {
   calculateOverallRisk(overview, revengeAnalysis) {
     const stats = revengeAnalysis.statistics || {};
     const patterns = overview.patterns || [];
-    const revengePatternTypes = new Set([
-      'revenge_trading',
-      'same_symbol_revenge',
-      'emotional_reactive_trading'
-    ]);
-
     const totalEvents = parseInt(stats.total_events) || 0;
     const lossRate = parseFloat(stats.loss_rate) || 0;
     const avgSizeIncrease = parseFloat(stats.avg_size_increase) || 0;
     const coolingUsageRate = parseFloat(stats.cooling_period_usage_rate) || 0;
-    const revengePatterns = patterns.filter(pattern => revengePatternTypes.has(pattern.pattern_type));
 
-    const highSeverityCount = revengePatterns.reduce(
+    const highSeverityCount = patterns.reduce(
       (sum, pattern) => sum + (parseInt(pattern.high_severity_count) || 0),
       0
     );
-    const mediumSeverityCount = revengePatterns.reduce(
+    const mediumSeverityCount = patterns.reduce(
       (sum, pattern) => sum + (parseInt(pattern.medium_severity_count) || 0),
       0
     );
@@ -975,7 +993,7 @@ const behavioralAnalyticsController = {
   // Get risk level description
   getRiskDescription(level) {
     const descriptions = {
-      low: 'Your trading behavior shows minimal emotional patterns.',
+      low: 'The combined score is low. Review individual signals for high-severity patterns.',
       medium: 'Some concerning patterns detected. Consider implementing safeguards.',
       high: 'High-risk emotional trading patterns detected. Immediate action recommended.'
     };

@@ -134,7 +134,7 @@
                       {{ notification.symbol || 'Notification' }}
                     </h3>
                     <span class="badge" :class="getTypeBadgeClass(notification.type)">
-                      {{ getTypeLabel(notification.type) }}
+                      {{ notification.metadata?.resolved ? 'Resolved' : getTypeLabel(notification.type) }}
                     </span>
                   </div>
                   <p class="text-sm text-gray-700 dark:text-gray-300 mb-2">
@@ -207,6 +207,7 @@
 </template>
 
 <script setup>
+import { notificationDestination } from '@/utils/notificationDestination'
 import { ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import api from '@/services/api'
@@ -352,7 +353,17 @@ const clearAllNotifications = () => {
 }
 
 const handleNotificationClick = (notification) => {
-  if (notification.type === 'trade_comment' && notification.trade_id) {
+  const destination = notificationDestination(notification)
+  if (destination && !notification.is_read) {
+    api.post('/notifications/mark-read', { notifications: [{ id: notification.id, type: notification.type }] })
+      .then(() => {
+        notification.is_read = true
+        window.dispatchEvent(new CustomEvent('notifications-updated'))
+      }).catch(() => {})
+  }
+  if (destination) {
+    router.push(destination)
+  } else if (notification.type === 'trade_comment' && notification.trade_id) {
     router.push(`/trades/${notification.trade_id}`)
   } else if (notification.type === 'price_alert') {
     router.push('/price-alerts')
@@ -364,6 +375,8 @@ const handleNotificationClick = (notification) => {
     router.push('/metrics/behavioral')
   } else if (notification.type === 'portfolio_alert') {
     router.push({ path: '/analysis', query: { tab: 'holdings' } })
+  } else if (notification.type === 'import_failed') {
+    router.push('/import')
   } else if (notification.type === 'web_mention_alert') {
     router.push('/web-mentions')
   } else if (['broker_reauth_expiring', 'broker_reauth_required'].includes(notification.type)) {
@@ -389,6 +402,18 @@ const formatTime = (timestamp) => {
 const getTypeLabel = (type) => {
   switch (type) {
     case 'price_alert': return 'Price Alert'
+    case 'sync_failed':
+    case 'sync_recovered': return 'Broker Sync'
+    case 'payment_failed': return 'Billing'
+    case 'report_ready':
+    case 'trade_milestone':
+    case 'pattern_detected':
+    case 'journal_prompt': return 'Journal'
+    case 'import_review':
+    case 'import_partial':
+    case 'import_done':
+    case 'symbols_pending':
+    case 'import_failed': return 'Import'
     case 'trade_comment': return 'Comment'
     case 'achievement_earned': return 'Achievement'
     case 'level_up': return 'Level Up'

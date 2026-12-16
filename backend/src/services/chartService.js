@@ -215,13 +215,14 @@ class ChartService {
     const entryTime = new Date(entryDate);
     const exitTime = exitDate ? new Date(exitDate) : new Date();
 
-    // Calculate days from entry to exit (minimum 1 day, add padding)
-    const durationMs = exitTime - entryTime;
-    const durationDays = Math.max(1, Math.ceil(durationMs / (24 * 60 * 60 * 1000)));
-    // Add padding: 2 days before entry, 2 days after exit (or up to today)
-    const days = durationDays + 4;
+    // market_chart?days=N always ends at the current time, so it only covered
+    // trades from the last few days. Ask for the trade's own window instead:
+    // 2 days before entry to 2 days after exit, never past now.
+    const paddingMs = 2 * 24 * 60 * 60 * 1000;
+    const fromSeconds = Math.floor((entryTime.getTime() - paddingMs) / 1000);
+    const toSeconds = Math.floor(Math.min(Date.now(), exitTime.getTime() + paddingMs) / 1000);
 
-    console.log(`[CRYPTO-CHART] Fetching CoinGecko chart for ${symbolUpper} (${coinGeckoId}), ${days} days`);
+    console.log(`[CRYPTO-CHART] Fetching CoinGecko chart for ${symbolUpper} (${coinGeckoId}), ${fromSeconds} to ${toSeconds}`);
 
     const headers = { 'Accept': 'application/json' };
     const apiKey = getEnvKey('COINGECKO_API_KEY');
@@ -230,7 +231,7 @@ class ChartService {
     }
 
     const response = await axios.get(
-      `https://api.coingecko.com/api/v3/coins/${coinGeckoId}/market_chart?vs_currency=usd&days=${days}`,
+      `https://api.coingecko.com/api/v3/coins/${coinGeckoId}/market_chart/range?vs_currency=usd&from=${fromSeconds}&to=${toSeconds}`,
       { timeout: 15000, headers }
     );
 

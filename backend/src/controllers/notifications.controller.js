@@ -5,10 +5,10 @@ const { uuidv4 } = require('../utils/uuid');
 const LEGACY_NOTIFICATION_TYPES = new Set(['price_alert', 'trade_comment']);
 const NOTIFICATION_CATEGORY_TYPES = {
   alerts: ['price_alert', 'portfolio_alert', 'behavioral_alert', 'earnings_announcement'],
-  trades: ['trade_comment'],
+  trades: ['trade_comment', 'import_failed', 'import_review', 'import_partial', 'import_done', 'symbols_pending', 'journal_prompt', 'trade_milestone', 'report_ready', 'pattern_detected'],
   achievements: ['achievement_earned', 'level_up', 'challenge_joined', 'challenge_completed', 'leaderboard_ranking'],
   mentions: ['web_mention_alert'],
-  account: ['broker_reauth_expiring', 'broker_reauth_required'],
+  account: ['broker_reauth_expiring', 'broker_reauth_required', 'sync_failed', 'sync_recovered', 'payment_failed', 'feature_available'],
   news: ['news_alert']
 };
 const KNOWN_NOTIFICATION_TYPES = Object.values(NOTIFICATION_CATEGORY_TYPES).flat();
@@ -308,7 +308,8 @@ const notificationsController = {
               WHEN n.type = 'portfolio_alert' THEN COALESCE(n.data->>'symbol', 'Portfolio')
               WHEN n.type = 'news_alert' THEN COALESCE(n.data->>'symbol', 'News')
               WHEN n.type IN ('broker_reauth_expiring', 'broker_reauth_required') THEN COALESCE(n.data->>'broker_name', 'Broker Sync')
-              ELSE 'Notification'
+              WHEN n.type = 'import_failed' THEN 'Trade Import'
+              ELSE COALESCE(n.data->>'title', 'Notification')
             END AS symbol,
             CASE
               WHEN n.type = 'achievement_earned' THEN CONCAT('Achievement unlocked: ', COALESCE(n.data->'achievement'->>'name', 'New achievement'))

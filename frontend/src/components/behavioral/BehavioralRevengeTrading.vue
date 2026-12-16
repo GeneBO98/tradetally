@@ -28,6 +28,7 @@
                                     {{ formatDate(revengeFreshness.latestRunAt) }}
                                 </span>
                                 <span
+                                    v-if="revengeFreshness.latestRunAt || revengeFreshness.hasStaleResults"
                                     class="badge"
                                     :class="
                                         revengeFreshness.hasStaleResults
@@ -75,33 +76,10 @@
                         v-if="!revengeAnalysis?.events?.length"
                         class="text-center py-12"
                     >
-                        <div
-                            class="mx-auto flex items-center justify-center h-12 w-12 rounded-full bg-green-100 dark:bg-green-900/20"
-                        >
-                            <svg
-                                class="h-6 w-6 text-green-700 dark:text-green-400"
-                                fill="none"
-                                viewBox="0 0 24 24"
-                                stroke="currentColor"
-                            >
-                                <path
-                                    stroke-linecap="round"
-                                    stroke-linejoin="round"
-                                    stroke-width="2"
-                                    d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"
-                                />
-                            </svg>
-                        </div>
-                        <h3
-                            class="heading-sub mt-2"
-                        >
-                            No Revenge Trading Detected
-                        </h3>
-                        <p
-                            class="mt-1 text-sm text-gray-500 dark:text-gray-400"
-                        >
-                            Great job! We haven't detected any revenge trading
-                            patterns in the selected time period.
+                        <h3 class="heading-sub mt-2">No recorded revenge trading events</h3>
+                        <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
+                            Entries after a loss alone do not establish revenge trading.
+                            Run detection to review the selected period.
                         </p>
                     </div>
 

@@ -1855,14 +1855,13 @@ class Trade {
       updates.commission = engineResult.aggregate.commission;
       updates.fees = engineResult.aggregate.fees;
       if (engineResult.aggregate.entry_price != null) updates.entryPrice = engineResult.aggregate.entry_price;
+      // With no opening fills, FIFO cannot determine position state. Preserve
+      // the supplied/stored close fields for broker history missing its entry,
+      // just as creation does, instead of treating it as an open position.
       if (engineResult.aggregate.quantity > 0) {
-        updates.quantity = engineResult.aggregate.quantity;
         updates.exitPrice = engineResult.aggregate.is_fully_closed ? engineResult.aggregate.exit_price : null;
-        updates.exitTime = engineResult.aggregate.is_fully_closed
-          ? (engineResult.aggregate.exit_time ?? updates.exitTime ?? currentTrade.exit_time)
-          : null;
-      } else if (engineResult.aggregate.exit_price != null) {
-        updates.exitPrice = engineResult.aggregate.exit_price;
+        updates.quantity = engineResult.aggregate.quantity;
+        updates.exitTime = engineResult.aggregate.is_fully_closed ? (engineResult.aggregate.exit_time ?? updates.exitTime ?? currentTrade.exit_time) : null;
       }
       if (engineResult.aggregate.entry_time) updates.entryTime = engineResult.aggregate.entry_time;
       if (engineResult.aggregate.trade_date) updates.tradeDate = engineResult.aggregate.trade_date;

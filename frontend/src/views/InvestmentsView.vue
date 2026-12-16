@@ -450,8 +450,11 @@
                                 <div class="spinner h-3.5 w-3.5"></div>
                                 <span>Updating prices ({{ pendingPriceCount }} remaining)…</span>
                             </div>
+                            <span v-else-if="pendingPriceCount > 0" class="text-xs text-yellow-700 dark:text-yellow-400">
+                                {{ pendingPriceCount }} prices may be out of date
+                            </span>
                             <button
-                                v-if="dirtyTargetSymbols.length > 0"
+                                v-if="dirtyTargetSymbols.length > 0 && !investmentsStore.portfolioRebalance?.account_weighted_targets"
                                 @click="saveAllTargetAllocations"
                                 :disabled="targetSaving"
                                 class="btn-primary btn-sm"
@@ -608,6 +611,7 @@
                                                 class="spinner spinner-xs"
                                                 title="Fetching the latest price…"
                                             ></div>
+                                            <span v-else-if="position.priceStale" class="text-xs text-yellow-700 dark:text-yellow-400">Stale</span>
                                             <span>{{ position.currentValue === null ? "—" : formatCurrency(position.currentValue) }}</span>
                                         </div>
                                         <div class="text-xs text-gray-500 dark:text-gray-400">
@@ -618,7 +622,11 @@
                                         {{ formatPercent(position.actualAllocationPercent, false) }}
                                     </td>
                                     <td class="text-right text-sm px-4 py-3">
-                                        <div class="flex flex-col items-end gap-1">
+                                        <span v-if="investmentsStore.portfolioRebalance?.account_weighted_targets"
+                                              title="Weighted by account value. Select an account to edit its targets.">
+                                            {{ position.normalizedTargetPercent == null ? '—' : formatPercent(position.normalizedTargetPercent, false) }}
+                                        </span>
+                                        <div v-else class="flex flex-col items-end gap-1">
                                             <input
                                                 v-model="targetAllocationDrafts[position.symbol]"
                                                 type="number"

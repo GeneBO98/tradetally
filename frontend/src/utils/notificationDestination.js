@@ -1,0 +1,21 @@
+export function notificationDestination({ type, metadata }) {
+  switch (type) {
+    case 'sync_failed':
+    case 'sync_recovered': return '/broker-sync'
+    case 'import_review':
+    case 'import_partial':
+    case 'import_done': return metadata?.importId && !metadata.resolved
+      ? { path: '/import', query: { result: metadata.importId } } : '/import'
+    case 'symbols_pending': return { path: '/import', query: { symbols: 'unmapped' } }
+    case 'feature_available':
+      if (metadata?.area === 'broker_sync') return '/broker-sync'
+      if (metadata?.area === 'diary') return '/diary'
+      if (metadata?.area === 'metrics') return '/metrics'
+      return '/import'
+    case 'payment_failed': return '/billing'
+    case 'report_ready': return '/metrics/edge-report'
+    case 'pattern_detected': return '/metrics/behavioral'
+    case 'journal_prompt': return metadata?.resolved ? '/diary' : { path: '/diary/new', query: { date: metadata?.date } }
+    case 'trade_milestone': return '/metrics'
+  }
+}

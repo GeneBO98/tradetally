@@ -278,17 +278,26 @@ class TradeQueries {
       paramCount += filters.setups.length;
     }
 
+    const sectorCondition = (names, operator) => {
+      const classified = `EXISTS (SELECT 1 FROM symbol_categories sc WHERE sc.symbol = t.symbol AND sc.finnhub_industry ${operator})`;
+      if (!names.includes('Index ETFs') && !names.includes('Unclassified')) return classified;
+      return `(${classified} OR (
+        NOT EXISTS (SELECT 1 FROM symbol_categories sc WHERE sc.symbol=t.symbol AND NULLIF(sc.finnhub_industry, '') IS NOT NULL)
+        AND (CASE WHEN UPPER(t.symbol) IN ('SPY','QQQ') THEN 'Index ETFs' ELSE 'Unclassified' END) ${operator}
+      ))`;
+    };
+
     if (filters.sectors && filters.sectors.length > 0) {
       needsSectorOuterJoin = true;
       const placeholders = filters.sectors.map((_, i) => `$${paramCount + i}`).join(',');
-      whereClause += ` AND EXISTS (SELECT 1 FROM symbol_categories sc WHERE sc.symbol = t.symbol AND sc.finnhub_industry IN (${placeholders}))`;
+      whereClause += ' AND ' + sectorCondition(filters.sectors, `IN (${placeholders})`);
       filters.sectors.forEach(s => values.push(s));
       paramCount += filters.sectors.length;
     }
 
     if (filters.sector) {
       needsSectorOuterJoin = true;
-      whereClause += ` AND EXISTS (SELECT 1 FROM symbol_categories sc WHERE sc.symbol = t.symbol AND sc.finnhub_industry = $${paramCount})`;
+      whereClause += ' AND ' + sectorCondition([filters.sector], `= $${paramCount}`);
       values.push(filters.sector);
       paramCount++;
     }
@@ -515,7 +524,7 @@ class TradeQueries {
         array_agg(DISTINCT ta.file_url) FILTER (WHERE ta.id IS NOT NULL) as attachment_urls,
         (SELECT array_agg(tch.chart_url ORDER BY tch.uploaded_at ASC) FROM trade_charts tch WHERE tch.trade_id = t.id) as chart_urls,
         count(DISTINCT tc.id)::integer as comment_count,
-        sc.finnhub_industry as sector,
+        COALESCE(NULLIF(sc.finnhub_industry, ''), CASE WHEN UPPER(t.symbol) IN ('SPY','QQQ') THEN 'Index ETFs' ELSE 'Unclassified' END) as sector,
         sc.company_name as company_name,
         tpg.detected_strategy as group_detected_strategy,
         tpg.leg_count as group_leg_count

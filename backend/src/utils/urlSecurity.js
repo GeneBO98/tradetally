@@ -342,8 +342,23 @@ async function fetchAiProviderUrl(provider, input, fetchOptions = {}) {
     throw new OutboundUrlValidationError('Local AI endpoints are disabled on this deployment');
   }
   const isCustomProvider = provider === 'custom';
+  let effectiveFetchOptions = fetchOptions;
+  try {
+    if (new URL(input).hostname.toLowerCase() === 'api.perplexity.ai') {
+      const headers = { ...(fetchOptions.headers || {}) };
+      const hasIntegrationHeader = Object.keys(headers).some(
+        (key) => key.toLowerCase() === 'x-pplx-integration'
+      );
+      if (!hasIntegrationHeader) {
+        headers['X-Pplx-Integration'] = 'tradetally';
+        effectiveFetchOptions = { ...fetchOptions, headers };
+      }
+    }
+  } catch {
+    // Ignore malformed URLs and let validation handle them.
+  }
   const { default: fetch } = await import('node-fetch');
-  return fetchWithValidatedRedirects(input, fetch, fetchOptions, {
+  return fetchWithValidatedRedirects(input, fetch, effectiveFetchOptions, {
     mode: loopbackProviders.has(provider)
       ? 'loopback-only'
       : (isCustomProvider ? 'custom-ai' : 'public'),
