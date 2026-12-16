@@ -138,7 +138,7 @@ function calculateRMultiples(trade, options = {}) {
   });
 
   // Validate required fields
-  if (!entry_price || !exit_price || !stop_loss) {
+  if (!entry_price || exit_price == null || exit_price === '' || !stop_loss) {
     logger.debug('[R-CALC] Missing required fields - returning error');
     return {
       error: 'Missing required fields for R-Multiple calculation',
@@ -716,7 +716,7 @@ function calculateTradeR(trade) {
 
   logger.debug('[R-BATCH] calculateTradeR for trade:', { id: trade.id, symbol: trade.symbol, side });
 
-  if (!entry_price || !exit_price || !stop_loss) {
+  if (!entry_price || exit_price == null || exit_price === '' || !stop_loss) {
     logger.debug('[R-BATCH] Missing required fields, returning null');
     return null;
   }
@@ -1462,7 +1462,7 @@ const tradeManagementController = {
       // account + underlying + entry_time) rather than the computed expression,
       // and are scoped by the same request filters the trade selector used so
       // the analyzed leg set matches the selected row.
-      if (groupByPosition && trade.exit_price) {
+      if (groupByPosition && trade.exit_price != null) {
         let groupCondition = null;
         const groupParams = [];
         if (trade.position_group_id) {
@@ -1518,7 +1518,7 @@ const tradeManagementController = {
       });
 
       // Check if trade is closed
-      if (!trade.exit_price) {
+      if (trade.exit_price == null || trade.exit_price === '') {
         logger.debug('[R-ANALYSIS] Trade not closed (no exit_price)');
         return res.status(400).json({
           error: 'Trade must be closed for R-Multiple analysis',
@@ -2293,7 +2293,7 @@ const tradeManagementController = {
       // Recalculate management_r with the new manual_target_hit_first value
       let newManagementR = null;
       let rValues = null;
-      if (trade.stop_loss && trade.exit_price) {
+      if (trade.stop_loss && trade.exit_price != null) {
         // Create a trade object with the new manual_target_hit_first for recalculation
         const tradeForCalc = {
           ...trade,

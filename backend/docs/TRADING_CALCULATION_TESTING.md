@@ -38,3 +38,23 @@ TEST_DATABASE_URL=postgres://tradetally:testpass@localhost:5440/tradetally_test 
 
 CI runs this automatically with a Postgres service container. Never point
 `TEST_DATABASE_URL` at a real database.
+
+## Reporting dates and partial exits
+
+Trade search matches either endpoint of a position. The dashboard and monthly
+performance reports attribute net and gross P&L and total R to individual
+realized exits in the journal timezone. A partially closed position can
+therefore contribute profit or loss before it contributes a completed trade.
+Completed trade counts, win rates and per-trade averages use the final exit
+day. Maximum drawdown starts at zero and follows cumulative daily net P&L
+within the selected period.
+
+When testing a trade across a month boundary, verify that summing both
+months' realized amounts matches the combined period. Include a position
+with equal and opposite partial exits and check its daily R values separately.
+
+Migration 939 repairs stale close fields only for stamped buy/sell fills with
+reconciling quantities, timestamps and net P&L. It cannot reconstruct edits
+that were never persisted. The PostgreSQL regression test in
+`tests/integration/tradeQueries.analytics.int.test.js` runs the repair inside
+a rolled-back transaction against the integration database.

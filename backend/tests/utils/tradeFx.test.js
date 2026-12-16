@@ -85,3 +85,11 @@ describe('fxUsd SQL fragment', () => {
     );
   });
 });
+
+test('converts stamped exit amounts and risk together so realized R stays currency neutral', () => {
+  const row = { original_currency: 'EUR', risk_amount: '100', pnl: 50,
+    executions: [{ realized_pnl: 50, gross_realized_pnl: 52 }] };
+  normalizeRowToUsd(row, { EUR: 0.5 });
+  expect(row.executions[0]).toMatchObject({ realized_pnl: 100, gross_realized_pnl: 104 });
+  expect(row.executions[0].realized_pnl / Number(row.risk_amount)).toBe(0.5);
+});

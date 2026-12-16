@@ -96,6 +96,17 @@ describe('Trade Management dollar-risk defaults', () => {
     expect(summary.total_actual_r).toBeCloseTo(-35, 2);
   });
 
+  test('expired worthless options retain actual and management R', async () => {
+    const expired = { ...row(1, { stop_loss: 1, exit_price: 0, pnl: -200 }),
+      entry_price: 2, quantity: 1, instrument_type: 'option', contract_size: 100,
+      manual_target_hit_first: 'stop_loss' };
+    db.query.mockResolvedValue({ rows: [expired] });
+    const res = { json: jest.fn() };
+    await controller.getRPerformance({ user: { id: 'user-1' }, query: {} }, res);
+    expect(res.json.mock.calls[0][0].chart_data[0].actual_r).toBeCloseTo(-2);
+    expect(TargetHitAnalysisService.calculateManagementR(expired)).toBeCloseTo(-1);
+  });
+
   test('Management R uses a valid stored stop instead of the dollar default', async () => {
     // Long, entry 100, exit 110, qty 100, stop trailed to 98. SL hit first, no targets.
     const trade = {

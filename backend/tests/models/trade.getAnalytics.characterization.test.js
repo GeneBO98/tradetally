@@ -104,20 +104,20 @@ describe('TradeQueries.getAnalytics characterization', () => {
     expect(analyticsSql).toContain('(COALESCE(trade_amount_usd(t.commission, t.original_currency, t.exchange_rate, t.original_entry_price_currency), 0) + COALESCE(trade_amount_usd(t.fees, t.original_currency, t.exchange_rate, t.original_entry_price_currency), 0)) as trade_costs');
   });
 
-  test('summary returns total R value computed by trade_stats', async () => {
+  test('summary sums realized R independently of completed trades', async () => {
     db.query.mockResolvedValue(defaultDbResponse());
     db.query.mockResolvedValueOnce({ rows: [{ execution_count: 0 }] });
     db.query.mockResolvedValueOnce({
       rows: [{
         ...defaultDbResponse().rows[0],
-        total_r_value: 3.42
+        total_r_value: 0
       }]
     });
 
+    db.query.mockResolvedValueOnce({ rows: [] }).mockResolvedValueOnce({
+      rows: [{ exit_time: '2026-02-01T15:00:00Z', pnl: 342, risk_amount: 100 }]
+    });
     const analytics = await TradeQueries.getAnalytics('user-1', {});
-
-    const analyticsSql = db.query.mock.calls[1][0];
-    expect(analyticsSql).toContain('ts.total_r_value');
     expect(analytics.summary.totalRValue).toBe(3.42);
   });
 
@@ -234,6 +234,20 @@ describe('TradeQueries.getAnalytics characterization', () => {
     expect(dailySql).toContain('THEN t.pnl / 500');
   });
 
+  test('realized totals include partial exits and drawdown starts at zero', async () => {
+    db.query.mockResolvedValueOnce(defaultDbResponse()).mockResolvedValueOnce(defaultDbResponse())
+      .mockResolvedValueOnce({ rows: [] }).mockResolvedValueOnce({ rows: [{
+        side: 'long', risk_amount: 200, executions: [
+          { entry_price: 100, exit_price: 50, quantity: 10, exit_time: '2026-01-02T17:00:00Z' },
+          { entry_price: 100, exit_price: 70, quantity: 10, exit_time: '2026-01-03T17:00:00Z' },
+          { entry_price: 100, exit_price: 120, quantity: 10, exit_time: '2026-01-04T17:00:00Z' },
+          { entry_price: 100, exit_price: 160, quantity: 10, exit_time: '2026-02-05T17:00:00Z' }
+        ]
+      }] });
+    const { summary } = await TradeQueries.getAnalytics('user-1', { endDate: '2026-01-31' });
+    expect(summary).toMatchObject({ totalPnL: -600, maxDrawdown: -800, totalRValue: -3 });
+  });
+
   describe('baseline', () => {
     test('no filters: only user_id binding', async () => {
       await TradeQueries.getAnalytics('user-1', {});
@@ -257,15 +271,17 @@ describe('TradeQueries.getAnalytics characterization', () => {
             '2026-01-31',
             'America/New_York'
           ]);
+        } else if (index === 4) {
+          expect(values).toEqual(['user-1', 'America/New_York', '2026-01-01', '2026-01-31', 'America/New_York']);
         } else {
-          expect(values).toEqual(['user-1', '2026-01-01', '2026-01-31']);
+          expect(values).toEqual(['user-1', 'America/New_York', '2026-01-01', '2026-01-31']);
         }
       }
 
       const dailySql = db.query.mock.calls[3][0];
-      expect(dailySql).toContain("jsonb_array_elements(COALESCE(t.executions, '[]'::jsonb))");
-      expect(dailySql).toContain('event_date >= ($2::date - 1)');
-      expect(dailySql).toContain('event_date <= ($3::date + 1)');
+      expect(dailySql).toContain("jsonb_array_elements(CASE WHEN jsonb_typeof(t.executions) = 'array' THEN t.executions ELSE '[]'::jsonb END)");
+      expect(dailySql).toContain("event_date >= TO_CHAR($2::date - 1, 'YYYY-MM-DD')");
+      expect(dailySql).toContain("event_date <= TO_CHAR($3::date + 1, 'YYYY-MM-DD')");
     });
   });
 
@@ -300,24 +316,24 @@ describe('TradeQueries.getAnalytics characterization', () => {
   });
 
   describe('date filtering', () => {
-    test('start + end: trade_date OR exit_time::date in range', async () => {
+    test('completed positions use local close dates only', async () => {
       await TradeQueries.getAnalytics('user-1', {
         startDate: '2026-01-01',
         endDate: '2026-01-31'
       });
       const values = captureValues();
       const sql = captureSql();
-      expect(values).toEqual(['user-1', '2026-01-01', '2026-01-31']);
-      expect(sql).toContain('t.trade_date >= $2 AND t.trade_date <= $3');
-      expect(sql).toContain('t.exit_time::date >= $2 AND t.exit_time::date <= $3');
+      expect(values).toEqual(['user-1', 'America/New_York', '2026-01-01', '2026-01-31']);
+      expect(sql).toContain('COALESCE((t.exit_time AT TIME ZONE $2)::date, t.trade_date) >= $3::date');
+      expect(sql).toContain('COALESCE((t.exit_time AT TIME ZONE $2)::date, t.trade_date) <= $4::date');
     });
 
     test('start only', async () => {
       await TradeQueries.getAnalytics('user-1', { startDate: '2026-01-01' });
       const values = captureValues();
       const sql = captureSql();
-      expect(values).toEqual(['user-1', '2026-01-01']);
-      expect(sql).toContain('t.trade_date >= $2 OR t.exit_time::date >= $2');
+      expect(values).toEqual(['user-1', 'America/New_York', '2026-01-01']);
+      expect(sql).toContain('COALESCE((t.exit_time AT TIME ZONE $2)::date, t.trade_date) >= $3::date');
     });
   });
 
@@ -556,6 +572,7 @@ describe('TradeQueries.getAnalytics characterization', () => {
       expect(sqlAt(3)).toContain('t.executions');
       expect(sqlAt(4)).not.toContain(GROUP_KEY_PREFIX);
       expect(sqlAt(4)).toContain('FROM trades t');
+      expect(sqlAt(4)).toContain('t.exit_price IS NOT NULL AND t.pnl IS NOT NULL');
     });
 
     test('grouping on: daily win rate counts positions, not legs', async () => {
@@ -568,6 +585,7 @@ describe('TradeQueries.getAnalytics characterization', () => {
       const dailyWinRateSql = sqlAt(4);
       expect(dailyWinRateSql).toContain(`GROUP BY ${GROUP_KEY_PREFIX}`);
       expect(dailyWinRateSql).toContain('FROM positions');
+      expect(dailyWinRateSql).toContain('t.exit_price IS NOT NULL AND t.pnl IS NOT NULL');
       // Grouped positions use the net-P&L breakeven, not the per-leg tick tolerance.
       expect(dailyWinRateSql).toContain('ROUND(pnl::numeric, 2)');
     });
@@ -630,6 +648,7 @@ describe('TradeQueries.getAnalytics characterization', () => {
       expect(values).toEqual([
         'user-1',
         'AAPL',
+        'America/New_York',
         '2026-01-01',
         '2026-01-31',
         ['breakout'],

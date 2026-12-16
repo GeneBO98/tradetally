@@ -1,3 +1,4 @@
+const { getFuturesPointValue, resolveFuturesRoot } = require('./futuresUtils');
 const { computeTradePnl } = require('../services/pnlEngine');
 
 function parseNumericValue(value) {
@@ -39,7 +40,9 @@ function getExecutionDateString(timezone, ...candidates) {
 function getTradeValueMultiplier(trade) {
   if (trade.instrument_type === 'future') {
     const pointValue = parseNumericValue(trade.point_value);
-    return pointValue != null && pointValue > 0 ? pointValue : 1;
+    return pointValue > 0 ? pointValue : getFuturesPointValue(
+      resolveFuturesRoot(trade.underlying_asset) || resolveFuturesRoot(trade.symbol)
+    );
   }
 
   if (trade.instrument_type === 'option') {
@@ -69,6 +72,7 @@ function legacyExitEventFromExecution(execution, trade, timezone) {
 
   if (exitPrice != null && entryPrice != null && quantity > 0) {
     const multiplier = getTradeValueMultiplier(trade);
+    if (multiplier == null) return stored == null ? null : { date, pnl: stored, gross_pnl: stored + commission + fees };
     const side = execution.side || trade.side;
     grossPnl = side === 'short'
       ? (entryPrice - exitPrice) * quantity * multiplier
@@ -124,40 +128,31 @@ function tradeExitEvents(trade, timezone) {
   const hasStamped = executions.some((execution) =>
     execution && parseNumericValue(execution.realized_pnl) != null
   );
-  if (hasStamped) {
-    const engineResult = computeTradePnl({
-      side: trade.side,
-      instrumentType: trade.instrument_type || 'stock',
-      contractSize: trade.contract_size,
-      pointValue: trade.point_value,
-      fallbackCommission: trade.commission != null ? parseNumericValue(trade.commission) : null,
-      fallbackFees: trade.fees != null ? parseNumericValue(trade.fees) : null,
-      executions,
-      timezone,
-      tradeId: trade.trade_id || trade.id
-    });
-
-    return executions
-      .map((execution, index) => execution && getExitEventFromExecution(
-        execution,
-        trade,
-        timezone,
-        engineResult.annotatedExecutions[index]
-      ))
-      .filter(Boolean);
+  const multiplier = getTradeValueMultiplier(trade);
+  // Unknown legacy futures can still report stamped amounts or the stored
+  // aggregate. Never price their movement using a guessed point value.
+  if (multiplier == null || (hasStamped && executions.every(e =>
+    e.realized_pnl == null || e.gross_realized_pnl != null))) {
+    return executions.map(e => getExitEventFromExecution(e, trade, timezone)).filter(Boolean);
   }
 
   const engineResult = computeTradePnl({
     side: trade.side,
     instrumentType: trade.instrument_type || 'stock',
     contractSize: trade.contract_size,
-    pointValue: trade.point_value,
+    pointValue: multiplier,
     fallbackCommission: trade.commission != null ? parseNumericValue(trade.commission) : null,
     fallbackFees: trade.fees != null ? parseNumericValue(trade.fees) : null,
     executions,
     timezone,
     tradeId: trade.trade_id || trade.id
   });
+
+  if (hasStamped) {
+    return executions.map((execution, index) => getExitEventFromExecution(
+      execution, trade, timezone, engineResult.annotatedExecutions[index]
+    )).filter(Boolean);
+  }
 
   return engineResult.annotatedExecutions
     .filter((execution) =>
@@ -176,7 +171,7 @@ function realizedEventsForTrade(trade, timezone) {
   if (exitEvents.length > 0) return exitEvents;
 
   const exactPnl = parseNumericValue(trade.pnl);
-  const date = getExecutionDateString(timezone, trade.exit_time);
+  const date = getExecutionDateString(timezone, trade.exit_time, trade.exit_price != null ? trade.trade_date : null);
   const commission = parseNumericValue(trade.commission) || 0;
   const fees = parseNumericValue(trade.fees) || 0;
   return exactPnl != null && date
@@ -231,6 +226,7 @@ function buildExecutionDailyPnlRows(
     const events = realizedEventsForTrade(trade, timezone);
     if (events.length === 0) continue;
 
+    const risk_amount = parseNumericValue(trade.risk_amount);
     const eventTotalPnl = events.reduce((sum, event) => sum + event.pnl, 0);
     const derivedRValue = parseNumericValue(trade.derived_r_value);
     const countKey = groupByPosition
@@ -245,6 +241,7 @@ function buildExecutionDailyPnlRows(
       if (!day) {
         day = {
           dailyPnl: 0,
+          daily_gross_pnl: 0,
           dailyRValue: 0,
           countKeys: new Set()
         };
@@ -252,12 +249,14 @@ function buildExecutionDailyPnlRows(
       }
 
       day.dailyPnl += event.pnl;
+      day.daily_gross_pnl += event.gross_pnl ?? event.pnl;
       day.countKeys.add(countKey);
 
-      // derived_r_value is the whole position's net P&L divided by its risk.
-      // Allocate it in the same proportion as realized P&L so multi-day exits
-      // reconcile to the original total R without double-counting it.
-      if (derivedRValue != null && eventTotalPnl !== 0) {
+      // Whole-trade P&L can be zero even when individual exits are not.
+      // Legacy callers may only have the previously derived R ratio.
+      if (risk_amount > 0) {
+        day.dailyRValue += event.pnl / risk_amount;
+      } else if (derivedRValue != null && eventTotalPnl !== 0) {
         day.dailyRValue += derivedRValue * (event.pnl / eventTotalPnl);
       }
     }
@@ -273,6 +272,7 @@ function buildExecutionDailyPnlRows(
       return {
         trade_date: date,
         daily_pnl: day.dailyPnl,
+        daily_gross_pnl: day.daily_gross_pnl,
         cumulative_pnl: cumulativePnl,
         r_value: day.dailyRValue,
         cumulative_r_value: cumulativeRValue,

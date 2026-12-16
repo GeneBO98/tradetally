@@ -69,7 +69,14 @@ function extractUnderlyingFromFuturesSymbol(symbol) {
   return display ? display[1] : null;
 }
 
+// Keep reporting SQL on the same contract list as the execution engine.
+function futuresPointValues() {
+  return Object.fromEntries([...Object.keys(FUTURES_CONTRACTS), ...Object.keys(ROOT_ALIASES)]
+    .map(root => [root, getFuturesPointValue(root)]));
+}
+
 module.exports = {
+  futuresPointValues,
   getFuturesPointValue,
   getFuturesTickSize,
   extractUnderlyingFromFuturesSymbol,

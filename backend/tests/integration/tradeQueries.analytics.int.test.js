@@ -222,4 +222,56 @@ describe('TradeQueries.getAnalytics (real database)', () => {
     );
     settingsCache.invalidate(user.id);
   });
+
+  test('overnight profit belongs to the exit month and open trades do not dilute daily win rate', async () => {
+    const account_identifier = 'OVERNIGHT';
+    await insertOptionLeg(user.id, {
+      account_identifier, entry_time: '2026-01-31T14:00:00Z', trade_date: '2026-01-31',
+      exit_time: '2026-02-02T15:00:00Z', expiration_date: '2026-02-20'
+    });
+    await insertOptionLeg(user.id, {
+      account_identifier, entry_time: '2026-02-02T14:00:00Z', trade_date: '2026-02-02',
+      exit_time: null, exit_price: null, pnl: null, expiration_date: '2026-02-20'
+    });
+    const accounts = [account_identifier];
+    const jan = await TradeQueries.getAnalytics(user.id, { accounts, endDate: '2026-01-31' });
+    const feb = await TradeQueries.getAnalytics(user.id, { accounts, startDate: '2026-02-01' });
+    expect(jan.summary.totalPnL).toBe(0);
+    expect(feb.summary.totalPnL).toBe(100);
+    expect(feb.dailyWinRate).toHaveLength(1);
+    expect(Number(feb.dailyWinRate[0].win_rate)).toBe(100);
+    const report = await require('../../src/models/Trade').getMonthlyPerformance(user.id, 2026, accounts);
+    expect(report.monthly[0].pnl.total).toBe(0);
+    expect(report.monthly[1].pnl.total).toBe(100);
+  });
+
+  test('migration 939 repairs only reconciled stamped fills and queues recalculation', async () => {
+    const sql = require('fs').readFileSync(require.resolve('../../migrations/939_reconcile_stamped_trade_exits.sql'), 'utf8');
+    const fixture = require('../../../tests/fixtures/trading-calculation-contracts.json').pnl_engine_cases
+      .find(item => item.id === 'fractional_fifo_flat');
+    const { annotatedExecutions } = require('../../src/services/pnlEngine').computeTradePnl(fixture.input);
+    const client = await db.pool.connect();
+    try {
+      await client.query('BEGIN');
+      for (const [symbol, pnl, qty, price] of [['FLAT', 4, 0.3, null], ['UNKNOWN', 42, 0.3, null], ['PARTIAL', 2, 0.1, 120]]) {
+        const fills = annotatedExecutions.map(fill => fill.action === 'buy' ? fill :
+          { ...fill, quantity: qty, realized_pnl: qty === 0.3 ? fill.realized_pnl : 2 });
+        await client.query(`INSERT INTO trades
+          (user_id, symbol, trade_date, entry_time, entry_price, exit_price, quantity, side, pnl, executions)
+          VALUES ($1, $2, '2026-01-01', '2026-01-01T10:00:00Z', 106.666667, $3, 0.3, 'long', $4, $5)`,
+          [user.id, symbol, price, pnl, JSON.stringify(fills)]);
+      }
+      await client.query(sql);
+      const result = await client.query("SELECT symbol, exit_price FROM trades WHERE user_id=$1 AND symbol IN ('FLAT','UNKNOWN','PARTIAL')", [user.id]);
+      const prices = Object.fromEntries(result.rows.map(row => [row.symbol, row.exit_price]));
+      expect(Number(prices.FLAT)).toBeCloseTo(120);
+      expect(prices.UNKNOWN).toBeNull();
+      expect(prices.PARTIAL).toBeNull();
+      const jobs = await client.query("SELECT type FROM job_queue WHERE user_id=$1 AND status='pending'", [user.id]);
+      expect(jobs.rows.map(job => job.type)).toEqual(expect.arrayContaining(['mae_recalc', 'quality_backfill']));
+    } finally {
+      await client.query('ROLLBACK');
+      client.release();
+    }
+  });
 });

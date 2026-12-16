@@ -96,11 +96,11 @@ class TargetHitAnalysisService {
 
       // For futures or when chart data is unavailable, use exit price analysis directly
       if (!chartData || !chartData.candles || chartData.candles.length === 0) {
-        if (instrumentType === 'future' || !trade.exit_price) {
+        if (instrumentType === 'future' || trade.exit_price == null || trade.exit_price === '') {
           // For futures without chart data, or if no exit price, use exit price analysis
           logger.info(`[TARGET-HIT] No candle data available for ${symbol} (${instrumentType}). Using exit price analysis.`);
           
-          if (!trade.exit_price) {
+          if (trade.exit_price == null || trade.exit_price === '') {
             return {
               success: false,
               error: 'Exit price is required for futures target hit analysis when chart data is unavailable',
@@ -683,7 +683,7 @@ class TargetHitAnalysisService {
     // trade-specific source of truth for Management R.
     const configuredDollarRisk = options.dollarRisk && options.dollarRisk > 0 ? options.dollarRisk : null;
 
-    if (!entry_price || !exit_price || !stop_loss) {
+    if (!entry_price || exit_price == null || exit_price === '' || !stop_loss) {
       return null;
     }
 

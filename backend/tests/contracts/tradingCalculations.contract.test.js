@@ -109,7 +109,10 @@ describe('trading calculation contract fixtures', () => {
         }]
       })
       .mockResolvedValueOnce(emptyDbRows())
-      .mockResolvedValueOnce(emptyDbRows())
+      .mockResolvedValueOnce({ rows: [{
+        exit_time: '2026-01-01T12:00:00Z', pnl: expected.total_pnl,
+        commission: expected.total_commissions, fees: expected.total_fees
+      }] })
       .mockResolvedValueOnce(emptyDbRows())
       .mockResolvedValueOnce(emptyDbRows())
       .mockResolvedValueOnce(emptyDbRows())
