@@ -625,7 +625,11 @@ const brokerParsers = {
     const tradeDate = parseDate(row['T/D']); // Trade date
     const execTime = row['Exec Time'] || '';
     const entryTime = parseDateTime(`${row['T/D']} ${execTime}`);
-    const side = parseSide(row.Side);
+    const sideCode = cleanString(row.Side).toUpperCase();
+    const side = ['SS', 'S', 'SELL', 'SOLD', 'SHORT', 'SELL SHORT', 'SELLSHORT', 'STO', 'STC'].includes(sideCode)
+      ? 'short'
+      : ['B', 'BC', 'BUY', 'BOUGHT', 'LONG', 'BUY TO COVER', 'BUYTOCOVER', 'COVER', 'BTO', 'BTC'].includes(sideCode)
+        ? 'long' : null;
     let quantity = Math.abs(parseNumeric(row.Qty));
     const price = parseNumeric(row.Price);
 
@@ -665,6 +669,7 @@ const brokerParsers = {
       fees: fees,
       currency: currency,
       broker: 'tradestation',
+      accountIdentifier: cleanString(row.Account) || null,
       notes: note || `TradeStation ${type} trade`,
       ...instrumentData
     };
