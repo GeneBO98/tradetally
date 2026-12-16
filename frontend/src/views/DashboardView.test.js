@@ -171,6 +171,29 @@ describe('DashboardView loading and advanced filter wiring', () => {
     return mounted
   }
 
+  it('shows the active trial for a new account only after guided onboarding ends', async () => {
+    const auth = useAuthStore()
+    auth.user = { id: 'trial', onboarding_completed: false, onboarding_step: 1 }
+    apiMock.get.mockImplementation(url => {
+      if (url === '/users/onboarding-status') return Promise.resolve({ data: { is_new: true, has_activated: false } })
+      if (url === '/billing/status') return Promise.resolve({ data: { data: { billing_available: true } } })
+      if (url === '/billing/subscription') {
+        return Promise.resolve({ data: { data: { trial: { active: true, days_remaining: 14 } } } })
+      }
+      return defaultGetImplementation(url)
+    })
+
+    wrapper = await mountDashboard()
+    expect(wrapper.text()).not.toContain('Pro Trial')
+    await auth.skipOnboarding()
+    await flushPromises()
+    expect(wrapper.text()).toContain('Pro Trial')
+    expect(wrapper.text()).toContain('14 days left')
+    const banner = wrapper.findAll('.card').find(card => card.text().includes('Pro Trial'))
+    await banner.get('button[aria-label="Dismiss"]').trigger('click')
+    expect(wrapper.text()).not.toContain('Pro Trial')
+  })
+
   it('offers all three activation paths during step one and waits for sample opt-in', async () => {
     useAuthStore().user = { id: 'new', onboarding_completed: false, onboarding_step: 0 }
     apiMock.get.mockImplementation(url => url === '/users/onboarding-status'

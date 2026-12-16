@@ -315,7 +315,7 @@
 
     <!-- Trial countdown: show when on active trial -->
     <div
-      v-if="!initialLoading && !onboardingBusy && !onboardingStatus?.is_new && billingAvailable && subscription?.trial?.active && !trialBannerDismissed"
+      v-if="!initialLoading && !onboardingBusy && billingAvailable && subscription?.trial?.active && !trialBannerDismissed"
       class="card bg-primary-50 dark:bg-primary-900/20 border-primary-200 dark:border-primary-800 mb-6"
     >
       <div class="card-body">
