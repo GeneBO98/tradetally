@@ -11,6 +11,7 @@
  * 4. Manual re-authentication every 7 days (refresh token limitation)
  */
 
+const { realTradeSql } = require('../../utils/sampleDataSql');
 const axios = require('axios');
 const Trade = require('../../models/Trade');
 const BrokerConnection = require('../../models/BrokerConnection');
@@ -1934,7 +1935,7 @@ class SchwabService {
              expiration_date, option_type, underlying_symbol, account_identifier,
              broker_connection_id
       FROM trades
-      WHERE user_id = $1
+      WHERE ${realTradeSql()} AND user_id = $1
     `;
 
     if (minDate && maxDate) {

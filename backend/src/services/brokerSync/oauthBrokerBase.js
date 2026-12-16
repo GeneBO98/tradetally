@@ -1,3 +1,4 @@
+const { realTradeSql } = require('../../utils/sampleDataSql');
 const axios = require('axios');
 const Trade = require('../../models/Trade');
 const BrokerConnection = require('../../models/BrokerConnection');
@@ -789,7 +790,7 @@ class OAuthBrokerBase {
       `SELECT symbol, side, quantity, entry_price, exit_price, entry_time, exit_time,
               executions, trade_date, pnl, instrument_type, account_identifier
          FROM trades
-        WHERE user_id = $1 ${rangeClause}`,
+        WHERE ${realTradeSql()} AND user_id = $1 ${rangeClause}`,
       params
     );
     return result.rows;

@@ -1,3 +1,4 @@
+const { realTradeSql } = require('../utils/sampleDataSql');
 const db = require('../config/database');
 const AchievementService = require('./achievementService');
 const NotificationService = require('./notificationService');
@@ -361,7 +362,7 @@ class ChallengeService {
         const r = await db.query(`
           SELECT COUNT(DISTINCT DATE(entry_time))::int AS n
           FROM trades
-          WHERE user_id = $1 AND entry_time >= $2 AND entry_time < $3
+          WHERE ${realTradeSql()} AND user_id = $1 AND entry_time >= $2 AND entry_time < $3
         `, [userId, start, end]);
         return r.rows[0].n;
       }
@@ -370,7 +371,7 @@ class ChallengeService {
         const r = await db.query(`
           SELECT COUNT(*)::int AS n
           FROM trades
-          WHERE user_id = $1 AND exit_time >= $2 AND exit_time < $3
+          WHERE ${realTradeSql()} AND user_id = $1 AND exit_time >= $2 AND exit_time < $3
             AND stop_loss IS NOT NULL
         `, [userId, start, end]);
         return r.rows[0].n;
@@ -380,7 +381,7 @@ class ChallengeService {
         const r = await db.query(`
           SELECT COUNT(*)::int AS n
           FROM trades
-          WHERE user_id = $1 AND exit_time >= $2 AND exit_time < $3
+          WHERE ${realTradeSql()} AND user_id = $1 AND exit_time >= $2 AND exit_time < $3
             AND LENGTH(BTRIM(COALESCE(notes, ''))) >= $4
         `, [userId, start, end, criteria.min_length || 20]);
         return r.rows[0].n;
@@ -400,7 +401,7 @@ class ChallengeService {
             (SELECT COUNT(*)::int FROM revenge_trading_events e, coverage
               WHERE e.user_id = $1 AND e.created_at >= $2 AND e.created_at <= coverage.until) AS revenge_events,
             (SELECT COUNT(DISTINCT DATE(t.entry_time))::int FROM trades t, coverage
-              WHERE t.user_id = $1 AND t.entry_time >= $2 AND t.entry_time <= coverage.until) AS clean_days
+              WHERE ${realTradeSql('t')} AND t.user_id = $1 AND t.entry_time >= $2 AND t.entry_time <= coverage.until) AS clean_days
         `, [userId, start, end]);
         const row = r.rows[0];
         if (!row.until || row.revenge_events > 0) return 0;

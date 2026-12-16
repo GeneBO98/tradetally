@@ -1,3 +1,4 @@
+const { realTradeSql } = require('../utils/sampleDataSql');
 const db = require('../config/database');
 const { fxUsd } = require('../utils/tradeFx');
 
@@ -49,7 +50,7 @@ class PeerGroupService {
           COUNT(DISTINCT DATE(entry_time)) as trading_days,
           AVG(quantity * ${fxUsd('entry_price', '')}) as avg_position_size
         FROM trades
-        WHERE user_id = $1 
+        WHERE ${realTradeSql()} AND user_id = $1
           AND exit_time IS NOT NULL
           AND entry_time >= CURRENT_TIMESTAMP - INTERVAL '90 days'
       ),
@@ -58,7 +59,7 @@ class PeerGroupService {
           EXTRACT(HOUR FROM entry_time) as hour,
           COUNT(*) as trade_count
         FROM trades
-        WHERE user_id = $1
+        WHERE ${realTradeSql()} AND user_id = $1
           AND entry_time >= CURRENT_TIMESTAMP - INTERVAL '90 days'
         GROUP BY EXTRACT(HOUR FROM entry_time)
         ORDER BY trade_count DESC
@@ -299,7 +300,7 @@ class PeerGroupService {
         WHERE user_id NOT IN (
           SELECT DISTINCT user_id
           FROM trades
-          WHERE entry_time >= CURRENT_TIMESTAMP - INTERVAL '90 days'
+          WHERE ${realTradeSql()} AND entry_time >= CURRENT_TIMESTAMP - INTERVAL '90 days'
         )
       `);
       

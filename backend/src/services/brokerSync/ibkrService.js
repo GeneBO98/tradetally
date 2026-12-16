@@ -5,6 +5,7 @@
  * API Documentation: https://www.interactivebrokers.com/docs/web-api/flex-web-service/using-flex-web-service
  */
 
+const { realTradeSql } = require('../../utils/sampleDataSql');
 const axios = require('axios');
 const crypto = require('crypto');
 const { parse } = require('csv-parse/sync');
@@ -1816,7 +1817,7 @@ class IBKRService {
       SELECT id, symbol, side, quantity, entry_price, entry_time, trade_date, commission, broker, executions,
              instrument_type, strike_price, expiration_date, option_type, conid, account_identifier
       FROM trades
-      WHERE user_id = $1
+      WHERE ${realTradeSql()} AND user_id = $1
       AND exit_price IS NULL
       AND exit_time IS NULL
       ORDER BY symbol, entry_time
@@ -1827,7 +1828,7 @@ class IBKRService {
     const completedTradesQuery = `
       SELECT id, symbol, executions, instrument_type, strike_price, expiration_date, option_type, conid
       FROM trades
-      WHERE user_id = $1
+      WHERE ${realTradeSql()} AND user_id = $1
       AND exit_price IS NOT NULL
       AND executions IS NOT NULL
       ORDER BY symbol, entry_time
@@ -1954,7 +1955,7 @@ class IBKRService {
              expiration_date, option_type, conid, account_identifier,
              stop_loss, contract_size, point_value, underlying_asset
       FROM trades
-      WHERE user_id = $1
+      WHERE ${realTradeSql()} AND user_id = $1
     `;
 
     if (minDate && maxDate) {
