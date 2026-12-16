@@ -476,7 +476,7 @@
                                 </span>
                                 <span v-else></span>
                                 <span
-                                    v-if="typeof achievement.unlock_percentage === 'number'"
+                                    v-if="hasUnlockPct(achievement)"
                                     class="font-medium"
                                     :class="rarityTextClass(achievement.unlock_percentage)"
                                     :title="`${achievement.earned_by_count || 0} trader${achievement.earned_by_count === 1 ? '' : 's'} have earned this`"
@@ -1009,6 +1009,7 @@ import { useRoute, useRouter } from "vue-router";
 import api from "@/services/api";
 import MdiIcon from "@/components/MdiIcon.vue";
 import BaseSelect from "@/components/common/BaseSelect.vue";
+import { hasUnlockPct } from "@/components/gamification/celebration";
 import ChallengesPanel from "@/components/gamification/ChallengesPanel.vue";
 import ProUpgradePrompt from "@/components/ProUpgradePrompt.vue";
 import { useProAccess } from "@/composables/useProAccess";
@@ -2261,6 +2262,7 @@ export default {
             applyFilters,
             clearFilters,
             formatDate,
+            hasUnlockPct,
             formatUnlockPct,
             rarityTextClass,
             formatLeaderboardValue,

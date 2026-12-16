@@ -22,7 +22,7 @@
             <div :class="['badge-stage relative mx-auto h-40 w-40', `stage-${heroRarity}`]">
               <!-- Rotating sunburst behind the badge -->
               <div class="sunburst pointer-events-none absolute inset-[-30%]" :class="{ 'sunburst-fast': heroRarity === 'legendary' || heroRarity === 'epic' }"></div>
-              <!-- Twinkling sparkles around the badge -->
+              <RewardCandles :strength="CandleReward.experience(sortedAchievements[0].points)" :reduced="reducedMotion" />
               <svg
                 v-for="(s, i) in SPARKLES"
                 :key="`sparkle-${i}`"
@@ -38,7 +38,7 @@
                   <div class="badge-float">
                     <div ref="heroBadge" :class="['badge-3d flex h-24 w-24 items-center justify-center rounded-full', `badge-${heroRarity}`]">
                       <svg class="relative z-10 h-12 w-12 text-white drop-shadow" viewBox="0 0 24 24" fill="currentColor">
-                        <path :d="iconPathFor(sortedAchievements[0].points)"/>
+                        <path :d="iconPathFor(sortedAchievements[0])"/>
                       </svg>
                     </div>
                   </div>
@@ -60,15 +60,15 @@
               v-for="(ach, idx) in sortedAchievements"
               :key="ach.id || idx"
               class="cascade-in flex items-start gap-3 rounded-lg border border-gray-200 bg-gray-50 p-3 dark:border-gray-700 dark:bg-gray-800/40"
-              :style="{ animationDelay: `${idx * 110}ms` }"
+              :style="{ animationDelay: `${cardDelay(idx, sortedAchievements.length)}ms` }"
             >
               <div
                 :ref="el => { if (el) cardIcons[idx] = el }"
-                :class="['icon-pop flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full', `rarity-icon-${rarityFor(ach.points)}`]"
-                :style="{ animationDelay: `${idx * 110 + 260}ms` }"
+                :class="['icon-pop flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full', `rarity-icon-${rarityFor(ach)}`]"
+                :style="{ animationDelay: `${cardDelay(idx, sortedAchievements.length) + 260}ms` }"
               >
                 <svg class="h-5 w-5" viewBox="0 0 24 24" fill="currentColor">
-                  <path :d="iconPathFor(ach.points)"/>
+                  <path :d="iconPathFor(ach)"/>
                 </svg>
               </div>
               <div class="min-w-0 flex-1">
@@ -78,7 +78,7 @@
                   <span :class="`rarity-text-${rarityFromUnlockPct(ach.unlock_percentage)}`">{{ formatUnlockPct(ach.unlock_percentage) }}</span> of traders
                 </div>
               </div>
-              <div class="icon-pop flex-shrink-0 font-mono text-xs font-bold text-yellow-600 dark:text-yellow-400" :style="{ animationDelay: `${idx * 110 + 340}ms` }">+{{ ach.points }}</div>
+              <div class="icon-pop flex-shrink-0 font-mono text-xs font-bold text-yellow-600 dark:text-yellow-400" :style="{ animationDelay: `${cardDelay(idx, sortedAchievements.length) + 340}ms` }">+{{ ach.points }}</div>
             </div>
           </div>
 
@@ -93,11 +93,11 @@
                 v-for="(ach, idx) in sortedAchievements"
                 :key="ach.id || idx"
                 class="cascade-in flex items-center gap-2 rounded-md border border-gray-200 bg-gray-50 px-2 py-1.5 dark:border-gray-700 dark:bg-gray-800/40"
-                :style="{ animationDelay: `${idx * 85}ms` }"
+                :style="{ animationDelay: `${cardDelay(idx, sortedAchievements.length)}ms` }"
               >
-                <div :class="['flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full', `rarity-icon-${rarityFor(ach.points)}`]">
+                <div :class="['flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full', `rarity-icon-${rarityFor(ach)}`]">
                   <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="currentColor">
-                    <path :d="iconPathFor(ach.points)"/>
+                    <path :d="iconPathFor(ach)"/>
                   </svg>
                 </div>
                 <div class="min-w-0 flex-1">
@@ -165,6 +165,7 @@
         <div class="px-8 pt-8 pb-8 text-center space-y-5">
           <div class="badge-stage stage-level relative mx-auto h-44 w-44">
             <div class="sunburst sunburst-fast pointer-events-none absolute inset-[-30%]"></div>
+            <RewardCandles :strength="CandleReward.level(currentItem.payload.newLevel)" :reduced="reducedMotion" level />
             <svg
               v-for="(s, i) in SPARKLES"
               :key="`lvl-sparkle-${i}`"
@@ -219,6 +220,8 @@ import {
   usePriceAlertNotifications,
   advanceCelebrationCursor,
 } from '@/composables/usePriceAlertNotifications'
+import RewardCandles from './RewardCandles.vue'
+import { CandleReward, ParticleBudget, cardDelay, choreography, emblem, hasUnlockPct, rarityFor } from './celebration'
 import api from '@/services/api'
 import {
   primeCelebrationAudio,
@@ -389,15 +392,6 @@ const sortedAchievements = computed(() => {
   return [...currentItem.value.achievements].sort((a, b) => (b.points || 0) - (a.points || 0))
 })
 
-function rarityFor(points) {
-  if (points >= 76) return 'legendary'
-  if (points >= 51) return 'epic'
-  if (points >= 31) return 'rare'
-  if (points >= 16) return 'uncommon'
-  return 'common'
-}
-
-// One distinctive SVG path per rarity tier so the shape itself signals rank.
 const RARITY_ICONS = {
   common:    'M12 2c-5.5 0-10 4.5-10 10s4.5 10 10 10 10-4.5 10-10S17.5 2 12 2zm-1.4 14L6 11.4l1.4-1.4 3.2 3.2 6.6-6.6L18.6 8l-8 8z',
   uncommon:  'M12 2L4 5v6c0 5 3.5 9.5 8 11 4.5-1.5 8-6 8-11V5l-8-3z',
@@ -406,15 +400,10 @@ const RARITY_ICONS = {
   legendary: 'M3 8l3 9h12l3-9-5 4-4-7-4 7-5-4z'
 }
 
-function iconPathFor(points) {
-  return RARITY_ICONS[rarityFor(points)]
+function iconPathFor(achievement) {
+  return emblem(achievement.key) ?? RARITY_ICONS[rarityFor(achievement)]
 }
 
-function hasUnlockPct(ach) {
-  return ach && typeof ach.unlock_percentage === 'number'
-}
-
-// Format the percentage compactly: <0.1 → "<0.1%", small → 1 decimal, else integer
 function formatUnlockPct(pct) {
   if (typeof pct !== 'number' || isNaN(pct)) return ''
   if (pct === 0) return '0%'
@@ -444,7 +433,7 @@ const RARITY_LABELS = {
 
 const heroRarity = computed(() => {
   if (layoutMode.value !== 'hero') return null
-  return rarityFor(sortedAchievements.value[0]?.points || 0)
+  return rarityFor(sortedAchievements.value[0])
 })
 
 const heroHeaderLabel = computed(() => {
@@ -494,26 +483,37 @@ function schedule(fn, ms) {
   scheduledTimers.push(id)
 }
 
+let budget
+let previousFrame = null
+
+function releaseCanvas() {
+  if (animationRafId !== null) cancelAnimationFrame(animationRafId)
+  animationRafId = null
+  previousFrame = null
+  particles = []
+  beam = null
+  if (canvasCtx) {
+    canvasCtx.canvas.width = canvasCtx.canvas.height = 0
+    canvasCtx = null
+  }
+}
+
 function stopAnimation() {
   scheduledTimers.forEach(clearTimeout)
   scheduledTimers = []
-  if (animationRafId) {
-    cancelAnimationFrame(animationRafId)
-    animationRafId = null
-  }
+  releaseCanvas()
   if (xpRafId) {
     cancelAnimationFrame(xpRafId)
     xpRafId = null
   }
-  if (canvasCtx) canvasCtx.clearRect(0, 0, canvasW, canvasH)
-  particles = []
-  beam = null
 }
 
 function setupCanvas() {
   const canvas = animationCanvas.value
   if (!canvas) return false
-  const dpr = window.devicePixelRatio || 1
+  const constrained = navigator.connection?.saveData || navigator.hardwareConcurrency <= 4 || navigator.deviceMemory <= 4
+  budget = new ParticleBudget(constrained)
+  const dpr = Math.min(constrained ? 1 : 2, window.devicePixelRatio || 1)
   canvasW = window.innerWidth
   canvasH = window.innerHeight
   canvas.width = canvasW * dpr
@@ -521,6 +521,7 @@ function setupCanvas() {
   canvas.style.width = `${canvasW}px`
   canvas.style.height = `${canvasH}px`
   canvasCtx = canvas.getContext('2d')
+  if (!canvasCtx) return false
   canvasCtx.setTransform(dpr, 0, 0, dpr, 0, 0)
   return true
 }
@@ -561,6 +562,8 @@ function pick(list) {
 }
 
 function spawnConfetti(cannons, particlesPerCannon, palette, sizeBoost = 1) {
+  if (!canvasCtx) return
+  particlesPerCannon = budget.allocate(particlesPerCannon, particles.length, cannons.length)
   cannons.forEach(cannon => {
     for (let i = 0; i < particlesPerCannon; i++) {
       const angle = cannon.angle + (Math.random() - 0.5) * cannon.spread
@@ -590,7 +593,7 @@ function spawnConfetti(cannons, particlesPerCannon, palette, sizeBoost = 1) {
 
 // Radial pop of stars, sparks and a shockwave ring from a point (badge landing)
 function spawnBurst(x, y, { palette, count = 40, power = 1, rings = 1 }) {
-  for (let r = 0; r < rings; r++) {
+  for (let r = 0; r < rings && particles.length < budget.limit; r++) {
     particles.push({
       kind: 'ring',
       x, y,
@@ -602,6 +605,7 @@ function spawnBurst(x, y, { palette, count = 40, power = 1, rings = 1 }) {
       decay: 0.03 + r * 0.006
     })
   }
+  count = budget.allocate(count, particles.length)
   for (let i = 0; i < count; i++) {
     const angle = (i / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.5
     const speed = (4 + Math.random() * 9) * power
@@ -640,7 +644,7 @@ function startCannonBurst(totalPoints, count) {
   const h = canvasH
   const tier = tierFor(totalPoints, count)
   const palette = PALETTES[tier]
-  const particlesPerCannon = tier === 'mega' ? 80 : tier === 'large' ? 70 : tier === 'medium' ? 45 : 28
+  const particlesPerCannon = { mega: 12, large: 20, medium: 24, small: 14 }[tier]
 
   // Two ground cannons baseline; large/mega add side + extra angled cannons
   const cannons = [
@@ -721,7 +725,7 @@ function drawBeam(ctx, t) {
   }
 
   // Rising sparkles within the beam
-  const sparkleCount = 36
+  const sparkleCount = Math.floor(budget.limit / 6)
   for (let i = 0; i < sparkleCount; i++) {
     const sparkleT = ((t * 1.6) + (i * 31 % sparkleCount) / sparkleCount) % 1
     const sx = cx + Math.sin(i * 1.7 + t * 4) * (beamWidth * 0.42)
@@ -737,6 +741,9 @@ function drawBeam(ctx, t) {
 function tick(now) {
   const ctx = canvasCtx
   if (!ctx) return
+  if (previousFrame !== null) budget.record(now - previousFrame)
+  previousFrame = now
+  if (particles.length > budget.limit) particles.length = budget.limit
   ctx.clearRect(0, 0, canvasW, canvasH)
 
   let beamAlive = false
@@ -803,8 +810,7 @@ function tick(now) {
   if (particles.length > 0 || beamAlive) {
     animationRafId = requestAnimationFrame(tick)
   } else {
-    animationRafId = null
-    ctx.clearRect(0, 0, canvasW, canvasH)
+    releaseCanvas()
   }
 }
 
@@ -863,14 +869,30 @@ function showNextItem() {
   visible.value = true
   nextTick(() => {
     stopAnimation()
-    if (reducedMotion.value) canvasCtx = null
-    else setupCanvas()
+    if (reducedMotion.value) {
+      if (currentItem.value?.type === 'level_up') {
+        shownLevel.value = currentItem.value.payload.newLevel
+        playLevelUpFanfare()
+      } else if (sortedAchievements.value.length) {
+        const data = levelData.value
+        displayedXP.value = data ? data.newXP - data.oldXP : totalAchievementPoints.value
+        if (data) {
+          data.xpPerLevel = Math.max(1, data.nextLevelMinXPBefore - data.currentLevelMinXPBefore)
+          displayedLevel.value = data.newLevel
+          displayedXPCurrent.value = data.newXP
+        }
+        playAchievementChime(rarityFor(sortedAchievements.value[0]))
+      }
+      return
+    }
+    if (setupCanvas()) schedule(releaseCanvas, 5000)
 
     if (currentItem.value?.type === 'achievement_group') {
       const count = currentItem.value.achievements.length
       const totalPoints = currentItem.value.achievements.reduce((sum, a) => sum + (a.points || 0), 0)
       const mode = layoutMode.value
-      let xpStart
+      const levels = levelData.value ? levelData.value.newLevel - levelData.value.oldLevel : 0
+      const { xp_start, xp_duration, cannon_delay } = choreography(count, levels)
 
       if (mode === 'hero') {
         // Badge drops in and squashes on impact at ~400ms: pop the burst and
@@ -885,62 +907,43 @@ function showNextItem() {
           })
           startCannonBurst(totalPoints, count)
           playAchievementChime(rarity)
-        }, 400)
+        }, cannon_delay)
         // Legendary gets an encore burst once the sparkles are up
         if (rarity === 'legendary') {
           schedule(() => {
             burstFromElement(heroBadge.value, RARITY_BURST.legendary, { count: 28, power: 0.9 })
           }, 1100)
         }
-        xpStart = 950
       } else {
         // Multi-achievement modals: let the cards cascade in first, each icon
         // popping with a mini burst as it lands, then fire the cannons.
-        let cannonDelay = 0
-        if (count >= 6) cannonDelay = 850
-        else if (count >= 3) cannonDelay = 500
-        else if (count >= 2) cannonDelay = 250
-
         if (mode === 'cards') {
           sortedAchievements.value.forEach((ach, idx) => {
             schedule(() => {
-              burstFromElement(cardIcons[idx], RARITY_BURST[rarityFor(ach.points)], {
+              burstFromElement(cardIcons[idx], RARITY_BURST[rarityFor(ach)], {
                 count: 14,
                 power: 0.45
               })
               playPop(idx)
-            }, idx * 110 + 440)
+            }, cardDelay(idx, count) + 440)
           })
         }
         schedule(() => {
           startCannonBurst(totalPoints, count)
-          playAchievementChime(rarityFor(sortedAchievements.value[0]?.points || 0))
-        }, cannonDelay)
+          playAchievementChime(rarityFor(sortedAchievements.value[0]))
+        }, cannon_delay)
 
-        // XP animation runs AFTER cards have finished cascading in, otherwise the
-        // user's eye is still on the cards and they miss the bar filling.
-        const cascadeStagger = count >= 6 ? 85 : 110
-        const cascadeEnd = (count - 1) * cascadeStagger + 550
-        xpStart = Math.max(cascadeEnd + 150, cannonDelay + 200)
       }
 
-      // For level-up scenarios, slow the bar so each level transition is perceivable.
-      let xpDuration
-      if (levelData.value) {
-        const levelsGained = Math.max(1, levelData.value.newLevel - levelData.value.oldLevel)
-        xpDuration = 1800 + levelsGained * 1400
-      } else {
-        xpDuration = count >= 6 ? 1100 : count >= 3 ? 850 : 650
-      }
       schedule(() => {
         if (levelData.value) {
-          animateLevelProgress(levelData.value, xpDuration)
+          animateLevelProgress(levelData.value, xp_duration)
         } else {
-          animateXPCount(totalPoints, xpDuration)
+          animateXPCount(totalPoints, xp_duration)
         }
-      }, xpStart)
+      }, xp_start)
       // Chip bounces once the count lands
-      schedule(() => { xpPopKey.value++ }, xpStart + xpDuration)
+      schedule(() => { xpPopKey.value++ }, xp_start + xp_duration)
     } else if (currentItem.value?.type === 'level_up') {
       const newLevel = currentItem.value.payload.newLevel
       // Small thud when the badge lands, then the big moment when the number flips
@@ -1069,26 +1072,24 @@ onBeforeUnmount(() => {
 
 /* Modal springs in instead of just fading */
 @keyframes modalPop {
-  0%   { transform: scale(0.6); opacity: 0; }
-  55%  { transform: scale(1.04); opacity: 1; }
-  75%  { transform: scale(0.98); }
+  0% { transform: scale(.93); opacity: 0; }
+  55% { opacity: 1; }
+  72% { transform: scale(1.008); }
   100% { transform: scale(1); }
 }
-.modal-pop { animation: modalPop 0.45s cubic-bezier(0.34, 1.56, 0.64, 1) both; }
+.modal-pop { animation: modalPop 0.45s ease-in-out both; }
 
 /* Badge drops from above, squashes on impact, rebounds, settles */
 @keyframes badgeDrop {
-  0%   { transform: translateY(-170px) scale(0.5, 0.5); opacity: 0; }
-  30%  { opacity: 1; }
-  40%  { transform: translateY(0) scale(1.28, 0.74); }
-  58%  { transform: translateY(-22px) scale(0.9, 1.12); }
-  76%  { transform: translateY(0) scale(1.08, 0.94); }
-  88%  { transform: translateY(-4px) scale(0.98, 1.02); }
-  100% { transform: translateY(0) scale(1, 1); opacity: 1; }
+  0% { transform: translateY(-48px) scale(.78); opacity: 0; }
+  30% { opacity: 1; }
+  40% { transform: translateY(0) scale(1.08, .93); }
+  63% { transform: translateY(-7px) scale(.98, 1.03); }
+  100% { transform: translateY(0) scale(1); }
 }
 .badge-drop {
   transform-origin: 50% 100%;
-  animation: badgeDrop 0.7s cubic-bezier(0.22, 0.9, 0.36, 1) 120ms both;
+  animation: badgeDrop 0.7s ease-in-out 120ms both;
 }
 
 /* Gentle idle bob + wiggle once the badge has settled */
@@ -1097,7 +1098,7 @@ onBeforeUnmount(() => {
   25%      { transform: translateY(-5px) rotate(-3deg); }
   75%      { transform: translateY(-2px) rotate(3deg); }
 }
-.badge-float { animation: badgeFloat 2.6s ease-in-out 1.3s infinite; }
+.badge-float { animation: badgeFloat 2.4s ease-in-out 1.3s both; }
 
 /* Solid 3D badge: chunky darker bottom edge + inner top highlight */
 .badge-3d {
@@ -1115,7 +1116,7 @@ onBeforeUnmount(() => {
   height: 140%;
   background: linear-gradient(90deg, rgba(255, 255, 255, 0), rgba(255, 255, 255, 0.75), rgba(255, 255, 255, 0));
   transform: skewX(-20deg) translateX(0);
-  animation: badgeShine 2.8s ease-in-out 0.9s infinite;
+  animation: badgeShine 2.8s ease-in-out 0.9s forwards;
 }
 @keyframes badgeShine {
   0%   { transform: skewX(-20deg) translateX(0); }
@@ -1144,16 +1145,16 @@ onBeforeUnmount(() => {
   mask-image: radial-gradient(circle, #000 18%, transparent 68%);
   border-radius: 9999px;
   opacity: 0;
-  animation: raysIn 0.5s ease-out 380ms forwards, raysSpin 14s linear 380ms infinite;
+  animation: raysIn 0.5s ease-out 380ms forwards, raysSpin 3.32s ease-out 380ms forwards;
 }
-.sunburst-fast { animation: raysIn 0.5s ease-out 380ms forwards, raysSpin 8s linear 380ms infinite; }
+.sunburst-fast { --turn: 150deg; }
 @keyframes raysIn {
   from { opacity: 0; scale: 0.4; }
   to   { opacity: 1; scale: 1; }
 }
 @keyframes raysSpin {
   from { rotate: 0deg; }
-  to   { rotate: 360deg; }
+  to   { rotate: var(--turn, 85deg); }
 }
 
 /* Twinkling 4-point stars around the badge */
@@ -1165,17 +1166,16 @@ onBeforeUnmount(() => {
 }
 .sparkle {
   transform: scale(0);
-  animation: sparkle 1.8s ease-in-out infinite;
+  animation: sparkle 1.35s ease-in-out 2 both;
 }
 
 /* Text entrances */
 @keyframes popIn {
-  0%   { transform: scale(0.3); opacity: 0; }
-  60%  { transform: scale(1.12); opacity: 1; }
-  80%  { transform: scale(0.96); }
+  0%   { transform: scale(.92); opacity: 0; }
+  60%  { transform: scale(1.02); opacity: 1; }
   100% { transform: scale(1); opacity: 1; }
 }
-.pop-in { animation: popIn 0.5s cubic-bezier(0.34, 1.56, 0.64, 1) both; }
+.pop-in { animation: popIn 0.5s ease-in-out both; }
 
 @keyframes riseIn {
   from { transform: translateY(10px); opacity: 0; }
@@ -1185,22 +1185,22 @@ onBeforeUnmount(() => {
 
 /* Card icons and point chips pop as each card lands */
 @keyframes iconPop {
-  0%   { transform: scale(0) rotate(-25deg); }
-  55%  { transform: scale(1.3) rotate(8deg); }
-  80%  { transform: scale(0.92) rotate(-3deg); }
+  0%   { transform: scale(0) rotate(-12deg); }
+  55%  { transform: scale(1.09) rotate(3deg); }
+  80%  { transform: scale(0.99) rotate(-1deg); }
   100% { transform: scale(1) rotate(0deg); }
 }
-.icon-pop { animation: iconPop 0.45s cubic-bezier(0.34, 1.56, 0.64, 1) both; }
+.icon-pop { animation: iconPop 0.45s ease-in-out both; }
 
 /* XP chip bounce when the count lands */
 @keyframes xpPop {
   0%   { transform: scale(1); }
-  35%  { transform: scale(1.35) rotate(-4deg); }
-  65%  { transform: scale(0.94) rotate(2deg); }
+  35%  { transform: scale(1.12) rotate(-4deg); }
+  65%  { transform: scale(1.02) rotate(2deg); }
   100% { transform: scale(1); }
 }
 .xp-chip { display: inline-block; transform-origin: 100% 50%; }
-.xp-pop { animation: xpPop 0.5s cubic-bezier(0.34, 1.56, 0.64, 1); }
+.xp-pop { animation: xpPop 0.5s ease-in-out; }
 
 /* Progress bar highlight stripe (the glossy top line on a game progress bar) */
 .xp-fill { box-shadow: 0 0 8px rgba(240, 129, 42, 0.5); }
@@ -1217,11 +1217,11 @@ onBeforeUnmount(() => {
 
 /* Level number flips in when it changes to the new level */
 @keyframes levelNumIn {
-  0%   { transform: scale(0.2) rotate(-90deg); opacity: 0; }
-  60%  { transform: scale(1.35) rotate(10deg); opacity: 1; }
+  0%   { transform: scale(0.8) rotate(-12deg); opacity: 0; }
+  60%  { transform: scale(1.1) rotate(3deg); opacity: 1; }
   100% { transform: scale(1) rotate(0deg); opacity: 1; }
 }
-.level-num-in { display: inline-block; animation: levelNumIn 0.5s cubic-bezier(0.34, 1.56, 0.64, 1) both; }
+.level-num-in { display: inline-block; animation: levelNumIn 0.5s ease-in-out both; }
 
 @keyframes pulseRing {
   0% { transform: scale(1); opacity: 0.6; }
@@ -1229,7 +1229,7 @@ onBeforeUnmount(() => {
 }
 
 .animate-pulse-ring {
-  animation: pulseRing 1.6s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+  animation: pulseRing 1.6s cubic-bezier(0.16, 1, 0.3, 1) 2 forwards;
 }
 
 @keyframes levelFlash {
@@ -1243,14 +1243,14 @@ onBeforeUnmount(() => {
 }
 
 @keyframes cascadeIn {
-  0%   { opacity: 0; transform: translateY(60px) scale(0.5); }
-  60%  { opacity: 1; transform: translateY(-6px) scale(1.08); }
+  0%   { opacity: 0; transform: translateY(22px) scale(.96); }
+  60%  { opacity: 1; transform: translateY(-2px) scale(1.01); }
   100% { opacity: 1; transform: translateY(0)    scale(1); }
 }
 
 .cascade-in {
   opacity: 0;
-  animation: cascadeIn 0.55s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+  animation: cascadeIn 0.55s ease-in-out both;
 }
 
 /* Rarity tier styling — icon containers + hero headers */
@@ -1302,5 +1302,5 @@ onBeforeUnmount(() => {
   opacity: 1 !important;
 }
 .reduce-motion .badge-3d::after { animation: none !important; display: none; }
-.reduce-motion .sparkle { display: none; }
+.reduce-motion .level-flash, .reduce-motion .animate-pulse-ring, .reduce-motion .sparkle { display: none; }
 </style>

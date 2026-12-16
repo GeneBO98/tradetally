@@ -126,7 +126,7 @@ class AIService {
       throw new Error(`Unsupported AI provider: ${settings.provider}`);
     }
 
-    const result = await provider(prompt, settings, options);
+    const result = await provider(prompt, settings, options, userId);
     console.log('[AI] AI Service - Response type:', typeof result);
     console.log('[AI] AI Service - Response length:', typeof result === 'string' ? result.length : 0);
     
@@ -206,7 +206,7 @@ Unknown CUSIP → NOT_FOUND
 Your response:`;
     
     try {
-      const response = await provider(prompt, settings, { maxTokens: 50 });
+      const response = await provider(prompt, settings, { maxTokens: 50 }, userId);
       
       // Extract ticker from response - simple extraction for direct responses
       const ticker = this.extractSimpleTickerResponse(response.trim());
@@ -286,8 +286,9 @@ Your response:`;
     return response.content[0].text;
   }
 
-  async useCli(prompt, settings, options = {}) {
+  async useCli(prompt, settings, options = {}, user_id) {
     return AIProvider.generateResponse(prompt, {
+      user_id,
       provider: settings.provider,
       modelName: settings.model
     }, options);
