@@ -227,6 +227,17 @@ export function usePriceAlertNotifications() {
         handlePortfolioAlert(data.data)
         break
 
+      case 'in_app_update':
+        window.dispatchEvent(new CustomEvent('notifications-updated', { detail: { unreadDelta: 1 } }))
+        break
+
+      case 'import_failed':
+        showWarning(data.data.title, data.data.message)
+        if (data.persisted) {
+          window.dispatchEvent(new CustomEvent('notifications-updated', { detail: { unreadDelta: 1 } }))
+        }
+        break
+
       case 'broker_reauth_required':
         handleBrokerReauthRequired(data.data)
         break

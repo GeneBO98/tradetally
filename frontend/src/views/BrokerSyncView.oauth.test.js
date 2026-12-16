@@ -52,16 +52,46 @@ describe('BrokerSyncView OAuth cancellation', () => {
     vi.restoreAllMocks()
   })
 
+  const ModalStub = {
+    name: 'BaseModal',
+    props: ['modelValue', 'title'],
+    template: '<div v-if="modelValue" data-testid="modal"><h2 data-testid="modal-title">{{ title }}</h2><slot /><slot name="footer" /></div>'
+  }
+
   async function mount_page() {
     wrapper = shallowMount(BrokerSyncView, {
-      global: { stubs: { RouterLink: { template: '<a><slot /></a>' } } }
+      global: { stubs: { RouterLink: { template: '<a><slot /></a>' }, BaseModal: ModalStub } }
     })
     await flushPromises()
+  }
+
+  function card_titled(title) {
+    return wrapper.findAll('div.p-6.border-2').find(card => card.find('h4').exists() && card.find('h4').text() === title)
   }
 
   function webull_card() {
     return wrapper.findAll('div.p-6.border-2').find(card => card.text().includes('Webull'))
   }
+
+  // A card for a broker the server has no OAuth credentials for only leads to
+  // a "not configured on this server" error, so it is not offered.
+  it('hides the TradeStation and Alpaca cards when the server is not configured for them', async () => {
+    await mount_page()
+
+    const titles = wrapper.findAll('div.p-6.border-2 h4').map(title => title.text())
+    expect(titles).not.toContain('TradeStation')
+    expect(titles).not.toContain('Alpaca Live')
+    expect(titles).not.toContain('Alpaca Paper')
+  })
+
+  it('offers the TradeStation and Alpaca cards when the server is configured for them', async () => {
+    await mount_page()
+    mocks.store.providers = { tradestation: { configured: true }, alpaca: { configured: true } }
+    await flushPromises()
+
+    const titles = wrapper.findAll('div.p-6.border-2 h4').map(title => title.text())
+    expect(titles).toEqual(expect.arrayContaining(['TradeStation', 'Alpaca Live', 'Alpaca Paper']))
+  })
 
   it.each(['webull', 'tradestation', 'alpacaLive', 'alpacaPaper'])(
     'allows another attempt after refreshing an abandoned %s login', async pending_key => {
@@ -141,7 +171,58 @@ describe('BrokerSyncView OAuth cancellation', () => {
     wrapper.findComponent(BrokerConnectionCard).vm.$emit('reconnect', connection)
     await flushPromises()
 
+    // Alpaca shows its required disclosure before every authorization.
+    if (broker === 'alpaca') {
+      expect(mocks.store.initBrokerOAuth).not.toHaveBeenCalled()
+      await wrapper.get('[data-testid="alpaca-disclosure-continue"]').trigger('click')
+      await flushPromises()
+    }
+
     expect(mocks.store.initBrokerOAuth).toHaveBeenCalledWith(broker, options)
     expect(mocks.store.initSchwabOAuth).not.toHaveBeenCalled()
+  })
+
+  // Alpaca Connect requires its disclosure wording to be on screen before the
+  // user is sent to Alpaca.
+  it.each([
+    ['Alpaca Live', { environment: 'live' }],
+    ['Alpaca Paper', { environment: 'paper' }]
+  ])('shows the Alpaca disclosure before sending the user to Alpaca from the %s card', async (title, options) => {
+    mocks.store.providers = { alpaca: { configured: true } }
+    await mount_page()
+
+    await card_titled(title).trigger('click')
+    await flushPromises()
+
+    expect(mocks.store.initBrokerOAuth).not.toHaveBeenCalled()
+    expect(wrapper.get('[data-testid="modal-title"]').text()).toBe('Authorize TradeTally')
+    const disclosure = wrapper.get('[data-testid="alpaca-disclosure"]').text().replace(/\s+/g, ' ')
+    // Alpaca's required wording, whole and with nothing added.
+    expect(disclosure).toBe(
+      'By allowing TradeTally to access your Alpaca account, you are granting TradeTally access to your account information and authorization to place transactions at your direction. ' +
+      'Alpaca does not warrant or guarantee that TradeTally will work as advertised or expected. Before authorizing, learn more about TradeTally.'
+    )
+    // Access is granted on Alpaca's page; these only cancel or continue.
+    expect(wrapper.get('[data-testid="alpaca-disclosure-cancel"]').text()).toBe('Cancel')
+    expect(wrapper.get('[data-testid="alpaca-disclosure-continue"]').text()).toBe('Continue to Alpaca')
+
+    await wrapper.get('[data-testid="alpaca-disclosure-continue"]').trigger('click')
+    await flushPromises()
+
+    expect(mocks.store.initBrokerOAuth).toHaveBeenCalledWith('alpaca', options)
+    expect(wrapper.find('[data-testid="modal"]').exists()).toBe(false)
+  })
+
+  it('does not contact Alpaca when the disclosure is cancelled', async () => {
+    mocks.store.providers = { alpaca: { configured: true } }
+    await mount_page()
+
+    await card_titled('Alpaca Live').trigger('click')
+    await wrapper.get('[data-testid="alpaca-disclosure-cancel"]').trigger('click')
+    await flushPromises()
+
+    expect(mocks.store.initBrokerOAuth).not.toHaveBeenCalled()
+    expect(wrapper.find('[data-testid="modal"]').exists()).toBe(false)
+    expect(card_titled('Alpaca Live').text()).toContain('Connect via OAuth')
   })
 })

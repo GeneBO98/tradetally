@@ -784,6 +784,9 @@ function scheduleBackgroundServices(backgroundJobsDisabled) {
   // Always on: price alert webhook destinations are a standard Pro feature.
   // ENABLE_V1_WEBHOOKS only widens the bridge to the v1 API subscriptions.
   defer('webhook-bridge', () => webhookEventBridge.start());
+  if (!backgroundJobsDisabled) {
+    defer('in-app-notifications', () => require('./services/inAppNotificationScheduler').start());
+  }
 
   if (backgroundJobsDisabled) {
     console.log('Edge report scheduler disabled (DISABLE_BACKGROUND_JOBS=true)');

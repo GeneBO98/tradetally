@@ -2087,6 +2087,9 @@ const tradeController = {
   },
 
   async importTrades(req, res, next) {
+    const { importFailureNotification, isServerFailure } = require('../services/importFailureNotification');
+    const notifyFailure = importFailureNotification(req.user.id);
+    let stage = 'input';
     try {
       console.log('=== IMPORT TRADES STARTED ===');
       console.log('User ID:', req.user.id);
@@ -2113,6 +2116,7 @@ const tradeController = {
           (upload.archiveEntry ? ` (archive entry "${upload.archiveEntry}")` : ''));
       }
 
+      stage = 'server';
       const importId = uuidv4();
       const {
         broker = 'generic',
@@ -2199,14 +2203,19 @@ const tradeController = {
 
       // Ensure import continues in background regardless of client connection
       process.nextTick(async () => {
+        let rowServerFailure = false;
         // Set up a timeout to prevent stuck imports
         const importTimeout = setTimeout(async () => {
           logger.logError(`Import ${importId} timed out after 10 minutes`);
-          await db.query(`
-            UPDATE import_logs
-            SET status = 'failed', error_details = $1, completed_at = CURRENT_TIMESTAMP
-            WHERE id = $2
-          `, [{ error: 'Import timeout after 10 minutes' }, importId]);
+          try {
+            await db.query(`
+              UPDATE import_logs SET status = 'failed', error_details = $1, completed_at = CURRENT_TIMESTAMP
+              WHERE id = $2 AND status = 'processing'
+            `, [{ error: 'Import timeout after 10 minutes' }, importId]);
+          } catch (err) {
+            logger.logError(`Could not record import timeout: ${err.message}`);
+          }
+          if (stage !== 'completed') await notifyFailure('timeout');
         }, 10 * 60 * 1000); // 10 minutes
         
         try {
@@ -2419,7 +2428,9 @@ const tradeController = {
             selectedAccountId
           };
 
+          stage = 'input';
           const parseResult = await parseCSV(fileBuffer, broker, context);
+          stage = 'server';
 
           // Handle both old format (array) and new format (object with trades, unresolvedCusips, diagnostics)
           let trades = Array.isArray(parseResult) ? parseResult : parseResult.trades;
@@ -2589,7 +2600,7 @@ const tradeController = {
               WHERE id = $2
             `, [{ error: importCheck.message, tier: importCheck.tier }, importId]);
 
-            throw new Error(importCheck.message);
+            throw Object.assign(new Error(importCheck.message), { status: 403 });
           }
 
           logger.logImport(`Tier check passed: ${importCheck.tier} tier, importing ${trades.length} trades (max per import: ${importCheck.max || 'unlimited'})`);
@@ -2763,8 +2774,6 @@ const tradeController = {
             }
           };
 
-          // Clear timeout since we're proceeding normally
-          clearTimeout(importTimeout);
 
           // Check for existing trades to avoid duplicates
           // Scope to selected account so the same trade can exist in different accounts
@@ -2917,6 +2926,7 @@ const tradeController = {
                 `Failed to import trade (symbol=${tradeData?.symbol || 'unknown'}, date=${tradeData?.tradeDate || 'unknown'}, qty=${tradeData?.quantity || 'unknown'}): ${error.message}`
               );
               logger.logError(`Error stack: ${error.stack}`);
+              if (isServerFailure(error, 'row')) rowServerFailure = true;
               failed++;
               failedTrades.push({
                 trade: tradeData,
@@ -2935,8 +2945,7 @@ const tradeController = {
             cusipResolver.scheduleResolution(fileUserId, unresolvedCusips);
           }
 
-          // Clear timeout on successful completion
-          clearTimeout(importTimeout);
+
 
           // Build error_details with diagnostics information
           const errorDetails = {
@@ -3009,6 +3018,12 @@ const tradeController = {
             SET status = 'completed', trades_imported = $1, trades_failed = $2, completed_at = CURRENT_TIMESTAMP, error_details = $4
             WHERE id = $3
           `, [imported, failed, importId, errorDetails]);
+          clearTimeout(importTimeout);
+          stage = 'completed';
+          if (rowServerFailure) await notifyFailure();
+          else await require('../services/inAppEvents').importResult(fileUserId, importId, {
+            imported, failed, review: manualReviewItems.length
+          });
 
           publishInBackground('import.completed', {
             importId,
@@ -3097,8 +3112,12 @@ const tradeController = {
             console.warn('[WARNING] Failed to queue news enrichment job:', error.message);
           }
         } catch (error) {
-          // Clear timeout on error
           clearTimeout(importTimeout);
+          if (stage === 'completed') {
+            logger.logError(`Post-import processing failed: ${error.message}`);
+            return;
+          }
+          if (rowServerFailure || isServerFailure(error, stage)) await notifyFailure();
 
           const headerLine = getCsvHeaderLine(fileBuffer);
           if (headerLine) {
@@ -3129,7 +3148,9 @@ const tradeController = {
             UPDATE import_logs
             SET status = 'failed', error_details = $1, completed_at = CURRENT_TIMESTAMP
             WHERE id = $2
-          `, [stripNullCharacters({ error: error.message, stack: error.stack }), importId]);
+          `, [stripNullCharacters({ error: error.message, stack: error.stack }), importId]).catch(err => {
+            logger.logError(`Could not record import failure: ${err.message}`);
+          });
 
           publishInBackground('import.completed', {
             importId,
@@ -3147,6 +3168,7 @@ const tradeController = {
         importLog: importLog.rows[0]
       });
     } catch (error) {
+      if (isServerFailure(error, stage)) await notifyFailure();
       next(error);
     }
   },
@@ -3186,6 +3208,9 @@ const tradeController = {
       const userId = req.user.id;
       const decisions = req.body?.decisions || [];
       const result = await AmbiguousTradeReviewService.applyManualReviewDecisions(userId, decisions);
+      if (req.body.importId && decisions.length && !result.failed) {
+        await require('../services/inAppEvents').resolve(userId, 'import_review', req.body.importId);
+      }
 
       res.json({
         success: true,

@@ -176,6 +176,7 @@
 </template>
 
 <script setup>
+import { notificationDestination } from '@/utils/notificationDestination'
 import { ref, onMounted, onUnmounted, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import {
@@ -421,7 +422,10 @@ const handleNotificationClick = (notification) => {
   }
   
   // Navigate immediately based on notification type
-  if (notification.type === 'trade_comment' && notification.trade_id) {
+  const destination = notificationDestination(notification)
+  if (destination) {
+    router.push(destination)
+  } else if (notification.type === 'trade_comment' && notification.trade_id) {
     router.push(`/trades/${notification.trade_id}`)
   } else if (notification.type === 'price_alert') {
     router.push('/price-alerts')
@@ -437,6 +441,8 @@ const handleNotificationClick = (notification) => {
     router.push('/metrics/behavioral')
   } else if (notification.type === 'portfolio_alert') {
     router.push({ path: '/analysis', query: { tab: 'holdings' } })
+  } else if (notification.type === 'import_failed') {
+    router.push('/import')
   } else if (notification.type === 'web_mention_alert') {
     router.push('/web-mentions')
   } else if (['broker_reauth_expiring', 'broker_reauth_required'].includes(notification.type)) {

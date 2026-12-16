@@ -103,12 +103,18 @@ class OAuthBrokerBase {
   }
 
   normalizeTokenResponse(data, fallbackRefreshToken = null) {
-    const expiresIn = Number(data.expires_in || data.expiresIn || 3600);
+    const statedExpiresIn = Number(data.expires_in || data.expiresIn || 0);
+    const refreshToken = data.refresh_token || data.refreshToken || fallbackRefreshToken;
     const refreshExpiresIn = Number(data.refresh_token_expires_in || data.refreshExpiresIn || 0);
+    // A response with neither an expiry nor a refresh token (Alpaca) is a
+    // token that lasts until the user revokes it. Guessing an hour for it
+    // would mark the connection expired with no way to renew it. With a
+    // refresh token, an unstated expiry is assumed to be an hour.
+    const expiresIn = statedExpiresIn || (refreshToken ? 3600 : 0);
     return {
       accessToken: data.access_token || data.accessToken,
-      refreshToken: data.refresh_token || data.refreshToken || fallbackRefreshToken,
-      expiresAt: new Date(Date.now() + expiresIn * 1000),
+      refreshToken,
+      expiresAt: expiresIn ? new Date(Date.now() + expiresIn * 1000) : null,
       refreshTokenExpiresAt: refreshExpiresIn ? new Date(Date.now() + refreshExpiresIn * 1000) : null,
       scopes: typeof data.scope === 'string' ? data.scope.split(/\s+/).filter(Boolean) : (data.scope || [])
     };
@@ -116,6 +122,11 @@ class OAuthBrokerBase {
 
   async ensureValidToken(connection) {
     const expiresAt = connection.oauthTokenExpiresAt ? new Date(connection.oauthTokenExpiresAt) : null;
+    // No expiry and nothing to renew it with: the token is valid until the
+    // broker rejects it, which syncTrades turns into a reconnect prompt.
+    if (!expiresAt && !connection.oauthRefreshToken && connection.oauthAccessToken) {
+      return { accessToken: connection.oauthAccessToken, needsReauth: false };
+    }
     if (!expiresAt || Number.isNaN(expiresAt.getTime()) || expiresAt.getTime() - Date.now() < TOKEN_REFRESH_BUFFER) {
       if (!connection.oauthRefreshToken) {
         await BrokerConnection.updateStatus(connection.id, 'expired', `${this.config.displayName} authentication expired. Please reconnect.`);
@@ -171,8 +182,20 @@ class OAuthBrokerBase {
     if (needsReauth) {
       throw new Error(`${this.config.displayName} authentication expired. Please reconnect.`);
     }
-    return this.syncFillHistory(connection, options,
-      window => this.fetchExecutions(accessToken, connection, window));
+    try {
+      return await this.syncFillHistory(connection, options,
+        window => this.fetchExecutions(accessToken, connection, window));
+    } catch (error) {
+      // A token that cannot be renewed and that the broker no longer accepts
+      // (revoked, or expired without saying when). Without this the user
+      // sees a bare HTTP 401. Renewable tokens keep their own handling.
+      if (error?.response?.status === 401 && !connection.oauthRefreshToken) {
+        const message = `${this.config.displayName} authentication expired. Please reconnect.`;
+        await BrokerConnection.updateStatus(connection.id, 'expired', message);
+        throw new Error(message);
+      }
+      throw error;
+    }
   }
 
   async fetchExecutions() {

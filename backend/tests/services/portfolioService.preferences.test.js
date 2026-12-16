@@ -32,3 +32,22 @@ describe('portfolio preferences', () => {
     });
   });
 });
+
+test('combines complete account targets by capital and preserves single-account warnings', async () => {
+  const row = (id, value, target) => ({
+    accountIdentifiers: [id], currentValue: value, targetAllocationPercent: target
+  });
+  const positions = jest.spyOn(PortfolioService, 'getPositions')
+    .mockResolvedValueOnce([row('A', 300, 100), row('B', 75, 50), row('B', 25, 50)])
+    .mockResolvedValueOnce([row('A', 300, 100), row('A', 100, 100)]);
+  const prefs = jest.spyOn(PortfolioService, 'getPreferences').mockResolvedValue({});
+  try {
+    const plan = await PortfolioService.getRebalancePlan('demo');
+    expect(plan.targetTotalPercent).toBe(100);
+    expect(plan.positions.map(r => r.targetValue).sort((a, b) => a - b)).toEqual([50, 50, 300]);
+    expect((await PortfolioService.getRebalancePlan('demo')).targetTotalPercent).toBe(200);
+  } finally {
+    positions.mockRestore();
+    prefs.mockRestore();
+  }
+});

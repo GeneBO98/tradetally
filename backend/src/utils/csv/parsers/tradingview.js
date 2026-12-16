@@ -160,11 +160,13 @@ async function parseTradingViewTransactions(records, existingPositions = {}, con
       const side = getField(record, 'Side') ? getField(record, 'Side').toLowerCase() : '';
       const statusRaw = getField(record, 'Status') || '';
       const status = statusRaw.toLowerCase();
+      // Take the first quantity column that holds a value. Broker connections
+      // such as IG leave "Filled Qty" blank on filled orders; a blank must fall
+      // through to "Qty", while an explicit "0" still means nothing filled.
       const quantity = Math.abs(parseNumeric(
-        getField(record, 'Fill Quantity') ??
-        getField(record, 'Filled Qty') ??
-        getField(record, 'Qty') ??
-        getField(record, 'Quantity')
+        ['Fill Quantity', 'Filled Qty', 'Qty', 'Quantity']
+          .map(fieldName => getField(record, fieldName))
+          .find(value => value !== undefined && value !== null && String(value).trim() !== '')
       ));
       const fillPrice = parseNumeric(
         getField(record, 'Fill Price') ||

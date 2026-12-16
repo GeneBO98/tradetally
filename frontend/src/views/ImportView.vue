@@ -1497,6 +1497,7 @@ const importResultsData = ref({
 })
 const showManualReviewModal = ref(false)
 const manualReviewItems = ref([])
+const reviewImportId = ref(null)
 const manualReviewLoading = ref(false)
 const manualReviewError = ref('')
 const activeImportStartedAt = ref(null)
@@ -1507,6 +1508,8 @@ let activeFileAnalysisId = 0
 const showDemoDataCta = ref(false)
 
 const popularBrokerOptions = [
+  { value: 'webull', label: 'Webull' },
+  { value: 'papermoney', label: 'paperMoney' },
   { value: 'auto', label: 'Auto-Detect' },
   { value: 'schwab', label: 'Schwab' },
   { value: 'thinkorswim', label: 'thinkorswim' },
@@ -1516,6 +1519,16 @@ const popularBrokerOptions = [
 ]
 
 const brokerGuides = {
+  papermoney: {
+    title: 'thinkorswim paperMoney',
+    badge: 'Simulated trades',
+    steps: [
+      'Open Account Statement in paperMoney and choose your date range.',
+      'Export the statement as CSV with the Filled Orders section intact.',
+      'Check that the report time zone matches the one shown in thinkorswim.'
+    ],
+    warning: 'Use a separate account for simulated trades to keep them out of live results.'
+  },
   auto: {
     title: 'Auto-Detect',
     badge: 'Best first try',
@@ -2813,7 +2826,7 @@ async function handleManualReviewSubmit(decisions) {
   manualReviewError.value = ''
 
   try {
-    const response = await api.post('/trades/import/manual-review', { decisions })
+    const response = await api.post('/trades/import/manual-review', { decisions, importId: reviewImportId.value })
     const result = response.data || {}
 
     if (result.failed > 0) {
@@ -2843,6 +2856,7 @@ function openImportManualReview() {
   const items = importResultsData.value.manualReviewItems || []
   if (items.length === 0) return
 
+  reviewImportId.value = importResultsData.value.importId
   manualReviewItems.value = items
   manualReviewError.value = ''
   showManualReviewModal.value = true
@@ -3468,7 +3482,31 @@ function handleResolutionStarted(data) {
   }, 5 * 60 * 1000)
 }
 
-// Poll import status for achievements
+// Reopen a completed result without replaying completion tracking or rewards.
+watch(() => router.currentRoute?.value?.query, async (query, _, onCleanup) => {
+  if (query?.symbols === 'unmapped') showUnmappedModal.value = true
+  const id = query?.result
+  if (typeof id !== 'string' || !/^[a-f0-9-]{36}$/i.test(id)) return
+  let current = true
+  onCleanup(() => { current = false })
+  try {
+    const { data } = await api.get('/trades/import/status/' + id)
+    if (!current) return
+    const log = data.importLog
+    const details = log.error_details || {}
+    importResultsData.value = {
+      importId: id, tradesImported: log.trades_imported || 0,
+      duplicatesSkipped: details.duplicates || 0, diagnostics: details.diagnostics || null,
+      failedTrades: details.failedTrades || [], manualReviewItems: details.manual_review_items || [],
+      achievements: [], insight: null
+    }
+    showImportResultsModal.value = true
+    router.replace({ path: '/import' })
+  } catch {
+    if (current) showError('Import unavailable', 'Check Import History for the latest results.')
+  }
+}, { immediate: true })
+
 function pollImportStatus(importId) {
   const poll = async () => {
     try {
@@ -3478,6 +3516,9 @@ function pollImportStatus(importId) {
       const status = importLog?.status
 
       if (status === 'completed' || status === 'failed') {
+        if (status === 'completed' && !document.hidden && router.currentRoute?.value?.path === '/import') {
+          api.post(`/notifications/imports/${importId}/seen`).catch(() => {})
+        }
         // Show import results modal with diagnostics
         const errorDetails = importLog?.error_details || {}
         const diagnostics = errorDetails.diagnostics || null
@@ -3535,8 +3576,12 @@ function pollImportStatus(importId) {
           showManualReviewModal.value = true
         }
 
-        // Show actionable help when 0 trades imported
-        if (tradesImported === 0 && duplicatesSkipped === 0) {
+        const duplicateExecutions = diagnostics?.duplicateExecutions || 0
+        if (!tradesImported && !duplicatesSkipped && duplicateExecutions > 0 && !failedTrades.length && !manualReviewItemsForImport.length) {
+          showImportantWarning('Already Imported',
+            `Skipped ${duplicateExecutions} duplicate executions that matched activity in your account. No new trades were added.`,
+            { confirmText: 'OK' })
+        } else if (tradesImported === 0 && duplicatesSkipped === 0) {
           track('import_zero_trades', {
             broker: selectedBroker.value,
             detected_broker: diagnostics?.detectedBroker || 'unknown'
@@ -3902,12 +3947,15 @@ onMounted(async () => {
 
   // Load saved broker preference
   const savedBroker = localStorage.getItem('lastSelectedBroker')
-  if (savedBroker) {
+  const guide = router.currentRoute?.value?.query?.guide
+  if (popularBrokerOptions.some(option => option.value === guide)) {
+    selectedBroker.value = guide
+  } else if (savedBroker) {
     selectedBroker.value = savedBroker
   }
 
   fetchImportRequirements()
-  if (savedBroker?.startsWith('custom:')) {
+  if (selectedBroker.value?.startsWith('custom:')) {
     fetchCustomMappings()
   } else {
     runWhenIdle(() => fetchCustomMappings())

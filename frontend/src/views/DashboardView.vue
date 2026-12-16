@@ -162,6 +162,12 @@
     </div>
 
     <!-- Year Wrapped Banner -->
+    <PracticeReview
+      v-if="onboardingStatus && !isDemoAccount && !initialLoading"
+      :key="authStore.user?.id"
+      :first="onboardingStatus.has_imported === false"
+      :user-id="authStore.user?.id"
+    />
     <YearWrappedBanner />
 
     <!-- First real-trade review can resume after the import step. -->
@@ -251,6 +257,11 @@
               >
                 Import your first trades
               </RouterLink>
+              <button v-if="onboardingStatus.desktop_link_available && !isDemoAccount" type="button"
+                class="btn-secondary btn-sm md:hidden" :disabled="sendingLink" @click="sendDesktopLink">
+                Email me a desktop import link
+              </button>
+              <span class="md:hidden" role="status">{{ desktopMessage }}</span>
               <RouterLink
                 :to="{ name: 'broker-sync' }"
                 class="inline-flex items-center px-3 py-1.5 text-sm font-medium rounded-md border border-primary-600 text-primary-700 dark:text-primary-300 dark:border-primary-500 hover:bg-primary-50 dark:hover:bg-primary-900/30"
@@ -1718,6 +1729,7 @@ import AiInsightCard from '@/components/dashboard/AiInsightCard.vue'
 import MdiIcon from '@/components/MdiIcon.vue'
 import { mdiCheckCircle } from '@mdi/js'
 import { getRefreshInterval, shouldRefreshPrices, getMarketStatus } from '@/utils/marketHours'
+import PracticeReview from '@/components/dashboard/PracticeReview.vue'
 import YearWrappedBanner from '@/components/yearWrapped/YearWrappedBanner.vue'
 import OnboardingCard from '@/components/onboarding/OnboardingCard.vue'
 import FirstAnalyticsGuide from '@/components/onboarding/FirstAnalyticsGuide.vue'
@@ -2310,6 +2322,19 @@ const showNewsRail = computed(() => {
 // handle + visibility toggle on each section, hidden sections render as
 // ghosted placeholders so they can be re-enabled in place.
 const isCustomizing = ref(false)
+const sendingLink = ref(false)
+const desktopMessage = ref('')
+async function sendDesktopLink() {
+  sendingLink.value = true
+  try {
+    const { data } = await api.post('/users/desktop-link')
+    desktopMessage.value = data.already_sent ? 'Check your inbox for the link sent earlier.' : 'Check your inbox for the link.'
+  } catch {
+    desktopMessage.value = 'Could not send the link. Please try later.'
+  } finally {
+    sendingLink.value = false
+  }
+}
 const onboardingStatus = ref(null)
 const onboardingBannerDismissed = ref(false)
 const hasSampleData = ref(false)

@@ -971,7 +971,7 @@ function parseInstrumentData(symbol) {
     // contract part to contain a digit or end with "!" so plain exchange-prefixed
     // stock tickers (e.g. NASDAQ:HUBC, NASDAQ:LASE) are NOT misclassified as futures.
     /^((?:CME|CBOT|NYMEX|COMEX)(?:_MINI|_MICRO)?|EUREX|ICEUS|ICEEUR|SGX|OSE|TOCOM):(?=[A-Z0-9]*\d|[A-Z0-9]+!)([A-Z0-9]+)!?$/,
-    /^\/([A-Z0-9]{1,4})([FGHJKMNQUVXZ])(\d{2})$/,   // Slash notation: /ESM24
+    /^\/([A-Z0-9]{1,4})([FGHJKMNQUVXZ])(\d{1,2})$/,   // Slash notation: /ESM24, tastytrade /MNQZ6
     /^F\.[A-Z]{2,}\.([A-Z0-9]{1,4})([FGHJKMNQUVXZ])(\d{1,2})$/  // AvaTrade: F.US.MESM26
   ];
 

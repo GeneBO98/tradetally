@@ -72,6 +72,16 @@ describe('analyticsController.buildPositionInsights', () => {
     ...overrides
   });
 
+  test('respects planned swing holds and formats one hour correctly', () => {
+    const opened_at = new Date(NOW - 72 * 3600000).toISOString();
+    const insights = analyticsController.buildPositionInsights({
+      positions: [pos('AAPL', { opened_at, planned_multi_day: true }), pos('AMD', { opened_at })],
+      medianHoldHours: 1.1, now: NOW
+    });
+    expect(insights.map(i => i.key)).toEqual(['position:aging:amd']);
+    expect(insights[0].body).toContain('is 1 hour.');
+  });
+
   test('flags a day-trade carried overnight', () => {
     const insights = analyticsController.buildPositionInsights({
       positions: [pos('NVDA', { opened_at: new Date(NOW - 3 * 24 * 60 * 60 * 1000).toISOString() })],

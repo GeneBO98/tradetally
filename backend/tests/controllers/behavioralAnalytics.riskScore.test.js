@@ -49,3 +49,30 @@ describe('behavioralAnalyticsController.calculateOverallRisk', () => {
     });
   });
 });
+
+test('overconfidence contributes to risk and insights without any revenge events', () => {
+  const result = behavioralAnalyticsController.generateInsights({
+    patterns: [{ pattern_type: 'overconfidence_bias', total_occurrences: '7',
+      high_severity_count: '4', medium_severity_count: '2' }]
+  }, { statistics: { total_events: '0' } });
+  expect(result.overallRisk.score).toBe(20);
+  expect(result.overallRisk.components.event_frequency).toBe(0);
+  expect(result.insights).toContainEqual(expect.objectContaining({ title: 'Overconfidence', severity: 'high' }));
+});
+
+jest.mock('../../src/services/tradeQueries', () => ({ _buildWhereClause: jest.fn() }));
+jest.mock('../../src/utils/displayCurrency', () => ({ convertForDisplay: (_, body) => body }));
+
+test('overview counts distinct post-loss entries within the selected account', async () => {
+  const service = require('../../src/services/behavioralAnalyticsService');
+  service.getBehavioralOverview = jest.fn().mockResolvedValue({ patterns: [] });
+  const queries = require('../../src/services/tradeQueries');
+  queries._buildWhereClause.mockResolvedValue({ whereClause: 'WHERE t.user_id = $1 AND t.account_identifier = $2', values: ['u', 'A'] });
+  const db = require('../../src/config/database');
+  db.query.mockResolvedValue({ rows: [{ hits: 32 }] });
+  const json = jest.fn();
+  await behavioralAnalyticsController.getOverview({ user: { id: 'u' }, query: { accounts: 'A' } }, { json }, jest.fn());
+  expect(queries._buildWhereClause).toHaveBeenCalledWith('u', { accounts: ['A'] });
+  expect(db.query).toHaveBeenCalledWith(expect.stringContaining('COUNT(DISTINCT t2.id)'), ['u', 'A']);
+  expect(json).toHaveBeenCalledWith({ success: true, data: { patterns: [], post_loss_entries_60d: 32 } });
+});

@@ -1,6 +1,6 @@
 const { isExecutionDuplicate, isReversalSplitDuplicate, openQuantityFromStoredExecutions } = require('../dedup');
 const { extractAccountFromRecord } = require('../detect');
-const { cleanString, parseDateTime, parseNumeric, parseInteger } = require('../shared');
+const { cleanString, parseDateTime, parseNumeric, parseInteger, parseInstrumentData } = require('../shared');
 
 
 /**
@@ -71,6 +71,7 @@ async function parseTastytradeTransactions(records, existingPositions = {}, cont
       // Divide by multiplier to get the per-share/per-contract price
       const rawAvgPrice = Math.abs(parseNumeric(record['Average Price'] || record['average price'] || 0));
       const avgPrice = multiplier > 1 ? rawAvgPrice / multiplier : rawAvgPrice;
+      let price = avgPrice;
       const rootSymbol = cleanString(record['Root Symbol'] || record['root symbol'] || '');
       const underlyingSymbol = cleanString(record['Underlying Symbol'] || record['underlying symbol'] || '');
       const expirationDateRaw = cleanString(record['Expiration Date'] || record['expiration date'] || '');
@@ -164,12 +165,33 @@ async function parseTastytradeTransactions(records, existingPositions = {}, cont
           contractSize: multiplier || 100
         };
       } else if (isFuture) {
-        symbol = rootSymbol || rawSymbol;
+        // Use a symbol that names the contract month so different expiries
+        // never share a position: broker sync passes the contract ("ESH5") as
+        // Root Symbol, while CSV exports put the bare root ("/MNQ") there and
+        // the contract ("/MNQZ6") in Symbol. Then fill the fields the trades
+        // table requires for futures (underlying, contract month and year) and
+        // the dollar point value; without them every futures row was rejected.
+        const rootIsContract = rootSymbol && parseInstrumentData(rootSymbol).instrumentType === 'future';
+        symbol = rootIsContract ? rootSymbol : (rawSymbol || rootSymbol);
+        const contract = parseInstrumentData(symbol);
+        const contractData = contract.instrumentType === 'future' ? contract : {};
+        const pointValue = contractData.pointValue || (multiplier > 1 ? multiplier : null);
         instrumentData = {
           instrumentType: 'future',
-          underlyingSymbol: rootSymbol || rawSymbol,
-          contractSize: multiplier || 1
+          underlyingSymbol: rootSymbol || contractData.underlyingAsset || rawSymbol,
+          underlyingAsset: contractData.underlyingAsset || null,
+          contractMonth: contractData.contractMonth || null,
+          contractYear: contractData.contractYear || null,
+          pointValue,
+          contractSize: pointValue || multiplier || 1
         };
+        // The description carries the fill price ("Bought 1 /MNQZ6 @ 25000.25");
+        // prefer it over Average Price, whose scaling differs between exports.
+        const descriptionPrice = cleanString(record.Description || record.description || '')
+          .match(/@\s*([\d,]+(?:\.\d+)?)/);
+        if (descriptionPrice) {
+          price = parseNumeric(descriptionPrice[1]);
+        }
       } else {
         // Stock / Equity
         symbol = rawSymbol;
@@ -193,7 +215,7 @@ async function parseTastytradeTransactions(records, existingPositions = {}, cont
         datetime: execDateTime,
         action: tradeAction,
         quantity,
-        price: avgPrice,
+        price,
         commission,
         fees,
         currency,
@@ -205,7 +227,7 @@ async function parseTastytradeTransactions(records, existingPositions = {}, cont
         subType
       });
 
-      console.log(`Parsed Tastytrade transaction: ${tradeAction.toUpperCase()} ${quantity} ${symbol} @ $${avgPrice.toFixed(2)} (${instrumentType})`);
+      console.log(`Parsed Tastytrade transaction: ${tradeAction.toUpperCase()} ${quantity} ${symbol} @ $${price.toFixed(2)} (${instrumentType})`);
     } catch (error) {
       console.error('Error parsing Tastytrade transaction:', error, record);
     }
