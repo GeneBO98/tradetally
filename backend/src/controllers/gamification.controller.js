@@ -1,3 +1,4 @@
+const { realTradeSql } = require('../utils/sampleDataSql');
 const AchievementService = require('../services/achievementService');
 const ChallengeService = require('../services/challengeService');
 const LeaderboardService = require('../services/leaderboardService');
@@ -742,7 +743,7 @@ const gamificationController = {
           ELSE NULL
         END)::float / NULLIF(COUNT(*)::float, 0) * 100 as score
       FROM trades
-      WHERE user_id = $1
+      WHERE ${realTradeSql()} AND user_id = $1
         AND exit_time IS NOT NULL
         ${dateFilter}
     `;
@@ -769,7 +770,7 @@ const gamificationController = {
           END)::float / NULLIF(COUNT(*)::float, 0) * 100 as score
         FROM trades t
         JOIN user_peer_groups upg ON upg.user_id = t.user_id
-        WHERE upg.peer_group_id = $1
+        WHERE ${realTradeSql('t')} AND upg.peer_group_id = $1
           AND t.user_id != $2
           AND t.exit_time IS NOT NULL
           ${dateFilter}

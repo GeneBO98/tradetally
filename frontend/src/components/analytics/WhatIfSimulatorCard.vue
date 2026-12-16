@@ -1,7 +1,7 @@
 <template>
   <div v-if="isTierResolved">
     <!-- Pro user: full interactive What-If Mistake Simulator -->
-    <div v-if="isProUser" class="card">
+    <div v-if="isProUser" class="card" data-tour="what-if-simulator" :data-tour-empty="trades.length < 2">
       <div class="card-body">
         <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div>

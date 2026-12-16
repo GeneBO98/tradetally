@@ -25,7 +25,7 @@ vi.mock('@/constants/featureTours', async (importOriginal) => {
     title: 'New in TradeTally',
     summary: 'Two new things.',
     steps: [
-      { id: 'one', route: { name: 'dashboard' }, target: 'thing-one', title: 'Thing one', body: 'Body one' },
+      { id: 'one', route: { name: 'dashboard' }, target: 'thing-one', title: 'Thing one', body: 'Body one', fallbackBody: 'No data yet' },
       { id: 'two', route: { name: 'metrics' }, target: 'missing-thing', title: 'Thing two', body: 'Body two', fallbackBody: 'Fallback two' }
     ]
   }]
@@ -65,6 +65,7 @@ describe('FeatureTourHost', () => {
     api.post.mockResolvedValue({ data: { success: true } })
     authState.user = { id: 'u1', email: 'trader@example.com', tier: 'free', feature_tours: {} }
     authState.onboardingStep = 0
+    authState.showOnboardingModal = false
     authState.proOnboardingStep = 0
     // jsdom has no layout: report a size for elements that have inline sizes.
     vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function () {
@@ -78,6 +79,22 @@ describe('FeatureTourHost', () => {
     vi.restoreAllMocks()
     vi.useRealTimers()
     document.body.innerHTML = ''
+  })
+
+  it('queues the offer from signup through analytics without marking it seen', async () => {
+    authState.showOnboardingModal = true
+    const wrapper = await mountHost(makeRouter(), '/dashboard')
+    const prompt = () => document.querySelector('[data-testid="feature-tour-prompt"]')
+    expect(prompt()).toBeNull()
+    authState.onboardingStep = 2
+    await flushPromises()
+    expect(prompt()).toBeNull()
+    expect(api.post).not.toHaveBeenCalled()
+    authState.onboardingStep = 6
+    authState.showOnboardingModal = false
+    await flushPromises()
+    expect(prompt()).not.toBeNull()
+    wrapper.unmount()
   })
 
   it('only offers a tour on the dashboard and respects dismissal across navigation', async () => {
@@ -101,6 +118,18 @@ describe('FeatureTourHost', () => {
     const router = makeRouter()
     const wrapper = await mountHost(router, '/dashboard')
     expect(document.querySelector('[data-testid="feature-tour-prompt"]')).toBeNull()
+    wrapper.unmount()
+  })
+
+  it('uses fallback copy instead of spotlighting a visible but empty metric', async () => {
+    const wrapper = await mountHost(makeRouter(), '/dashboard')
+    wrapper.get('[data-tour="thing-one"]').element.dataset.tourEmpty = 'true'
+    vi.useFakeTimers()
+    const buttons = document.querySelectorAll('[data-testid="feature-tour-prompt"] button')
+    Array.from(buttons).find(button => button.textContent.includes('Show me')).click()
+    await vi.advanceTimersByTimeAsync(6000)
+    expect(document.querySelector('[data-testid="feature-tour-step"]').textContent).toContain('No data yet')
+    expect(document.querySelector('[data-testid="feature-tour-spotlight"]')).toBeNull()
     wrapper.unmount()
   })
 

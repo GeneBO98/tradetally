@@ -40,7 +40,7 @@
       <!-- Profit Factor -->
       <div class="px-4 py-3.5">
         <dt class="text-label truncate">Profit Factor</dt>
-        <dd class="stat-value stat-value-sm mt-1 whitespace-nowrap" :class="profitFactorClass(overview.profit_factor)">{{ overview.profit_factor ?? '0.00' }}</dd>
+        <dd class="stat-value stat-value-sm mt-1 whitespace-nowrap" :class="profitFactorClass(overview.profit_factor)">{{ formatProfitFactor(overview.profit_factor ?? 0) }}</dd>
       </div>
 
       <!-- R-Multiple (click to toggle Average / Total) -->
@@ -76,7 +76,7 @@
 import { pnlClass, winRateClass, profitFactorClass } from '@/utils/metricTone'
 import { ref } from 'vue'
 import { useCurrencyFormatter } from '@/composables/useCurrencyFormatter'
-import { formatPercent } from '@/utils/formatters'
+import { formatPercent, formatProfitFactor } from '@/utils/formatters'
 import { formatR } from '@/utils/rFormat'
 
 defineProps({

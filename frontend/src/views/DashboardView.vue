@@ -161,38 +161,38 @@
       </div>
     </div>
 
-    <!-- Year Wrapped Banner -->
+    <!-- Review setup waits for closed sessions and a free prompt slot. -->
     <PracticeReview
-      v-if="onboardingStatus && !isDemoAccount && !initialLoading"
+      v-if="onboardingStatus?.has_imported && !onboardingBusy && !isDemoAccount && !initialLoading"
       :key="authStore.user?.id"
-      :first="onboardingStatus.has_imported === false"
+      :first="onboardingStatus.is_new"
       :user-id="authStore.user?.id"
     />
-    <YearWrappedBanner />
+    <YearWrappedBanner v-if="!onboardingBusy" />
+
+    <OnboardingCard
+      v-if="resumeStep"
+      :step="authStore.onboardingStep"
+      :total-steps="5"
+      title="Continue your tour"
+      :description="resumeStep.description"
+      :cta-label="resumeStep.label"
+      :cta-route="resumeStep.route"
+    />
 
     <!-- First real-trade review can resume after the import step. -->
     <OnboardingCard
       v-if="showFirstAnalyticsGuide"
       :next-step="3"
-      title="Your trades are in"
-      description="Start with what your closed trades tell you, then continue the tour."
+      :step="2"
+      :total-steps="5"
+      title="Your trading results"
+      description="All time · Your trades only"
       cta-label="Next: Trading Journal"
       cta-route="diary"
     >
       <FirstAnalyticsGuide :summary="firstAnalyticsData?.summary" :r-mode="dashboardRMode" @highlight="firstAnalyticsTarget = $event" />
     </OnboardingCard>
-
-    <!-- Guided onboarding: step 1 of tour -->
-    <OnboardingCard
-      v-else-if="authStore.onboardingStep === 0 || authStore.onboardingStep === 1"
-      :step="1"
-      :total-steps="5"
-      :next-step="2"
-      title="Welcome to TradeTally"
-      description="We've loaded sample trades so you can see your dashboard in action. Let's take a quick tour of the key features."
-      cta-label="Next: Import Trades"
-      cta-route="import"
-    />
 
     <!-- Sample data banner: shown whenever sample trades remain, not gated on
          finishing the tour, so users who imported before completing the tour can
@@ -209,12 +209,17 @@
             <p class="mt-0.5 text-sm text-yellow-700 dark:text-yellow-300">The example stock trades (AAPL, NVDA, TSLA and others) are not yours. Remove them so your stats show only your own trades.</p>
           </div>
           <div v-else>
+            <p v-if="activating" class="text-xs font-medium mb-1">Step 2 of 5</p>
             <p class="text-sm font-medium text-yellow-900 dark:text-yellow-100">You're exploring with sample data.</p>
-            <p class="mt-0.5 text-sm text-yellow-700 dark:text-yellow-300">Import your own trades or remove the sample data when you're ready.</p>
+            <p class="mt-0.5 text-sm text-yellow-700 dark:text-yellow-300">{{ activating ? 'Check the sample P&L and win rate below, then open your journal.' : 'Import your own trades or remove the samples when ready.' }}</p>
           </div>
-          <div class="flex items-center gap-2 flex-shrink-0">
+          <div class="flex flex-wrap items-center gap-2">
+            <template v-if="activating && !showFirstAnalyticsGuide">
+              <button class="btn-primary btn-sm" @click="continueWithSamples">Next: Trading Journal</button>
+              <button class="btn-ghost btn-sm" @click="authStore.skipOnboarding()">Skip tour</button>
+            </template>
             <RouterLink
-              v-if="!onboardingStatus?.has_imported"
+              v-if="!activating && !onboardingStatus?.has_imported"
               :to="{ name: 'import' }"
               class="btn-primary text-sm"
             >
@@ -233,9 +238,9 @@
       </div>
     </div>
 
-    <!-- First-value onboarding banner: new users who have not imported yet (hidden while guided onboarding card is shown) -->
+    <!-- Step one stays actionable until a trade or sample exists. -->
     <div
-      v-if="!initialLoading && !authStore.showOnboardingModal && onboardingStatus?.is_new && !onboardingStatus?.has_activated && !onboardingBannerDismissed"
+      v-if="showActivation"
       class="card bg-primary-50 dark:bg-primary-900/20 border-primary-200 dark:border-primary-800 mb-6"
     >
       <div class="card-body">
@@ -246,6 +251,7 @@
             </svg>
           </div>
           <div class="flex-1 min-w-0">
+            <p v-if="activating" class="text-xs font-medium mb-1">Step 1 of 5</p>
             <h3 class="heading-sub text-primary-900 dark:text-primary-100">Get started with TradeTally</h3>
             <p class="mt-1 text-sm text-primary-700 dark:text-primary-300">
               Import your first trades to see your P&L, win rate, and analytics here.
@@ -257,7 +263,7 @@
               >
                 Import your first trades
               </RouterLink>
-              <button v-if="onboardingStatus.desktop_link_available && !isDemoAccount" type="button"
+              <button v-if="onboardingStatus?.desktop_link_available && !isDemoAccount" type="button"
                 class="btn-secondary btn-sm md:hidden" :disabled="sendingLink" @click="sendDesktopLink">
                 Email me a desktop import link
               </button>
@@ -281,9 +287,9 @@
               <button
                 type="button"
                 class="inline-flex items-center px-3 py-1.5 text-sm text-primary-700 dark:text-primary-400 hover:underline"
-                @click="onboardingBannerDismissed = true"
+                @click="dismissActivation"
               >
-                Dismiss
+                {{ activating ? 'Skip tour' : 'Dismiss' }}
               </button>
             </div>
             <p v-if="sampleDataError" class="mt-2 text-xs text-red-600 dark:text-red-400" role="alert">
@@ -294,7 +300,7 @@
             type="button"
             class="btn-icon p-1"
             aria-label="Dismiss"
-            @click="onboardingBannerDismissed = true"
+            @click="dismissActivation"
           >
             <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
@@ -309,7 +315,7 @@
 
     <!-- Trial countdown: show when on active trial -->
     <div
-      v-if="!initialLoading && billingAvailable && subscription?.trial?.active && !trialBannerDismissed"
+      v-if="!initialLoading && !onboardingBusy && billingAvailable && subscription?.trial?.active && !trialBannerDismissed"
       class="card bg-primary-50 dark:bg-primary-900/20 border-primary-200 dark:border-primary-800 mb-6"
     >
       <div class="card-body">
@@ -346,7 +352,7 @@
 
     <!-- Post-trial expiry: show when trial ended and user is on free tier -->
     <div
-      v-if="!initialLoading && billingAvailable && showPostTrialBanner && !postTrialBannerDismissed"
+      v-if="!initialLoading && !onboardingBusy && billingAvailable && showPostTrialBanner && !postTrialBannerDismissed"
       class="card bg-gray-50 dark:bg-gray-800/80 border-gray-200 dark:border-gray-700 mb-6"
     >
       <div class="card-body">
@@ -534,7 +540,7 @@
                 </div>
               </div>
               <AiInsightCard
-                v-else-if="isProUser"
+                v-else-if="isProUser && !onboardingBusy"
                 :insights="aiInsights"
                 :loading="aiInsightLoading"
                 :error="aiInsightError"
@@ -1210,7 +1216,7 @@
                     <dd class="mt-1 stat-value whitespace-nowrap" :class="[
                       profitFactorClass(analytics.summary.profitFactor)
                     ]">
-                      {{ formatNumber(analytics.summary.profitFactor) }}
+                      {{ formatProfitFactor(analytics.summary.profitFactor) }}
                     </dd>
                     <div class="mt-2 text-xs text-gray-500 dark:text-gray-400">
                       {{ analytics.summary.profitFactor >= 1 ? 'Profitable' : 'Unprofitable' }}
@@ -1709,7 +1715,7 @@
 import { winRateClass, profitFactorClass, pnlClass } from '@/utils/metricTone'
 import { tradePriceFractionDigits } from '@/composables/useTradePriceFormatter'
 import { resolveDatePreset, monthPresetOptions } from '@/utils/datePresets'
-import { ref, onMounted, nextTick, watch, computed, onUnmounted, defineAsyncComponent } from 'vue'
+import { inject, ref, onMounted, nextTick, watch, computed, onUnmounted, defineAsyncComponent } from 'vue'
 import { useAuthStore } from '@/stores/auth'
 import { useProAccess } from '@/composables/useProAccess'
 import { isProTradeFilterKey } from '@/utils/proTradeFilters'
@@ -1765,7 +1771,7 @@ import { useGlobalAccountFilter } from '@/composables/useGlobalAccountFilter'
 import { useVisibilityPolling } from '@/composables/useVisibilityPolling'
 import { useUserTimezone } from '@/composables/useUserTimezone'
 import { useCurrencyFormatter } from '@/composables/useCurrencyFormatter'
-import { formatDecimal } from '@/utils/formatters'
+import { formatDecimal, formatProfitFactor } from '@/utils/formatters'
 import {
   normalizeTradeFiltersForSharedState,
   loadTradeFiltersFromStorage
@@ -2335,9 +2341,30 @@ async function sendDesktopLink() {
     sendingLink.value = false
   }
 }
+const onboardingBusy = inject('onboardingBusy', computed(() => authStore.showOnboardingModal))
+const resumeStep = computed(() => authStore.showOnboardingModal && ({
+  3: { route: 'diary', label: 'Open journal', description: 'Record a lesson from your last trade.' },
+  4: { route: 'accounts', label: 'Open accounts', description: 'Review your trading accounts and cash flow.' },
+  5: { route: 'calendar', label: 'Open calendar', description: 'See your results by trading day.' }
+})[authStore.onboardingStep])
 const onboardingStatus = ref(null)
+const activationReady = ref(false)
+const activating = computed(() => authStore.showOnboardingModal && authStore.onboardingStep <= 2)
+async function dismissActivation() {
+  onboardingBannerDismissed.value = true
+  if (activating.value) await authStore.skipOnboarding()
+}
+async function continueWithSamples() {
+  await authStore.advanceOnboardingStep(3)
+  router.push({ name: 'diary' })
+}
 const onboardingBannerDismissed = ref(false)
 const hasSampleData = ref(false)
+const showActivation = computed(() => {
+  if (initialLoading.value || !activationReady.value || onboardingBannerDismissed.value) return false
+  if (hasSampleData.value || onboardingStatus.value?.has_imported) return false
+  return activating.value || (!onboardingBusy.value && onboardingStatus.value?.is_new && !onboardingStatus.value.has_activated)
+})
 const removingSampleData = ref(false)
 const loadingSampleData = ref(false)
 const sampleDataError = ref('')
@@ -2346,7 +2373,7 @@ const firstAnalyticsTarget = ref(null)
 const firstAnalyticsData = ref(null)
 const emptyTourAnalytics = { summary: {}, dailyPnL: [] }
 const showFirstAnalyticsGuide = computed(() => !isDemoAccount.value && onboardingStatus.value?.has_imported === true && (
-  authStore.onboardingStep <= 2
+  authStore.onboardingStep <= 2 && !authStore.user?.onboarding_completed
 ))
 watch(showFirstAnalyticsGuide, async (show, _previous, onCleanup) => {
   firstAnalyticsData.value = null
@@ -3671,6 +3698,9 @@ onMounted(async () => {
 
   // Launch settings, analytics, and open positions in parallel instead of
   // gating everything behind a sequential GET /settings waterfall.
+  Promise.allSettled([fetchOnboardingStatus(), checkSampleData()]).then(() => {
+    activationReady.value = true
+  })
   const settingsRequest = fetchUserSettings()
   const analyticsRequest = fetchAnalytics()
   const openTradesRequest = fetchOpenTrades()
@@ -3701,12 +3731,6 @@ onMounted(async () => {
 
   // Check Year Wrapped banner status (non-blocking)
   yearWrappedStore.checkBannerStatus()
-
-  // Onboarding status for first-value banner (non-blocking)
-  fetchOnboardingStatus()
-
-  // Check for sample data (non-blocking)
-  checkSampleData()
 
   // Billing/subscription for trial countdown and post-trial banner (non-blocking)
   fetchBillingAndSubscription()

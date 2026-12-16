@@ -153,12 +153,16 @@ let locateSeq = 0
 let resizeObserver = null
 let frame = 0
 
+const emit = defineEmits(['busy'])
 const pendingTour = computed(() => tourStore.pendingTour)
 const pendingStepCount = computed(() => stepsForUser(pendingTour.value, { isPro: isProUser.value }).length)
 // Keep unsolicited prompts away from editors. Handle one offer per app visit.
 const offerHandled = ref(false)
 const showPrompt = computed(() => route.name === 'dashboard' && !offerHandled.value &&
   !!pendingTour.value && pendingStepCount.value > 0 && !tourStore.active)
+
+watch(() => showPrompt.value || !!tourStore.active, busy => emit('busy', busy), { immediate: true })
+onBeforeUnmount(() => emit('busy', false))
 
 const activeTour = computed(() => tourStore.activeTour)
 const steps = computed(() => stepsForUser(activeTour.value, { isPro: isProUser.value }))
@@ -223,7 +227,7 @@ const cardPlacement = computed(() => {
 })
 
 function isVisible(el) {
-  if (!el || !el.isConnected) return false
+  if (!el || !el.isConnected || el.dataset.tourEmpty === 'true') return false
   const rect = el.getBoundingClientRect()
   return rect.width > 0 && rect.height > 0
 }

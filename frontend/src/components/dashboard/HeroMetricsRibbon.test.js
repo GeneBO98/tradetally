@@ -36,6 +36,15 @@ describe('HeroMetricsRibbon performance score', () => {
     global: { plugins: [pinia] }
   })
 
+  it('marks an empty score unavailable for tours and renders the no-loss factor', () => {
+    const data = analytics()
+    Object.assign(data.summary, { profitFactor: '999.99', losingTrades: 0 })
+    const wrapper = mount(HeroMetricsRibbon, { props: { analytics: data }, global: { plugins: [pinia] } })
+    expect(wrapper.get('[data-tour="performance-score"]').attributes('data-tour-empty')).toBe('true')
+    expect(wrapper.get('[data-onboarding-metric="profit-factor"]').text()).toContain('∞')
+    expect(wrapper.text()).not.toContain('999.99')
+  })
+
   it('shows the score collapsed by default', () => {
     const wrapper = mountRibbon(performanceScore)
     const cell = wrapper.get('[data-testid="performance-score"]')

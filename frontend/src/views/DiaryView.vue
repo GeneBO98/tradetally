@@ -646,7 +646,7 @@ const router = useRouter()
 
 // Component state - load saved view from localStorage
 const savedView = localStorage.getItem('diaryView')
-const currentView = ref(savedView || 'list')
+const currentView = ref(authStore.onboardingStep === 3 ? 'list' : savedView || 'list')
 const showSessionWrapUp = ref(false)
 const savedSearchQuery = localStorage.getItem('diarySearchQuery')
 const searchQuery = ref(savedSearchQuery || '')

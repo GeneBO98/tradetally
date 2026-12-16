@@ -1,7 +1,13 @@
 <template>
   <div ref="guide" class="mt-4 text-sm text-gray-700 dark:text-gray-300" data-testid="first-analytics-guide">
+    <p v-if="summary?.totalTrades > 0" class="mb-3 font-semibold" role="status">
+      {{ summary.totalTrades }} closed {{ Number(summary.totalTrades) === 1 ? 'trade' : 'trades' }}
+      · {{ formatSignedCurrency(summary.totalNetPnL ?? summary.totalPnL) }} net P&amp;L
+      · {{ (100 * Number(summary.winningTrades || 0) / summary.totalTrades).toFixed(1) }}% win rate
+    </p>
+    <p v-else-if="summary" class="mb-3">Your results will appear when you close a trade.</p>
     <template v-if="!level">
-      <p class="font-semibold">How much trading experience do you have?</p>
+      <p class="font-semibold">Optional metric walkthrough · How much trading experience do you have?</p>
       <div class="mt-2 flex flex-wrap gap-2" role="group" aria-label="Trading experience">
         <button v-for="option in levels" :key="option.id" type="button" class="btn-secondary btn-sm" @click="choose(option.id)">{{ option.label }}</button>
       </div>
@@ -31,6 +37,9 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 
+import { useCurrencyFormatter } from '@/composables/useCurrencyFormatter'
+
+const { formatSignedCurrency } = useCurrencyFormatter()
 const props = defineProps({ summary: { type: Object, default: null }, rMode: Boolean })
 const emit = defineEmits(['highlight'])
 const levels = [

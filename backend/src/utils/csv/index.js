@@ -16,13 +16,14 @@ const { parseSchwabTrades } = require('./parsers/schwab');
 const { decodeSierraChartActivityData, hasSierraChartExportPriceScale, isSierraChartBinary, parseSierraChartTransactions } = require('./parsers/sierraChart');
 const { parseTastytradeTransactions } = require('./parsers/tastytrade');
 const { parseThinkorswimTransactions } = require('./parsers/thinkorswim');
+const { parseTradeStationTransactions } = require('./parsers/tradestation');
 const { parseTradervueCompletedTrades } = require('./parsers/tradervue');
 const { hasTradingViewOrderHistoryHeaders, parseTradingViewTransactions, parseTradingViewPaperTrades } = require('./parsers/tradingview');
 const { hasTradingViewHistoryHeaders, parseTradingViewHistory } = require('./parsers/tradingviewHistory');
 const { parseTradovatePerformanceReport, parseTradovateTransactions } = require('./parsers/tradovate');
 const { parseWebullTransactions } = require('./parsers/webull');
 const { normalizeSupportedBrokerRows, hasEditedOptionTransactionHeaders, normalizeEditedOptionTransactionRecord } = require('./parsers/normalizedBrokerRows');
-const { parseDate, extractDateFromFilename, parseDateTime, parseSide, normalizePositionQuantity, normalizeRecord, parseInstrumentData, parseNumeric, isValidTrade, cleanString, parseInteger } = require('./shared');
+const { parseDate, extractDateFromFilename, parseDateTime, parseSide, normalizeRecord, parseInstrumentData, parseNumeric, isValidTrade, cleanString, parseInteger } = require('./shared');
 const { decodeIBKRFlexReport } = require('../ibkrFlexReport');
 const { normalizeCsvBuffer, stripNullCharacters } = require('./encoding');
 
@@ -749,6 +750,13 @@ async function parseCSVForBroker(fileBuffer, broker = 'generic', context = {}) {
       }
     }
 
+    if (broker === 'tradestation') {
+      parseOptions.on_skip = error => {
+        diagnostics.skippedRows++;
+        diagnostics.skippedReasons.push({ row: error.lines - 1, reason: 'Malformed TradeStation CSV row' });
+      };
+    }
+
     let records;
     try {
       records = parse(csvString, parseOptions);
@@ -849,7 +857,7 @@ async function parseCSVForBroker(fileBuffer, broker = 'generic', context = {}) {
     console.log(`Parsing ${records.length} records with ${broker} parser`);
 
     // Update diagnostics with row count and headers
-    diagnostics.totalRows = records.length;
+    diagnostics.totalRows = records.length + (broker === 'tradestation' ? diagnostics.skippedRows : 0);
     if (records.length > 0) {
       diagnostics.headerAnalysis.foundHeaders = Object.keys(records[0]);
     }
@@ -1190,126 +1198,7 @@ async function parseCSVForBroker(fileBuffer, broker = 'generic', context = {}) {
 
     // TradeStation exports transactions, needs position tracking
     if (broker === 'tradestation') {
-      console.log('Starting TradeStation transaction parsing');
-      // Use generic transaction parser with TradeStation-specific parser
-      const parser = brokerParsers.tradestation;
-      const trades = [];
-      let rowIndex = 0;
-
-      // Convert TradeStation records to transactions then process with position tracking
-      const transactions = [];
-      for (const record of records) {
-        rowIndex++;
-        try {
-          const trade = parser(record);
-          if (trade && trade.symbol && trade.quantity && trade.entryPrice) {
-            // Convert to transaction format for position tracking
-            transactions.push({
-              symbol: trade.symbol,
-              date: trade.tradeDate,
-              datetime: trade.entryTime,
-              action: trade.side === 'buy' || trade.side === 'long' ? 'buy' : 'sell',
-              quantity: trade.quantity,
-              price: trade.entryPrice,
-              commission: trade.commission,
-              fees: trade.fees,
-              currency: trade.currency,
-              notes: trade.notes,
-              instrumentType: trade.instrumentType,
-              strikePrice: trade.strikePrice,
-              expirationDate: trade.expirationDate,
-              optionType: trade.optionType,
-              contractSize: trade.contractSize,
-              pointValue: trade.pointValue,
-              underlyingSymbol: trade.underlyingSymbol,
-              raw: record
-            });
-          }
-        } catch (error) {
-          console.error(`Error parsing TradeStation record:`, error.message);
-          diagnostics.invalidRows++;
-          diagnostics.skippedReasons.push({ row: rowIndex, reason: `Parse error: ${error.message}` });
-        }
-      }
-
-      // Process transactions with position tracking
-      const completedTrades = [];
-      const transactionsBySymbol = {};
-      const nearZeroResidualWarnings = new Set();
-
-      for (const transaction of transactions) {
-        if (!transactionsBySymbol[transaction.symbol]) {
-          transactionsBySymbol[transaction.symbol] = [];
-        }
-        transactionsBySymbol[transaction.symbol].push(transaction);
-      }
-
-      Object.values(transactionsBySymbol).forEach(symbolTransactions => {
-        symbolTransactions.sort((a, b) => new Date(a.datetime) - new Date(b.datetime));
-      });
-
-      // Process each symbol's transactions
-      for (const [symbol, symbolTransactions] of Object.entries(transactionsBySymbol)) {
-        const position = existingPositions[symbol] || { quantity: 0, trades: [] };
-        if (!existingPositions[symbol] && symbolTransactions[0]?.action === 'sell') {
-          diagnostics.warnings.push(
-            `TradeStation history for ${symbol} starts with a Sell while no prior open position was found. This may be a true short trade, or the CSV may be missing earlier opening buys.`
-          );
-        }
-
-        let currentPosition = normalizePositionQuantity(
-          position.side === 'short' ? -position.quantity : position.quantity
-        );
-
-        for (const transaction of symbolTransactions) {
-          const isBuy = transaction.action === 'buy';
-          const prevPosition = currentPosition;
-          const rawPosition = isBuy
-            ? currentPosition + transaction.quantity
-            : currentPosition - transaction.quantity;
-          currentPosition = normalizePositionQuantity(rawPosition);
-          if (rawPosition !== 0 && currentPosition === 0 && !nearZeroResidualWarnings.has(symbol)) {
-            diagnostics.warnings.push(`Ignored near-zero residual position for ${symbol} after decimal quantity matching.`);
-            nearZeroResidualWarnings.add(symbol);
-          }
-
-          // Determine if this completes a trade
-          if (prevPosition === 0) {
-            // Starting new trade
-              completedTrades.push({
-                symbol: transaction.symbol,
-                tradeDate: transaction.date,
-                entryTime: transaction.datetime,
-                entryPrice: transaction.price,
-              quantity: transaction.quantity,
-              side: isBuy ? 'long' : 'short',
-              commission: transaction.commission,
-                fees: transaction.fees || 0,
-                currency: transaction.currency,
-                broker: 'tradestation',
-                notes: transaction.notes,
-                instrumentType: transaction.instrumentType,
-                strikePrice: transaction.strikePrice,
-                expirationDate: transaction.expirationDate,
-                optionType: transaction.optionType,
-                contractSize: transaction.contractSize,
-                pointValue: transaction.pointValue,
-                underlyingSymbol: transaction.underlyingSymbol
-              });
-          } else if ((prevPosition > 0 && currentPosition <= 0) || (prevPosition < 0 && currentPosition >= 0)) {
-            // Closing or reversing position
-            const lastTrade = completedTrades[completedTrades.length - 1];
-            if (lastTrade && lastTrade.symbol === symbol && !lastTrade.exitTime) {
-              lastTrade.exitTime = transaction.datetime;
-              lastTrade.exitPrice = transaction.price;
-              lastTrade.commission += transaction.commission || 0;
-              lastTrade.fees += transaction.fees || 0;
-            }
-          }
-        }
-      }
-
-      console.log(`[SUCCESS] Parsed ${completedTrades.length} TradeStation trades`);
+      const completedTrades = parseTradeStationTransactions(records, context);
       return wrapResultWithDiagnostics(completedTrades, diagnostics, [], userTimezone);
     }
 

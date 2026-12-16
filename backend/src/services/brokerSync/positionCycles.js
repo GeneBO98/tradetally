@@ -22,6 +22,7 @@
  * This module requires neither base class; broker specifics (symbols,
  * currencies, execution shape, legacy duplicate rules) come in as hooks.
  */
+const { realTradeSql } = require('../../utils/sampleDataSql');
 const crypto = require('crypto');
 const Trade = require('../../models/Trade');
 const AnalyticsCache = require('../analyticsCache');
@@ -244,7 +245,7 @@ async function getUnsyncedTrades(userId, trades, { padDays = 0 } = {}) {
     `SELECT id, broker, symbol, side, quantity, entry_price, exit_price, entry_time, exit_time,
             executions, trade_date, pnl, instrument_type, account_identifier
        FROM trades
-      WHERE user_id = $1 AND broker_trade_id IS NULL AND trade_date >= $2 AND trade_date <= $3`,
+      WHERE ${realTradeSql()} AND user_id = $1 AND broker_trade_id IS NULL AND trade_date >= $2 AND trade_date <= $3`,
     [userId, shift(dates[0], -padDays), shift(dates[dates.length - 1], padDays)]
   );
   return result.rows;

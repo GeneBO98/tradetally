@@ -113,7 +113,8 @@
                 {{ profitFactorDisplay }}
               </div>
               <div class="text-xs text-gray-500 dark:text-gray-400 mt-0.5 truncate">
-                <span v-if="profitFactor >= 2">Strong</span>
+                <span v-if="profitFactorDisplay === '∞'">No losses</span>
+                <span v-else-if="profitFactor >= 2">Strong</span>
                 <span v-else-if="profitFactor >= 1.3">Solid</span>
                 <span v-else-if="profitFactor >= 1">Marginal</span>
                 <span v-else-if="totalTrades > 0">Losing</span>
@@ -156,6 +157,7 @@
             :title="scoreReady ? 'Show what makes up your performance score' : scorePendingTitle"
             data-testid="performance-score"
             data-tour="performance-score"
+            :data-tour-empty="!scoreReady"
             data-onboarding-metric="score"
             :data-metric-spotlight="spotlight === 'score' ? '' : undefined"
             @click="toggleScore"
@@ -215,7 +217,7 @@ import { ChevronDownIcon } from '@heroicons/vue/20/solid'
 import MiniBarChart from '@/components/common/MiniBarChart.vue'
 import PerformanceScoreBreakdown from '@/components/dashboard/PerformanceScoreBreakdown.vue'
 import { useCurrencyFormatter } from '@/composables/useCurrencyFormatter'
-import { formatDecimal, formatPercent } from '@/utils/formatters'
+import { formatDecimal, formatPercent, formatProfitFactor } from '@/utils/formatters'
 import { formatR } from '@/utils/rFormat'
 
 const props = defineProps({
@@ -321,9 +323,7 @@ const breakevenTrades = computed(() => parseInt(summary.value.breakevenTrades) |
 const profitFactor = computed(() => parseFloat(summary.value.profitFactor) || 0)
 const profitFactorDisplay = computed(() => {
   if (totalTrades.value === 0) return '—'
-  if (!Number.isFinite(profitFactor.value)) return '∞'
-  if (profitFactor.value === 0) return '0.00'
-  return formatDecimal(profitFactor.value)
+  return formatProfitFactor(profitFactor.value)
 })
 
 const dailyPnL = computed(() => Array.isArray(props.analytics?.dailyPnL) ? props.analytics.dailyPnL : [])

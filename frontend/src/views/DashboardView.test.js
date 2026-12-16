@@ -171,6 +171,49 @@ describe('DashboardView loading and advanced filter wiring', () => {
     return mounted
   }
 
+  it('shows the active trial for a new account only after guided onboarding ends', async () => {
+    const auth = useAuthStore()
+    auth.user = { id: 'trial', onboarding_completed: false, onboarding_step: 1 }
+    apiMock.get.mockImplementation(url => {
+      if (url === '/users/onboarding-status') return Promise.resolve({ data: { is_new: true, has_activated: false } })
+      if (url === '/billing/status') return Promise.resolve({ data: { data: { billing_available: true } } })
+      if (url === '/billing/subscription') {
+        return Promise.resolve({ data: { data: { trial: { active: true, days_remaining: 14 } } } })
+      }
+      return defaultGetImplementation(url)
+    })
+
+    wrapper = await mountDashboard()
+    expect(wrapper.text()).not.toContain('Pro Trial')
+    await auth.skipOnboarding()
+    await flushPromises()
+    expect(wrapper.text()).toContain('Pro Trial')
+    expect(wrapper.text()).toContain('14 days left')
+    const banner = wrapper.findAll('.card').find(card => card.text().includes('Pro Trial'))
+    await banner.get('button[aria-label="Dismiss"]').trigger('click')
+    expect(wrapper.text()).not.toContain('Pro Trial')
+  })
+
+  it('offers all three activation paths during step one and waits for sample opt-in', async () => {
+    useAuthStore().user = { id: 'new', onboarding_completed: false, onboarding_step: 0 }
+    apiMock.get.mockImplementation(url => url === '/users/onboarding-status'
+      ? Promise.resolve({ data: { is_new: true, has_activated: false, has_imported: false } })
+      : defaultGetImplementation(url))
+    apiMock.post.mockClear()
+    wrapper = await mountDashboard()
+    expect(wrapper.text()).toContain('Step 1 of 5')
+    expect(wrapper.text()).toContain('Import your first trades')
+    expect(wrapper.text()).toContain('Connect a broker')
+    expect(wrapper.text()).toContain('Explore with sample trades')
+    expect(wrapper.text()).not.toContain('Set your review focus')
+    expect(apiMock.post).not.toHaveBeenCalledWith('/trades/sample-data')
+    await wrapper.get('[data-testid="load-sample-trades-btn"]').trigger('click')
+    await flushPromises()
+    expect(apiMock.post).toHaveBeenCalledWith('/trades/sample-data')
+    expect(wrapper.text()).toContain('Next: Trading Journal')
+    expect(wrapper.text()).not.toContain('Step 1 of 5')
+  })
+
   it('explains what the first closed trades mean before continuing the tour', async () => {
     apiMock.get.mockImplementation((url) => {
       if (url === '/users/onboarding-status') return Promise.resolve({ data: { has_imported: true } })
@@ -189,6 +232,9 @@ describe('DashboardView loading and advanced filter wiring', () => {
     const guide = wrapper.get('[data-testid="first-analytics-guide"]')
     const click = async (label) => guide.findAll('button').find(button => button.text() === label).trigger('click')
     const highlighted = () => wrapper.get('[data-metric-spotlight]').attributes('data-onboarding-metric')
+    expect(guide.text()).toContain('4 closed trades')
+    expect(guide.text()).toContain('$52.00')
+    expect(guide.text()).toContain('75.0% win rate')
     expect(guide.text()).toContain('How much trading experience')
     expect(wrapper.find('[data-metric-spotlight]').exists()).toBe(false)
 
