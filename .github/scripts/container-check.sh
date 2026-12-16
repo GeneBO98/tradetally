@@ -80,10 +80,10 @@ done
 test "$status" = completed
 
 snapshot() {
-  get trades | jq -e '(.trades // .) | map({id,symbol,quantity:(.quantity|tonumber),pnl:(.pnl|tonumber)}) |
-    select(length == 1 and .[0].symbol == "HCAI" and .[0].quantity == 100)'
-  get trades/analytics | jq -e '.summary | {count:.totalTrades, net:.totalPnL} |
-    select(.count == 1 and ((.net * 100 | round) == 5692))'
+  get trades | jq -e '(.trades // .) | map({id,symbol,quantity:(.quantity|tonumber),pnl_cents:(.pnl|tonumber * 100 | round)}) |
+    select(length == 1 and .[0].symbol == "HCAI" and .[0].quantity == 100 and .[0].pnl_cents == 5692)'
+  get trades/analytics | jq -e '.summary | {count:.totalTrades, net_cents:(.totalPnL * 100 | round)} |
+    select(.count == 1 and .net_cents == 5692)'
 }
 snapshot > before.json
 cat before.json
