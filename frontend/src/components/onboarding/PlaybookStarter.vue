@@ -1,5 +1,5 @@
 <template>
-  <details class="card" :open="expanded" @toggle="open = $event.target.open">
+  <details v-if="hasSessions" class="card" :open="expanded" @toggle="open = $event.target.open">
     <summary class="cursor-pointer p-5 font-semibold">Start with a template or draft a playbook with AI</summary>
     <div v-if="open" class="px-5 pb-5">
       <PracticeSetup :profile="profile" v-slot="{template, choice}">
@@ -29,12 +29,17 @@ import PracticeSetup from './PracticeSetup.vue'
 defineEmits(['use'])
 const expanded = useRoute()?.query?.starter === '1'
 const open = ref(expanded)
+const hasSessions = ref(false)
 const profile = ref(null)
 const preview = ref(null)
 const busy = ref(false)
 const message = ref('')
 onMounted(async () => {
-  try { profile.value = (await api.get('/playbooks/practice')).data.profile } catch { /* Offline templates still work. */ }
+  try {
+    const { data } = await api.get('/playbooks/practice')
+    profile.value = data.profile
+    hasSessions.value = !!data.sessions?.length
+  } catch { /* Wait until closed sessions can be verified. */ }
 })
 async function generate(choice) {
   busy.value = true

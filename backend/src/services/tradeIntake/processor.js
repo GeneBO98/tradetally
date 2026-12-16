@@ -1,3 +1,4 @@
+const { realTradeSql } = require('../../utils/sampleDataSql');
 /**
  * Applies validated trade-intake items to the user's journal.
  *
@@ -194,7 +195,7 @@ async function findOpenIntakeTrade(userId, item) {
   }
   const result = await db.query(
     `SELECT t.* FROM trades t
-     WHERE t.user_id = $1
+     WHERE ${realTradeSql('t')} AND t.user_id = $1
        AND UPPER(t.symbol) = $2
        AND COALESCE(t.instrument_type, 'stock') = $3
        AND COALESCE(t.account_identifier, '') = $4

@@ -41,6 +41,15 @@ describe('feature tour store', () => {
     setUser()
   })
 
+  it('keeps every unseen tour queued during activation', () => {
+    authState.value.showOnboardingModal = true
+    expect(useFeatureTourStore().pendingTour).toBeNull()
+    expect(authState.value.user.feature_tours).toEqual({})
+    authState.value.showOnboardingModal = false
+    setActivePinia(createPinia())
+    expect(useFeatureTourStore().pendingTour.id).toBe('tour-a')
+  })
+
   it('offers the oldest live unseen tour', () => {
     const store = useFeatureTourStore()
     expect(store.pendingTour.id).toBe('tour-a')

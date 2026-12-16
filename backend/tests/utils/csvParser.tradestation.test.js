@@ -3,7 +3,7 @@ const path = require('path');
 jest.mock('../../src/config/database', () => ({ query: jest.fn().mockResolvedValue({ rows: [] }) }));
 const { parseCSV } = require('../../src/utils/csvParser');
 
-const fixture = fs.readFileSync(path.resolve(__dirname, '../../../.github/scripts/upgrade-trades.csv'));
+const fixture = fs.readFileSync(path.resolve(__dirname, '../fixtures/upgrade-trades.csv'));
 const header = fixture.toString().split(/\r?\n/)[0];
 const parse = (rows, context = {}) => parseCSV(Buffer.from([header, ...rows].join('\n')),
   'tradestation', { userTimezone: 'America/New_York', ...context });

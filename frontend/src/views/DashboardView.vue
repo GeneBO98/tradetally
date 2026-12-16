@@ -2372,7 +2372,7 @@ const isDemoAccount = computed(() => String(authStore.user?.email || '').toLower
 const firstAnalyticsTarget = ref(null)
 const firstAnalyticsData = ref(null)
 const emptyTourAnalytics = { summary: {}, dailyPnL: [] }
-const showFirstAnalyticsGuide = computed(() => !isDemoAccount.value && onboardingStatus.value?.has_imported === true && (
+const showFirstAnalyticsGuide = computed(() => !isDemoAccount.value && activationReady.value && onboardingStatus.value?.has_imported === true && (
   authStore.onboardingStep <= 2 && !authStore.user?.onboarding_completed
 ))
 watch(showFirstAnalyticsGuide, async (show, _previous, onCleanup) => {

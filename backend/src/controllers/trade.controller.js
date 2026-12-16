@@ -5588,7 +5588,7 @@ const tradeController = {
           side, strategy, notes
         FROM trades
         WHERE user_id = $1
-          AND instrument_type = 'option'
+          AND ${realTradeSql()} AND instrument_type = 'option'
           AND exit_time IS NULL
           AND expiration_date < $2
         ORDER BY expiration_date DESC, symbol
@@ -5644,7 +5644,7 @@ const tradeController = {
         SELECT id, symbol, expiration_date, quantity, entry_price, contract_size
         FROM trades
         WHERE user_id = $1
-          AND instrument_type = 'option'
+          AND ${realTradeSql()} AND instrument_type = 'option'
           AND exit_time IS NULL
           AND expiration_date < $2
         ORDER BY expiration_date DESC
@@ -5700,7 +5700,7 @@ const tradeController = {
           auto_close_reason = 'option expired worthless',
           updated_at = $1
         WHERE user_id = $2
-          AND instrument_type = 'option'
+          AND ${realTradeSql()} AND instrument_type = 'option'
           AND exit_time IS NULL
           AND expiration_date < $3
         RETURNING id, symbol, expiration_date, side
@@ -5998,7 +5998,7 @@ const tradeController = {
           t.instrument_type
         FROM trades t
         WHERE t.user_id = $1
-          AND t.exit_price IS NOT NULL
+          AND ${realTradeSql('t')} AND t.exit_price IS NOT NULL
           AND t.executions IS NOT NULL
           AND jsonb_array_length(t.executions) > 0
       `;
