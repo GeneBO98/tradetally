@@ -174,6 +174,42 @@ describe('CSV import pipeline (TradeStation, real database)', () => {
     await db.pool.end();
   });
 
+  test.each([
+    ['matching accounts', '12345', '12345'],
+    ['blank accounts', '', ''],
+    ['blank opening account', '', '12345']
+  ])('closes an overnight TradeStation long in place with %s', async (_, dayOne, dayTwo) => {
+    const trader = await createTestUser();
+    const authToken = generateToken(trader);
+    const upload = async (file, row) => {
+      const csv = [TRADESTATION_CSV.split('\n')[0], row].join('\n');
+      const response = await request(app).post('/api/trades/import')
+        .set('Authorization', `Bearer ${authToken}`)
+        .attach('file', Buffer.from(csv), file).field('broker', 'tradestation').expect(202);
+      const log = await waitForImport(authToken, response.body.importId);
+      expect(log).toMatchObject({ status: 'completed', trades_failed: 0, trades_imported: 1 });
+    };
+    const positions = async () => (await db.query(
+      'SELECT id, symbol, side, quantity, exit_price, exit_time, pnl FROM trades WHERE user_id = $1',
+      [trader.id]
+    )).rows;
+
+    try {
+      await upload('day1.csv', `${dayOne},12/14/26,12/15/26,USD,2,B,AAPL,100,230.00,10:00:00,0.99,0,0,0,0,0,0,-23000,-23000.99,VIRTU,1,`);
+      const open = await positions();
+      expect(open).toMatchObject([{ symbol: 'AAPL', side: 'long', exit_time: null }]);
+
+      await upload('day2.csv', `${dayTwo},12/15/26,12/16/26,USD,2,S,AAPL,100,233.00,11:00:00,0.99,0,0,0,0,0,0,23300,23299.01,VIRTU,1,`);
+      const closed = await positions();
+      expect(closed).toMatchObject([{ id: open[0].id, symbol: 'AAPL', side: 'long', exit_time: expect.anything() }]);
+      expect(Number(closed[0].quantity)).toBe(100);
+      expect(Number(closed[0].exit_price)).toBe(233);
+      expect(Number(closed[0].pnl)).toBeCloseTo(298.02, 2);
+    } finally {
+      await db.query('DELETE FROM users WHERE id = $1', [trader.id]);
+    }
+  });
+
   test('rejects the import without authentication', async () => {
     const res = await request(app)
       .post('/api/trades/import')

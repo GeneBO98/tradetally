@@ -116,10 +116,12 @@ function parseTradeStationTransactions(records, context) {
       if (opening.sourceIndex < 0) {
         trade.isUpdate = true;
         trade.existingTradeId = position.id;
+      } else {
+        // Currency is import metadata. Trade.update maps every key to a column.
+        trade.currency = opening.currency || first.currency;
       }
       trade.tradeDate = opening.tradeDate || trade.entryTime.slice(0, 10);
       trade.notes = opening.notes || first.notes;
-      trade.currency = opening.currency || first.currency;
       trade.commission = trade.fees = trade.entryCommission = trade.exitCommission = 0;
       for (const execution of trade.executions) {
         const source = sources.get(execution.sourceIndex);
