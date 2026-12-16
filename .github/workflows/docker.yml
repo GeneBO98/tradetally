@@ -111,6 +111,13 @@ jobs:
             test "v$(jq -r .version "$package")" = "$RELEASE_TAG"
           done
 
+      - name: Use a clean Docker configuration for public pulls
+        if: env.PUBLISH != 'true'
+        run: |
+          config=$(mktemp -d "$RUNNER_TEMP/docker-config.XXXXXX")
+          printf '{}\n' > "$config/config.json"
+          echo "DOCKER_CONFIG=$config" >> "$GITHUB_ENV"
+
       - name: Log in to Docker Hub
         if: env.PUBLISH == 'true'
         uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
