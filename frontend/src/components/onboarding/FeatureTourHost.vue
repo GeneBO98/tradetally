@@ -155,7 +155,10 @@ let frame = 0
 
 const pendingTour = computed(() => tourStore.pendingTour)
 const pendingStepCount = computed(() => stepsForUser(pendingTour.value, { isPro: isProUser.value }).length)
-const showPrompt = computed(() => !!pendingTour.value && pendingStepCount.value > 0 && !tourStore.active)
+// Keep unsolicited prompts away from editors. Handle one offer per app visit.
+const offerHandled = ref(false)
+const showPrompt = computed(() => route.name === 'dashboard' && !offerHandled.value &&
+  !!pendingTour.value && pendingStepCount.value > 0 && !tourStore.active)
 
 const activeTour = computed(() => tourStore.activeTour)
 const steps = computed(() => stepsForUser(activeTour.value, { isPro: isProUser.value }))
@@ -352,6 +355,7 @@ function startPending() {
   const tour = pendingTour.value
   if (!tour) return
   track('feature_tour_started', { tour_id: tour.id })
+  offerHandled.value = true
   tourStore.start(tour.id)
 }
 
@@ -359,6 +363,7 @@ function dismissPending() {
   const tour = pendingTour.value
   if (!tour) return
   track('feature_tour_dismissed', { tour_id: tour.id, step_index: null, from: 'prompt' })
+  offerHandled.value = true
   tourStore.finish(tour.id, 'dismissed', null)
 }
 
