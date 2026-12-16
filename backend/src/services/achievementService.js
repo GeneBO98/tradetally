@@ -366,6 +366,14 @@ class AchievementService {
       const snapshot = stats || await AchievementService.getUserAchievementStats(userId);
 
       switch (criteria.type) {
+      case 'practice': {
+        if (!snapshot.practice) {
+          const practice = require('./practiceRewards');
+          snapshot.practice = practice.activity(await practice.readActivity(userId)).metrics;
+        }
+        const value = snapshot.practice[criteria.metric] || 0;
+        return value >= achievement.max_progress ? { metadata: { value } } : null;
+      }
       case 'no_revenge_trades':
         return AchievementService.evaluateNoRevengeTrades(snapshot, criteria.days);
 
@@ -1113,6 +1121,76 @@ class AchievementService {
     return false;
   }
 
+  static _unlockStatsCache = null;
+  static _unlockStatsInflight = null;
+  static UNLOCK_STATS_TTL_MS = 5 * 60 * 1000;
+
+  static clearUnlockStatsCache() {
+    AchievementService._unlockStatsCache = null;
+    AchievementService._unlockStatsInflight = null;
+  }
+
+  // Platform-wide unlock percentages are coarse aggregates; cache for 5 minutes
+  // so opening Achievements doesn't rescan the entire user_achievements table.
+  static async getUnlockStats() {
+    const now = Date.now();
+    const cached = AchievementService._unlockStatsCache;
+    if (cached && now - cached.fetchedAt < AchievementService.UNLOCK_STATS_TTL_MS) {
+      return cached;
+    }
+    if (AchievementService._unlockStatsInflight) {
+      return AchievementService._unlockStatsInflight;
+    }
+    const promise = (async () => {
+      const [countsRes, totalRes] = await Promise.all([
+        db.query(`
+          SELECT achievement_id, COUNT(*)::int AS earned_count
+          FROM user_achievements
+          WHERE earned_at IS NOT NULL
+          GROUP BY achievement_id
+        `),
+        db.query(`
+          SELECT COUNT(DISTINCT user_id)::int AS engaged_users
+          FROM user_achievements
+          WHERE earned_at IS NOT NULL
+        `)
+      ]);
+      const counts = new Map();
+      for (const row of countsRes.rows) {
+        counts.set(row.achievement_id, row.earned_count);
+      }
+      const engagedUsers = totalRes.rows[0]?.engaged_users || 0;
+      const entry = { counts, engagedUsers, fetchedAt: Date.now() };
+      if (engagedUsers > 0) {
+        AchievementService._unlockStatsCache = entry;
+      }
+      return entry;
+    })();
+    AchievementService._unlockStatsInflight = promise;
+    try {
+      return await promise;
+    } finally {
+      if (AchievementService._unlockStatsInflight === promise) {
+        AchievementService._unlockStatsInflight = null;
+      }
+    }
+  }
+
+  static attachUnlockStats(rows, stats) {
+    const { counts, engagedUsers } = stats;
+    return rows.map((row) => {
+      const earnedCount = counts.get(row.id) || 0;
+      const unlockPercentage = engagedUsers > 0
+        ? Math.round((1000 * earnedCount) / engagedUsers) / 10
+        : 0;
+      return {
+        ...row,
+        earned_by_count: earnedCount,
+        unlock_percentage: unlockPercentage
+      };
+    });
+  }
+
   // Get user achievements
   static async getUserAchievements(userId) {
     // Includes unlock_percentage so the UI can show how rare each achievement is.
@@ -1122,32 +1200,19 @@ class AchievementService {
         a.*,
         ua.earned_at,
         ua.progress,
-        ua.metadata as earn_metadata,
-        COALESCE(stats.earned_count, 0) AS earned_by_count,
-        CASE
-          WHEN totals.engaged_users > 0 THEN
-            ROUND(100.0 * COALESCE(stats.earned_count, 0) / totals.engaged_users, 1)::float
-          ELSE 0
-        END AS unlock_percentage
+        COALESCE(ua.points_awarded, a.points) AS points,
+        ua.metadata as earn_metadata
       FROM user_achievements ua
       JOIN achievements a ON a.id = ua.achievement_id
-      LEFT JOIN (
-        SELECT achievement_id, COUNT(*) AS earned_count
-        FROM user_achievements
-        WHERE earned_at IS NOT NULL
-        GROUP BY achievement_id
-      ) stats ON stats.achievement_id = a.id
-      CROSS JOIN (
-        SELECT COUNT(DISTINCT user_id) AS engaged_users
-        FROM user_achievements
-        WHERE earned_at IS NOT NULL
-      ) totals
       WHERE ua.user_id = $1
       ORDER BY ua.earned_at DESC
     `;
 
-    const result = await db.query(query, [userId]);
-    return result.rows;
+    const [result, unlockStats] = await Promise.all([
+      db.query(query, [userId]),
+      AchievementService.getUnlockStats()
+    ]);
+    return AchievementService.attachUnlockStats(result.rows, unlockStats);
   }
 
   // Get user stats
@@ -1223,32 +1288,26 @@ class AchievementService {
         END as earned,
         ua.earned_at,
         ua.progress,
-        COALESCE(ua.points_awarded, a.points) AS points,
-        COALESCE(stats.earned_count, 0) AS earned_by_count,
-        CASE
-          WHEN totals.engaged_users > 0 THEN
-            ROUND(100.0 * COALESCE(stats.earned_count, 0) / totals.engaged_users, 1)::float
-          ELSE 0
-        END AS unlock_percentage
+        COALESCE(ua.points_awarded, a.points) AS points
       FROM achievements a
       LEFT JOIN user_achievements ua ON ua.achievement_id = a.id AND ua.user_id = $1
-      LEFT JOIN (
-        SELECT achievement_id, COUNT(*) AS earned_count
-        FROM user_achievements
-        WHERE earned_at IS NOT NULL
-        GROUP BY achievement_id
-      ) stats ON stats.achievement_id = a.id
-      CROSS JOIN (
-        SELECT COUNT(DISTINCT user_id) AS engaged_users
-        FROM user_achievements
-        WHERE earned_at IS NOT NULL
-      ) totals
       WHERE a.is_active = true
       ORDER BY a.category, a.difficulty, a.points
     `;
 
-    const result = await db.query(query, [userId]);
-    return result.rows;
+    const [result, unlockStats] = await Promise.all([
+      db.query(query, [userId]),
+      AchievementService.getUnlockStats()
+    ]);
+    return AchievementService.attachUnlockStats(result.rows, unlockStats).map(row => {
+      if (!row.criteria?.secret || row.earned_at) return row;
+      return {
+        ...row,
+        name: 'Secret badge',
+        description: 'Reflect in your diary to discover this badge.',
+        criteria: { secret: true }
+      };
+    });
   }
 
   // Update achievement progress

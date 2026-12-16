@@ -11,6 +11,13 @@ router.use(attachTierInfo);
 // Note: Gamification features are available to all users
 // Leaderboards use anonymous usernames for privacy protection
 
+// Authenticated, server-verified weekly practice rewards.
+router.post('/practice', async (req, res, next) => {
+  try {
+    res.json(await require('../services/practiceRewards').refresh(req.user.id));
+  } catch (error) { next(error); }
+});
+
 // Achievement routes
 router.get('/achievements', gamificationController.getAvailableAchievements);
 router.get('/achievements/earned', gamificationController.getUserAchievements);
