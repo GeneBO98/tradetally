@@ -45,3 +45,11 @@ pushing automatic cross-repository merges.
 Applied migrations remain historical records. New ports use unused migration
 filenames after the public sequence. Equivalent schema migrations can have
 different filenames in the two repositories.
+
+## Shared changes and stable releases
+
+- Submit shared fixes and tests to public `develop` by pull request. Keep hosted integrations and private history out of this repository. Check the public boundary policy before pushing.
+- A push to `develop` publishes `nightly` after validation. Prepare a release branch from tested `develop`. Update both package versions and add release notes under `documentation/releases/`.
+- Review the release against `main`. Require the boundary, application, fresh install and upgrade tests to pass. Merge with history intact and bring the tested release commit back into `develop`.
+- Publish a stable GitHub Release tagged `vX.Y.Z` at the verified `main` commit. A push to `main` or a tag alone does not promote `latest`. The release workflow checks package versions, tests the image, then publishes versioned tags and `latest`.
+- Verify the release workflow, Android attachment and Docker manifest digests. Keep deployment and hosted overrides in the private repository.
