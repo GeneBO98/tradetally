@@ -31,15 +31,23 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
 
-      - name: Commit updated chart
+      - name: Check out chart publishing branch
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: star-history-assets
+          path: chart-publication
+
+      - name: Publish updated chart
+        working-directory: chart-publication
         run: |
-          if git diff --quiet -- .github/assets/star-history.svg; then
+          cp ../.github/assets/star-history.svg star-history.svg
+          if git diff --quiet -- star-history.svg; then
             echo "[INFO] Star history is already current"
             exit 0
           fi
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add .github/assets/star-history.svg
+          git add star-history.svg
           git commit -m "docs: update star history chart"
-          git push
+          git push origin HEAD:star-history-assets
