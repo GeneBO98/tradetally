@@ -1,6 +1,40 @@
 const { brokerParsers } = require('../brokerParsers');
 const { parseTimeOnly } = require('../shared');
-const { normalizeParsedTradeInstrumentData, rebuildTradeFromExecutions } = require('../grouping');
+const { localToUTC } = require('../../timezone');
+const { getExecutionSignedQuantity, normalizeParsedTradeInstrumentData, rebuildTradeFromExecutions } = require('../grouping');
+
+// Trade.update replaces the execution collection. Replay stored fills so
+// earlier scale-ins and partial exits survive subsequent daily imports.
+function positionFills(position) {
+  const stored = Array.isArray(position.executions) ? position.executions : [];
+  let history = stored.map(execution => ({
+    original: execution,
+    side: getExecutionSignedQuantity(execution) > 0 ? 'long' : 'short',
+    quantity: Math.abs(getExecutionSignedQuantity(execution)),
+    entryPrice: Number(execution.price ?? execution.entryPrice ?? execution.entry_price),
+    entryTime: execution.datetime || execution.entryTime || execution.entry_time,
+    commission: Number(execution.commission || 0),
+    fees: Number(execution.fees || 0)
+  }));
+  // Legacy positions may have only aggregate entry data.
+  if (!history.length || history.some(fill => !fill.quantity || !fill.entryPrice || !fill.entryTime)) {
+    history = [{
+      side: position.side,
+      quantity: Number(position.quantity),
+      entryPrice: Number(position.entryPrice),
+      entryTime: position.entryTime,
+      commission: Number(position.commission || 0),
+      fees: Number(position.fees || 0)
+    }];
+  }
+  return history.map((fill, index) => ({
+    ...fill,
+    entryTime: fill.entryTime instanceof Date ? fill.entryTime.toISOString() : fill.entryTime,
+    tradeDate: position.tradeDate,
+    // Stored source indices belong to a different file.
+    sourceIndex: index - history.length
+  }));
+}
 
 function parseTradeStationTransactions(records, context) {
   const { diagnostics, selectedAccountId } = context;
@@ -30,6 +64,7 @@ function parseTradeStationTransactions(records, context) {
 
   const trades = [];
   const consumed = new Set();
+  const continued = new Set();
   for (const fills of groups.values()) {
     fills.sort((a, b) => Date.parse(a.entryTime) - Date.parse(b.entryTime));
     // Resolve the multiplier before grouping so a rejected instrument is
@@ -45,9 +80,18 @@ function parseTradeStationTransactions(records, context) {
       }
       continue;
     }
-    // The controller's symbol-only positions cannot identify the CSV account.
-    if (context.existingPositions?.[first.symbol]) {
-      diagnostics.warnings.push(`TradeStation found an existing position for ${first.symbol}. Review these fills separately because the prior account could not be verified.`);
+    const position = context.existingPositions?.[first.symbol];
+    const account = position?.account_identifier ?? position?.accountIdentifier;
+    const matches = position?.id && !continued.has(position.id) &&
+      (!account || !first.accountIdentifier || String(account) === String(first.accountIdentifier));
+    if (matches) {
+      continued.add(position.id);
+      first.accountIdentifier ||= account;
+      // Compare new local timestamps with stored UTC timestamps on one clock.
+      if (context.userTimezone) {
+        for (const fill of fills) fill.entryTime = localToUTC(fill.entryTime, context.userTimezone);
+      }
+      fills.unshift(...positionFills(position));
     } else if (first.side === 'short' && records[first.sourceIndex].Side.toUpperCase() !== 'SS') {
       diagnostics.warnings.push(
         `TradeStation history for ${first.symbol} starts with a Sell while no prior open position was found. This may be a true short trade, or the CSV may be missing earlier opening buys.`
@@ -57,6 +101,8 @@ function parseTradeStationTransactions(records, context) {
     // The shared rebuilder expects a single all-in cost per fill for P&L.
     // Retain the source index so split fills can recover both cost components.
     const executions = fills.map(fill => ({
+      ...fill.original,
+      commission: 0,
       sourceIndex: fill.sourceIndex,
       action: fill.side === 'long' ? 'buy' : 'sell',
       quantity: fill.quantity,
@@ -67,13 +113,19 @@ function parseTradeStationTransactions(records, context) {
     const sources = new Map(fills.map(fill => [fill.sourceIndex, fill]));
     for (const trade of rebuildTradeFromExecutions({ ...first, executions })) {
       const opening = sources.get(trade.executions[0].sourceIndex);
-      trade.tradeDate = opening.tradeDate;
-      trade.notes = opening.notes;
-      trade.currency = opening.currency;
+      if (opening.sourceIndex < 0) {
+        trade.isUpdate = true;
+        trade.existingTradeId = position.id;
+      }
+      trade.tradeDate = opening.tradeDate || trade.entryTime.slice(0, 10);
+      trade.notes = opening.notes || first.notes;
+      trade.currency = opening.currency || first.currency;
       trade.commission = trade.fees = trade.entryCommission = trade.exitCommission = 0;
       for (const execution of trade.executions) {
-        consumed.add(execution.sourceIndex);
         const source = sources.get(execution.sourceIndex);
+        if (execution.sourceIndex >= 0) consumed.add(execution.sourceIndex);
+        else if (source.original?.sourceIndex != null) execution.sourceIndex = source.original.sourceIndex;
+        else delete execution.sourceIndex;
         const fraction = execution.quantity / source.quantity;
         execution.commission = source.commission * fraction;
         execution.fees = source.fees * fraction;

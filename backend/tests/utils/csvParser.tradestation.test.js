@@ -82,3 +82,49 @@ describe('TradeStation transactions', () => {
     expect(diagnostics.skippedReasons).toHaveLength(2);
   });
 });
+
+describe('TradeStation overnight positions', () => {
+  const position = {
+    id: 'open-aapl', symbol: 'AAPL', side: 'long', quantity: 100, entryPrice: 150,
+    entryTime: '2026-04-29T19:30:00.000Z', tradeDate: '2026-04-29', commission: 1, executions: []
+  };
+  const existing = overrides => ({ existingPositions: { AAPL: { ...position, ...overrides } } });
+  const sell = (qty, price = 155, minute = 30, account = '12345') => fill('S', qty, price, minute, 'AAPL', account);
+
+  test.each([undefined, '12345'])('closes an existing long with account %s', async account_identifier => {
+    const { trades, diagnostics } = await parse([sell(100)], existing({ account_identifier }));
+    expect(trades).toMatchObject([{
+      isUpdate: true, existingTradeId: position.id, accountIdentifier: '12345', side: 'long',
+      entryPrice: 150, exitPrice: 155, quantity: 100, entryTime: position.entryTime, tradeDate: position.tradeDate,
+      commission: 2.5, executions: [{ action: 'buy', quantity: 100 }, { action: 'sell', quantity: 100 }]
+    }]);
+    expect(diagnostics.consumedRows).toBe(1);
+  });
+
+  test('leaves another account’s position alone', async () => {
+    const { trades } = await parse([sell(100)], existing({ account_identifier: 'other' }));
+    expect(trades).toMatchObject([{ accountIdentifier: '12345', side: 'short', quantity: 100, exitPrice: null }]);
+    expect(trades[0].existingTradeId).toBeUndefined();
+  });
+
+  test('preserves prior fills through a partial exit and the next import', async () => {
+    const executions = [149, 151].map((price, sourceIndex) => ({
+      sourceIndex, datetime: position.entryTime, action: 'buy', quantity: 50, price, commission: 0.5, fees: 0.01
+    }));
+    const partial = await parse([sell(40)], existing({ executions }));
+    expect(partial.trades).toMatchObject([{ isUpdate: true, quantity: 60, exitPrice: null }]);
+    const { trades, diagnostics } = await parse([sell(60, 160, 40)], existing(partial.trades[0]));
+    expect(trades).toMatchObject([{ existingTradeId: position.id, isUpdate: true, quantity: 100,
+      entryPrice: 150, exitPrice: 158, commission: 4,
+      executions: [{ price: 149 }, { price: 151 }, { quantity: 40 }, { quantity: 60 }] }]);
+    expect(trades[0].fees).toBeCloseTo(0.08);
+    expect(diagnostics.consumedRows).toBe(1);
+  });
+
+  test('updates an accountless position only once and leaves the reversal as a new trade', async () => {
+    const { trades } = await parse([sell(150), sell(10, 156, 31, 'other')], existing({}));
+    expect(trades).toMatchObject([{ existingTradeId: position.id, quantity: 100, exitPrice: 155 },
+      { side: 'short', quantity: 50 }, { accountIdentifier: 'other', side: 'short', quantity: 10 }]);
+    expect(trades.filter(t => t.isUpdate)).toHaveLength(1);
+  });
+});
