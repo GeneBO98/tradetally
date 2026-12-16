@@ -35,7 +35,7 @@ async function readActivity(userId) {
       JOIN playbooks p ON p.id=r.playbook_id AND p.user_id=r.user_id CROSS JOIN z
       WHERE r.user_id=$1 AND r.review_type='adherence' AND t.exit_time <= now()
       AND r.reviewed_at <= now() ORDER BY r.reviewed_at DESC,r.id`),
-    query(`WITH base AS (
+    query(`, base AS (
         SELECT ${tradeDay('t.entry_time')} AS opened, ${tradeDay('t.exit_time')} AS closed,
           ${fxUsd('pnl', 't')}::float8 AS pnl,
           coalesce(greatest(t.created_at,t.updated_at,t.entry_time) <= s.revenge_analysis_at, false) AS analyzed
@@ -58,7 +58,7 @@ async function readActivity(userId) {
         AND ${tradeDay('t.exit_time')} < ${local('now()')}
       GROUP BY a.id, a.max_daily_loss, ${tradeDay('t.exit_time')}
       ORDER BY a.id, closed`),
-    query(`WITH ordered AS (
+    query(`, ordered AS (
         SELECT (stop_loss IS NOT NULL) AS has_stop,
           row_number() OVER (ORDER BY exit_time, id) AS rn,
           row_number() OVER (PARTITION BY (stop_loss IS NOT NULL) ORDER BY exit_time, id) AS grp_rn
