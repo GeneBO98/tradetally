@@ -65,3 +65,10 @@ export function formatDecimal(value, options = {}) {
   const sign = n < 0 && rounded !== 0 ? '-' : showSign && rounded !== 0 ? '+' : ''
   return `${sign}${text}`
 }
+
+// Trade analytics uses 999.99 for gains with no losses to divide by.
+export function formatProfitFactor(value) {
+  const factor = Number(value)
+  if (factor === 999.99 || factor === Infinity) return '∞'
+  return formatDecimal(factor)
+}

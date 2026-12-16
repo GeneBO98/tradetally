@@ -23,10 +23,9 @@ vi.mock('vue-router', () => ({
   })
 }))
 
+const auth = vi.hoisted(() => ({ onboardingStep: 0 }))
 vi.mock('@/stores/auth', () => ({
-  useAuthStore: () => ({
-    onboardingStep: 0
-  })
+  useAuthStore: () => auth
 }))
 
 vi.mock('@/composables/useGlobalAccountFilter', () => ({
@@ -49,6 +48,7 @@ import CalendarView from '@/views/CalendarView.vue'
 
 describe('CalendarView P&L type toggle', () => {
   beforeEach(() => {
+    auth.onboardingStep = 0
     localStorage.clear()
     localStorage.setItem('calendar_expanded_month', '2026-07-15T12:00:00.000Z')
     localStorage.setItem('calendar_expanded_year', '2026')
@@ -89,6 +89,16 @@ describe('CalendarView P&L type toggle', () => {
       }
       return Promise.resolve({ data: {} })
     })
+  })
+
+  it('opens the current month for step five and offers a trade review', async () => {
+    auth.onboardingStep = 5
+    const wrapper = mount(CalendarView)
+    await flushPromises()
+    expect(wrapper.text()).toContain(new Date().toLocaleString('en-US', { month: 'long', year: 'numeric' }))
+    expect(wrapper.text()).toContain('Review your trades')
+    expect(localStorage.getItem('calendar_expanded_month')).toBe('2026-07-15T12:00:00.000Z')
+    wrapper.unmount()
   })
 
   it('switches the calendar totals and day color between net and gross P&L', async () => {

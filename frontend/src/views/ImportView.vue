@@ -15,18 +15,6 @@
       </router-link>
     </div>
 
-    <!-- Guided onboarding: step 2 of tour -->
-    <OnboardingCard
-      v-if="authStore.onboardingStep === 2"
-      :step="2"
-      :total-steps="5"
-      :next-step="3"
-      title="Import Your Trades"
-      description="When you're ready, upload a CSV from your broker or use Broker Sync. Auto-Detect handles the format for you."
-      cta-label="Next: Trading Journal"
-      cta-route="diary"
-    />
-
     <div class="space-y-8">
       <!-- Import Form (primary action, shown first) -->
       <div class="card">
@@ -212,7 +200,7 @@
               </div>
 
               <div v-if="isAnalyzingFile" class="callout-info mt-4">
-                Analyzing headers and estimating trade count...
+                Analyzing headers and counting rows...
               </div>
 
               <div v-else class="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -1296,7 +1284,6 @@ const CSVColumnMappingModal = defineAsyncComponent(() => import('@/components/im
 const BrokerMismatchModal = defineAsyncComponent(() => import('@/components/import/BrokerMismatchModal.vue'))
 const ImportResultsModal = defineAsyncComponent(() => import('@/components/import/ImportResultsModal.vue'))
 const ManualTradeReviewModal = defineAsyncComponent(() => import('@/components/import/ManualTradeReviewModal.vue'))
-import OnboardingCard from '@/components/onboarding/OnboardingCard.vue'
 import BaseSelect from '@/components/common/BaseSelect.vue'
 import BaseModal from '@/components/common/BaseModal.vue'
 import { usePriceAlertNotifications } from '@/composables/usePriceAlertNotifications'
@@ -1899,7 +1886,7 @@ async function fetchImportStrategies() {
 
 const importButtonLabel = computed(() => {
   if (fileAnalysis.value.rowCount && fileAnalysis.value.rowCount > 0) {
-    return `Import ~${fileAnalysis.value.rowCount.toLocaleString()} Trades`
+    return `Import ${fileAnalysis.value.rowCount.toLocaleString()} ${fileAnalysis.value.rowCount === 1 ? 'Row' : 'Rows'}`
   }
 
   return 'Import Trades'
@@ -2481,21 +2468,21 @@ async function handleImport() {
 
   try {
     // Pre-check: Count rows and check tier limits before uploading
-    const tradeCount = await countCSVRows(selectedFile.value)
-    console.log(`[IMPORT] Detected ${tradeCount} trades in CSV file`)
+    const rowCount = await countCSVRows(selectedFile.value)
+    console.log(`[IMPORT] Detected ${rowCount} rows in CSV file`)
 
     // Check tier limits for free users
     const userTier = authStore.user?.tier || 'free'
     const FREE_TIER_IMPORT_LIMIT = 100
 
-    if (userTier === 'free' && tradeCount > FREE_TIER_IMPORT_LIMIT) {
-      console.log(`[IMPORT] Free tier user attempting to import ${tradeCount} trades (limit: ${FREE_TIER_IMPORT_LIMIT})`)
+    if (userTier === 'free' && rowCount > FREE_TIER_IMPORT_LIMIT) {
+      console.log(`[IMPORT] Free tier user attempting to import ${rowCount} rows (limit: ${FREE_TIER_IMPORT_LIMIT})`)
       loading.value = false
       importStage.value = ''
       showCurrencyProModal.value = true
-      currencyProMessage.value = `Free tier imports are limited to ${FREE_TIER_IMPORT_LIMIT} executions per batch. Your file contains ${tradeCount} executions. You can still import all your trades - just split the file into smaller batches of ${FREE_TIER_IMPORT_LIMIT} or fewer. Upgrade to Pro for unlimited batch sizes.`
+      currencyProMessage.value = `Free tier imports are limited to ${FREE_TIER_IMPORT_LIMIT} executions per batch. Your file contains ${rowCount} executions. You can still import all your trades - just split the file into smaller batches of ${FREE_TIER_IMPORT_LIMIT} or fewer. Upgrade to Pro for unlimited batch sizes.`
       trackImportValidationFailed('free_tier_batch_limit', {
-        row_count: tradeCount,
+        row_count: rowCount,
         limit: FREE_TIER_IMPORT_LIMIT
       })
       return
@@ -2591,7 +2578,7 @@ async function handleImport() {
       console.log(`[IMPORT] Known format detected, proceeding with import`)
     }
 
-    importStage.value = `Uploading and processing${tradeCount ? ` ~${tradeCount} trades` : ''}...`
+    importStage.value = `Uploading and processing${rowCount ? ` ${rowCount} rows` : ''}...`
     const result = await tradesStore.importTrades(
       selectedFile.value,
       broker,
@@ -2608,7 +2595,7 @@ async function handleImport() {
       broker,
       mapping_id: mappingId,
       import_id: result.importId,
-      estimated_rows: tradeCount,
+      estimated_rows: rowCount,
       import_strategy: resolveImportStrategyParam() || 'auto'
     })
 

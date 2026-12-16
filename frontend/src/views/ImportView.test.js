@@ -153,6 +153,14 @@ describe('ImportView remembered import preferences', () => {
     parseCSVSampleRows.mockResolvedValue({})
   })
 
+  it('labels transaction file rows without promising a round-trip count', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+    await attachCsv(wrapper, 'Date,Time,Type,Ref #,Description' + '\n1,2,3,4,5'.repeat(60))
+    await vi.waitFor(() => expect(wrapper.get('button[type="submit"]').text()).toBe('Import 60 Rows'))
+    wrapper.unmount()
+  })
+
   it('defaults to automatic classification with notes off', async () => {
     const wrapper = mountView()
     await flushPromises()

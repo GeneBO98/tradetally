@@ -199,7 +199,7 @@
 
             <!-- What-If Mistake Simulator -->
             <template v-else-if="element.id === 'what-if-simulator'">
-              <WhatIfSimulatorCard data-tour="what-if-simulator" :filter-params="whatIfFilterParams" />
+              <WhatIfSimulatorCard :filter-params="whatIfFilterParams" />
             </template>
 
             <!-- Monte Carlo & Risk of Ruin -->

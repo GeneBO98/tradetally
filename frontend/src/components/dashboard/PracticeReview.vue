@@ -139,7 +139,7 @@ const error = ref('')
 onMounted(async () => {
   try {
     const {data} = await api.get('/playbooks/practice')
-    if (!Array.isArray(data?.sessions)) return
+    if (!Array.isArray(data?.sessions) || !data.sessions.length) return
     sessions.value = data.sessions
     profile.value = data.profile
     editing.value = props.first && !data.profile
