@@ -214,6 +214,22 @@ describe('DashboardView loading and advanced filter wiring', () => {
     expect(wrapper.text()).not.toContain('Step 1 of 5')
   })
 
+  it('waits for the sample check before starting the real-trade guide', async () => {
+    let finishCheck
+    const sampleCheck = new Promise(resolve => { finishCheck = resolve })
+    apiMock.get.mockImplementation(url => {
+      if (url === '/users/onboarding-status') return Promise.resolve({ data: { has_imported: true } })
+      if (url === '/trades/sample-data/check') return sampleCheck
+      return defaultGetImplementation(url)
+    })
+    wrapper = await mountDashboard()
+    expect(wrapper.find('[data-testid="first-analytics-guide"]').exists()).toBe(false)
+    finishCheck({ data: { has_sample_data: true } })
+    await flushPromises()
+    expect(wrapper.find('[data-testid="first-analytics-guide"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="sample-data-banner"]').exists()).toBe(true)
+  })
+
   it('explains what the first closed trades mean before continuing the tour', async () => {
     apiMock.get.mockImplementation((url) => {
       if (url === '/users/onboarding-status') return Promise.resolve({ data: { has_imported: true } })

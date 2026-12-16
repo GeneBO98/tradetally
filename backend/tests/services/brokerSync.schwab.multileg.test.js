@@ -378,7 +378,8 @@ describe('Schwab importTrades attaches closes to stored positions', () => {
       executions: [{ type: 'entry', orderId: '5001', datetime: '2026-11-02T15:00:00Z', price: 1.10, quantity: 2 }]
     };
     db.query.mockImplementation(async sql => {
-      if (/FROM trades\s+WHERE user_id = \$1 AND broker_connection_id = \$2\s+AND UPPER\(symbol\)/.test(sql)) {
+      if (/FROM trades\s+WHERE .*AND user_id = \$1 AND broker_connection_id = \$2\s+AND UPPER\(symbol\)/.test(sql)) {
+        expect(sql).toContain(require('../../src/utils/sampleDataSql').realTradeSql());
         return { rows: [storedOpen] };
       }
       return { rows: [] };

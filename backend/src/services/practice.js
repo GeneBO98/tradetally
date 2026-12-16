@@ -1,3 +1,4 @@
+const { realTradeSql } = require('../utils/sampleDataSql');
 const db = require('../config/database');
 const { fxUsd } = require('../utils/tradeFx');
 
@@ -11,13 +12,13 @@ async function sessions(userId) {
     WITH recent AS (
       SELECT DISTINCT trade_date FROM trades
       WHERE user_id=$1 AND exit_price IS NOT NULL AND pnl IS NOT NULL
-        AND trade_date IS NOT NULL AND NOT COALESCE('sample'=ANY(tags),false)
+        AND trade_date IS NOT NULL AND ${realTradeSql()}
       ORDER BY trade_date DESC LIMIT 21
     ), ordered AS (
       SELECT t.*, row_number() OVER (PARTITION BY t.trade_date ORDER BY t.entry_time,t.id) AS sequence
       FROM trades t JOIN recent USING (trade_date)
       WHERE t.user_id=$1 AND t.exit_price IS NOT NULL AND t.pnl IS NOT NULL
-        AND NOT COALESCE('sample'=ANY(t.tags),false)
+        AND ${realTradeSql('t')}
     )
     SELECT to_char(t.trade_date,'YYYY-MM-DD') AS day, count(*)::int AS trades,
       count(*) FILTER (WHERE t.pnl > 0)::int AS wins,

@@ -1,3 +1,4 @@
+const { realTradeSql } = require('../utils/sampleDataSql');
 const db = require('../config/database');
 
 // Match persisted economics, not request JSON or derived P&L. Notes, tags and
@@ -30,7 +31,7 @@ async function insertRestTrade(insert_query, insert_values, identity) {
     const existing = await client.query(
       `SELECT existing.* FROM trades existing
        CROSS JOIN json_populate_record(NULL::trades, $1::json) candidate
-       WHERE ${conditions.join(' AND ')} ORDER BY existing.id LIMIT 1`,
+       WHERE ${realTradeSql('existing')} AND ${conditions.join(' AND ')} ORDER BY existing.id LIMIT 1`,
       [JSON.stringify(identity)]
     );
     if (existing.rows.length) {

@@ -72,8 +72,59 @@ describe('Sample trades (real database)', () => {
     expect(await analytics()).toBe(0);
     await explore();
     expect(await analytics()).toBe(12);
+    const practice = require('../../src/services/practice');
+    expect(await practice.sessions(user.id)).toEqual([]);
+    const real = await request(app).get('/api/trades/analytics?excludeSample=true').set(auth).expect(200);
+    expect(real.body.summary.totalTrades).toBe(0);
     await request(app).delete('/api/trades/sample-data').set(auth).expect(200);
     expect(await analytics()).toBe(0);
+  });
+
+  test('counts a real trade tagged sample for onboarding and analytics', async () => {
+    await explore();
+    const status = async () => (await request(app).get('/api/users/onboarding-status').set(auth).expect(200)).body;
+    expect(await status()).toMatchObject({ has_imported: false });
+    await db.query(`UPDATE trades SET broker = 'IBKR' WHERE id IN
+      (SELECT id FROM trades WHERE user_id = $1 AND exit_time IS NOT NULL LIMIT 1)`, [user.id]);
+    expect(await status()).toMatchObject({ has_imported: true });
+    const real = await request(app).get('/api/trades/analytics?excludeSample=true').set(auth).expect(200);
+    expect(real.body.summary.totalTrades).toBe(1);
+  });
+
+  test('never reuses a sample as an intake position or REST duplicate', async () => {
+    const { findOpenIntakeTrade } = require('../../src/services/tradeIntake/processor');
+    const { insertRestTrade } = require('../../src/services/restTradeCreation');
+    await explore();
+    const { rows: [sample] } = await db.query(
+      'SELECT * FROM trades WHERE user_id = $1 AND exit_time IS NULL', [user.id]);
+    await db.query('INSERT INTO trade_intake_receipts(user_id,key_hash,trade_id) VALUES ($1,$2,$3)',
+      [user.id, 'a'.repeat(64), sample.id]);
+    const item = { symbol: sample.symbol, instrumentType: 'stock', account: sample.account_identifier };
+    expect(await findOpenIntakeTrade(user.id, item)).toBeNull();
+    const insert = () => insertRestTrade('SELECT 1 AS inserted', [], sample);
+    expect((await insert()).duplicate).toBe(false);
+    await db.query("UPDATE trades SET tags = '{}' WHERE id = $1", [sample.id]);
+    expect((await findOpenIntakeTrade(user.id, item)).id).toBe(sample.id);
+    expect((await insert()).duplicate).toBe(true);
+  });
+
+  test('option expiry and execution repair leave samples untouched', async () => {
+    await explore();
+    await db.query(`INSERT INTO user_settings(user_id, auto_close_expired_options) VALUES ($1, true)
+      ON CONFLICT (user_id) DO UPDATE SET auto_close_expired_options = true`, [user.id]);
+    await db.query(`UPDATE trades SET instrument_type = 'option', strike_price = 100,
+      underlying_symbol = symbol, option_type = 'call', expiration_date = CURRENT_DATE - 1
+      WHERE user_id = $1 AND exit_time IS NULL`, [user.id]);
+    await db.query(`UPDATE trades SET executions = '[{"action":"buy","quantity":1}]'
+      WHERE user_id = $1 AND exit_time IS NOT NULL`, [user.id]);
+    const repair = await request(app).post('/api/trades/repair-inconsistent').set(auth).send({}).expect(200);
+    expect(repair.body.inconsistentCount).toBe(0);
+    const expired = await request(app).get('/api/trades/expired-options').set(auth).expect(200);
+    expect(expired.body.count).toBe(0);
+    await require('../../src/services/optionsScheduler').closeExpiredOptions();
+    expect(await require('../../src/services/brokerSync').closeExpiredOptions(user.id)).toBe(0);
+    await request(app).post('/api/trades/expired-options/auto-close').set(auth).send({}).expect(200);
+    expect((await db.query('SELECT id FROM trades WHERE user_id = $1 AND exit_time IS NULL', [user.id])).rowCount).toBe(1);
   });
 
   test('creating samples awards no achievements or XP', async () => {

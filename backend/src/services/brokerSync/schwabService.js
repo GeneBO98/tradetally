@@ -1742,7 +1742,7 @@ class SchwabService {
              entry_price, exit_price, exit_time, executions,
              strategy, setup, tags, manual_override
       FROM trades
-      WHERE user_id = $1 AND broker_connection_id = $2
+      WHERE ${realTradeSql()} AND user_id = $1 AND broker_connection_id = $2
         AND UPPER(symbol) = ANY($3::text[])
     `, [userId, connectionId, Array.from(symbols)]);
     return result?.rows || [];
@@ -1759,7 +1759,7 @@ class SchwabService {
              option_type, strike_price, expiration_date, underlying_symbol,
              exit_price, exit_time, executions
       FROM trades
-      WHERE user_id = $1 AND broker_connection_id = $2
+      WHERE ${realTradeSql()} AND user_id = $1 AND broker_connection_id = $2
         AND entry_price IS NOT NULL
         AND jsonb_typeof(executions) = 'array'
         AND NOT jsonb_path_exists(executions,
@@ -1815,7 +1815,7 @@ class SchwabService {
       SELECT id, symbol, account_identifier, instrument_type, option_type, strike_price,
              expiration_date, underlying_symbol, executions, notes, setup, tags, manual_override
       FROM trades
-      WHERE user_id = $1 AND broker_connection_id = $2
+      WHERE ${realTradeSql()} AND user_id = $1 AND broker_connection_id = $2
         AND entry_price IS NULL AND exit_time IS NOT NULL
     `, [userId, connectionId]);
 
@@ -1876,7 +1876,7 @@ class SchwabService {
     const openRows = await db.query(`
       SELECT id, symbol, account_identifier, quantity, executions, notes, setup, tags, manual_override
       FROM trades
-      WHERE user_id = $1 AND broker_connection_id = $2
+      WHERE ${realTradeSql()} AND user_id = $1 AND broker_connection_id = $2
         AND exit_time IS NULL AND exit_price IS NULL
     `, [userId, connectionId]);
 
@@ -1901,7 +1901,7 @@ class SchwabService {
       const closed = await db.query(`
         SELECT COALESCE(SUM(quantity), 0) AS quantity
         FROM trades
-        WHERE user_id = $1 AND broker_connection_id = $2
+        WHERE ${realTradeSql()} AND user_id = $1 AND broker_connection_id = $2
           AND symbol = $3 AND account_identifier IS NOT DISTINCT FROM $4
           AND exit_time IS NOT NULL AND executions @> $5::jsonb
       `, [userId, connectionId, row.symbol, row.account_identifier,

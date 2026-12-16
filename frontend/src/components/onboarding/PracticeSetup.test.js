@@ -19,8 +19,15 @@ async function choose(view, index, label) {
 }
 
 describe('practice screens', () => {
+  it('waits for a closed session before offering a playbook starter', async () => {
+    api.get.mockResolvedValue({ data: { profile: null, sessions: [] } })
+    const view = mount(PlaybookStarter, options)
+    await flushPromises()
+    expect(view.find('details').exists()).toBe(false)
+    view.unmount()
+  })
   it('previews both paths without automatically calling AI or saving',async () => {
-    api.get.mockResolvedValue({data:{profile}})
+    api.get.mockResolvedValue({data:{profile,sessions:[{day:'2026-12-12',trades:1}]}})
     const view = mount(PlaybookStarter,options)
     await flushPromises()
     expect(view.text()).toContain('event risk')

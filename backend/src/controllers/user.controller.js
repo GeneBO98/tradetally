@@ -1,3 +1,4 @@
+const { realTradeSql } = require('../utils/sampleDataSql');
 const User = require('../models/User');
 const Trade = require('../models/Trade');
 const TierService = require('../services/tierService');
@@ -203,7 +204,7 @@ const userController = {
           (EXISTS(SELECT 1 FROM trades WHERE user_id = $1)
            OR EXISTS(SELECT 1 FROM import_logs WHERE user_id = $1 AND status = 'completed')) as has_activated,
           EXISTS(SELECT 1 FROM trades WHERE user_id = $1
-            AND NOT COALESCE('sample'=ANY(tags), false)) AS has_imported
+            AND ${realTradeSql()}) AS has_imported
       `;
       const result = await db.query(query, [req.user.id]);
       const hasActivated = Boolean(result.rows[0]?.has_activated);
