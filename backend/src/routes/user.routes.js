@@ -65,6 +65,9 @@ router.get('/profile', authenticate, userController.getProfile);
 router.put('/profile', authenticate, userController.updateProfile);
 router.post('/onboarding-completed', authenticate, userController.markOnboardingCompleted);
 router.post('/onboarding-step', authenticate, userController.setOnboardingStep);
+router.post('/desktop-link', authenticate, createRateLimiter({
+  windowMs: 900000, max: 3, keyGenerator: req => String(req.user.id)
+}), userController.sendDesktopLink);
 router.get('/onboarding-status', authenticate, userController.getOnboardingStatus);
 router.post('/feature-tours/:tourId', authenticate, userController.setFeatureTourStatus);
 router.delete('/feature-tours/:tourId', authenticate, userController.resetFeatureTour);

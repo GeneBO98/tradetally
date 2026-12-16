@@ -73,9 +73,12 @@
               type="password"
               autocomplete="new-password"
               required
+              minlength="8"
+              aria-describedby="password-hint"
               class="input"
               placeholder="Minimum 8 characters"
             />
+            <p id="password-hint" class="mt-1 text-sm text-gray-500 dark:text-gray-400">Use at least 8 characters.</p>
           </div>
         </div>
 
@@ -100,8 +103,12 @@
           </div>
         </div>
 
-        <div v-if="authStore.error" class="callout-danger">
+        <div v-if="authStore.error" class="callout-danger" role="alert">
           <p class="text-sm text-red-800 dark:text-red-400">{{ authStore.error }}</p>
+          <div class="mt-2 flex gap-4 text-sm">
+            <router-link to="/login" class="font-medium underline">Sign in</router-link>
+            <router-link to="/forgot-password" class="font-medium underline">Reset password</router-link>
+          </div>
         </div>
 
         <div>

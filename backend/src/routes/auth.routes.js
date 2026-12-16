@@ -9,7 +9,7 @@ const { createRateLimiter } = require('../utils/rateLimit');
 const authLimiter = createRateLimiter({
   windowMs: 15 * 60 * 1000,
   max: 10,
-  message: 'Too many attempts. Please try again later.'
+  message: 'Too many sign-in or signup attempts. Please try again in 15 minutes.'
 });
 
 const twoFactorLimiter = createRateLimiter({

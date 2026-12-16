@@ -1,4 +1,7 @@
 {
+  "tradingview_blank_filled_qty": {
+    "symbol": "ETHUSD.SB", "side": "long", "quantity": 0.5, "entryPrice": 1411.9, "exitPrice": 1429.7
+  },
   "close_only_edit_cases": [
     {
       "id": "long_close_missing_entry",

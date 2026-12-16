@@ -7,6 +7,20 @@
       </p>
     </div>
 
+    <div v-if="!initial_loading && !store.connections.length" class="mb-6 border-l-2 border-primary-500 pl-4 text-sm">
+      <p v-if="canCreate" class="font-medium">Choose a broker below, then select Sync Now to bring in your trades.</p>
+      <p v-else class="font-medium">You can start with a file without linking a brokerage account.</p>
+      <div class="mt-2">
+        <p>Prefer a file? Choose your platform for export instructions.</p>
+        <div class="mt-2 flex flex-wrap gap-3">
+          <router-link v-for="(label, key) in fileGuides" :key="key" class="btn-secondary text-sm"
+            :to="{name:'import',query:{guide:key}}" @click="track('broker_csv_fallback',{guide:key})">{{ label }}</router-link>
+          <router-link class="btn-secondary text-sm" to="/import" @click="track('broker_csv_fallback')">Other file</router-link>
+        </div>
+        <router-link class="btn-link mt-3 inline-block" to="/analysis/playbooks?starter=1" @click="track('broker_template_fallback')">No trades yet? Build a checklist</router-link>
+      </div>
+    </div>
+
     <!-- IBKR Maintenance Notice -->
     <IBKRNoticeBanner />
 
@@ -174,8 +188,9 @@
               </span>
             </button>
 
-            <!-- TradeStation Card -->
+            <!-- TradeStation Card: hidden until this server has TradeStation OAuth credentials -->
             <div
+              v-if="store.providers?.tradestation?.configured === true"
               class="p-6 border-2 rounded-lg transition-colors"
               :class="brokerCardClass('tradestation')"
               @click="canConnectBroker('tradestation') && handleBrokerOAuthConnect('tradestation')"
@@ -215,8 +230,9 @@
               </div>
             </div>
 
-            <!-- Alpaca Live Card -->
+            <!-- Alpaca Live Card: hidden until this server has Alpaca OAuth credentials -->
             <div
+              v-if="store.providers?.alpaca?.configured === true"
               class="p-6 border-2 rounded-lg transition-colors"
               :class="brokerCardClass('alpaca', 'live')"
               @click="canConnectBroker('alpaca', 'live') && handleBrokerOAuthConnect('alpaca', { environment: 'live' })"
@@ -235,8 +251,9 @@
               </div>
             </div>
 
-            <!-- Alpaca Paper Card -->
+            <!-- Alpaca Paper Card: hidden until this server has Alpaca OAuth credentials -->
             <div
+              v-if="store.providers?.alpaca?.configured === true"
               class="p-6 border-2 rounded-lg transition-colors"
               :class="brokerCardClass('alpaca', 'paper')"
               @click="canConnectBroker('alpaca', 'paper') && handleBrokerOAuthConnect('alpaca', { environment: 'paper' })"
@@ -462,6 +479,39 @@
       @close="showManualReviewModal = false"
       @submit="handleManualReviewSubmit"
     />
+
+    <!-- Alpaca requires this disclosure to be shown before the user is sent
+         to Alpaca to authorize the connection. The title and both
+         paragraphs are Alpaca's required authorization disclosure; do not
+         reword them or add to them. Alpaca's own consent page repeats the
+         text with Deny / Allow, which is where access is granted, so the
+         buttons here only cancel or continue. -->
+    <BaseModal
+      v-model="showAlpacaDisclosure"
+      title="Authorize TradeTally"
+      size="lg"
+      @close="cancelAlpacaDisclosure"
+    >
+      <div class="space-y-4 text-sm text-gray-600 dark:text-gray-300" data-testid="alpaca-disclosure">
+        <p>
+          By allowing TradeTally to access your Alpaca account, you are granting TradeTally access to your
+          account information and authorization to place transactions at your direction.
+        </p>
+        <p>
+          Alpaca does not warrant or guarantee that TradeTally will work as advertised or expected.
+          Before authorizing, <a href="/features" target="_blank" rel="noopener" class="text-primary-700 dark:text-primary-400 underline">learn more about TradeTally</a>.
+        </p>
+      </div>
+
+      <template #footer>
+        <button type="button" class="btn-secondary" data-testid="alpaca-disclosure-cancel" @click="cancelAlpacaDisclosure">
+          Cancel
+        </button>
+        <button type="button" class="btn-primary" data-testid="alpaca-disclosure-continue" @click="confirmAlpacaDisclosure">
+          Continue to Alpaca
+        </button>
+      </template>
+    </BaseModal>
   </div>
 </template>
 
@@ -473,6 +523,7 @@ import { useTradesStore } from '@/stores/trades'
 import { useNotification } from '@/composables/useNotification'
 import { useUserTimezone } from '@/composables/useUserTimezone'
 import api from '@/services/api'
+import BaseModal from '@/components/common/BaseModal.vue'
 import BrokerConnectionCard from '@/components/broker-sync/BrokerConnectionCard.vue'
 import IBKRConnectionModal from '@/components/broker-sync/IBKRConnectionModal.vue'
 import Trading212ConnectionModal from '@/components/broker-sync/Trading212ConnectionModal.vue'
@@ -486,6 +537,9 @@ import ProUpgradePrompt from '@/components/ProUpgradePrompt.vue'
 
 const { formatDateTime: formatDateTimeTz } = useUserTimezone()
 
+import { useAnalytics } from '@/composables/useAnalytics'
+const { track } = useAnalytics()
+const fileGuides = { webull:'Webull', papermoney:'paperMoney', tradovate:'Tradovate', tradingview:'TradingView', ibkr:'IBKR' }
 const store = useBrokerSyncStore()
 const tradesStore = useTradesStore()
 const excludedTrades = ref([])
@@ -862,7 +916,32 @@ async function handleReconnect(connection) {
   }
 }
 
+// Alpaca connections (new and reconnect) stop at a disclosure first; see the
+// modal in the template. Every other broker goes straight to its login.
+const showAlpacaDisclosure = ref(false)
+let pendingAlpacaOptions = null
+
 async function handleBrokerOAuthConnect(broker, options = {}) {
+  if (broker === 'alpaca') {
+    pendingAlpacaOptions = options
+    showAlpacaDisclosure.value = true
+    return
+  }
+  await startBrokerOAuth(broker, options)
+}
+
+function cancelAlpacaDisclosure() {
+  showAlpacaDisclosure.value = false
+  pendingAlpacaOptions = null
+}
+
+async function confirmAlpacaDisclosure() {
+  const options = pendingAlpacaOptions || {}
+  cancelAlpacaDisclosure()
+  await startBrokerOAuth('alpaca', options)
+}
+
+async function startBrokerOAuth(broker, options = {}) {
   const key = pendingKeyFor(broker, options)
   try {
     brokerConnecting.value[key] = true

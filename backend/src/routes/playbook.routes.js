@@ -7,6 +7,7 @@ const { requiresTier } = require('../middleware/tierAuth');
 const router = express.Router();
 
 router.use(authenticate);
+router.use('/practice', require('./practice.routes'));
 router.use(requiresTier('pro'));
 
 router.get('/analytics', playbookController.getAnalytics);

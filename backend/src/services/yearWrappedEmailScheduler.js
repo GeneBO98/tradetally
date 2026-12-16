@@ -53,7 +53,7 @@ class YearWrappedEmailScheduler {
           AND u.marketing_consent = true
           AND NOT EXISTS (
             SELECT 1
-            FROM email_logs el
+            FROM email_log el
             WHERE el.user_id = u.id
               AND el.email_type = 'year_wrapped'
               AND el.status = 'sent'

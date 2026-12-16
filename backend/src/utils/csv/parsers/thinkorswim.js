@@ -1,12 +1,16 @@
 const { isExecutionDuplicateMultiKey, isReversalSplitDuplicate } = require('../dedup');
 const { extractAccountFromRecord } = require('../detect');
 const { parseDate, parseDateTime, getExecutionTimeBounds } = require('../shared');
+const { setImmediate: yieldToEventLoop } = require('node:timers/promises');
+
+const PARSE_TIME_SLICE_MS = 10;
 
 async function parseThinkorswimTransactions(records, existingPositions = {}, context = {}) {
   console.log(`Processing ${records.length} thinkorswim transaction records`);
 
   const transactions = [];
   const completedTrades = [];
+  let nextYieldAt = Date.now() + PARSE_TIME_SLICE_MS;
 
   function buildThinkorswimOptionPositionKey(symbol, instrumentData) {
     if (!instrumentData || instrumentData.instrumentType !== 'option') {
@@ -52,6 +56,12 @@ async function parseThinkorswimTransactions(records, existingPositions = {}, con
   // First, parse all trade transactions
   let rowIndex = 0;
   for (const record of records) {
+    // Imports share the API process. Large exports must let readiness checks,
+    // requests and timers run while decoding and matching their fills.
+    if (Date.now() >= nextYieldAt) {
+      await yieldToEventLoop();
+      nextYieldAt = Date.now() + PARSE_TIME_SLICE_MS;
+    }
     rowIndex++;
     try {
       const type = record.TYPE || record.Type || '';
@@ -339,6 +349,10 @@ async function parseThinkorswimTransactions(records, existingPositions = {}, con
     // raw fill whose stored legs add up to it.
     const queue = [...symbolTransactions];
     while (queue.length > 0) {
+      if (Date.now() >= nextYieldAt) {
+        await yieldToEventLoop();
+        nextYieldAt = Date.now() + PARSE_TIME_SLICE_MS;
+      }
       const transaction = queue.shift();
       const qty = transaction.quantity;
       const prevPosition = currentPosition;

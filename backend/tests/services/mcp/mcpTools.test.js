@@ -39,6 +39,7 @@ const AIChatContext = require('../../../src/services/aiChatContext');
 const AITraderContext = require('../../../src/services/aiTraderContext');
 const Diary = require('../../../src/models/Diary');
 const Account = require('../../../src/models/Account');
+const db = require('../../../src/config/database');
 const Playbook = require('../../../src/models/Playbook');
 const mcpTools = require('../../../src/services/mcp/mcpTools');
 
@@ -319,5 +320,22 @@ describe('get_trading_vocabulary', () => {
     const without = await run('get_trading_vocabulary', {}, ctx(['trades:read']));
     expect(without.structured.accounts).toBeNull();
     expect(Account.findByUser).toHaveBeenCalledTimes(1);
+  });
+
+  test('adds account identifiers that only exist on trades', async () => {
+    AIChatTradeQuery.getKnownTerms.mockResolvedValue({ symbols: new Set(), strategies: [], setups: [], tags: [] });
+    Account.findByUser.mockResolvedValue([{ account_name: 'Main', account_identifier: 'U123', broker: 'ibkr', trade_count: 4 }]);
+    db.query.mockResolvedValue({ rows: [
+      { account_identifier: 'U123', broker: 'ibkr', trade_count: '4' },
+      { account_identifier: '****2643', broker: 'schwab', trade_count: '12' }
+    ] });
+
+    const { structured, text } = await run('get_trading_vocabulary', {});
+    expect(structured.accounts).toEqual([
+      { name: 'Main', identifier: 'U123', broker: 'ibkr', trades: 4 },
+      { name: null, identifier: '****2643', broker: 'schwab', trades: 12 }
+    ]);
+    expect(db.query.mock.calls[0][1]).toEqual([ctx().userId]);
+    expect(text).toContain('****2643');
   });
 });

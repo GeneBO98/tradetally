@@ -1508,6 +1508,8 @@ let activeFileAnalysisId = 0
 const showDemoDataCta = ref(false)
 
 const popularBrokerOptions = [
+  { value: 'webull', label: 'Webull' },
+  { value: 'papermoney', label: 'paperMoney' },
   { value: 'auto', label: 'Auto-Detect' },
   { value: 'schwab', label: 'Schwab' },
   { value: 'thinkorswim', label: 'thinkorswim' },
@@ -1517,6 +1519,16 @@ const popularBrokerOptions = [
 ]
 
 const brokerGuides = {
+  papermoney: {
+    title: 'thinkorswim paperMoney',
+    badge: 'Simulated trades',
+    steps: [
+      'Open Account Statement in paperMoney and choose your date range.',
+      'Export the statement as CSV with the Filled Orders section intact.',
+      'Check that the report time zone matches the one shown in thinkorswim.'
+    ],
+    warning: 'Use a separate account for simulated trades to keep them out of live results.'
+  },
   auto: {
     title: 'Auto-Detect',
     badge: 'Best first try',
@@ -3564,8 +3576,12 @@ function pollImportStatus(importId) {
           showManualReviewModal.value = true
         }
 
-        // Show actionable help when 0 trades imported
-        if (tradesImported === 0 && duplicatesSkipped === 0) {
+        const duplicateExecutions = diagnostics?.duplicateExecutions || 0
+        if (!tradesImported && !duplicatesSkipped && duplicateExecutions > 0 && !failedTrades.length && !manualReviewItemsForImport.length) {
+          showImportantWarning('Already Imported',
+            `Skipped ${duplicateExecutions} duplicate executions that matched activity in your account. No new trades were added.`,
+            { confirmText: 'OK' })
+        } else if (tradesImported === 0 && duplicatesSkipped === 0) {
           track('import_zero_trades', {
             broker: selectedBroker.value,
             detected_broker: diagnostics?.detectedBroker || 'unknown'
@@ -3931,12 +3947,15 @@ onMounted(async () => {
 
   // Load saved broker preference
   const savedBroker = localStorage.getItem('lastSelectedBroker')
-  if (savedBroker) {
+  const guide = router.currentRoute?.value?.query?.guide
+  if (popularBrokerOptions.some(option => option.value === guide)) {
+    selectedBroker.value = guide
+  } else if (savedBroker) {
     selectedBroker.value = savedBroker
   }
 
   fetchImportRequirements()
-  if (savedBroker?.startsWith('custom:')) {
+  if (selectedBroker.value?.startsWith('custom:')) {
     fetchCustomMappings()
   } else {
     runWhenIdle(() => fetchCustomMappings())

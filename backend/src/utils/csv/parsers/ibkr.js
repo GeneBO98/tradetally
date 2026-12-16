@@ -42,6 +42,14 @@ function parseIBKRAction(explicitAction, quantity) {
 }
 
 
+// IBKR writes futures expiries as YYYYMMDD or YYYYMM, alone in the Expiry
+// column or inside a symbol such as "FESX 20261218 M".
+function parseIBKRFuturesExpiry(value) {
+  const match = String(value || '').match(/(?:^|\D)(20\d{2})(0[1-9]|1[0-2])(?:\d{2})?(?:\D|$)/);
+  if (!match) return null;
+  return { contractMonth: match[2], contractYear: parseInt(match[1], 10) };
+}
+
 function parseIBKRTradeConfirmationInstrumentData(record, fallbackSymbol = '') {
   const read = createIBKRRecordReader(record);
   const symbol = cleanString(read('Symbol') || fallbackSymbol);
@@ -73,11 +81,17 @@ function parseIBKRTradeConfirmationInstrumentData(record, fallbackSymbol = '') {
       extractUnderlyingFromFuturesSymbol(symbol) ||
       symbol;
 
+    // Eurex and other non-CME contracts arrive as "FDXM 20261218 M", which the
+    // symbol parser does not read. Take the contract month from the Expiry
+    // column or the YYYYMMDD in the symbol so the row satisfies the trades
+    // table's futures constraint instead of failing on insert.
+    const expiryContract = parseIBKRFuturesExpiry(expiry) || parseIBKRFuturesExpiry(symbol);
+
     return {
       instrumentType: 'future',
       underlyingAsset,
-      contractMonth: parsedSymbolData.contractMonth || null,
-      contractYear: parsedSymbolData.contractYear || null,
+      contractMonth: parsedSymbolData.contractMonth || expiryContract?.contractMonth || null,
+      contractYear: parsedSymbolData.contractYear || expiryContract?.contractYear || null,
       pointValue: Number.isFinite(multiplier) && multiplier > 0
         ? multiplier
         : (parsedSymbolData.pointValue || getFuturesPointValue(underlyingAsset))

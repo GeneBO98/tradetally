@@ -138,6 +138,9 @@ const validate = (schema) => {
         type: d.type
       }));
       const errorMessages = error.details.map(d => `${d.path.join('.')}: ${d.message}`);
+      const registrationMessage = schema === schemas.register
+        ? fields.map(field => field.message).join(' ')
+        : null;
 
       if (process.env.NODE_ENV !== 'production') {
         console.log('[VALIDATION ERROR]', {
@@ -147,11 +150,11 @@ const validate = (schema) => {
       }
 
       if (isV1Request(req)) {
-        return sendV1Error(res, 400, 'VALIDATION_ERROR', 'Request validation failed', fields);
+        return sendV1Error(res, 400, 'VALIDATION_ERROR', registrationMessage || 'Request validation failed', fields);
       }
 
       return res.status(400).json({
-        error: 'Validation Error',
+        error: registrationMessage || 'Validation Error',
         details: errorMessages.join(', '),
         fields
       });
@@ -184,9 +187,22 @@ const aiProviderSchema = Joi.string().valid('gemini', 'claude', 'openai', 'deeps
 
 const schemas = {
   register: Joi.object({
-    email: emailField.required(),
-    username: Joi.string().pattern(/^[a-zA-Z0-9_-]+$/).min(3).max(30).optional(),
-    password: Joi.string().min(8).required(),
+    email: emailField.required().messages({
+      'any.required': 'Enter your email address.',
+      'string.empty': 'Enter your email address.',
+      'string.email': 'Enter a valid email address, such as name@example.com.',
+      'string.base': 'Enter a valid email address, such as name@example.com.'
+    }),
+    username: Joi.string().pattern(/^[a-zA-Z0-9_-]+$/).min(3).max(30).optional().messages({
+      'string.pattern.base': 'Your username can only contain letters, numbers, underscores, and hyphens.',
+      'string.min': 'Your username must contain at least 3 characters.',
+      'string.max': 'Your username must contain no more than 30 characters.'
+    }),
+    password: Joi.string().min(8).required().messages({
+      'any.required': 'Enter a password with at least 8 characters.',
+      'string.empty': 'Enter a password with at least 8 characters.',
+      'string.min': 'Your password must contain at least 8 characters.'
+    }),
     fullName: Joi.string().max(255).allow(''),
     marketing_consent: Joi.boolean().default(false),
     utm_source: Joi.string().max(255).allow('', null),

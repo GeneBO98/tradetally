@@ -4,6 +4,7 @@ import api from '@/services/api'
 import { setLoggedOut, setSessionAuthToken } from '@/services/api'
 import router from '@/router'
 import { useUiPreferencesStore } from '@/stores/uiPreferences'
+import { registrationErrorMessage } from '@/utils/registrationError'
 
 function hasSessionCookie() {
   if (typeof document === 'undefined') return false
@@ -135,9 +136,11 @@ export const useAuthStore = defineStore('auth', () => {
   async function register(userData) {
     loading.value = true
     error.value = null
+    let accountCreated = false
 
     try {
       const response = await api.post('/auth/register', userData)
+      accountCreated = true
 
       // Auto-login: if backend returned a token, sign in immediately
       const { token: authToken } = response.data
@@ -156,7 +159,9 @@ export const useAuthStore = defineStore('auth', () => {
       // No token means approval-pending — return for the view to handle
       return response.data
     } catch (err) {
-      error.value = err.response?.data?.error || 'Registration failed'
+      error.value = accountCreated
+        ? 'Your account was created, but we couldn’t finish signing you in. Please go to sign in to continue.'
+        : registrationErrorMessage(err)
       throw err
     } finally {
       loading.value = false

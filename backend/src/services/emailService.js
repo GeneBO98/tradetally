@@ -22,6 +22,22 @@ class EmailService {
       console.error('Failed to log email:', err.message);
     }
   }
+  static async sendDesktopLinkEmail(recipient, userId) {
+    const url = new URL('import', process.env.FRONTEND_URL.replace(/\/?$/, '/'));
+    if (!['http:', 'https:'].includes(url.protocol)) return false;
+    const subject = 'Continue your TradeTally import on desktop';
+    const text = `Open this link on your computer and sign in to import your trades.\n\n${url.href}`;
+    const log = { recipient, subject, emailType: 'desktop_link', textBody: text, userId };
+    try {
+      await this.createTransporter().sendMail({ from: this.getTransactionalFromAddress(), to: recipient, subject, text });
+      await this.logEmail({ ...log, status: 'sent' });
+      return true;
+    } catch (error) {
+      await this.logEmail({ ...log, status: 'failed', errorMessage: error.message });
+      return false;
+    }
+  }
+
   static createTransporter() {
     const port = parseInt(process.env.EMAIL_PORT) || 587;
     return nodemailer.createTransport({

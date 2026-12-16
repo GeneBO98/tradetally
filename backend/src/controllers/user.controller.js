@@ -142,6 +142,45 @@ const userController = {
     }
   },
 
+  async sendDesktopLink(req, res, next) {
+    try {
+      const user = await User.findById(req.user.id);
+      if (!user) {
+        return res.status(404).json({ error: 'User not found' });
+      }
+      if (String(user.email || '').toLowerCase() === PROTECTED_EMAIL) {
+        return res.status(403).json({ error: 'Not available on the demo account' });
+      }
+      if (!EmailService.isConfigured() || !process.env.FRONTEND_URL) {
+        return res.status(503).json({ error: 'Email is not available on this server' });
+      }
+
+      const recent = await db.query(
+        `SELECT 1 FROM email_log
+          WHERE user_id = $1
+            AND email_type = 'desktop_link'
+            AND status = 'sent'
+            AND created_at > NOW() - INTERVAL '1 day'
+          LIMIT 1`,
+        [req.user.id]
+      );
+      if (recent.rows.length > 0) {
+        return res.json({ success: true, already_sent: true });
+      }
+
+      const sent = await EmailService.sendDesktopLinkEmail(
+        user.email,
+        user.id
+      );
+      if (!sent) {
+        return res.status(502).json({ error: 'We could not send the email. Please try again later.' });
+      }
+      res.json({ success: true, already_sent: false });
+    } catch (error) {
+      next(error);
+    }
+  },
+
   /**
    * Get onboarding status for first-value banner (is user new and not yet activated?)
    * GET /api/users/onboarding-status
@@ -162,14 +201,18 @@ const userController = {
       const query = `
         SELECT
           (EXISTS(SELECT 1 FROM trades WHERE user_id = $1)
-           OR EXISTS(SELECT 1 FROM import_logs WHERE user_id = $1 AND status = 'completed')) as has_activated
+           OR EXISTS(SELECT 1 FROM import_logs WHERE user_id = $1 AND status = 'completed')) as has_activated,
+          EXISTS(SELECT 1 FROM trades WHERE user_id = $1
+            AND NOT COALESCE('sample'=ANY(tags), false)) AS has_imported
       `;
       const result = await db.query(query, [req.user.id]);
       const hasActivated = Boolean(result.rows[0]?.has_activated);
 
       res.json({
         is_new: isNew,
+        desktop_link_available: Boolean(process.env.FRONTEND_URL && EmailService.isConfigured()),
         has_activated: hasActivated,
+        has_imported: Boolean(result.rows[0]?.has_imported),
         created_at: user.created_at
       });
     } catch (error) {

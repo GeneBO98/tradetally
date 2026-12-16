@@ -89,7 +89,7 @@ describe('mobile registration compatibility', () => {
     expect(next).not.toHaveBeenCalled();
     expect(res.status).toHaveBeenCalledWith(400);
     expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
-      error: 'Validation Error',
+      error: 'Your username can only contain letters, numbers, underscores, and hyphens.',
       fields: expect.arrayContaining([
         expect.objectContaining({
           field: 'username',
@@ -97,5 +97,42 @@ describe('mobile registration compatibility', () => {
         })
       ])
     }));
+  });
+
+  test.each([
+    [{ email: 'invalid', password: 'password123' }, 'Enter a valid email address, such as name@example.com.', 'email', 'string.email'],
+    [{ email: 'web@example.com', password: 'short' }, 'Your password must contain at least 8 characters.', 'password', 'string.min'],
+    [{ password: 'password123' }, 'Enter your email address.', 'email', 'any.required'],
+    [{ email: 'web@example.com' }, 'Enter a password with at least 8 characters.', 'password', 'any.required']
+  ])('explains invalid registration details in the top-level error: %j', (body, message, field, type) => {
+    const { res, next } = runRegistrationValidation(body);
+
+    expect(next).not.toHaveBeenCalled();
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
+      error: message,
+      fields: [expect.objectContaining({ field, type, message })]
+    }));
+  });
+
+  test('includes the readable registration message in the v1 error envelope', () => {
+    const req = {
+      originalUrl: '/api/v1/auth/register',
+      body: { email: 'mobile@example.com', password: 'short' },
+      headers: {},
+      requestId: 'registration-error'
+    };
+    const res = { ...createMockRes(), req };
+
+    validate(schemas.register)(req, res, jest.fn());
+
+    expect(res.json).toHaveBeenCalledWith({
+      error: {
+        code: 'VALIDATION_ERROR',
+        message: 'Your password must contain at least 8 characters.',
+        details: [expect.objectContaining({ field: 'password', type: 'string.min' })]
+      },
+      requestId: 'registration-error'
+    });
   });
 });
