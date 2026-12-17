@@ -25,7 +25,7 @@
           </div>
           <h3 class="heading-card mt-4">Successfully Unsubscribed</h3>
           <p class="mt-2 text-sm text-gray-600 dark:text-gray-400">
-            You've been unsubscribed from marketing emails. You'll still receive important account notifications.
+            You've been unsubscribed from marketing emails. You'll still receive essential service and account notifications (such as security alerts and broker sync issues).
           </p>
           <div class="mt-6">
             <router-link to="/login" class="btn-primary w-full">
@@ -41,7 +41,7 @@
           </div>
           <h3 class="heading-card mt-4">Already Unsubscribed</h3>
           <p class="mt-2 text-sm text-gray-600 dark:text-gray-400">
-            You're already unsubscribed from marketing emails.
+            You're already unsubscribed from marketing emails. Essential service and account notifications will still be sent.
           </p>
           <div class="mt-6">
             <router-link to="/login" class="btn-primary w-full">
@@ -57,7 +57,7 @@
           </div>
           <h3 class="heading-card mt-4">Unsubscribe from Marketing Emails?</h3>
           <p class="mt-2 text-sm text-gray-600 dark:text-gray-400">
-            You'll no longer receive weekly trading summaries or re-engagement emails. Important account notifications will still be sent.
+            You'll no longer receive product updates, weekly trading summaries, promotional offers, or re-engagement emails. Essential service and account notifications (such as security alerts and broker sync issues) will still be sent.
           </p>
           <div class="mt-6 space-y-3">
             <button @click="confirmUnsubscribe" :disabled="processing" class="btn-primary w-full">

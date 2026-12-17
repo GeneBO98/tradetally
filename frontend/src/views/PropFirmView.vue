@@ -179,7 +179,7 @@
     </div>
 
     <!-- Hypothetical challenge (Monte Carlo over the trader's daily P&L) -->
-    <PropChallengeSimulator v-if="!initialLoading" class="mt-8" :profiles="profiles" />
+    <PropChallengeSimulator class="mt-8" :profiles="profiles" />
 
     <!-- Create/Edit modal -->
     <BaseModal v-model="showFormModal" :title="editingProfile ? 'Edit rule profile' : 'Add rule profile'" size="lg">

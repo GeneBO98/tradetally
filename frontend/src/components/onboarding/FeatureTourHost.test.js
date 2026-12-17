@@ -17,18 +17,49 @@ vi.mock('@/stores/auth', () => ({ useAuthStore: () => authState }))
 const track = vi.fn()
 vi.mock('@/composables/useAnalytics', () => ({ useAnalytics: () => ({ track }) }))
 
+const { resolveNextRoute } = vi.hoisted(() => ({
+  resolveNextRoute: vi.fn(async () => ({ name: 'analysis', query: { tab: 'holdings' } }))
+}))
+
 vi.mock('@/constants/featureTours', async (importOriginal) => {
   const actual = await importOriginal()
-  const tours = [{
-    id: 'test-tour',
-    releasedAt: '2026-01-01',
-    title: 'New in TradeTally',
-    summary: 'Two new things.',
-    steps: [
-      { id: 'one', route: { name: 'dashboard' }, target: 'thing-one', title: 'Thing one', body: 'Body one', fallbackBody: 'No data yet' },
-      { id: 'two', route: { name: 'metrics' }, target: 'missing-thing', title: 'Thing two', body: 'Body two', fallbackBody: 'Fallback two' }
-    ]
-  }]
+  const tours = [
+    {
+      id: 'test-tour',
+      releasedAt: '2026-01-01',
+      title: 'New in TradeTally',
+      summary: 'Two new things.',
+      steps: [
+        { id: 'one', route: { name: 'dashboard' }, target: 'thing-one', title: 'Thing one', body: 'Body one', fallbackBody: 'No data yet' },
+        { id: 'two', route: { name: 'metrics' }, target: 'missing-thing', title: 'Thing two', body: 'Body two', fallbackBody: 'Fallback two' }
+      ]
+    },
+    {
+      id: 'perf-tour',
+      releasedAt: '2026-01-02',
+      title: 'Fast tour',
+      summary: 'Tests fast settling, passive spotlighting, and prefetching.',
+      steps: [
+        {
+          id: 'interactive',
+          route: { name: 'metrics' },
+          target: 'late-thing',
+          targetRequiresInteraction: true,
+          title: 'Interactive target',
+          body: 'Anchored body',
+          fallbackBody: 'Interactive fallback'
+        },
+        {
+          id: 'resolved',
+          resolveRoute: resolveNextRoute,
+          target: 'holdings-target',
+          title: 'Holdings target',
+          body: 'Holdings body',
+          fallbackBody: 'Holdings fallback'
+        }
+      ]
+    }
+  ]
   return { ...actual, FEATURE_TOURS: tours, findFeatureTour: id => tours.find(t => t.id === id) || null }
 })
 
@@ -36,6 +67,13 @@ import FeatureTourHost from './FeatureTourHost.vue'
 
 const Dashboard = defineComponent({ render: () => h('div', { 'data-tour': 'thing-one', style: 'width:100px;height:40px' }, 'one') })
 const Metrics = defineComponent({ render: () => h('div', 'metrics page') })
+const Analysis = defineComponent({
+  render() {
+    return this.$route.query.tab === 'holdings'
+      ? h('div', { 'data-tour': 'holdings-target', style: 'width:100px;height:40px' }, 'holdings')
+      : h('div', 'screener')
+  }
+})
 
 function makeRouter() {
   return createRouter({
@@ -43,7 +81,8 @@ function makeRouter() {
     routes: [
       { path: '/', component: Metrics },
       { path: '/dashboard', name: 'dashboard', component: Dashboard },
-      { path: '/metrics', name: 'metrics', component: Metrics }
+      { path: '/metrics', name: 'metrics', component: Metrics },
+      { path: '/analysis', name: 'analysis', component: Analysis }
     ]
   })
 }
@@ -63,13 +102,19 @@ describe('FeatureTourHost', () => {
     vi.clearAllMocks()
     setActivePinia(createPinia())
     api.post.mockResolvedValue({ data: { success: true } })
-    authState.user = { id: 'u1', email: 'trader@example.com', tier: 'free', feature_tours: {} }
+    authState.user = {
+      id: 'u1',
+      email: 'trader@example.com',
+      tier: 'free',
+      feature_tours: { 'perf-tour': { status: 'completed' } }
+    }
     authState.onboardingStep = 0
     authState.showOnboardingModal = false
     authState.proOnboardingStep = 0
     // jsdom has no layout: report a size for elements that have inline sizes.
     vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function () {
-      const sized = this.getAttribute && this.getAttribute('data-tour') === 'thing-one'
+      const tour = this.getAttribute && this.getAttribute('data-tour')
+      const sized = tour === 'thing-one' || tour === 'late-thing' || tour === 'holdings-target'
       return { top: 100, left: 100, width: sized ? 100 : 0, height: sized ? 40 : 0, right: 200, bottom: 140, x: 100, y: 100 }
     })
     Element.prototype.scrollIntoView = vi.fn()
@@ -151,11 +196,11 @@ describe('FeatureTourHost', () => {
 
     vi.useFakeTimers()
     ;[...step.querySelectorAll('button')].find(b => b.textContent.trim() === 'Next').click()
-    await vi.advanceTimersByTimeAsync(6000)
+    await vi.advanceTimersByTimeAsync(500)
     vi.useRealTimers()
     await flushPromises()
 
-    // Step 2 navigates to metrics, never finds its target, shows the fallback
+    // Step 2 navigates to metrics, settles quickly on an idle page, and shows the fallback
     expect(router.currentRoute.value.name).toBe('metrics')
     step = document.querySelector('[data-testid="feature-tour-step"]')
     expect(step.textContent).toContain('Thing two')
@@ -185,7 +230,8 @@ describe('FeatureTourHost', () => {
     wrapper.unmount()
   })
 
-  it('Dismiss on the prompt saves without starting the tour', async () => {
+  it('Dismiss saves without offering another unseen tour', async () => {
+    authState.user.feature_tours = {}
     const router = makeRouter()
     const wrapper = await mountHost(router, '/dashboard')
     ;[...document.querySelectorAll('[data-testid="feature-tour-prompt"] button')].find(b => b.textContent.trim() === 'Dismiss').click()
@@ -205,6 +251,55 @@ describe('FeatureTourHost', () => {
     expect(api.delete).toHaveBeenCalledWith('/users/feature-tours/test-tour')
     expect(router.currentRoute.value.query.tour).toBeUndefined()
     expect(document.querySelector('[data-testid="feature-tour-step"]').textContent).toContain('Thing one')
+    wrapper.unmount()
+  })
+
+  it('skips blocking wait for interaction-gated targets, spotlights passively, prefetches resolveRoute, and navigates query tabs', async () => {
+    authState.user = {
+      id: 'u1',
+      email: 'trader@example.com',
+      tier: 'pro',
+      feature_tours: { 'test-tour': { status: 'completed' } }
+    }
+    const router = makeRouter()
+    const wrapper = await mountHost(router, '/analysis')
+    expect(document.querySelector('[data-testid="feature-tour-prompt"]')).toBeNull()
+    await router.push('/dashboard')
+    await flushPromises()
+
+    // Start perf-tour directly via prompt
+    const prompt = document.querySelector('[data-testid="feature-tour-prompt"]')
+    ;[...prompt.querySelectorAll('button')].find(b => b.textContent.includes('Show me')).click()
+    await flushPromises()
+
+    // Step 1 has targetRequiresInteraction: true, so it settles immediately without waiting
+    let step = document.querySelector('[data-testid="feature-tour-step"]')
+    expect(step.textContent).toContain('Interactive target')
+    expect(step.textContent).toContain('Interactive fallback')
+    expect(document.querySelector('[data-testid="feature-tour-spotlight"]')).toBeNull()
+
+    // Next step's resolveRoute was already prefetched while on step 1
+    expect(resolveNextRoute).toHaveBeenCalledTimes(1)
+
+    // When the user reveals the target later, the passive observer spotlights it live
+    const lateEl = document.createElement('div')
+    lateEl.setAttribute('data-tour', 'late-thing')
+    document.body.appendChild(lateEl)
+    await flushPromises()
+    expect(document.querySelector('[data-testid="feature-tour-spotlight"]')).not.toBeNull()
+    expect(step.textContent).toContain('Anchored body')
+
+    // Navigate back to /analysis (default tab) before advancing to step 2 (query tab=holdings)
+    await router.push('/analysis')
+    await flushPromises()
+
+    // Step 2 reuses the prefetched resolveRoute result and switches to ?tab=holdings
+    ;[...step.querySelectorAll('button')].find(b => b.textContent.trim() === 'Next').click()
+    await flushPromises()
+    expect(resolveNextRoute).toHaveBeenCalledTimes(1)
+    expect(router.currentRoute.value.name).toBe('analysis')
+    expect(router.currentRoute.value.query.tab).toBe('holdings')
+    expect(document.querySelector('[data-testid="feature-tour-spotlight"]')).not.toBeNull()
     wrapper.unmount()
   })
 })
