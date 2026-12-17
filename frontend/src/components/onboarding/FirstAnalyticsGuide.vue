@@ -16,7 +16,7 @@
       <p ref="done" role="status" tabindex="-1">Dashboard tour complete. Continue below when you’re ready.</p>
       <button type="button" class="btn-link mt-2" @click="reset">Change level</button>
     </template>
-    <section v-else class="popover fixed bottom-4 left-4 right-4 z-40 mx-auto max-w-md p-3" aria-label="Dashboard metrics tour" @keydown.esc.stop="finish">
+    <section v-else class="popover fixed z-40 p-3" :class="cardPlacement.className" :style="cardPlacement.style" aria-label="Dashboard metrics tour" data-testid="metric-tour-card" @keydown.esc.stop="finish">
       <div class="flex items-center justify-between gap-2">
         <p class="text-xs text-gray-600 dark:text-gray-400">Dashboard metrics · {{ index + 1 }} of {{ steps.length }}</p>
         <button type="button" class="btn-ghost btn-sm" @click="finish">Close</button>
@@ -42,6 +42,13 @@ import { useCurrencyFormatter } from '@/composables/useCurrencyFormatter'
 const { formatSignedCurrency } = useCurrencyFormatter()
 const props = defineProps({ summary: { type: Object, default: null }, rMode: Boolean })
 const emit = defineEmits(['highlight'])
+// Anchor the card to the spotlit metric so it is seen on large screens.
+const NARROW_VIEWPORT = 640
+const VIEWPORT_MARGIN = 16
+const CARD_GAP = 12
+const CARD_WIDTH = 448
+const CARD_ROOM = 200
+const SPOTLIGHT_OUTSET = 5
 const levels = [
   { id: 'beginner', label: 'Beginner' },
   { id: 'intermediate', label: 'Intermediate' },
@@ -67,17 +74,84 @@ const steps = computed(() => level.value === 'intermediate'
   : metrics.value)
 const metric = computed(() => steps.value[index.value])
 const target = computed(() => level.value && !finished.value ? metric.value?.id : null)
+const targetRect = ref(null)
+const viewport = ref({ width: window.innerWidth, height: window.innerHeight })
+let targetEl = null
+let resizeObserver = null
+let frame = 0
+
+const DOCKED = { className: 'bottom-4 left-4 right-4 mx-auto max-w-md', style: {} }
+const cardPlacement = computed(() => {
+  const { width: vw, height: vh } = viewport.value
+  const r = targetRect.value
+  // Phones, a missing target, or one scrolled out of view: dock at the bottom
+  // so Next and Close stay reachable.
+  if (vw < NARROW_VIEWPORT || !r || r.top + r.height < 0 || r.top > vh) return DOCKED
+  const width = Math.min(CARD_WIDTH, vw - VIEWPORT_MARGIN * 2)
+  const left = Math.min(Math.max(r.left, VIEWPORT_MARGIN), vw - width - VIEWPORT_MARGIN)
+  const below = r.top + r.height + SPOTLIGHT_OUTSET + CARD_GAP
+  const above = r.top - SPOTLIGHT_OUTSET - CARD_GAP
+  const style = { width: `${width}px`, left: `${left}px` }
+  if (vh - below >= CARD_ROOM) style.top = `${below}px`
+  else if (above >= CARD_ROOM) style.bottom = `${vh - above}px`
+  else return DOCKED
+  return { className: '', style }
+})
+
+function measure() {
+  viewport.value = { width: window.innerWidth, height: window.innerHeight }
+  const rect = targetEl?.isConnected ? targetEl.getBoundingClientRect() : null
+  targetRect.value = rect && rect.width > 0 && rect.height > 0
+    ? { top: rect.top, left: rect.left, width: rect.width, height: rect.height }
+    : null
+}
+
+function scheduleMeasure() {
+  if (frame) return
+  frame = requestAnimationFrame(() => {
+    frame = 0
+    measure()
+  })
+}
+
+function release() {
+  targetEl = null
+  targetRect.value = null
+  resizeObserver?.disconnect()
+  resizeObserver = null
+  if (frame) cancelAnimationFrame(frame)
+  frame = 0
+  window.removeEventListener('scroll', scheduleMeasure, { capture: true })
+  window.removeEventListener('resize', scheduleMeasure)
+}
+
+function attach(el) {
+  release()
+  if (!el) return
+  targetEl = el
+  window.addEventListener('scroll', scheduleMeasure, { passive: true, capture: true })
+  window.addEventListener('resize', scheduleMeasure, { passive: true })
+  if (typeof ResizeObserver !== 'undefined') {
+    resizeObserver = new ResizeObserver(scheduleMeasure)
+    resizeObserver.observe(el)
+  }
+  measure()
+}
 
 watch(target, async (id, _old, onCleanup) => {
   let active = true
   onCleanup(() => { active = false })
   emit('highlight', id)
-  if (!id) return
+  if (!id) {
+    release()
+    return
+  }
   await nextTick()
   if (!active) return
   const highlighted = document.querySelector(`[data-onboarding-metric="${id}"][data-metric-spotlight]`)
   const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches
   highlighted?.scrollIntoView?.({ block: 'center', behavior: reduceMotion ? 'auto' : 'smooth' })
+  attach(highlighted)
   heading.value?.focus({ preventScroll: true })
 })
 
@@ -99,5 +173,8 @@ async function finish() {
   done.value?.focus()
 }
 
-onBeforeUnmount(() => emit('highlight', null))
+onBeforeUnmount(() => {
+  release()
+  emit('highlight', null)
+})
 </script>
