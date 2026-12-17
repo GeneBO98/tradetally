@@ -199,7 +199,7 @@
                   Marketing Emails
                 </label>
                 <p class="text-xs text-gray-500 dark:text-gray-400 mt-1.5 leading-relaxed">
-                  Receive weekly trading summaries, product tips, trial reminders, review requests, and re-engagement emails
+                  Receive product updates, weekly trading summaries, tips, promotional offers, and re-engagement emails
                 </p>
               </div>
               <label class="relative inline-flex items-center cursor-pointer flex-shrink-0">
@@ -244,8 +244,8 @@
             <div class="text-sm text-primary-800 dark:text-primary-300">
               <p class="font-medium mb-1">About Notifications</p>
               <p class="text-xs">
-                Notification preferences control in-app and push notifications. Email preferences control marketing messages.
-                Critical security and account emails may still be sent regardless of these settings.
+                Notification preferences control in-app and push notifications. Email preferences control marketing and promotional emails.
+                Essential service and account notifications—such as security alerts and broker sync issues—will still be sent even if you opt out.
               </p>
             </div>
           </div>
