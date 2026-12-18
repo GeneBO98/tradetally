@@ -337,6 +337,74 @@ class MAEEstimator {
     return this.normalizeCandles(filteredCandles);
   }
 
+  static validateStockPriceSanity(trade, candles) {
+    const entryPrice = Number(trade.entry_price);
+    if (!Number.isFinite(entryPrice) || entryPrice <= 0 || !candles.length) return;
+    const first = candles[0];
+    const refPrice = Number.isFinite(first.open) && first.open > 0 ? first.open : first.close;
+    if (!Number.isFinite(refPrice) || refPrice <= 0) return;
+
+    // Reject unadjusted reverse splits or recycled tickers whose bar prices
+    // diverge drastically from the trade's recorded entry price.
+    const relativeDifference = Math.abs(refPrice - entryPrice) / entryPrice;
+    if (relativeDifference > 0.5) {
+      throw new Error(
+        `Yahoo stock candle price differs from ${trade.symbol} entry price by ${(relativeDifference * 100).toFixed(1)}%`
+      );
+    }
+  }
+
+  static async getYahooStockCandles(trade, startTime, endTime) {
+    if (!yahooFinance.isEnabled()) {
+      throw new Error('Yahoo Finance stock fallback is disabled');
+    }
+
+    const startMs = new Date(startTime).getTime();
+    const endMs = new Date(endTime).getTime();
+    const durationMinutes = (endMs - startMs) / 60000;
+    const requestedResolution = this.getResolutionForTrade(startTime, endTime);
+    const effectiveResolution = yahooFinance.effectiveResolution(requestedResolution, startTime);
+
+    // Never fabricate intraday (<24h) MAE/MFE from a full-day high/low candle.
+    if (durationMinutes < 1440 && effectiveResolution === 'D') {
+      throw new Error(`Yahoo Finance intraday candles are unavailable for ${trade.symbol} (${startTime})`);
+    }
+
+    const yahooSymbol = yahooFinance.getYahooSymbol(trade.symbol);
+    const candles = await yahooFinance.fetchCandles(yahooSymbol, startTime, endTime, effectiveResolution, {
+      spanHoldingPeriod: true
+    });
+
+    const fromSeconds = Math.floor(startMs / 1000);
+    const toSeconds = Math.floor(endMs / 1000);
+    let filteredCandles;
+
+    if (effectiveResolution === 'D') {
+      const startDay = new Date(startMs).toISOString().slice(0, 10);
+      const endDay = new Date(endMs).toISOString().slice(0, 10);
+      filteredCandles = candles.filter((candle) => {
+        const day = new Date(candle.time * 1000).toISOString().slice(0, 10);
+        return day >= startDay && day <= endDay;
+      });
+    } else {
+      const barSeconds = Number(effectiveResolution) * 60;
+      filteredCandles = candles.filter(candle => candle.time >= fromSeconds && candle.time <= toSeconds);
+      // Include the enclosing bar when a short hold sits inside a single 5m/15m/60m bar.
+      if (!filteredCandles.length && Number.isFinite(barSeconds) && barSeconds > 0) {
+        filteredCandles = candles.filter(
+          candle => candle.time <= toSeconds && (candle.time + barSeconds) >= fromSeconds
+        );
+      }
+    }
+
+    if (!filteredCandles.length) {
+      throw new Error(`No Yahoo Finance candles within the trade window for ${trade.symbol}`);
+    }
+
+    this.validateStockPriceSanity(trade, filteredCandles);
+    return this.normalizeCandles(filteredCandles);
+  }
+
   static async getCandlesForExcursion(trade, startTime, endTime) {
     const instrumentType = trade.instrument_type || trade.instrumentType || 'stock';
 
@@ -367,7 +435,20 @@ class MAEEstimator {
     const resolution = this.getResolutionForTrade(startTime, endTime);
     const from = Math.floor(new Date(startTime).getTime() / 1000);
     const to = Math.floor(new Date(endTime).getTime() / 1000);
-    return finnhub.getStockCandles(trade.symbol, resolution, from, to);
+    try {
+      const candles = await finnhub.getStockCandles(trade.symbol, resolution, from, to);
+      const normalized = this.normalizeCandles(candles);
+      if (normalized && normalized.c && normalized.c.length > 0) {
+        return normalized;
+      }
+      throw new Error(`No Finnhub candle data available for ${trade.symbol}`);
+    } catch (error) {
+      if (instrumentType !== 'stock' || !yahooFinance.isEnabled()) {
+        throw error;
+      }
+      console.warn(`[MAE/MFE] Finnhub unavailable for ${trade.symbol}; trying Yahoo Finance: ${error.message}`);
+      return this.getYahooStockCandles(trade, startTime, endTime);
+    }
   }
 
   /**
