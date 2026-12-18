@@ -705,3 +705,48 @@ describe('pnlEngine.computeTradePnl leg-type precedence', () => {
     nearly(aggregate.pnl, 100);
   });
 });
+
+describe('pnlEngine.computeTradePnl closing fill that carries its entry', () => {
+  // The Questrade parser records a partial close as one fill holding the
+  // position's entryTime/entryPrice beside its own exitTime/exitPrice, with no
+  // price or datetime. Pricing and dating it by the entry fields made the
+  // partial close worth nothing and booked it on the entry day.
+  const fixture = require('../../../tests/fixtures/trading-calculation-contracts.json').questrade_partial_close;
+
+  test('the partial close is priced and dated by its exit', () => {
+    const { aggregate, annotatedExecutions } = computeTradePnl({
+      side: 'long',
+      instrumentType: 'stock',
+      executions: fixture.executions,
+      timezone: 'UTC'
+    });
+
+    // 40 x (12 - 10) + 60 x (11 - 10) - 3 commissions
+    nearly(aggregate.pnl, fixture.expected_pnl);
+    nearly(aggregate.exit_price, fixture.expected_exit_price);
+    expect(aggregate.is_fully_closed).toBe(true);
+    nearly(annotatedExecutions[1].realized_pnl, fixture.partial_pnl);
+    expect(annotatedExecutions[1].exit_date).toBe(fixture.partial_exit_date);
+  });
+
+  test('a short partial cover is priced by its exit', () => {
+    const { aggregate } = computeTradePnl({
+      side: 'short',
+      instrumentType: 'stock',
+      executions: [
+        { entryTime: '2025-12-01T10:00:00Z', entryPrice: 10, quantity: 100, side: 'short' },
+        {
+          entryTime: '2025-12-01T10:00:00Z', entryPrice: 10,
+          exitTime: '2025-12-02T10:00:00Z', exitPrice: 8,
+          quantity: 50, side: 'buy'
+        },
+        { exitTime: '2025-12-03T10:00:00Z', exitPrice: 9, quantity: 50, side: 'buy' }
+      ],
+      timezone: 'UTC'
+    });
+
+    // 50 x (10 - 8) + 50 x (10 - 9)
+    nearly(aggregate.pnl, 150);
+    expect(aggregate.exit_time).toBe('2025-12-03T10:00:00Z');
+  });
+});

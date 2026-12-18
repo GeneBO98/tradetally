@@ -43,13 +43,19 @@ function multiplierFor(instrumentType, contractSize, pointValue) {
   return 1;
 }
 
-function getExecutionTimestamp(execution) {
-  return execution.datetime
-      || execution.entryTime
-      || execution.entry_time
-      || execution.exitTime
-      || execution.exit_time
-      || null;
+// A closing fill can carry its position's entryTime/entryPrice beside its own
+// exitTime/exitPrice (Questrade partial closes). Read a fill's own side first.
+function getExecutionTimestamp(execution, opening = true) {
+  if (execution.datetime) return execution.datetime;
+  const entry = execution.entryTime || execution.entry_time;
+  const exit = execution.exitTime || execution.exit_time;
+  return (opening ? entry || exit : exit || entry) || null;
+}
+
+function getExecutionPrice(execution, opening) {
+  const entry = execution.entryPrice ?? execution.entry_price;
+  const exit = execution.exitPrice ?? execution.exit_price;
+  return parseNumeric(execution.price ?? (opening ? entry ?? exit : exit ?? entry));
 }
 
 function parseTimestampMs(value) {
@@ -336,13 +342,11 @@ function processFillBased(input, executions, timezone, tradeId) {
   });
 
   const sorted = [...annotated].sort((a, b) => {
-    const aMs = parseTimestampMs(getExecutionTimestamp(a));
-    const bMs = parseTimestampMs(getExecutionTimestamp(b));
+    const aOpening = isOpeningFill(deriveAction(a, side), side);
+    const bOpening = isOpeningFill(deriveAction(b, side), side);
+    const aMs = parseTimestampMs(getExecutionTimestamp(a, aOpening));
+    const bMs = parseTimestampMs(getExecutionTimestamp(b, bOpening));
     if (aMs !== bMs) return aMs - bMs;
-    const aAction = deriveAction(a, side);
-    const bAction = deriveAction(b, side);
-    const aOpening = isOpeningFill(aAction, side);
-    const bOpening = isOpeningFill(bAction, side);
     if (aOpening && !bOpening) return -1;
     if (!aOpening && bOpening) return 1;
     return a._originalIndex - b._originalIndex;
@@ -364,19 +368,13 @@ function processFillBased(input, executions, timezone, tradeId) {
 
   for (const execution of sorted) {
     const qty = Math.abs(parseNumeric(execution.quantity) || 0);
-    const price = parseNumeric(
-      execution.price ??
-      execution.entryPrice ??
-      execution.entry_price ??
-      execution.exitPrice ??
-      execution.exit_price
-    );
     const action = deriveAction(execution, side);
+    const opening = isOpeningFill(action, side);
+    const price = getExecutionPrice(execution, opening);
     const commission = parseNumeric(execution.commission) || 0;
     const fees = parseNumeric(execution.fees) || 0;
     const totalCost = commission + fees;
-    const timestamp = getExecutionTimestamp(execution);
-    const opening = isOpeningFill(action, side);
+    const timestamp = getExecutionTimestamp(execution, opening);
 
     totalCommission += commission;
     totalFees += fees;
