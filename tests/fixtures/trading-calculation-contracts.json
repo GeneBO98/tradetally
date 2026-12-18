@@ -1,4 +1,13 @@
 {
+  "webull_fractional_exit": {
+    "opening_quantity": "0.3",
+    "partial_quantity": "0.1",
+    "final_quantity": "0.2",
+    "entry_price": "200",
+    "partial_price": "210",
+    "final_price": "215",
+    "expected_pnl": 4
+  },
   "tradingview_paper_quantities": [
     { "qty": "0.05", "quantity": 0.05, "pnl": 50 },
     { "qty": "1.5", "quantity": 1.5, "pnl": 1500 },

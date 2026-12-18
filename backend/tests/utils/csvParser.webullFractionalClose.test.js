@@ -29,6 +29,23 @@ function context() {
 }
 
 describe('Webull fractional share round trips', () => {
+  test('keeps a partial exit open until the remaining shares are sold', async () => {
+    const fixture = require('../../../tests/fixtures/trading-calculation-contracts.json').webull_fractional_exit;
+    const rows = [
+      row('Buy', fixture.opening_quantity, fixture.entry_price, '11/14/2025 10:00:00 EST'),
+      row('Sell', fixture.partial_quantity, fixture.partial_price, '11/14/2025 10:05:00 EST')
+    ];
+    const partial = await parseWebullTransactions(rows, {}, context());
+    expect(partial).toHaveLength(1);
+    expect(partial[0].exitTime).toBeNull();
+
+    rows.push(row('Sell', fixture.final_quantity, fixture.final_price, '11/14/2025 10:10:00 EST'));
+    const closed = await parseWebullTransactions(rows, {}, context());
+    expect(closed).toHaveLength(1);
+    expect(closed[0].exitTime).toBeTruthy();
+    expect(closed[0].pnl).toBeCloseTo(fixture.expected_pnl, 8);
+  });
+
   test('closes a long position built from fractional fills', async () => {
     const trades = await parseWebullTransactions([
       row('Buy', '0.1', '200.00', '11/14/2025 10:00:00 EST'),
