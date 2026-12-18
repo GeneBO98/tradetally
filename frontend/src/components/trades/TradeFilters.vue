@@ -308,6 +308,8 @@
       </div>
     </div>
 
+    <slot />
+
     <!-- Advanced filters toggle -->
     <div v-if="!periodOnly" class="pt-2">
       <button
@@ -868,9 +870,11 @@ const props = defineProps({
   // duplicate (non-functional) date picker only caused confusion (issue #350).
   hideTimePeriod: { type: Boolean, default: false },
   // The simulator accepts only dates and the global account. Keep other saved filters intact.
-  periodOnly: { type: Boolean, default: false }
+  periodOnly: { type: Boolean, default: false },
+  // Panels that stay mounted restore the applied settings when dismissed.
+  dialogOpen: { type: Boolean, default: false }
 })
-const emit = defineEmits(['filter'])
+const emit = defineEmits(['filter', 'reset'])
 const route = useRoute()
 const router = useRouter()
 const tradesStore = useTradesStore()
@@ -892,8 +896,10 @@ function applyPeriodPreset() {
     filters.value.startDate = range.start_date
     filters.value.endDate = range.end_date
   }
+}
 
-  // Save selected period to localStorage
+// Choosing a period edits the draft. Persist only after Apply.
+function savePeriod() {
   try {
     localStorage.setItem('tradeFiltersPeriod', selectedPeriod.value)
     uiPreferencesStore.notifyChanged('tradeFiltersPeriod', selectedPeriod.value)
@@ -1219,6 +1225,16 @@ function loadInitialFilters() {
 }
 
 const filters = ref(loadInitialFilters())
+let beforeEdit = null
+watch(() => props.dialogOpen, open => {
+  if (open) {
+    beforeEdit = { period: selectedPeriod.value, filters: JSON.parse(JSON.stringify(filters.value)) }
+  } else if (beforeEdit) {
+    selectedPeriod.value = beforeEdit.period
+    filters.value = beforeEdit.filters
+    beforeEdit = null
+  }
+})
 
 // Helper methods for multi-select dropdowns
 function getSelectedStrategyText() {
@@ -1479,6 +1495,8 @@ const activeAdvancedCount = computed(() => {
 
 function applyFilters() {
   if (selectedPeriod.value !== 'custom') applyPeriodPreset()
+  savePeriod()
+  beforeEdit = null
   console.log('[TradeFilters] applyFilters called')
   filters.value.accounts = selectedAccount.value || ''
   console.log('[TradeFilters] Current filters.value:', JSON.stringify(filters.value))
@@ -1610,6 +1628,7 @@ function applyFilters() {
 }
 
 function resetFilters() {
+  emit('reset')
   // Reset to defaults
   filters.value = { ...defaultFilters }
 

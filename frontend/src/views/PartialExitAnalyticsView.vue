@@ -1,58 +1,35 @@
 <template>
   <div class="content-wrapper py-8">
-    <!-- Header -->
-    <div class="mb-8">
-      <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 class="heading-page">Partial Exit Analytics</h1>
-          <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
-            Analyze how each partial exit level performs across your trades.
-          </p>
-        </div>
-      </div>
-    </div>
-
     <StickyFilterBar
       v-model:overlay-open="filterOverlayOpen"
       :filters="filters"
-      :anchor="filterCardRef"
+      :anchor="titleRowRef"
       :extra-chips="partialChips"
       overlay
-    />
-
-    <!-- Filters -->
-    <div ref="filterCardRef" class="card mb-6">
-      <div class="card-body">
-        <!-- Moves into the sticky bar's overlay while it is open
-             (same instance, so filter state is shared) -->
-        <Teleport defer :to="`#${FILTER_OVERLAY_TARGET}`" :disabled="!filterOverlayOpen">
-          <TradeFilters @filter="handleFilter" />
-        </Teleport>
-
-        <!-- Partial-specific filters -->
-        <div class="mt-4 border-t border-gray-200 dark:border-gray-700 pt-4">
-          <div class="flex flex-wrap items-center gap-4">
-            <div class="flex items-center gap-2">
-              <label class="text-sm font-medium text-gray-700 dark:text-gray-300">Min Partials:</label>
-              <div class="w-20">
-                <BaseSelect v-model="minPartials" :options="partialsOptions" placeholder="Any" @change="loadData" />
-              </div>
-            </div>
-            <div class="flex items-center gap-2">
-              <label class="text-sm font-medium text-gray-700 dark:text-gray-300">Max Partials:</label>
-              <div class="w-20">
-                <BaseSelect v-model="maxPartials" :options="partialsOptions" placeholder="Any" @change="loadData" />
-              </div>
-            </div>
-            <div class="flex items-center gap-2">
-              <label class="text-sm font-medium text-gray-700 dark:text-gray-300">Min Eligible Trades:</label>
-              <div class="w-20">
-                <BaseSelect v-model="minEligibleTrades" :options="eligibleTradesOptions" />
-              </div>
-            </div>
-          </div>
+      keep-mounted
+    >
+      <TradeFilters :dialog-open="filterOverlayOpen" @filter="handleFilter" @reset="resetPartials">
+        <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          <label v-for="field in partialFields" :key="field.key">
+            <span class="label">{{ field.label }}</span>
+            <select v-model="draftPartials[field.key]" class="input">
+              <option :value="field.empty">Any</option>
+              <option v-for="value in field.options" :key="value" :value="value">{{ value }}</option>
+            </select>
+          </label>
         </div>
+      </TradeFilters>
+    </StickyFilterBar>
+
+    <div ref="titleRowRef" class="mb-6 flex flex-wrap items-end justify-between gap-4">
+      <div>
+        <h1 class="heading-page">Partial Exit Analytics</h1>
+        <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
+          Analyze how each partial exit level performs across your trades.
+        </p>
       </div>
+      <FilterButton :open="filterOverlayOpen" :filters="filters" :has-active-filters="partialChips.length > 0"
+        @click="filterOverlayOpen = true" />
     </div>
 
     <!-- Full page spinner only on initial load -->
@@ -94,8 +71,8 @@
       <!-- No data state -->
       <div v-if="filteredPartials.length === 0" class="card card-body text-center">
         <p class="text-gray-500 dark:text-gray-400">
-          {{ analytics.partials?.length > 0 && minEligibleTrades > 0
-            ? `No partial levels have ${minEligibleTrades}+ eligible trades. Try lowering the threshold.`
+          {{ analytics.partials?.length > 0 && partials.minEligibleTrades > 0
+            ? `No partial levels have ${partials.minEligibleTrades}+ eligible trades. Try lowering the threshold.`
             : 'No partial exit data found. This analysis requires trades with at least 2 exit executions.' }}
         </p>
       </div>
@@ -232,8 +209,8 @@ import { resolveMonthlyFilterParams } from '@/utils/datePresets'
 import { ref, computed, onMounted, watch } from 'vue'
 import api from '@/services/api'
 import TradeFilters from '@/components/trades/TradeFilters.vue'
-import StickyFilterBar, { FILTER_OVERLAY_TARGET } from '@/components/common/StickyFilterBar.vue'
-import BaseSelect from '@/components/common/BaseSelect.vue'
+import FilterButton from '@/components/common/FilterButton.vue'
+import StickyFilterBar from '@/components/common/StickyFilterBar.vue'
 import { useGlobalAccountFilter } from '@/composables/useGlobalAccountFilter'
 import { formatDecimal } from '@/utils/formatters'
 import { formatR as formatRBase } from '@/utils/rFormat'
@@ -241,16 +218,10 @@ import { formatR as formatRBase } from '@/utils/rFormat'
 const { selectedAccount } = useGlobalAccountFilter()
 
 const partialsOptions = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
-const eligibleTradesOptions = [
-  { value: 0, label: 'Any' },
-  { value: 2, label: '2' },
-  { value: 3, label: '3' },
-  { value: 5, label: '5' },
-  { value: 10, label: '10' },
-  { value: 15, label: '15' },
-  { value: 20, label: '20' },
-  { value: 25, label: '25' },
-  { value: 50, label: '50' }
+const partialFields = [
+  { key: 'minPartials', label: 'Min Partials', options: partialsOptions, empty: '' },
+  { key: 'maxPartials', label: 'Max Partials', options: partialsOptions, empty: '' },
+  { key: 'minEligibleTrades', label: 'Min Eligible Trades', options: [2, 3, 5, 10, 15, 20, 25, 50], empty: 0 }
 ]
 
 const loading = ref(false)
@@ -258,33 +229,44 @@ const initialLoading = ref(true)
 const error = ref(null)
 const analytics = ref({ partials: [], total_trades: 0, max_partials: 0 })
 const filters = ref({})
-const minPartials = ref('')
-const maxPartials = ref('')
-const minEligibleTrades = ref(0)
+const defaultPartials = { minPartials: '', maxPartials: '', minEligibleTrades: 0 }
+const partials = ref({ ...defaultPartials })
+const draftPartials = ref({ ...defaultPartials })
+function resetPartials() {
+  draftPartials.value = { ...defaultPartials }
+}
 
 const filteredPartials = computed(() => {
   if (!analytics.value.partials) return []
-  if (minEligibleTrades.value <= 0) return analytics.value.partials
-  return analytics.value.partials.filter(p => p.eligible_trades >= minEligibleTrades.value)
+  if (partials.value.minEligibleTrades <= 0) return analytics.value.partials
+  return analytics.value.partials.filter(p => p.eligible_trades >= partials.value.minEligibleTrades)
 })
 
 const filterOverlayOpen = ref(false)
-const filterCardRef = ref(null)
+const titleRowRef = ref(null)
+watch(filterOverlayOpen, open => {
+  if (open) draftPartials.value = { ...partials.value }
+})
 
 // The page's own partial-count controls, shown alongside the trade filters
 const partialChips = computed(() => {
-  const min = minPartials.value
-  const max = maxPartials.value
+  const min = partials.value.minPartials
+  const max = partials.value.maxPartials
   const chips = []
   if (min !== '' && min != null && max !== '' && max != null) chips.push(`Partials: ${min} to ${max}`)
   else if (min !== '' && min != null) chips.push(`Partials: ${min}+`)
   else if (max !== '' && max != null) chips.push(`Partials: up to ${max}`)
-  if (Number(minEligibleTrades.value) > 0) chips.push(`Min ${minEligibleTrades.value} trades per level`)
+  if (Number(partials.value.minEligibleTrades) > 0) chips.push(`Min ${partials.value.minEligibleTrades} trades per level`)
   return chips
 })
 
+let restoredFilters = false
 const handleFilter = (newFilters) => {
-  filterOverlayOpen.value = false
+  restoredFilters = true
+  if (filterOverlayOpen.value) {
+    partials.value = { ...draftPartials.value }
+    filterOverlayOpen.value = false
+  }
   filters.value = newFilters
   loadData()
 }
@@ -297,11 +279,11 @@ const loadData = async () => {
     if (selectedAccount.value) {
       params.accounts = selectedAccount.value
     }
-    if (minPartials.value) {
-      params.minPartials = minPartials.value
+    if (partials.value.minPartials) {
+      params.minPartials = partials.value.minPartials
     }
-    if (maxPartials.value) {
-      params.maxPartials = maxPartials.value
+    if (partials.value.maxPartials) {
+      params.maxPartials = partials.value.maxPartials
     }
 
     const response = await api.get('/trades/analytics/partial-exits', { params })
@@ -336,12 +318,8 @@ const formatR = (value) => {
   return formatRBase(value)
 }
 
-watch(selectedAccount, () => {
-  console.log('[PARTIAL-EXIT] Global account filter changed')
-  loadData()
-})
-
+// TradeFilters restores saved filters on mount and forwards global account changes.
 onMounted(() => {
-  loadData()
+  if (!restoredFilters) loadData()
 })
 </script>

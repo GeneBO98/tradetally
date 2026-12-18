@@ -1,5 +1,17 @@
 <template>
     <div class="content-wrapper py-5">
+        <StickyFilterBar
+            v-if="hasAccess"
+            v-model:overlay-open="filterOverlayOpen"
+            :filters="visibleFilters"
+            :anchor="filterCardRef"
+            :compact-overlay="activeBehavioralTab === 'simulator'"
+            overlay
+            keep-mounted
+        >
+            <TradeFilters :dialog-open="filterOverlayOpen" v-if="!initialLoading" :period-only="activeBehavioralTab === 'simulator'" @filter="handleFilter" />
+        </StickyFilterBar>
+
         <!-- Back Button and Title -->
         <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
             <div class="flex items-center gap-2">
@@ -10,11 +22,7 @@
             </div>
             <div v-if="hasAccess && !initialLoading" ref="filterCardRef" class="ml-auto flex items-center gap-2">
                 <span class="text-data-secondary">{{ dateRangeLabel }}</span>
-                <button type="button" class="btn-secondary btn-sm" aria-haspopup="dialog"
-                    :aria-expanded="filterOverlayOpen" @click="filterOverlayOpen = true">
-                    <FunnelIcon class="mr-1.5 h-4 w-4" aria-hidden="true" />
-                    Filters
-                </button>
+                <FilterButton class="btn-sm" :open="filterOverlayOpen" :filters="visibleFilters" @click="filterOverlayOpen = true" />
             </div>
         </div>
 
@@ -29,15 +37,6 @@
             description="Detect revenge trading, overtrading, and FOMO patterns. Understand your psychological edge."
             cta-label="Next: Watchlists"
             cta-route="markets"
-        />
-
-        <StickyFilterBar
-            v-if="hasAccess"
-            v-model:overlay-open="filterOverlayOpen"
-            :filters="visibleFilters"
-            :anchor="filterCardRef"
-            :compact-overlay="activeBehavioralTab === 'simulator'"
-            overlay
         />
 
         <!-- Initial Loading State - only shows on first load -->
@@ -62,11 +61,6 @@
                     >
                 </div>
             </div>
-            <!-- Both filter buttons open the same panel, preserving its state between visits. -->
-            <Teleport v-if="hasAccess" defer :to="`#${FILTER_OVERLAY_TARGET}`">
-                <TradeFilters :period-only="activeBehavioralTab === 'simulator'" @filter="handleFilter" />
-            </Teleport>
-
             <!-- Section Tabs -->
             <div class="border-b border-gray-200 dark:border-gray-700">
                 <nav class="-mb-px flex space-x-3 overflow-x-auto sm:space-x-8" aria-label="Behavioral analytics sections">
@@ -1494,7 +1488,7 @@
 </template>
 
 <script setup>
-import { ChevronLeftIcon, FunnelIcon } from '@heroicons/vue/24/outline'
+import { ChevronLeftIcon } from '@heroicons/vue/24/outline'
 import { formatDateRange } from '@/utils/filterSummary'
 import { resolveMonthlyFilterParams } from '@/utils/datePresets'
 import { ref, onMounted, computed, nextTick, watch } from "vue";
@@ -1509,7 +1503,8 @@ import { useGlobalAccountFilter } from "@/composables/useGlobalAccountFilter";
 import ProUpgradePrompt from "@/components/ProUpgradePrompt.vue";
 import MdiIcon from "@/components/MdiIcon.vue";
 import TradeFilters from "@/components/trades/TradeFilters.vue";
-import StickyFilterBar, { FILTER_OVERLAY_TARGET } from "@/components/common/StickyFilterBar.vue";
+import FilterButton from "@/components/common/FilterButton.vue";
+import StickyFilterBar from "@/components/common/StickyFilterBar.vue";
 import BaseSelect from "@/components/common/BaseSelect.vue";
 import BehavioralRevengeTrading from "@/components/behavioral/BehavioralRevengeTrading.vue";
 import DisciplineSimulator from "@/components/behavioral/DisciplineSimulator.vue";

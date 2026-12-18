@@ -25,7 +25,7 @@ async function render(hasAccess, query = {}) {
   })
   await router.replace({ name: 'behavioral-analytics', query })
   expect(router.currentRoute.value.name).toBe('behavioral-analytics')
-  const wrapper = shallowMount(BehavioralAnalyticsView, { global: { plugins: [createPinia(), router], stubs: { teleport: true } } })
+  const wrapper = shallowMount(BehavioralAnalyticsView, { global: { plugins: [createPinia(), router], stubs: { teleport: true, StickyFilterBar: false, FilterButton: false, BaseModal: false } } })
   await flushPromises()
   return wrapper
 }
