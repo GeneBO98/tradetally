@@ -10,7 +10,7 @@ describe('behavioral analytics activity tracking', () => {
   beforeEach(() => jest.clearAllMocks());
 
   async function get(path, statusCode = 200) {
-    const req = { method: 'GET', path, headers: {}, user: { id: 'user-1' } };
+    const req = { method: 'GET', path, headers: {}, header: () => undefined, user: { id: 'user-1' } };
     const res = { statusCode, end: jest.fn() };
     activityTracking(req, res, () => res.end());
     await new Promise(setImmediate);
