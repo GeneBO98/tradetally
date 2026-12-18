@@ -30,12 +30,12 @@ async function parseTastytradeTransactions(records, existingPositions = {}, cont
   });
 
   // Helper to parse OCC option symbol: "IBM   260220C00265000"
-  // Format: 6-char padded underlying + YYMMDD + C/P + 8-digit strike*1000
+  // Format: underlying (space padded to 6 chars, or unpadded) + YYMMDD + C/P
+  // + 8-digit strike*1000
   function parseOCCSymbol(symbol) {
     if (!symbol) return null;
-    const trimmed = symbol.trim();
-    // OCC format: at least 15 chars with embedded C or P
-    const match = trimmed.match(/^(.{6})(\d{6})([CP])(\d{8})$/);
+    const trimmed = symbol.trim().toUpperCase();
+    const match = trimmed.match(/^(.{1,6}?)\s*(\d{6})([CP])(\d{8})$/);
     if (!match) return null;
     const [, underlying, dateStr, callPut, strikeStr] = match;
     const underlyingClean = underlying.trim();
@@ -130,7 +130,10 @@ async function parseTastytradeTransactions(records, existingPositions = {}, cont
         let optUnderlying = underlyingSymbol || rootSymbol;
         let optExpiration = '';
         let optStrike = strikePrice;
-        let optType = callOrPut.toLowerCase() === 'call' || callOrPut.toLowerCase() === 'c' ? 'call' : 'put';
+        const callOrPutLower = callOrPut.toLowerCase();
+        let optType = callOrPutLower === 'call' || callOrPutLower === 'c'
+          ? 'call'
+          : (callOrPutLower === 'put' || callOrPutLower === 'p' ? 'put' : '');
 
         // Parse expiration date - format: M/D/YY or M/D/YYYY
         if (expirationDateRaw) {
@@ -145,7 +148,7 @@ async function parseTastytradeTransactions(records, existingPositions = {}, cont
         }
 
         // Fallback: parse from OCC symbol if columns are missing
-        if (!optUnderlying || !optExpiration) {
+        if (!optUnderlying || !optExpiration || !optStrike || !optType) {
           const occData = parseOCCSymbol(rawSymbol);
           if (occData) {
             optUnderlying = optUnderlying || occData.underlyingClean;
@@ -154,6 +157,8 @@ async function parseTastytradeTransactions(records, existingPositions = {}, cont
             optType = optType || occData.optionType;
           }
         }
+        // Neither the column nor the symbol names the side: keep the old default.
+        optType = optType || 'put';
 
         symbol = optUnderlying || rawSymbol.trim().substring(0, 6).trim();
         instrumentData = {
