@@ -23,6 +23,24 @@ function context() {
 }
 
 describe('Generic CSV fractional share round trips', () => {
+  const balances = require('../../../tests/fixtures/trading-calculation-contracts.json').generic_fractional_balances;
+
+  test.each(balances)('preserves eight decimal places for $opening minus $closing', async ({ opening, closing, remaining }) => {
+    const trades = await parseGenericTransactions([
+      row('Buy', opening, '200', '2025-11-14 10:00:00'),
+      row('Sell', closing, '210', '2025-11-14 10:05:00')
+    ], {}, null, context());
+
+    expect(trades).toHaveLength(1);
+    if (remaining) {
+      expect(trades[0].exitTime).toBeNull();
+      expect(trades[0].quantity).toBeCloseTo(remaining, 12);
+    } else {
+      expect(trades[0].exitTime).toBeTruthy();
+      expect(trades[0].pnl).toBeCloseTo(Number(opening) * 10, 12);
+    }
+  });
+
   test('closes a long position built from fractional fills', async () => {
     const trades = await parseGenericTransactions([
       row('Buy', '0.1', '200.00', '2025-11-14 10:00:00'),
@@ -46,6 +64,7 @@ describe('Generic CSV fractional share round trips', () => {
 
     expect(trades).toHaveLength(1);
     expect(trades[0].side).toBe('short');
+    expect(trades[0].exitTime).toBeTruthy();
     expect(trades[0].exitPrice).toBeCloseTo(200, 8);
     expect(trades[0].pnl).toBeCloseTo(3, 8);
   });

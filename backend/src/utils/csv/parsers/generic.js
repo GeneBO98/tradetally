@@ -2,8 +2,14 @@ const { brokerParsers } = require('../brokerParsers');
 const { isExecutionDuplicate } = require('../dedup');
 const { extractAccountFromRecord } = require('../detect');
 const { buildGenericValidationReason } = require('../diagnostics');
-const { parseDate, parseDateTime, getExecutionTimeBounds, parseSide, parseInstrumentData, parseNumeric, normalizePositionQuantity } = require('../shared');
+const { parseDate, parseDateTime, getExecutionTimeBounds, parseSide, parseInstrumentData, parseNumeric } = require('../shared');
 
+
+// Trade quantities persist to eight decimals. Only discard a residual
+// smaller than half the smallest representable position.
+function normalizePositionQuantity(quantity) {
+  return Math.abs(quantity) < 5e-9 ? 0 : quantity;
+}
 
 function hasClockTime(value) {
   return /(?:^|[^\d])\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:[^\d]|$)/.test(String(value || ''));
@@ -244,7 +250,7 @@ async function parseGenericTransactions(records, existingPositions = {}, customM
     // Initialize position tracking
     const existingPosition = existingPositions[symbol];
     let currentPosition = existingPosition ?
-      (existingPosition.side === 'long' ? existingPosition.quantity : -existingPosition.quantity) : 0;
+      (existingPosition.side === 'long' ? Number(existingPosition.quantity) : -existingPosition.quantity) : 0;
 
     let currentTrade = existingPosition ? {
       symbol: symbol,
@@ -254,7 +260,7 @@ async function parseGenericTransactions(records, existingPositions = {}, customM
       executions: Array.isArray(existingPosition.executions)
         ? existingPosition.executions
         : (existingPosition.executions ? JSON.parse(existingPosition.executions) : []),
-      totalQuantity: existingPosition.quantity,
+      totalQuantity: Number(existingPosition.quantity),
       totalCommission: existingPosition.commission || 0,
       totalFees: existingPosition.fees || 0,
       entryValue: existingPosition.quantity * existingPosition.entryPrice,
