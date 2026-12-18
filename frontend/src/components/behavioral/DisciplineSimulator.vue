@@ -1,5 +1,5 @@
 <template>
-  <section class="space-y-6 text-sm text-gray-900 dark:text-gray-100 tabular-nums" aria-labelledby="simulator-title">
+  <section class="ph-no-capture ph-mask space-y-6 text-sm text-gray-900 dark:text-gray-100 tabular-nums" aria-labelledby="simulator-title">
     <!-- Step 1: Plain-English Intro, Verdict & Rule Controls -->
     <div class="card">
       <div class="card-body space-y-5">
@@ -76,7 +76,11 @@
             <div class="space-y-1.5">
               <label class="flex cursor-pointer items-center justify-between gap-2 font-medium">
                 <span>{{ rule.label }}</span>
-                <input v-model="enabled[rule.key]" class="peer sr-only" type="checkbox" role="switch" :aria-label="rule.label" />
+                <input
+                  v-model="enabled[rule.key]"
+                  class="peer sr-only" type="checkbox" role="switch" :aria-label="rule.label"
+                  @change="trackRuleChange(rule.key)"
+                />
                 <span aria-hidden="true" class="switch-track shrink-0"></span>
               </label>
               <p class="text-xs leading-relaxed text-gray-600 dark:text-gray-400">
@@ -90,6 +94,7 @@
               <select
                 v-if="rule.values"
                 v-model="limits[rule.key]"
+                @change="trackRuleChange(rule.key)"
                 :aria-label="rule.label + ' limit'"
                 class="input input-sm w-full disabled:opacity-50"
                 :disabled="!enabled[rule.key]"
@@ -103,6 +108,7 @@
                 >
                   <input
                     v-model="includeMaeStopouts"
+                    @change="trackRuleChange('includeMaeStopouts')"
                     type="checkbox"
                     :disabled="!enabled[rule.key] || (data?.ready && !hasMaeCoverage)"
                     aria-label="Count winners stopped out intraday (MAE)"
@@ -301,7 +307,8 @@
                     <button
                       type="button"
                       class="btn-link text-xs"
-                      @click="applyStopCap(pt.multiplier)"
+                      :disabled="isActiveCap(pt.multiplier)"
+                      @click="applyStopCap(pt.multiplier, 'sweep_table')"
                     >
                       {{ isActiveCap(pt.multiplier) ? 'Active' : 'Apply' }}
                     </button>
@@ -521,12 +528,14 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { Line } from 'vue-chartjs'
 import { chartAccent, chartGain } from '@/lib/chartSetup'
+import { useAnalytics } from '@/composables/useAnalytics'
 import { useCurrencyFormatter } from '@/composables/useCurrencyFormatter'
 import { resolveMonthlyFilterParams } from '@/utils/datePresets'
 import api from '@/services/api'
 import { diagnosticCards, profileLabel } from './disciplineDiagnostics'
 
 const props = defineProps({ filters: { type: Object, default: () => ({}) } })
+const { track } = useAnalytics()
 
 const controls = [
   {
@@ -574,14 +583,30 @@ const limits = reactive({ ...defaults })
 const enabled = reactive({})
 const includeMaeStopouts = ref(true)
 
-function preset(name) {
+function setPreset(name) {
   Object.assign(limits, defaults)
   enabled.lockoutLosses = enabled.stopCapMultiplier = name === 'recommended'
   enabled.excludeOneOffTickers = name === 'fomo'
   enabled.maxTradesPerDay = false
   enabled.skipSameSymbolAfterLoss = enabled.lockInBigWinMultiplier = false
 }
-preset('recommended')
+setPreset('recommended')
+
+function preset(name) {
+  setPreset(name)
+  track('discipline_simulator_preset_applied', { preset: name })
+}
+
+// Only native change events represent individual edits. Presets and CTAs have their own events.
+function trackRuleChange(rule) {
+  track('discipline_simulator_rule_changed', {
+    rule,
+    enabled: rule === 'includeMaeStopouts' ? includeMaeStopouts.value : enabled[rule],
+    limit: limits[rule] ?? null,
+    include_mae_stopouts: includeMaeStopouts.value,
+    active_rules_count: activeCount.value
+  })
+}
 
 function isolateRule(key) {
   for (const rule of controls) {
@@ -590,11 +615,13 @@ function isolateRule(key) {
       limits[key] = data.value.individual_rules[rule.result].enabled_value
     }
   }
+  track('discipline_simulator_lever_isolated', { rule: key })
 }
 
-function applyStopCap(multiplier) {
+function applyStopCap(multiplier, source) {
   enabled.stopCapMultiplier = true
   limits.stopCapMultiplier = multiplier
+  track('discipline_simulator_stop_applied', { multiplier, source })
 }
 
 const isActiveCap = multiplier => enabled.stopCapMultiplier && Number(limits.stopCapMultiplier) === Number(multiplier)
@@ -648,6 +675,16 @@ async function load() {
     if (id === requestId) loading.value = false
   }
 }
+// Only an accepted response changes data, so retries and stale requests cannot double count a view.
+watch(data, payload => {
+  track('discipline_simulator_viewed', {
+    ready: Boolean(payload?.ready),
+    primary_instrument: payload?.profile?.primary_instrument ?? null,
+    hold_style: payload?.profile?.hold_style ?? null,
+    has_mae_coverage: Boolean(payload?.stop_sweep?.mae_covered_winners > 0),
+    flipped_profitable: Boolean(payload?.summary?.flipped_profitable)
+  })
+}, { once: true })
 watch(params, load, { immediate: true })
 
 const { formatCurrency, formatSignedCurrency } = useCurrencyFormatter()
@@ -798,7 +835,7 @@ const guruStopAdvice = computed(() => {
       headline: `Your sweet-spot cap: ${money(opt.cap_amount)}/trade (${opt.multiplier}× typical)`,
       detail: `Across 1.5×–10× caps, ${opt.multiplier}× delivers the highest net gain (${signed(opt.delta_pnl)}): capping ${opt.losses_capped} oversized ${opt.losses_capped === 1 ? 'loser' : 'losers'} while stopping out ${opt.winners_stopped_out} ${opt.winners_stopped_out === 1 ? 'winner' : 'winners'}.`,
       actionLabel: alreadyActive ? null : `Apply ${money(opt.cap_amount)} Sweet Spot`,
-      action: () => applyStopCap(opt.multiplier)
+      action: () => applyStopCap(opt.multiplier, 'sweet_spot')
     }
   }
 

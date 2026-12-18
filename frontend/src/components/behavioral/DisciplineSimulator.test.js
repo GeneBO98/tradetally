@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import api from '@/services/api'
 import DisciplineSimulator from './DisciplineSimulator.vue'
 
+const track = vi.hoisted(() => vi.fn())
+vi.mock('@/composables/useAnalytics', () => ({ useAnalytics: () => ({ track }) }))
 vi.mock('@/services/api', () => ({ default: { get: vi.fn() } }))
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ user: { settings: { display_currency: 'USD' } } }) }))
 vi.mock('vue-chartjs', () => ({ Line: { name: 'Line', props: ['data', 'options'], template: '<canvas />' } }))
@@ -237,18 +239,26 @@ describe('DisciplineSimulator', () => {
     let resolve
     api.get.mockImplementationOnce(() => new Promise(done => { resolve = done }))
     const wrapper = await render()
+    expect(track).not.toHaveBeenCalled()
     await wrapper.get('[aria-label="Skip One-Off Tickers"]').setValue(true)
     await flushPromises()
     resolve(response({ ready: false, trade_count: 2 }))
     await flushPromises()
     expect(wrapper.text()).toContain('Flips Profitable!')
+    expect(track.mock.calls.map(([name]) => name)).toEqual([
+      'discipline_simulator_rule_changed', 'discipline_simulator_viewed'
+    ])
   })
 
   it('supports retry and a short history without rendering a chart', async () => {
     api.get.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(response({ ready: false, trade_count: 4 }))
     const wrapper = await render()
+    expect(track).not.toHaveBeenCalled()
     await wrapper.get('[role="alert"] button').trigger('click')
     await flushPromises()
+    expect(track.mock.calls).toEqual([['discipline_simulator_viewed', {
+      ready: false, primary_instrument: null, hold_style: null, has_mae_coverage: false, flipped_profitable: false
+    }]])
     expect(wrapper.text()).toContain('at least 5 closed trades')
     expect(wrapper.text()).toContain('We found 4')
     expect(wrapper.find('canvas').exists()).toBe(false)
@@ -288,6 +298,66 @@ const optionData = {
 
 describe('adaptive discipline simulator', () => {
   beforeEach(() => api.get.mockReset().mockResolvedValue(response(adaptive)))
+
+  it('tracks only the allowed view fields once per mount and the updated state of each direct edit', async () => {
+    api.get.mockResolvedValueOnce(response({
+      ...adaptive,
+      profile: { ...adaptive.profile, symbol: 'PRIVATE', email: 'private@example.com' },
+      notes: 'private trade text'
+    }))
+    const wrapper = await render()
+    expect(wrapper.classes()).toEqual(expect.arrayContaining(['ph-no-capture', 'ph-mask']))
+    const view = ['discipline_simulator_viewed', {
+      ready: true, primary_instrument: 'stock', hold_style: 'intraday', has_mae_coverage: true, flipped_profitable: true
+    }]
+    expect(track.mock.calls).toEqual([view])
+    await wrapper.get('[aria-label="Daily Loss Lockout"]').setValue(false)
+    await wrapper.get('[aria-label="Max Loss Per Trade limit"]').setValue('1.5')
+    await wrapper.get('[aria-label="Count winners stopped out intraday (MAE)"]').setValue(false)
+    await wrapper.get('[aria-label="Skip One-Off Tickers"]').setValue(true)
+    await wrapper.setProps({ filters: { accounts: 'private account' } })
+    await flushPromises()
+    expect(track.mock.calls).toEqual([
+      view,
+      ['discipline_simulator_rule_changed', {
+        rule: 'lockoutLosses', enabled: false, limit: 2, include_mae_stopouts: true, active_rules_count: 1
+      }],
+      ['discipline_simulator_rule_changed', {
+        rule: 'stopCapMultiplier', enabled: true, limit: 1.5, include_mae_stopouts: true, active_rules_count: 1
+      }],
+      ['discipline_simulator_rule_changed', {
+        rule: 'includeMaeStopouts', enabled: false, limit: null, include_mae_stopouts: false, active_rules_count: 1
+      }],
+      ['discipline_simulator_rule_changed', {
+        rule: 'excludeOneOffTickers', enabled: true, limit: null, include_mae_stopouts: false, active_rules_count: 2
+      }]
+    ])
+    wrapper.unmount()
+    await render()
+    expect(track.mock.calls.filter(([name]) => name === 'discipline_simulator_viewed')).toEqual([view, view])
+  })
+
+  it('tracks one event per preset, lever or stop action without individual rule events', async () => {
+    const wrapper = await render()
+    track.mockClear()
+    const click = label => wrapper.findAll('button').find(b => b.text().includes(label)).trigger('click')
+    await click('Core Tickers Only')
+    await click('All Rules Off')
+    await click('Stop Tilt + Blowups')
+    await click('#1 Lever')
+    await click('Apply €150.00 Sweet Spot')
+    expect(wrapper.findAll('tbody button').find(b => b.text() === 'Active').element.disabled).toBe(true)
+    await wrapper.findAll('tbody button').find(b => b.text() === 'Apply').trigger('click')
+    await flushPromises()
+    expect(track.mock.calls).toEqual([
+      ['discipline_simulator_preset_applied', { preset: 'fomo' }],
+      ['discipline_simulator_preset_applied', { preset: 'reset' }],
+      ['discipline_simulator_preset_applied', { preset: 'recommended' }],
+      ['discipline_simulator_lever_isolated', { rule: 'lockInBigWinMultiplier' }],
+      ['discipline_simulator_stop_applied', { multiplier: 5, source: 'sweet_spot' }],
+      ['discipline_simulator_stop_applied', { multiplier: 3, source: 'sweep_table' }]
+    ])
+  })
 
   it('ranks all six rules, isolates each, and clears the new toggles in presets', async () => {
     const wrapper = await render()

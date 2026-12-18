@@ -164,7 +164,8 @@ const router = createRouter({
       path: '/metrics/behavioral',
       name: 'behavioral-analytics',
       component: () => import('@/views/BehavioralAnalyticsView.vue'),
-      meta: { requiresAuth: true, requiresTier: 'pro' }
+      // The view shows section tabs and an upgrade prompt to free users. Data stays Pro-only.
+      meta: { requiresAuth: true }
     },
     {
       path: '/metrics/health',
