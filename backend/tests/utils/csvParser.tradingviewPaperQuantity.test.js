@@ -19,24 +19,25 @@ function paperRow(qty) {
 }
 
 describe('TradingView paper trading quantity', () => {
-  test('keeps a fractional crypto quantity instead of rejecting the row', async () => {
+  const cases = require('../../../tests/fixtures/trading-calculation-contracts.json').tradingview_paper_quantities;
+
+  test.each(cases)('preserves fractional size for $qty', async ({ qty, quantity, pnl }) => {
     const context = { diagnostics: diagnostics() };
-    const trades = await parseTradingViewPaperTrades([paperRow('0.05')], context);
+    const trades = await parseTradingViewPaperTrades([paperRow(qty)], context);
 
     expect(context.diagnostics.invalidRows).toBe(0);
     expect(trades).toHaveLength(1);
-    expect(trades[0].quantity).toBe(0.05);
-    expect(trades[0].pnl).toBeCloseTo(50, 8);
+    expect(trades[0].quantity).toBe(quantity);
+    expect(trades[0].executions.map(fill => fill.quantity)).toEqual([quantity, quantity]);
+    expect(trades[0].pnl).toBeCloseTo(pnl, 8);
   });
 
-  test('does not truncate a quantity above one', async () => {
+  test.each(['', 'invalid', '0'])('rejects invalid quantity %j', async qty => {
     const context = { diagnostics: diagnostics() };
-    const trades = await parseTradingViewPaperTrades([paperRow('1.5')], context);
+    const trades = await parseTradingViewPaperTrades([paperRow(qty)], context);
 
-    expect(trades).toHaveLength(1);
-    expect(trades[0].quantity).toBe(1.5);
-    expect(trades[0].executions[1].quantity).toBe(1.5);
-    expect(trades[0].pnl).toBeCloseTo(1500, 8);
+    expect(trades).toHaveLength(0);
+    expect(context.diagnostics.invalidRows).toBe(1);
   });
 
   test('whole share quantities with thousands separators are unchanged', async () => {
