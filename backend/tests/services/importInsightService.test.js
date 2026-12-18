@@ -112,11 +112,14 @@ describe('import leak competition', () => {
     expect(await detect({ ...stats, followup_pnl: 5 })).toBeNull();
   });
 
-  test('requires multiple outliers among five losses and reports a flip', async () => {
-    const stats = { losses: 5, outlier_count: 2, cap_savings: '1200', net_pnl: '-550' };
+  test('requires multiple outliers among five losses, deducts MAE-stopped winners, and reports a flip', async () => {
+    const stats = { losses: 5, outlier_count: 2, cap_savings: '1200', mae_winner_cost: '200', mae_stopped_winners: 1, net_pnl: '-550' };
     const result = await detect(stats);
-    expect(result).toMatchObject({ kind: 'tail_blowup_cap', impact_amount: -1200, cta_label: 'Simulate Loss Caps' });
+    expect(result).toMatchObject({ kind: 'tail_blowup_cap', impact_amount: -1000, cta_label: 'Simulate Loss Caps' });
     expect(result.detail).toContain('and flipped you green');
+    expect(result.detail).toContain('1 winner that dipped past that cap intraday');
+    // When MAE-stopped winners erase the savings, tail_blowup_cap should not fire
+    expect(await detect({ ...stats, mae_winner_cost: '1250' })).toBeNull();
     expect(await detect({ ...stats, losses: 4 })).toBeNull();
     expect(await detect({ ...stats, outlier_count: 1 })).toBeNull();
   });

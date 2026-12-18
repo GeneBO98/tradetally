@@ -47,9 +47,60 @@ describe('discipline replay', () => {
       actual_pnl: -135, simulated_pnl: 20, delta_pnl: 155, flipped_profitable: true,
       actual_win_rate: 20, simulated_win_rate: 20, actual_profit_factor: 0.43, simulated_profit_factor: 1.25,
       actual_avg_win: 100, actual_avg_loss: 58.75, median_loss: 15, payoff_ratio: 1.7,
-      trades_removed: 0, losses_capped: 1, trades_affected: 1
+      trades_removed: 0, losses_capped: 1, loss_cap_savings: 155,
+      winners_stopped_out: 0, winner_stopout_cost: 0, mae_covered_winners: 0, total_winners: 1,
+      trades_affected: 1
     });
     expect(simulateTrades(rows([-10, -10, -30, 12, 15]), { lockoutLosses: 0 }).summary.losses_capped).toBe(0);
+  });
+
+  test('stops out winning stock trades whose intraday MAE exceeds the cap and finds the sweet-spot stop', () => {
+    // 5 losses with median = 10 (-10, -10, -10, -10, -200), cap at 3x = 30.
+    // Winner #1 (+80) dipped to MAE=50 (>30, <=60): stopped at 3x (-30 -> costs 110), survives at 6x (60)!
+    // Winner #2 (+40) dipped to MAE=15 (<=30): survives everywhere.
+    const trades = [
+      { id: 1, trade_date: '2026-04-01', symbol: 'A', instrument_type: 'stock', entry_price: 100, quantity: 10, pnl: -10, mae: 12, entry_time: '2026-04-01T10:00:00Z', exit_time: '2026-04-01T10:01:00Z' },
+      { id: 2, trade_date: '2026-04-01', symbol: 'A', instrument_type: 'stock', entry_price: 100, quantity: 10, pnl: -10, mae: 10, entry_time: '2026-04-01T10:02:00Z', exit_time: '2026-04-01T10:03:00Z' },
+      { id: 3, trade_date: '2026-04-02', symbol: 'A', instrument_type: 'stock', entry_price: 100, quantity: 10, pnl: -10, mae: 10, entry_time: '2026-04-02T10:00:00Z', exit_time: '2026-04-02T10:01:00Z' },
+      { id: 4, trade_date: '2026-04-02', symbol: 'A', instrument_type: 'stock', entry_price: 100, quantity: 10, pnl: -10, mae: 10, entry_time: '2026-04-02T10:02:00Z', exit_time: '2026-04-02T10:03:00Z' },
+      { id: 5, trade_date: '2026-04-03', symbol: 'A', instrument_type: 'stock', entry_price: 100, quantity: 10, pnl: -200, mae: 210, entry_time: '2026-04-03T10:00:00Z', exit_time: '2026-04-03T10:01:00Z' },
+      { id: 6, trade_date: '2026-04-04', symbol: 'A', instrument_type: 'stock', entry_price: 100, quantity: 10, pnl: 80, mae: 50, entry_time: '2026-04-04T10:00:00Z', exit_time: '2026-04-04T10:01:00Z' },
+      { id: 7, trade_date: '2026-04-04', symbol: 'A', instrument_type: 'stock', entry_price: 100, quantity: 10, pnl: 40, mae: 15, entry_time: '2026-04-04T10:02:00Z', exit_time: '2026-04-04T10:03:00Z' }
+    ];
+    // At 3x (cap=30): saves 170 on -200 loser, loses 80+30=110 on winner #1 -> net delta = +60
+    const maeOn = simulateTrades(trades, { lockoutLosses: 0, stopCapMultiplier: 3, includeMaeStopouts: true });
+    expect(maeOn.summary).toMatchObject({
+      actual_pnl: -120, simulated_pnl: -60, delta_pnl: 60,
+      losses_capped: 1, loss_cap_savings: 170,
+      winners_stopped_out: 1, winner_stopout_cost: 110,
+      mae_covered_winners: 2, total_winners: 2, trades_affected: 2
+    });
+    // Optimal stop in sweep should be 5x (cap=50): winner #1 has mae=50 (strictly > 50 is false), saves 150 on -200!
+    expect(maeOn.stop_sweep.mae_adjusted).toBe(true);
+    expect(maeOn.stop_sweep.mae_coverage_pct).toBe(100);
+    expect(maeOn.stop_sweep.optimal_stop).toMatchObject({
+      multiplier: 5, cap_amount: 50, delta_pnl: 150, losses_capped: 1, winners_stopped_out: 0, flipped_profitable: true
+    });
+
+    // When MAE stopouts are turned off, winner #1 is not stopped out at 3x
+    const maeOff = simulateTrades(trades, { lockoutLosses: 0, stopCapMultiplier: 3, includeMaeStopouts: false });
+    expect(maeOff.summary).toMatchObject({ simulated_pnl: 50, delta_pnl: 170, winners_stopped_out: 0, winner_stopout_cost: 0 });
+  });
+
+  test('a MAE-stopped winner counts as a realized loss toward daily loss lockout', () => {
+    // On day 1: trade 1 loses (-10), trade 2 was a +80 winner with MAE=50 (>30 cap -> becomes -30 loss),
+    // so trade 3 (+50) on the same day is skipped by a 2-loss daily lockout!
+    const trades = [
+      { id: 1, trade_date: '2026-04-01', symbol: 'A', instrument_type: 'stock', entry_price: 100, quantity: 10, pnl: -10, mae: 10, entry_time: '2026-04-01T10:00:00Z', exit_time: '2026-04-01T10:01:00Z' },
+      { id: 2, trade_date: '2026-04-01', symbol: 'A', instrument_type: 'stock', entry_price: 100, quantity: 10, pnl: 80, mae: 50, entry_time: '2026-04-01T10:02:00Z', exit_time: '2026-04-01T10:03:00Z' },
+      { id: 3, trade_date: '2026-04-01', symbol: 'A', instrument_type: 'stock', entry_price: 100, quantity: 10, pnl: 50, mae: 5, entry_time: '2026-04-01T10:04:00Z', exit_time: '2026-04-01T10:05:00Z' },
+      { id: 4, trade_date: '2026-04-02', symbol: 'A', instrument_type: 'stock', entry_price: 100, quantity: 10, pnl: -10, mae: 10, entry_time: '2026-04-02T10:00:00Z', exit_time: '2026-04-02T10:01:00Z' },
+      { id: 5, trade_date: '2026-04-02', symbol: 'A', instrument_type: 'stock', entry_price: 100, quantity: 10, pnl: -10, mae: 10, entry_time: '2026-04-02T10:02:00Z', exit_time: '2026-04-02T10:03:00Z' }
+    ];
+    const result = simulateTrades(trades, { lockoutLosses: 2, stopCapMultiplier: 3, includeMaeStopouts: true });
+    expect(result.summary.winners_stopped_out).toBe(1);
+    expect(result.summary.trades_removed).toBe(1);
+    expect(result.summary.simulated_pnl).toBe(-60); // -10 -30 (day1) -10 -10 (day2)
   });
 
   test('removes one-offs first, keeps the original median and retains empty days', () => {
@@ -76,12 +127,14 @@ describe('discipline replay', () => {
     expect(result.individual_rules.daily_loss_lockout.enabled_value).toBe(2);
     expect(simulateTrades(trades, { lockoutLosses: '9', stopCapMultiplier: '1', maxTradesPerDay: '29', excludeOneOffTickers: 'false' }).rules)
       .toMatchObject({ lockout_losses: 5, stop_cap_multiplier: 1.5, max_trades_per_day: 25, exclude_one_off_tickers: false });
+    expect(simulateTrades(trades, { stopCapMultiplier: '15', includeMaeStopouts: 'false' }).rules)
+      .toMatchObject({ stop_cap_multiplier: 10, include_mae_stopouts: false });
   });
 
   test('requires five closed trades', () => {
     expect(simulateTrades(rows([1, 2, 3, 4]))).toEqual({
       ready: false, trade_count: 4, min_trades_required: 5, rules: expect.any(Object), summary: null,
-      actual_equity_curve: [], simulated_equity_curve: [], individual_rules: null, diagnostics: null
+      actual_equity_curve: [], simulated_equity_curve: [], individual_rules: null, stop_sweep: null, diagnostics: null
     });
   });
 

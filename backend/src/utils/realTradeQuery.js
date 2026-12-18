@@ -12,7 +12,7 @@ async function queryRealTrades(sql, values) {
   } catch (error) {
     if (error.code !== '42703' || !error.message.includes('t.is_simulated')) throw error;
     const optionalFlag = "COALESCE((to_jsonb(t)->>'is_simulated')::boolean, false) = false";
-    return db.query(sql.replace(simulated, optionalFlag), values);
+    return db.query(sql.replaceAll(simulated, optionalFlag), values);
   }
 }
 

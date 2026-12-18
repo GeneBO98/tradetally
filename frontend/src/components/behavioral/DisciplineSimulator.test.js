@@ -9,25 +9,49 @@ vi.mock('vue-chartjs', () => ({ Line: { name: 'Line', props: ['data', 'options']
 
 const bucket = { trades: 3, win_rate: 33.3, avg_pnl: -30 }
 const result = {
-  ready: true, trade_count: 12, trading_days: 1, rules: { stop_cap_amount: 90 },
+  ready: true, trade_count: 12, trading_days: 1, rules: { stop_cap_amount: 90, include_mae_stopouts: true },
   summary: {
     actual_pnl: -150, simulated_pnl: 50, delta_pnl: 200, actual_win_rate: 25, simulated_win_rate: 50,
     actual_profit_factor: 0.7, simulated_profit_factor: 1.1, median_loss: 30, flipped_profitable: true,
-    trades_affected: 4, losses_capped: 1, trades_removed: 3
+    trades_affected: 5, losses_capped: 1, loss_cap_savings: 220, winners_stopped_out: 1, winner_stopout_cost: 65,
+    mae_covered_winners: 3, total_winners: 3, trades_removed: 3
   },
   actual_equity_curve: [{ date: '2026-01-05', cumulative_pnl: -150 }],
   simulated_equity_curve: [{ date: '2026-01-05', cumulative_pnl: 50 }],
   individual_rules: {
-    daily_loss_lockout: { enabled_value: 2, delta_pnl: 45 }, hard_stop_cap: { enabled_value: 3, delta_pnl: 155 },
-    daily_trade_cap: { enabled_value: 5, delta_pnl: -20 }, exclude_one_off_tickers: { unique_one_off_symbols: 2, delta_pnl: 100 }
+    daily_loss_lockout: { enabled_value: 2, delta_pnl: 45, trades_removed: 2 },
+    hard_stop_cap: {
+      enabled_value: 3, cap_amount: 90, delta_pnl: 155,
+      losses_capped: 1, loss_cap_savings: 220, winners_stopped_out: 1, winner_stopout_cost: 65
+    },
+    daily_trade_cap: { enabled_value: 5, delta_pnl: -20, trades_removed: 4 },
+    exclude_one_off_tickers: { unique_one_off_symbols: 2, delta_pnl: 100, trades_removed: 3 }
+  },
+  stop_sweep: {
+    mae_adjusted: true,
+    mae_covered_winners: 3,
+    total_winners: 3,
+    mae_coverage_pct: 100,
+    optimal_stop: {
+      multiplier: 5, cap_amount: 150, simulated_pnl: 30, delta_pnl: 180,
+      losses_capped: 1, loss_cap_savings: 180, winners_stopped_out: 0, winner_stopout_cost: 0, flipped_profitable: true
+    },
+    points: [
+      { multiplier: 3, cap_amount: 90, simulated_pnl: 5, delta_pnl: 155, losses_capped: 1, loss_cap_savings: 220, winners_stopped_out: 1, winner_stopout_cost: 65 },
+      { multiplier: 5, cap_amount: 150, simulated_pnl: 30, delta_pnl: 180, losses_capped: 1, loss_cap_savings: 180, winners_stopped_out: 0, winner_stopout_cost: 0 }
+    ]
   },
   diagnostics: {
     tilt_spiral: { fresh_day: bucket, after_win: bucket, after_one_loss: bucket, after_two_plus_losses: bucket },
     tail_risk: { worst_loss: 245, biggest_win: 100, worst_loss_to_best_win_ratio: 2.45, outlier_loss_count: 1, outlier_loss_share_pct: 60 },
-    ticker_focus: { unique_symbols: 3, top_three_share_pct: 100, core_trades: 9, core_win_rate: 33.3, core_pnl: -50,
-      one_off_trades: 3, one_off_win_rate: 0, one_off_pnl: -100 },
-    green_to_red: { available: true, losing_trades_analyzed: 5, went_green_count: 4, went_green_pct: 80,
-      reached_half_loss_count: 3, reached_half_loss_pct: 60, reached_full_r_count: 1, reached_full_r_pct: 20 },
+    ticker_focus: {
+      unique_symbols: 3, top_three_share_pct: 100, core_symbols_count: 1, core_trades: 9, core_win_rate: 33.3, core_pnl: -50,
+      one_off_symbols_count: 2, one_off_trades: 3, one_off_win_rate: 0, one_off_pnl: -100
+    },
+    green_to_red: {
+      available: true, losing_trades_analyzed: 5, went_green_count: 4, went_green_pct: 80,
+      reached_half_loss_count: 3, reached_half_loss_pct: 60, reached_full_r_count: 1, reached_full_r_pct: 20
+    },
     journaling_balance: { noted_trades: 6, unnoted_trades: 6, noted_win_rate: 0, unnoted_win_rate: 50, loss_note_bias: true }
   }
 }
@@ -42,12 +66,22 @@ const render = async () => {
 describe('DisciplineSimulator', () => {
   beforeEach(() => api.get.mockReset().mockResolvedValue(response(result)))
 
-  it('renders the comparison, chart in display currency, and personalized diagnostics', async () => {
+  it('renders plain-English verdict, MAE Stop-Loss Reality Check, sweet-spot recommendation, and diagnostics', async () => {
     const wrapper = await render()
-    for (const text of ['Actual Net P&L', '-€150.00', 'Simulated Net P&L', '€50.00', 'Flips Profitable!', '+€200.00',
-      '3 skipped · 1 capped', 'Profit Factor 0.7 → 1.1', 'Limit per trade €90.00', 'Individual Rule Impact',
-      'Same-Day Tilt Spiral', 'After 2+ Consecutive Losses', 'Ticker Focus', 'Tail Risk', '2.45×',
-      'Green-to-Red & Journaling Balance', '4 (80%)', 'log your top winning setups too']) {
+    for (const text of [
+      'These rules would have flipped you profitable (-€150.00 → €50.00)',
+      'Your Actual P&L', '-€150.00', 'With Active Rules', '€50.00', 'Flips Profitable!', '+€200.00',
+      '3 skipped · 1 losses capped · 1 winners stopped', 'Profit Factor 0.7 → 1.1',
+      '3× typical (€90.00 max/trade)',
+      'Which Single Rule Helps You Most?', '#1 Lever',
+      'Stop-Loss Reality Check: Does a Hard Cap Actually Help Your Style?',
+      'MAE-adjusted (3/3 winners)', '+€220.00', '-€65.00',
+      'Your sweet-spot cap: €150.00/trade (5× typical)', 'Apply €150.00 Sweet Spot', 'Sweet Spot',
+      '1. Do You Tilt After Losing?', 'After 2+ losses in a row',
+      '2. Core Tickers vs. One-Off Chasing', '3. Are Blowup Losses Erasing Your Wins?', '2.45×',
+      '4. Green-to-Red Losers & Note Habits', '4 of 5 losing stock trades (80%) were profitable first',
+      'try journaling your top winning setups too'
+    ]) {
       expect(wrapper.text()).toContain(text)
     }
     const chart = wrapper.getComponent({ name: 'Line' })
@@ -55,29 +89,82 @@ describe('DisciplineSimulator', () => {
     expect(chart.props('options').scales.y.ticks.callback(100)).toBe('€100.00')
   })
 
-  it('sends current limits and filters, and switches presets without intermediate requests', async () => {
+  it('sends current limits including MAE toggle, applies sweet spot, and isolates a single rule', async () => {
     const wrapper = await render()
-    expect(api.get).toHaveBeenCalledWith('/behavioral-analytics/discipline-simulator', { params: expect.objectContaining({
-      accounts: 'A,B', startDate: '2026-01-01', lockoutLosses: 2, stopCapMultiplier: 3, excludeOneOffTickers: false, maxTradesPerDay: 0
-    }) })
+    expect(api.get).toHaveBeenCalledWith('/behavioral-analytics/discipline-simulator', {
+      params: expect.objectContaining({
+        accounts: 'A,B', startDate: '2026-01-01', lockoutLosses: 2, stopCapMultiplier: 3,
+        includeMaeStopouts: true, excludeOneOffTickers: false, maxTradesPerDay: 0
+      })
+    })
+
+    // Toggle MAE winner stopouts off
+    await wrapper.get('[aria-label="Count winners stopped out intraday (MAE)"]').setValue(false)
+    expect(current().includeMaeStopouts).toBe(false)
+
+    // Click Apply Sweet Spot button -> sets multiplier to 5
+    await wrapper.findAll('button').find(b => b.text().includes('Apply €150.00 Sweet Spot')).trigger('click')
+    expect(current().stopCapMultiplier).toBe(5)
+
     await wrapper.get('[aria-label="Daily Loss Lockout"]').setValue(false)
     expect(current().lockoutLosses).toBe(0)
-    await wrapper.get('[aria-label="Blowup Loss Cap limit"]').setValue('1.5')
+    await wrapper.get('[aria-label="Max Loss Per Trade limit"]').setValue('1.5')
     expect(current().stopCapMultiplier).toBe(1.5)
-    await wrapper.get('[aria-label="Daily Trade Cap"]').setValue(true)
+    await wrapper.get('[aria-label="Max Trades Per Day"]').setValue(true)
     expect(current().maxTradesPerDay).toBe(5)
-    await wrapper.findAll('button').find(b => b.text() === 'FOMO Filter Only').trigger('click')
-    expect(api.get).toHaveBeenCalledTimes(5)
+
+    await wrapper.findAll('button').find(b => b.text().trim() === 'Core Tickers Only').trigger('click')
     expect(current()).toMatchObject({ lockoutLosses: 0, stopCapMultiplier: 0, excludeOneOffTickers: true, maxTradesPerDay: 0 })
+
+    // Clicking the #1 Lever card (Max Loss Per Trade) isolates only that rule
+    await wrapper.findAll('button').find(b => b.text().includes('#1 Lever')).trigger('click')
+    expect(current()).toMatchObject({ lockoutLosses: 0, stopCapMultiplier: 3, excludeOneOffTickers: false, maxTradesPerDay: 0 })
+
     await wrapper.setProps({ filters: { endDate: '2026-01-31', accounts: 'C' } })
     expect(current()).toMatchObject({ endDate: '2026-01-31', accounts: 'C' })
+  })
+
+  it('advises focusing on the top non-stop lever when MAE stop-outs make all stops net negative', async () => {
+    const noSweetSpot = {
+      ...result,
+      stop_sweep: { ...result.stop_sweep, optimal_stop: null }
+    }
+    api.get.mockResolvedValue(response(noSweetSpot))
+    const wrapper = await render()
+    expect(wrapper.text()).toContain('Tight hard stops choke too many of your winning trades')
+    expect(wrapper.text()).toContain('Isolate Skip One-Off Tickers')
+  })
+
+  it('keeps results mounted without layout shift while refreshing after a rule change', async () => {
+    const wrapper = await render()
+    let finishRefresh
+    api.get.mockImplementationOnce(() => new Promise(done => { finishRefresh = done }))
+    await wrapper.get('[aria-label="Skip One-Off Tickers"]').setValue(true)
+    // While the refresh is still in flight, the verdict, KPIs, and chart stay mounted
+    expect(wrapper.find('[data-testid="simulator-verdict"]').exists()).toBe(true)
+    expect(wrapper.find('canvas').exists()).toBe(true)
+    expect(wrapper.get('[role="status"]').classes()).toContain('opacity-100')
+    finishRefresh(response(result))
+    await flushPromises()
+    expect(wrapper.get('[role="status"]').classes()).toContain('opacity-0')
+  })
+
+  it('disables the MAE checkbox clearly when no winning stock trades have MAE data', async () => {
+    const noMae = {
+      ...result,
+      stop_sweep: { ...result.stop_sweep, mae_adjusted: false, mae_covered_winners: 0, mae_coverage_pct: 0 }
+    }
+    api.get.mockResolvedValue(response(noMae))
+    const wrapper = await render()
+    expect(wrapper.get('[aria-label="Count winners stopped out intraday (MAE)"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.text()).toContain('Intraday MAE stop-outs unavailable (no stock MAE data yet)')
   })
 
   it('ignores an older response after a rapid toggle', async () => {
     let resolve
     api.get.mockImplementationOnce(() => new Promise(done => { resolve = done }))
     const wrapper = await render()
-    await wrapper.get('[aria-label="Exclude 1–2× One-Off Tickers"]').setValue(true)
+    await wrapper.get('[aria-label="Skip One-Off Tickers"]').setValue(true)
     await flushPromises()
     resolve(response({ ready: false, trade_count: 2 }))
     await flushPromises()
@@ -89,7 +176,8 @@ describe('DisciplineSimulator', () => {
     const wrapper = await render()
     await wrapper.get('[role="alert"] button').trigger('click')
     await flushPromises()
-    expect(wrapper.text()).toContain('at least 5 closed trades. We found 4')
+    expect(wrapper.text()).toContain('at least 5 closed trades')
+    expect(wrapper.text()).toContain('We found 4')
     expect(wrapper.find('canvas').exists()).toBe(false)
   })
 })

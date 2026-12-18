@@ -153,6 +153,6 @@ function renderChart() {
 }
 const emit = defineEmits(['date-change', 'open-trade', 'retry']);
 watch(() => props.timeline?.session_date, (value) => { if (value) displayMonth.value = value.slice(0, 7); }, { immediate: true });
-watch(() => [props.timeline, props.loading], async () => { await nextTick(); if (!props.loading) renderChart(); }, { deep: true });
+watch(() => [props.timeline, props.loading], async () => { await nextTick(); if (!props.loading) renderChart(); }, { deep: true, immediate: true });
 onBeforeUnmount(destroyChart);
 </script>

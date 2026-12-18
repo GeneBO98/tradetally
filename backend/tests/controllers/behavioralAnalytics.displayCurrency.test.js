@@ -146,9 +146,10 @@ test('GET discipline-simulator requires Pro and converts only monetary fields at
   app.use('/api/behavioral-analytics', require('../../src/routes/behavioralAnalytics.routes'));
   const path = '/api/behavioral-analytics/discipline-simulator';
   const trades = [-10, -10, -10, 100, -200, 40].map((pnl, i) => ({
-    trade_date: '2026-01-01', pnl, symbol: i === 5 ? 'B' : 'A', has_notes: i !== 5
+    trade_date: '2026-01-01', pnl, symbol: i === 5 ? 'B' : 'A', has_notes: i !== 5,
+    instrument_type: 'stock', entry_price: 100, quantity: 10, mae: i === 3 ? 50 : 10
   }));
-  const options = { lockoutLosses: '1', stopCapMultiplier: '2', excludeOneOffTickers: 'true', maxTradesPerDay: '3' };
+  const options = { lockoutLosses: '1', stopCapMultiplier: '2', includeMaeStopouts: 'true', excludeOneOffTickers: 'true', maxTradesPerDay: '3' };
   const source = service.simulateTrades(trades, options);
   const run = jest.spyOn(service, 'getDisciplineSimulator').mockResolvedValue(source);
   User.getSettings.mockResolvedValue({ display_currency: 'EUR' });
@@ -162,8 +163,8 @@ test('GET discipline-simulator requires Pro and converts only monetary fields at
     expect(run).toHaveBeenCalledWith('me', { startDate: '2026-01-01', endDate: '2026-01-31', accounts: ['a', 'b'] }, options);
     const money = new Set([
       'actual_pnl', 'simulated_pnl', 'delta_pnl', 'daily_pnl', 'cumulative_pnl', 'actual_avg_win', 'actual_avg_loss',
-      'median_loss', 'stop_cap_amount', 'cap_amount', 'avg_pnl', 'total_pnl', 'core_pnl', 'one_off_pnl',
-      'worst_loss', 'biggest_win', 'noted_pnl', 'unnoted_pnl'
+      'median_loss', 'stop_cap_amount', 'cap_amount', 'loss_cap_savings', 'winner_stopout_cost',
+      'avg_pnl', 'total_pnl', 'core_pnl', 'one_off_pnl', 'worst_loss', 'biggest_win', 'noted_pnl', 'unnoted_pnl'
     ]);
     const expected = JSON.parse(JSON.stringify(source, (key, value) =>
       money.has(key) && typeof value === 'number' ? value / 2 : value));

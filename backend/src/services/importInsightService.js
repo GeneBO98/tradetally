@@ -64,7 +64,10 @@ class ImportInsightService {
     const [statsRes, revengeRes, symbolRes, hourRes] = await Promise.all([
       queryRealTrades(`
         WITH closed AS (
-          SELECT t.id, t.entry_time, t.exit_time, ${fxUsd('pnl', 't')} AS pnl,
+          SELECT t.id, t.entry_time, t.exit_time, t.instrument_type, t.quantity,
+            ${fxUsd('pnl', 't')} AS pnl,
+            ${fxUsd('entry_price', 't')} AS entry_price,
+            ${fxUsd('mae', 't')} AS mae,
             COALESCE(t.trade_date, (t.entry_time AT TIME ZONE $${tzParamIndex})::date) AS session_date
           FROM trades t
           ${scopeWhere}
@@ -90,6 +93,14 @@ class ImportInsightService {
           SUM(pnl) AS net_pnl,
           COUNT(*) FILTER (WHERE -pnl > cap)::int AS outlier_count,
           SUM(-pnl - cap) FILTER (WHERE -pnl > cap) AS cap_savings,
+          COUNT(*) FILTER (
+            WHERE pnl >= 0 AND instrument_type = 'stock' AND mae IS NOT NULL AND mae >= 0
+              AND entry_price > 0 AND quantity > 0 AND mae <= entry_price * quantity * 3 AND mae > cap
+          )::int AS mae_stopped_winners,
+          COALESCE(SUM(pnl + cap) FILTER (
+            WHERE pnl >= 0 AND instrument_type = 'stock' AND mae IS NOT NULL AND mae >= 0
+              AND entry_price > 0 AND quantity > 0 AND mae <= entry_price * quantity * 3 AND mae > cap
+          ), 0) AS mae_winner_cost,
           (SELECT COUNT(*) FROM followups) AS followup_trades,
           (SELECT COUNT(DISTINCT session_date) FROM followups) AS followup_sessions,
           (SELECT SUM(pnl) FROM followups) AS followup_pnl,
@@ -194,14 +205,20 @@ class ImportInsightService {
       });
     }
 
-    const capSavings = round2(stats.cap_savings);
+    const rawCapSavings = round2(stats.cap_savings);
+    const maeWinnerCost = round2(stats.mae_winner_cost);
+    const maeStoppedWinners = parseInt(stats.mae_stopped_winners, 10) || 0;
+    const capSavings = round2(rawCapSavings - maeWinnerCost);
     if (stats.losses >= 5 && stats.outlier_count >= 2 && capSavings > 0) {
       const net = round2(stats.net_pnl);
       const flipped = net <= 0 && net + capSavings > 0;
+      const maeNote = maeStoppedWinners > 0
+        ? ` (after accounting for ${maeStoppedWinners} winner${maeStoppedWinners === 1 ? '' : 's'} that dipped past that cap intraday)`
+        : '';
       candidates.push({
         priority: 2, impact: capSavings, kind: 'tail_blowup_cap', tone: 'warning',
-        headline: `Capping losses at 3x your normal loss would have saved ${formatMoney(capSavings)}`,
-        detail: `A stop at three times your median loss would have limited ${stats.outlier_count} large losses across ${scopeLabel}${flipped ? ' and flipped you green' : ''}.`,
+        headline: `Capping max loss at 3x your normal loss would have saved ${formatMoney(capSavings)}`,
+        detail: `A per-trade cap at three times your median loss would have limited ${stats.outlier_count} large losses across ${scopeLabel}${maeNote}${flipped ? ' and flipped you green' : ''}.`,
         impact_amount: -capSavings, cta_label: 'Simulate Loss Caps', cta_route: simulator
       });
     }

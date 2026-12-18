@@ -4,6 +4,7 @@ const { fxUsd } = require('../utils/tradeFx');
 const { getDateInTimezone, getUserTimezone } = require('../utils/timezone');
 
 const MIN_TRADES = 5;
+const STOP_SWEEP_MULTIPLIERS = [1.5, 2, 2.5, 3, 4, 5, 6, 8, 10];
 const round = n => Math.round(n * 100) / 100;
 const percent = (n, total) => total ? Math.round(n / total * 1000) / 10 : 0;
 const ratio = (n, total) => total ? round(n / total) : null;
@@ -16,12 +17,31 @@ function limit(value, fallback, min, max, integer = true) {
   return Math.min(max, Math.max(min, integer ? Math.trunc(n) : n));
 }
 
+function parseBool(value, fallback) {
+  if (value === undefined || value === null || value === '') return fallback;
+  if (value === true || value === 'true' || value === 1 || value === '1') return true;
+  if (value === false || value === 'false' || value === 0 || value === '0') return false;
+  return fallback;
+}
+
+function validStockExcursion(row, field) {
+  if (row.instrument_type !== 'stock' || row[field] == null) return null;
+  const value = Number(row[field]);
+  const entry = Number(row.entry_price);
+  const qty = Number(row.quantity);
+  if (!Number.isFinite(value) || value < 0 || !Number.isFinite(entry) || entry <= 0 || !Number.isFinite(qty) || qty <= 0) {
+    return null;
+  }
+  return value <= entry * qty * 3 ? value : null;
+}
+
 function rulesFor(options, median) {
-  const multiplier = limit(options.stopCapMultiplier, 3, 1.5, 5, false);
+  const multiplier = limit(options.stopCapMultiplier, 3, 1.5, 10, false);
   return {
     lockout_losses: limit(options.lockoutLosses, 2, 1, 5),
     stop_cap_multiplier: multiplier,
-    exclude_one_off_tickers: [true, 'true', 1, '1'].includes(options.excludeOneOffTickers),
+    include_mae_stopouts: parseBool(options.includeMaeStopouts, true),
+    exclude_one_off_tickers: parseBool(options.excludeOneOffTickers, false),
     max_one_off_count: limit(options.maxOneOffCount, 2, 1, 2) || 2,
     max_trades_per_day: limit(options.maxTradesPerDay, 0, 1, 25),
     stop_cap_amount: multiplier && median ? round(multiplier * median) : null
@@ -34,17 +54,25 @@ function prepare(trades, timezone = 'UTC') {
   const symbols = new Map();
   const sessions = new Map();
   const losses = [];
+  let totalWinners = 0;
+  let maeCoveredWinners = 0;
   for (const [index, row] of trades.entries()) {
     const pnl = Number(row.pnl);
     const entry = row.entry_time ?? row.exit_time;
     const date = row.session_date ?? row.trade_date ?? getDateInTimezone(entry, timezone, false);
     const opened = entry == null ? index : new Date(entry).getTime();
     const closed = row.exit_time == null ? opened : Math.max(opened, new Date(row.exit_time).getTime());
-    const trade = { row, pnl, opened, closed };
+    const validMae = validStockExcursion(row, 'mae');
+    const validMfe = validStockExcursion(row, 'mfe');
+    const trade = { row, pnl, opened, closed, validMae, validMfe };
     if (!sessions.has(date)) sessions.set(date, []);
     sessions.get(date).push({ time: opened, trade, exit: false }, { time: closed, trade, exit: true });
     symbols.set(row.symbol, (symbols.get(row.symbol) || 0) + 1);
     if (pnl < 0) losses.push(-pnl);
+    else if (pnl > 0) {
+      totalWinners++;
+      if (validMae !== null) maeCoveredWinners++;
+    }
   }
   const days = [...sessions.keys()].sort().map(date => {
     const events = sessions.get(date);
@@ -56,7 +84,7 @@ function prepare(trades, timezone = 'UTC') {
   losses.sort((a, b) => a - b);
   const mid = Math.floor(losses.length / 2);
   const median = !losses.length ? 0 : losses.length % 2 ? losses[mid] : (losses[mid - 1] + losses[mid]) / 2;
-  return { days, symbols, median };
+  return { days, symbols, median, totalWinners, maeCoveredWinners };
 }
 
 function stats() {
@@ -82,10 +110,13 @@ function bucket(s) {
   };
 }
 
-function replay({ days, symbols }, rules = {}, cap = null, withCurve = false) {
+function replay({ days, symbols }, rules = {}, cap = null, withCurve = false, includeMaeStopouts = true) {
   const totals = stats();
   const curve = [];
   let capped = 0;
+  let lossCapSavings = 0;
+  let winnersStoppedOut = 0;
+  let winnerStopoutCost = 0;
   for (const { date, events } of days) {
     const pendingLosses = new Set();
     let losses = 0;
@@ -100,15 +131,33 @@ function replay({ days, symbols }, rules = {}, cap = null, withCurve = false) {
       if (rules.max_trades_per_day && count >= rules.max_trades_per_day) continue;
       if (rules.lockout_losses && losses >= rules.lockout_losses) continue;
       count++;
-      if (trade.pnl < 0) pendingLosses.add(trade);
-      const pnl = cap !== null ? Math.max(-cap, trade.pnl) : trade.pnl;
-      if (pnl !== trade.pnl) capped++;
+      let pnl = trade.pnl;
+      if (cap !== null) {
+        if (trade.pnl < -cap) {
+          pnl = -cap;
+          capped++;
+          lossCapSavings += (-trade.pnl - cap);
+        } else if (includeMaeStopouts && trade.pnl >= 0 && trade.validMae !== null && trade.validMae > cap) {
+          pnl = -cap;
+          winnersStoppedOut++;
+          winnerStopoutCost += (trade.pnl + cap);
+        }
+      }
+      if (pnl < 0) pendingLosses.add(trade);
       daily += pnl;
       record(totals, pnl);
     }
     if (withCurve) curve.push({ date, daily_pnl: round(daily), cumulative_pnl: round(totals.net), trades: count });
   }
-  return { ...totals, net: round(totals.net), capped, curve };
+  return {
+    ...totals,
+    net: round(totals.net),
+    capped,
+    lossCapSavings: round(lossCapSavings),
+    winnersStoppedOut,
+    winnerStopoutCost: round(winnerStopoutCost),
+    curve
+  };
 }
 
 function computeDiagnostics(trades, options = {}) {
@@ -123,7 +172,7 @@ function diagnostics({ days, symbols, median }) {
   for (const { events } of days) {
     let streak = 0;
     let previousWin = false;
-    for (const { trade: { pnl, row }, exit } of events) {
+    for (const { trade: { pnl, row, validMfe }, exit } of events) {
       if (exit) {
         streak = pnl < 0 ? streak + 1 : 0;
         previousWin = pnl > 0;
@@ -143,13 +192,11 @@ function diagnostics({ days, symbols, median }) {
         outliers++;
         outlierLoss -= pnl;
       }
-      const mfe = Number(row.mfe);
-      if (row.instrument_type === 'stock' && row.mfe != null && Number.isFinite(mfe) && mfe >= 0 &&
-          row.entry_price > 0 && row.quantity > 0 && mfe <= row.entry_price * row.quantity * 3) {
+      if (validMfe !== null) {
         analyzed++;
-        if (mfe > 0) green++;
-        if (mfe >= -pnl / 2) half++;
-        if (mfe >= -pnl) full++;
+        if (validMfe > 0) green++;
+        if (validMfe >= -pnl / 2) half++;
+        if (validMfe >= -pnl) full++;
       }
     }
   }
@@ -187,19 +234,56 @@ function diagnostics({ days, symbols, median }) {
   };
 }
 
+function buildStopSweep(baseline, actualNet, includeMaeStopouts) {
+  const { median, totalWinners, maeCoveredWinners } = baseline;
+  const base = {
+    mae_adjusted: includeMaeStopouts && maeCoveredWinners > 0,
+    mae_covered_winners: maeCoveredWinners,
+    total_winners: totalWinners,
+    mae_coverage_pct: percent(maeCoveredWinners, totalWinners),
+    optimal_stop: null,
+    points: []
+  };
+  if (!median) return base;
+
+  const points = STOP_SWEEP_MULTIPLIERS.map(multiplier => {
+    const cap = multiplier * median;
+    const res = replay(baseline, {}, cap, false, includeMaeStopouts);
+    const delta = round(res.net - actualNet);
+    return {
+      multiplier,
+      cap_amount: round(cap),
+      simulated_pnl: res.net,
+      delta_pnl: delta,
+      losses_capped: res.capped,
+      loss_cap_savings: res.lossCapSavings,
+      winners_stopped_out: res.winnersStoppedOut,
+      winner_stopout_cost: res.winnerStopoutCost,
+      flipped_profitable: actualNet <= 0 && res.net > 0
+    };
+  });
+
+  const bestPositive = points
+    .filter(p => p.delta_pnl > 0)
+    .reduce((best, cur) => (!best || cur.delta_pnl > best.delta_pnl ? cur : best), null);
+
+  return { ...base, optimal_stop: bestPositive ? { ...bestPositive } : null, points };
+}
+
 function simulateTrades(trades, options = {}) {
   const baseline = prepare(trades, options.timezone);
-  const { median, symbols } = baseline;
+  const { median, symbols, totalWinners, maeCoveredWinners } = baseline;
   const rules = rulesFor(options, median);
   if (trades.length < MIN_TRADES) {
     return {
       ready: false, trade_count: trades.length, min_trades_required: MIN_TRADES, rules, summary: null,
-      actual_equity_curve: [], simulated_equity_curve: [], individual_rules: null, diagnostics: null
+      actual_equity_curve: [], simulated_equity_curve: [], individual_rules: null, stop_sweep: null, diagnostics: null
     };
   }
 
-  const actual = replay(baseline, {}, null, true);
-  const simulated = replay(baseline, rules, rules.stop_cap_multiplier && median ? rules.stop_cap_multiplier * median : null, true);
+  const actual = replay(baseline, {}, null, true, false);
+  const activeCap = rules.stop_cap_multiplier && median ? rules.stop_cap_multiplier * median : null;
+  const simulated = replay(baseline, rules, activeCap, true, rules.include_mae_stopouts);
   const avgWin = actual.wins ? actual.grossWin / actual.wins : 0;
   const avgLoss = actual.losses ? actual.grossLoss / actual.losses : 0;
   function impact(result) {
@@ -209,7 +293,7 @@ function simulateTrades(trades, options = {}) {
     };
   }
   function exclusion(single) {
-    const result = replay(baseline, single);
+    const result = replay(baseline, single, null, false, false);
     return { ...impact(result), trades_removed: actual.trades - result.trades };
   }
   const lockout = rules.lockout_losses || 2;
@@ -217,7 +301,9 @@ function simulateTrades(trades, options = {}) {
   const maxCount = rules.max_one_off_count;
   const maxTrades = rules.max_trades_per_day || 5;
   const cap = median ? multiplier * median : null;
-  const stopped = replay(baseline, {}, cap);
+  const stopped = replay(baseline, {}, cap, false, rules.include_mae_stopouts);
+  const stopSweep = buildStopSweep(baseline, actual.net, rules.include_mae_stopouts);
+
   return {
     ready: true, trade_count: trades.length, trading_days: baseline.days.length, rules,
     summary: {
@@ -226,15 +312,27 @@ function simulateTrades(trades, options = {}) {
       actual_profit_factor: ratio(actual.grossWin, actual.grossLoss),
       simulated_profit_factor: ratio(simulated.grossWin, simulated.grossLoss),
       actual_avg_win: round(avgWin), actual_avg_loss: round(avgLoss), median_loss: round(median),
-      payoff_ratio: ratio(avgWin, avgLoss), trades_removed: actual.trades - simulated.trades,
-      losses_capped: simulated.capped, trades_affected: actual.trades - simulated.trades + simulated.capped
+      payoff_ratio: ratio(avgWin, avgLoss),
+      trades_removed: actual.trades - simulated.trades,
+      losses_capped: simulated.capped,
+      loss_cap_savings: simulated.lossCapSavings,
+      winners_stopped_out: simulated.winnersStoppedOut,
+      winner_stopout_cost: simulated.winnerStopoutCost,
+      mae_covered_winners: maeCoveredWinners,
+      total_winners: totalWinners,
+      trades_affected: actual.trades - simulated.trades + simulated.capped + simulated.winnersStoppedOut
     },
     actual_equity_curve: actual.curve, simulated_equity_curve: simulated.curve,
     individual_rules: {
       daily_loss_lockout: { enabled_value: lockout, ...exclusion({ lockout_losses: lockout }) },
       hard_stop_cap: {
-        enabled_value: multiplier, cap_amount: cap === null ? null : round(cap),
-        ...impact(stopped), losses_capped: stopped.capped
+        enabled_value: multiplier,
+        cap_amount: cap === null ? null : round(cap),
+        ...impact(stopped),
+        losses_capped: stopped.capped,
+        loss_cap_savings: stopped.lossCapSavings,
+        winners_stopped_out: stopped.winnersStoppedOut,
+        winner_stopout_cost: stopped.winnerStopoutCost
       },
       exclude_one_off_tickers: {
         max_count: maxCount, unique_one_off_symbols: [...symbols.values()].filter(n => n <= maxCount).length,
@@ -242,6 +340,7 @@ function simulateTrades(trades, options = {}) {
       },
       daily_trade_cap: { enabled_value: maxTrades, ...exclusion({ max_trades_per_day: maxTrades }) }
     },
+    stop_sweep: stopSweep,
     diagnostics: diagnostics(baseline)
   };
 }
@@ -254,7 +353,7 @@ class DisciplineSimulatorService {
       SELECT t.id, t.symbol, t.trade_date, t.entry_time, t.exit_time, t.instrument_type, t.quantity,
         COALESCE(t.trade_date, (COALESCE(t.entry_time, t.exit_time) AT TIME ZONE $${values.length + 1})::date) AS session_date,
         ${fxUsd('pnl', 't')} AS pnl, ${fxUsd('entry_price', 't')} AS entry_price,
-        ${fxUsd('mfe', 't')} AS mfe, t.mae,
+        ${fxUsd('mfe', 't')} AS mfe, ${fxUsd('mae', 't')} AS mae,
         (t.notes IS NOT NULL AND length(trim(t.notes)) > 0) AS has_notes
       FROM trades t
       ${whereClause}
