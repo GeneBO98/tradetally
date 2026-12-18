@@ -13,36 +13,57 @@
               See how simple risk guardrails would have changed your past P&amp;L. Toggle rules below to replay your actual closed trades — your real journal is never modified.
             </p>
           </div>
-          <div class="flex flex-wrap items-center gap-2">
-            <span
-              role="status"
-              aria-live="polite"
-              class="inline-flex items-center gap-1.5 text-xs text-gray-500 dark:text-gray-400 mr-1 transition-opacity"
-              :class="refreshing ? 'opacity-100' : 'opacity-0 pointer-events-none select-none'"
-            >
-              <span class="spinner spinner-xs"></span> Updating…
-            </span>
+          <span
+            role="status"
+            aria-live="polite"
+            class="inline-flex items-center gap-1.5 text-xs text-gray-500 dark:text-gray-400 mr-1 transition-opacity"
+            :class="refreshing ? 'opacity-100' : 'opacity-0 pointer-events-none select-none'"
+          >
+            <span class="spinner spinner-xs"></span> Updating…
+          </span>
+        </div>
+
+        <div class="space-y-1.5">
+          <section
+            v-if="bestPlan"
+            aria-label="Best For My Trades"
+            class="flex flex-wrap items-center justify-between gap-4 rounded-lg bg-gray-900 p-4 text-white sm:p-5 dark:ring-1 dark:ring-primary-700"
+          >
+            <div class="min-w-0 flex-1 basis-96 space-y-2.5">
+              <template v-if="bestPlan.available">
+                <p class="text-lg font-semibold leading-snug sm:text-xl">
+                  Best For Your Trades: <span class="text-green-300">{{ signed(bestPlan.delta_pnl) }}</span> <span class="text-sm font-medium text-gray-200">({{ money(summary.actual_pnl) }} → {{ money(bestPlan.simulated_pnl) }})</span>
+                </p>
+                <ul class="flex flex-wrap gap-1.5">
+                  <li v-for="label in planLabels" :key="label" class="badge bg-white/10">{{ label }}</li>
+                  <li v-if="bestPlan.mae_verified && planHasStop" class="badge-success">MAE-verified</li>
+                </ul>
+                <p class="flex flex-wrap gap-x-1 text-xs text-gray-300">
+                  <span>Best guardrails found using your actual exits.</span>
+                  <span v-if="exitActive">Applying this plan turns off simulated exits.</span>
+                  <span v-if="planHasStop">MAE checked on {{ summary.mae_covered_winners }}/{{ summary.total_winners }} winners.</span>
+                </p>
+              </template>
+              <template v-else>
+                <p class="text-lg font-semibold">Best For My Trades</p>
+                <p>Your actual execution already outperforms every realistic discipline combo on this history.</p>
+              </template>
+              <p v-if="bestPlan.stop_excluded_for_low_mae" class="text-xs text-gray-300">
+                Stop caps were excluded because fewer than 20% of your winners have verified intraday MAE data.
+              </p>
+            </div>
             <button
-              type="button"
-              :class="activePreset === 'recommended' ? 'btn-tint btn-sm' : 'btn-secondary btn-sm'"
-              @click="preset('recommended')"
-            >
-              Stop Tilt + Blowups
-            </button>
+              v-if="bestPlan.available" type="button" class="btn-primary w-full justify-center sm:w-auto sm:min-w-56"
+              :disabled="planApplied" @click="applyPlan"
+            >{{ planApplied ? 'Applied ✓' : 'Apply Best For My Trades' }}</button>
+          </section>
+          <div class="flex flex-wrap items-center gap-x-1 text-xs text-gray-600 dark:text-gray-300">
+            <span class="mr-1">Other presets:</span>
             <button
-              type="button"
-              :class="activePreset === 'fomo' ? 'btn-tint btn-sm' : 'btn-secondary btn-sm'"
-              @click="preset('fomo')"
-            >
-              Core Tickers Only
-            </button>
-            <button
-              type="button"
-              :class="activePreset === 'reset' ? 'btn-tint btn-sm' : 'btn-ghost btn-sm'"
-              @click="preset('reset')"
-            >
-              All Rules Off
-            </button>
+              v-for="(label, key) in presets" :key="key" type="button"
+              class="btn-ghost btn-xs aria-pressed:underline"
+              :aria-pressed="activePreset === key" @click="preset(key)"
+            >{{ label }}</button>
           </div>
         </div>
 
@@ -172,6 +193,44 @@
             </div>
           </div>
         </div>
+        <section
+          v-if="exitComparison" aria-labelledby="exit-heading"
+          class="grid items-center gap-3 rounded-lg border border-gray-200 p-3.5 lg:grid-cols-2 dark:border-gray-700"
+        >
+          <div class="space-y-2">
+            <h3 id="exit-heading" class="heading-sub">Profit-Taking Exit Rule (What-If)</h3>
+            <div class="flex flex-wrap gap-2">
+              <select
+                class="input input-sm min-w-0 flex-1 basis-56 disabled:opacity-50" aria-label="Profit-taking exit strategy"
+                :value="exitChoice.strategy" :disabled="!exitComparison.mfe_covered_trades"
+                @change="changeExit($event.target.value)"
+              >
+                <option v-for="(model, key) in exitOptions" :key="key" :value="key">{{ model.label }}</option>
+              </select>
+              <select
+                v-if="exitActive" class="input input-sm w-auto disabled:opacity-50" aria-label="Exit parameter"
+                :value="exitChoice.param" :disabled="!exitComparison.mfe_covered_trades"
+                @change="changeExit(exitChoice.strategy, Number($event.target.value))"
+              >
+                <option v-for="n in exitModel.values" :key="n" :value="n">{{ n }}{{ exitChoice.strategy === 'trailing_stop' ? '%' : 'R' }}</option>
+              </select>
+            </div>
+          </div>
+          <div class="space-y-1 text-xs leading-relaxed text-gray-600 dark:text-gray-300 lg:min-h-20" aria-live="polite">
+            <p v-if="!exitComparison.mfe_covered_trades">Actual exits only. No verified positive stock or futures MFE in this history.</p>
+            <template v-else>
+              <p>{{ exitModel.describe(exitChoice.param) }}</p>
+              <p>{{ riskBasis }}</p>
+              <div v-if="exitActive" class="flex min-h-5 flex-wrap gap-x-3 font-medium">
+                <span v-if="refreshing">Updating exit impact…</span>
+                <template v-else-if="!error">
+                  <span :class="gain">+{{ money(summary.exit_gains_added) }} locked in</span>
+                  <span v-if="summary.exit_upside_capped > 0" :class="loss">-{{ money(summary.exit_upside_capped) }} runner upside capped</span>
+                </template>
+              </div>
+            </template>
+          </div>
+        </section>
       </div>
     </div>
 
@@ -357,6 +416,55 @@
           </div>
         </div>
       </div>
+
+      <section v-if="exitComparison?.available" class="card" aria-labelledby="exit-comparison-heading">
+        <div class="card-body space-y-3">
+          <div>
+            <h3 id="exit-comparison-heading" class="heading-card">Profit-Taking Exit Comparison</h3>
+            <p class="text-data-secondary mt-1">
+              {{ exitComparison.mfe_covered_trades }}/{{ exitComparison.total_trades }} trades have verified positive MFE.
+              {{ riskBasis }} Net impact compares each exit plus your active guardrails with actual P&amp;L. Stops take priority.
+            </p>
+            <p v-if="isHindsightStop" class="badge-warning mt-2">Hindsight Only</p>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-right text-sm" aria-labelledby="exit-comparison-heading">
+              <thead class="table-head">
+                <tr>
+                  <th class="table-th px-3 py-2 text-left">Strategy</th>
+                  <th class="table-th px-3 py-2">Trades Changed</th>
+                  <th class="table-th px-3 py-2">Gains Locked</th>
+                  <th class="table-th px-3 py-2">Runner Upside Given Up</th>
+                  <th class="table-th px-3 py-2">Net Impact</th>
+                  <th class="table-th px-3 py-2"><span class="sr-only">Apply exit</span></th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
+                <tr
+                  v-for="model in exitComparison.models" :key="model.label"
+                  :class="{ 'bg-primary-50 dark:bg-primary-900/20': isActiveExit(model) }"
+                >
+                  <th scope="row" class="table-th px-3 py-2 text-left">{{ model.label }}<span v-if="model.path_caveat">*</span></th>
+                  <td class="px-3 py-2">{{ model.trades_modified }}</td>
+                  <td class="px-3 py-2" :class="tone(model.gains_added)">{{ signed(model.gains_added) }}</td>
+                  <td class="px-3 py-2" :class="tone(-model.upside_capped)">{{ signed(-model.upside_capped) }}</td>
+                  <td class="px-3 py-2 font-semibold" :class="tone(model.delta_pnl)">{{ signed(model.delta_pnl) }}</td>
+                  <td class="px-3 py-2">
+                    <button
+                      type="button" class="btn-link min-w-12 text-xs" :disabled="isActiveExit(model)"
+                      :aria-label="(isActiveExit(model) ? 'Active ' : 'Apply ') + model.label"
+                      @click="changeExit(model.strategy, model.param)"
+                    >{{ isActiveExit(model) ? 'Active' : 'Apply' }}</button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="text-xs text-gray-600 dark:text-gray-400">
+            *Summary MFE upper bound. Without tick-by-tick order we can’t tell if a winner returned to breakeven or hit a trailing stop before its peak.
+          </p>
+        </div>
+      </section>
 
       <!-- Step 3: Plain-English Diagnostics Explaining WHY These Rules Matter -->
       <div>
@@ -607,7 +715,7 @@ const controls = [
   {
     key: 'maxTradesPerDay', result: 'daily_trade_cap',
     label: 'Max Trades Per Day',
-    values: [3, 5, 10],
+    values: [3, 5, 8, 10],
     describe: n => `Max ${n} trades/day`,
     help: n => `Stop opening new trades once you reach ${n} trades in a single session.`
   },
@@ -629,8 +737,42 @@ const defaults = { lockoutLosses: 2, stopCapMultiplier: 3, stopCapPercent: 3, ma
 const limits = reactive({ ...defaults })
 const enabled = reactive({})
 const includeMaeStopouts = ref(true)
+const presets = { recommended: 'Stop Tilt + Blowups', fomo: 'Core Tickers Only', reset: 'All Rules Off' }
+const exitOptions = {
+  none: {
+    label: 'Actual Exits (Off)', initial: null,
+    describe: () => 'Keep your recorded exits. Compare targets using maximum favorable excursion (MFE), the most a trade was up while open.'
+  },
+  fixed_target: {
+    label: 'Fixed Target (R-Multiple)', initial: 2, values: [1, 1.5, 2, 2.5, 3, 4],
+    describe: n => `Sell the full position at +${n}R if reached. This also caps larger winners at the target.`
+  },
+  breakeven_stop: {
+    label: 'Breakeven Stop', initial: 1, values: [0.5, 1, 1.5, 2],
+    describe: n => `Move the stop to breakeven after +${n}R. Upper bound: summary MFE lacks tick-by-tick order, so winners that returned to breakeven stay unchanged.`
+  },
+  partial_scale: {
+    label: 'Partial Scale-Out (50%)', initial: 1.5, values: [1, 1.5, 2, 3],
+    describe: n => `Exit half at +${n}R if reached and hold the remaining half to your actual exit.`
+  },
+  trailing_stop: {
+    label: 'Trailing Profit Floor', initial: 35, values: [25, 35, 50],
+    describe: n => `After +1R, limit giveback to ${n}% of MFE, keeping at least ${100 - n}% of the peak. Upper bound: summary MFE lacks tick-by-tick order.`
+  }
+}
+const exitChoice = ref({ strategy: 'none', param: null })
+const exitActive = computed(() => exitChoice.value.strategy !== 'none')
+const exitModel = computed(() => exitOptions[exitChoice.value.strategy])
+const isActiveExit = ({ strategy, param }) => strategy === exitChoice.value.strategy && param === exitChoice.value.param
+
+function changeExit(strategy, param = exitOptions[strategy].initial) {
+  if (isActiveExit({ strategy, param })) return
+  exitChoice.value = { strategy, param }
+  track('discipline_simulator_exit_changed', { strategy, param })
+}
 
 function setPreset(name) {
+  exitChoice.value = { strategy: 'none', param: null }
   stopCapMode.value = 'fixed'
   Object.assign(limits, defaults)
   enabled.lockoutLosses = enabled.stopCapMultiplier = name === 'recommended'
@@ -666,6 +808,7 @@ function trackRuleChange(rule) {
 }
 
 function isolateRule(key) {
+  exitChoice.value = { strategy: 'none', param: null }
   for (const rule of controls) {
     enabled[rule.key] = rule.key === key
     if (rule.key === key && rule.values) {
@@ -692,9 +835,10 @@ function applyStopCap(point, source) {
   })
 }
 
-const activeCount = computed(() => controls.filter(rule => enabled[rule.key]).length)
+const activeCount = computed(() => controls.filter(rule => enabled[rule.key]).length + Number(exitActive.value))
 const anyRuleActive = computed(() => activeCount.value > 0)
 const activePreset = computed(() => {
+  if (exitActive.value) return ''
   if (!activeCount.value) return 'reset'
   if (activeCount.value === 1 && enabled.excludeOneOffTickers) return 'fomo'
   if (!isPercent.value && activeCount.value === 2 && enabled.lockoutLosses && enabled.stopCapMultiplier &&
@@ -715,6 +859,8 @@ const params = computed(() => {
     startDate: startDate || undefined,
     endDate: endDate || undefined,
     accounts: (Array.isArray(accounts) ? accounts.join(',') : accounts) || undefined,
+    exitStrategy: exitChoice.value.strategy,
+    exitParam: exitChoice.value.param,
     lockoutLosses: enabled.lockoutLosses ? limits.lockoutLosses : 0,
     stopCapMode: stopCapMode.value,
     stopCapPercent: enabled.stopCapMultiplier && isPercent.value ? limits.stopCapPercent : 0,
@@ -779,6 +925,63 @@ const loss = 'text-red-600 dark:text-red-400'
 const tone = value => value > 0 ? gain : value < 0 ? loss : ''
 
 const summary = computed(() => data.value.summary)
+const bestPlan = computed(() => data.value?.ready && data.value.best_plan)
+const planSettings = computed(() => {
+  const r = bestPlan.value.rules
+  return {
+    lockoutLosses: r.lockout_losses,
+    stopCapMode: r.stop_cap_mode,
+    stopCapMultiplier: r.stop_cap_multiplier,
+    stopCapPercent: r.stop_cap_percent,
+    includeMaeStopouts: r.include_mae_stopouts,
+    excludeOneOffTickers: r.exclude_one_off_tickers,
+    maxTradesPerDay: r.max_trades_per_day,
+    skipSameSymbolAfterLoss: r.skip_same_symbol_after_loss,
+    lockInBigWinMultiplier: r.lock_in_big_win_multiplier
+  }
+})
+const planHasStop = computed(() => Boolean(planSettings.value.stopCapMultiplier || planSettings.value.stopCapPercent))
+const planLabels = computed(() => {
+  const r = planSettings.value
+  return [
+    r.lockoutLosses && `Stop after ${r.lockoutLosses} ${r.lockoutLosses === 1 ? 'loss' : 'losses'}`,
+    r.stopCapMultiplier && `Max ${r.stopCapMultiplier}× median loss/trade`,
+    r.stopCapPercent && `Max ${r.stopCapPercent}% loss/trade`,
+    r.excludeOneOffTickers && 'Skip one-off tickers',
+    r.maxTradesPerDay && `Max ${r.maxTradesPerDay} trades/day`,
+    r.skipSameSymbolAfterLoss && 'Skip same ticker after loss',
+    r.lockInBigWinMultiplier && `Stop after a ${r.lockInBigWinMultiplier}× median win`
+  ].filter(Boolean)
+})
+const planApplied = computed(() => !exitActive.value && Object.entries(planSettings.value)
+  .every(([key, value]) => params.value[key] === value))
+
+function applyPlan() {
+  const r = planSettings.value
+  setPreset('reset')
+  stopCapMode.value = r.stopCapMode
+  includeMaeStopouts.value = r.includeMaeStopouts
+  for (const rule of controls) {
+    const key = rule.limitKey || rule.key
+    enabled[rule.key] = Boolean(r[key])
+    if (enabled[rule.key] && rule.values) limits[key] = r[key]
+  }
+  track('discipline_simulator_best_plan_applied', {
+    active_rules_count: activeCount.value,
+    mae_verified: bestPlan.value.mae_verified,
+    flipped_profitable: bestPlan.value.flipped_profitable
+  })
+}
+
+const exitComparison = computed(() => data.value?.ready && data.value.exit_comparison)
+const riskBasis = computed(() => {
+  const r = data.value.rules
+  if (r.stop_cap_percent) return `1R = ${r.stop_cap_percent}% of each entry position.`
+  if (!summary.value.median_loss) return 'No median loss to define 1R. Enable a percentage cap to test exits.'
+  return r.stop_cap_amount != null
+    ? `1R = your ${money(r.stop_cap_amount)} stop cap.`
+    : `1R = your ${money(summary.value.median_loss)} median loss.`
+})
 const stopSweep = computed(() => data.value?.stop_sweep || null)
 const hasMaeCoverage = computed(() => Boolean(stopSweep.value && stopSweep.value.mae_covered_winners > 0))
 const maeStopLabel = computed(() => data.value?.ready && !hasMaeCoverage.value
@@ -842,6 +1045,7 @@ const kpis = computed(() => {
   const s = summary.value
   const affectedParts = [`${s.trades_removed} skipped`, `${s.losses_capped} losses capped`]
   if (s.winners_stopped_out > 0) affectedParts.push(`${s.winners_stopped_out} winners stopped`)
+  if (s.exit_trades_modified > 0) affectedParts.push(`${s.exit_trades_modified} exits changed`)
   return [
     { label: 'Your Actual P&L', value: s.actual_pnl, text: money(s.actual_pnl), detail: `${s.actual_win_rate}% win rate · ${data.value.trade_count} trades` },
     {

@@ -62,6 +62,29 @@ const result = {
   }
 }
 const response = data => ({ data: { data, display_currency: 'EUR' } })
+const upgraded = {
+  ...result,
+  summary: { ...result.summary, exit_gains_added: 110, exit_upside_capped: 35, exit_trades_modified: 3 },
+  best_plan: {
+    available: true, mae_verified: true, flipped_profitable: true, delta_pnl: 250, simulated_pnl: 100,
+    rules: {
+      lockout_losses: 3, stop_cap_mode: 'percent', stop_cap_percent: 5, stop_cap_multiplier: 0,
+      include_mae_stopouts: true, exclude_one_off_tickers: true, max_trades_per_day: 8,
+      skip_same_symbol_after_loss: true, lock_in_big_win_multiplier: 3
+    }
+  },
+  exit_comparison: {
+    available: true, mfe_covered_trades: 9, total_trades: 12, unit_r_amount: 90,
+    models: [
+      ['fixed_target', 1.5, 'Fixed Target (1.5R)'], ['fixed_target', 2, 'Fixed Target (2R)'],
+      ['breakeven_stop', 1, 'Breakeven Stop (+1R → $0)', true],
+      ['partial_scale', 1.5, 'Partial Scale-Out (50% at 1.5R)'],
+      ['trailing_stop', 35, 'Trailing Floor (35% max giveback)', true]
+    ].map(([strategy, param, label, path_caveat = false]) => ({
+      strategy, param, label, path_caveat, trades_modified: 3, gains_added: 110, upside_capped: 35, delta_pnl: 75
+    }))
+  }
+}
 const current = () => api.get.mock.calls.at(-1)[1].params
 const maeLabel = 'Simulate realistic intraday stop-outs (recommended)'
 const maeCheckbox = wrapper => wrapper.get(`[aria-label="${maeLabel}"]`)
@@ -89,6 +112,102 @@ const reentryTable = wrapper => tiltCard(wrapper).get('section').findAll('tr').m
 
 describe('DisciplineSimulator', () => {
   beforeEach(() => { api.get.mockReset().mockResolvedValue(response(result)) })
+
+  it('puts the personalized plan before presets and applies all settings in one request without trade data in telemetry', async () => {
+    api.get.mockResolvedValue(response(upgraded))
+    const wrapper = await render()
+    const hero = wrapper.get('[aria-label="Best For My Trades"]')
+    expect(wrapper.text().indexOf('Best For Your Trades')).toBeLessThan(wrapper.text().indexOf('Other presets'))
+    expect(hero.text()).toContain('Best For Your Trades: +€250.00 (-€150.00 → €100.00)')
+    expect(hero.findAll('li').map(li => li.text())).toEqual([
+      'Stop after 3 losses', 'Max 5% loss/trade', 'Skip one-off tickers', 'Max 8 trades/day',
+      'Skip same ticker after loss', 'Stop after a 3× median win', 'MAE-verified'
+    ])
+    await maeCheckbox(wrapper).setValue(false)
+    await wrapper.get('[aria-label="Profit-taking exit strategy"]').setValue('partial_scale')
+    await flushPromises()
+    track.mockClear()
+    api.get.mockClear()
+    expect(hero.get('button').text()).toBe('Apply Best For My Trades')
+    await hero.get('button').trigger('click')
+    await flushPromises()
+    expect(api.get).toHaveBeenCalledTimes(1)
+    expect(current()).toMatchObject({
+      lockoutLosses: 3, stopCapMode: 'percent', stopCapPercent: 5, stopCapMultiplier: 0,
+      includeMaeStopouts: true, excludeOneOffTickers: true, maxTradesPerDay: 8, skipSameSymbolAfterLoss: true,
+      lockInBigWinMultiplier: 3, exitStrategy: 'none'
+    })
+    expect(hero.get('button').text()).toBe('Applied ✓')
+    expect(hero.get('button').element.disabled).toBe(true)
+    expect(track.mock.calls).toEqual([['discipline_simulator_best_plan_applied', {
+      active_rules_count: 6, mae_verified: true, flipped_profitable: true
+    }]])
+    await wrapper.get('[aria-label="Lock In Big Wins"]').setValue(false)
+    expect(hero.get('button').element.disabled).toBe(false)
+  })
+
+  it('explains excluded stops and disables exits when coverage is missing', async () => {
+    api.get.mockResolvedValue(response({
+      ...result, best_plan: { available: false, stop_excluded_for_low_mae: true },
+      exit_comparison: { available: false, mfe_covered_trades: 0, total_trades: 12 }
+    }))
+    const wrapper = await render()
+    expect(wrapper.text()).toContain('Your actual execution already outperforms')
+    expect(wrapper.text()).toContain('fewer than 20% of your winners')
+    expect(wrapper.text()).not.toContain('Apply Best For My Trades')
+    expect(wrapper.get('[aria-label="Profit-taking exit strategy"]').element.disabled).toBe(true)
+    expect(wrapper.text()).toContain('No verified positive stock or futures MFE')
+    expect(wrapper.text()).not.toContain('Profit-Taking Exit Comparison')
+  })
+
+  it('switches models and parameters once per action and keeps the comparison mounted during replays', async () => {
+    api.get.mockResolvedValue(response(upgraded))
+    const wrapper = await render()
+    const table = wrapper.get('table[aria-labelledby="exit-comparison-heading"]')
+    const rows = table.findAll('tbody tr')
+    expect(rows).toHaveLength(5)
+    expect(rows.map(row => row.get('th').text().endsWith('*'))).toEqual([false, false, true, false, true])
+    expect(wrapper.text()).toContain('*Summary MFE upper bound')
+    expect(wrapper.text()).toContain('1R = your €90.00 stop cap')
+    const select = wrapper.get('[aria-label="Profit-taking exit strategy"]')
+    track.mockClear()
+    await select.setValue('fixed_target')
+    await flushPromises()
+    expect(current()).toMatchObject({ exitStrategy: 'fixed_target', exitParam: 2 })
+    expect(wrapper.text()).toContain('+€110.00 locked in')
+    expect(wrapper.text()).toContain('-€35.00 runner upside capped')
+    expect(rows[1].get('button').text()).toBe('Active')
+    expect(rows[1].get('button').element.disabled).toBe(true)
+    const parameter = wrapper.get('[aria-label="Exit parameter"]')
+    expect(parameter.findAll('option').map(o => o.text())).toEqual(['1R', '1.5R', '2R', '2.5R', '3R', '4R'])
+    await parameter.setValue('2.5')
+    await parameter.setValue('2.5')
+    await select.setValue('breakeven_stop')
+    expect(wrapper.text()).toContain('winners that returned to breakeven stay unchanged')
+    await select.setValue('partial_scale')
+    expect(wrapper.text()).toContain('Exit half at +1.5R')
+    let finish
+    api.get.mockImplementationOnce(() => new Promise(done => { finish = done }))
+    await rows[4].get('button').trigger('click')
+    expect(current()).toMatchObject({ exitStrategy: 'trailing_stop', exitParam: 35, lockoutLosses: 2, stopCapMultiplier: 3 })
+    expect(wrapper.text()).toContain('keeping at least 65%')
+    expect(wrapper.text()).toContain('Updating exit impact')
+    expect(wrapper.get('table[aria-labelledby="exit-comparison-heading"]').element).toBe(table.element)
+    expect(wrapper.find('canvas').exists()).toBe(true)
+    finish(response(upgraded))
+    await flushPromises()
+    expect(rows[4].get('button').text()).toBe('Active')
+    expect(track.mock.calls).toEqual([
+      ['discipline_simulator_exit_changed', { strategy: 'fixed_target', param: 2 }],
+      ['discipline_simulator_exit_changed', { strategy: 'fixed_target', param: 2.5 }],
+      ['discipline_simulator_exit_changed', { strategy: 'breakeven_stop', param: 1 }],
+      ['discipline_simulator_exit_changed', { strategy: 'partial_scale', param: 1.5 }],
+      ['discipline_simulator_exit_changed', { strategy: 'trailing_stop', param: 35 }]
+    ])
+    await wrapper.findAll('button').find(b => b.text() === 'All Rules Off').trigger('click')
+    expect(current().exitStrategy).toBe('none')
+    expect(wrapper.find('[aria-label="Exit parameter"]').exists()).toBe(false)
+  })
 
   it('renders plain-English verdict, MAE Stop-Loss Reality Check, sweet-spot recommendation, and diagnostics', async () => {
     const wrapper = await render()
