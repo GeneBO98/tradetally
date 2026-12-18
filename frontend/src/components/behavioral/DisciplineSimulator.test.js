@@ -1,0 +1,451 @@
+import { flushPromises, mount } from '@vue/test-utils'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import api from '@/services/api'
+import DisciplineSimulator from './DisciplineSimulator.vue'
+
+vi.mock('@/services/api', () => ({ default: { get: vi.fn() } }))
+vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ user: { settings: { display_currency: 'USD' } } }) }))
+vi.mock('vue-chartjs', () => ({ Line: { name: 'Line', props: ['data', 'options'], template: '<canvas />' } }))
+
+const bucket = { trades: 3, win_rate: 33.3, avg_pnl: -30 }
+const result = {
+  ready: true, trade_count: 12, trading_days: 1, rules: { stop_cap_amount: 90, include_mae_stopouts: true },
+  summary: {
+    actual_pnl: -150, simulated_pnl: 50, delta_pnl: 200, actual_win_rate: 25, simulated_win_rate: 50,
+    actual_profit_factor: 0.7, simulated_profit_factor: 1.1, median_loss: 30, flipped_profitable: true,
+    trades_affected: 5, losses_capped: 1, loss_cap_savings: 220, winners_stopped_out: 1, winner_stopout_cost: 65,
+    mae_covered_winners: 3, total_winners: 3, trades_removed: 3
+  },
+  actual_equity_curve: [{ date: '2026-01-05', cumulative_pnl: -150 }],
+  simulated_equity_curve: [{ date: '2026-01-05', cumulative_pnl: 50 }],
+  individual_rules: {
+    daily_loss_lockout: { enabled_value: 2, delta_pnl: 45, trades_removed: 2 },
+    hard_stop_cap: {
+      enabled_value: 3, cap_amount: 90, delta_pnl: 155,
+      losses_capped: 1, loss_cap_savings: 220, winners_stopped_out: 1, winner_stopout_cost: 65
+    },
+    daily_trade_cap: { enabled_value: 5, delta_pnl: -20, trades_removed: 4 },
+    exclude_one_off_tickers: { unique_one_off_symbols: 2, delta_pnl: 100, trades_removed: 3 }
+  },
+  stop_sweep: {
+    mae_adjusted: true,
+    mae_covered_winners: 3,
+    total_winners: 3,
+    mae_coverage_pct: 100,
+    optimal_stop: {
+      multiplier: 5, cap_amount: 150, simulated_pnl: 30, delta_pnl: 180,
+      losses_capped: 1, loss_cap_savings: 180, winners_stopped_out: 0, winner_stopout_cost: 0, flipped_profitable: true
+    },
+    points: [
+      { multiplier: 3, cap_amount: 90, simulated_pnl: 5, delta_pnl: 155, losses_capped: 1, loss_cap_savings: 220, winners_stopped_out: 1, winner_stopout_cost: 65 },
+      { multiplier: 5, cap_amount: 150, simulated_pnl: 30, delta_pnl: 180, losses_capped: 1, loss_cap_savings: 180, winners_stopped_out: 0, winner_stopout_cost: 0 }
+    ]
+  },
+  diagnostics: {
+    tilt_spiral: { fresh_day: bucket, after_win: bucket, after_one_loss: bucket, after_two_plus_losses: bucket },
+    post_loss_reentry: {
+      same_symbol: { ...bucket, total_pnl: -90 },
+      different_symbol: { trades: 3, win_rate: 33.3, avg_pnl: 5.25, total_pnl: 15.75 }
+    },
+    tail_risk: { worst_loss: 245, biggest_win: 100, worst_loss_to_best_win_ratio: 2.45, outlier_loss_count: 1, outlier_loss_share_pct: 60 },
+    ticker_focus: {
+      unique_symbols: 3, top_three_share_pct: 100, core_symbols_count: 1, core_trades: 9, core_win_rate: 33.3, core_pnl: -50,
+      one_off_symbols_count: 2, one_off_trades: 3, one_off_win_rate: 0, one_off_pnl: -100
+    },
+    green_to_red: {
+      available: true, losing_trades_analyzed: 5, went_green_count: 4, went_green_pct: 80,
+      reached_half_loss_count: 3, reached_half_loss_pct: 60, reached_full_r_count: 1, reached_full_r_pct: 20
+    },
+    journaling_balance: { noted_trades: 6, unnoted_trades: 6, noted_win_rate: 0, unnoted_win_rate: 50, loss_note_bias: true }
+  }
+}
+const response = data => ({ data: { data, display_currency: 'EUR' } })
+const current = () => api.get.mock.calls.at(-1)[1].params
+const render = async () => {
+  const wrapper = mount(DisciplineSimulator, { props: { filters: { startDate: '2026-01-01', accounts: ['A', 'B'] } } })
+  await flushPromises()
+  return wrapper
+}
+const renderReentry = post_loss_reentry => {
+  api.get.mockResolvedValueOnce(response({
+    ...result, diagnostics: { ...result.diagnostics, post_loss_reentry }
+  }))
+  return render()
+}
+const tiltCard = wrapper => wrapper.findAll('article').find(item => item.text().includes('1. Do You Tilt After Losing?'))
+const reentryTable = wrapper => tiltCard(wrapper).get('section').findAll('tr').map(row =>
+  row.findAll('th, td').map(cell => cell.text())
+)
+
+describe('DisciplineSimulator', () => {
+  beforeEach(() => api.get.mockReset().mockResolvedValue(response(result)))
+
+  it('renders plain-English verdict, MAE Stop-Loss Reality Check, sweet-spot recommendation, and diagnostics', async () => {
+    const wrapper = await render()
+    for (const text of [
+      'These rules would have flipped you profitable (-€150.00 → €50.00)',
+      'Your Actual P&L', '-€150.00', 'With Active Rules', '€50.00', 'Flips Profitable!', '+€200.00',
+      '3 skipped · 1 losses capped · 1 winners stopped', 'Profit Factor 0.7 → 1.1',
+      '3× typical (€90.00 max/trade)',
+      'Which Single Rule Helps You Most?', '#1 Lever',
+      'Stop-Loss Reality Check: Does a Hard Cap Actually Help Your Style?',
+      'MAE-adjusted (3/3 winners)', '+€220.00', '-€65.00',
+      'Your sweet-spot cap: €150.00/trade (5× typical)', 'Apply €150.00 Sweet Spot', 'Sweet Spot',
+      '1. Do You Tilt After Losing?', 'After 2+ losses in a row',
+      '2. Core Tickers vs. One-Off Chasing', '3. Are Blowup Losses Erasing Your Wins?', '2.45×',
+      '4. Green-to-Red Losers & Note Habits', '4 of 5 losing stock trades (80%) were profitable first',
+      'try journaling your top winning setups too'
+    ]) {
+      expect(wrapper.text()).toContain(text)
+    }
+    const chart = wrapper.getComponent({ name: 'Line' })
+    expect(chart.props('data').datasets.map(d => d.data)).toEqual([[-150], [50]])
+    expect(chart.props('options').scales.y.ticks.callback(100)).toBe('€100.00')
+  })
+
+  it('compares post-loss targets below the streaks and flags weaker same-ticker results in display currency', async () => {
+    const wrapper = await render()
+    const section = tiltCard(wrapper).get('section')
+    expect(section.get('h4').text()).toBe('After a Loss: Same Ticker vs. Switching')
+    expect(section.get('p').text()).toBe(
+      'Watch for revenge trading — same-ticker re-entries averaged -€30.00 per trade (33.3% win rate, -€90.00 total) vs. +€5.25 per trade (33.3% win rate) when switching.'
+    )
+    expect(reentryTable(wrapper)).toEqual([
+      ['Post-Loss Target', 'Trades', 'Win Rate', 'Avg P&L', 'Total P&L'],
+      ['Same ticker as the loss', '3', '33.3%', '-€30.00', '-€90.00'],
+      ['Switched to a different ticker', '3', '33.3%', '+€5.25', '+€15.75']
+    ])
+  })
+
+  it('recognizes composure when same-ticker re-entries are profitable and outperform switching', async () => {
+    const { same_symbol, different_symbol } = result.diagnostics.post_loss_reentry
+    const wrapper = await renderReentry({ same_symbol: different_symbol, different_symbol: same_symbol })
+    expect(wrapper.text()).toContain(
+      'You stayed composed on same-ticker re-entries, averaging +€5.25 per trade (33.3% win rate, +€15.75 total) vs. -€30.00 per trade (33.3% win rate) when switching.'
+    )
+  })
+
+  it.each([
+    [8.2, 'Watch for revenge trading — same-ticker re-entries averaged'],
+    [8.1, 'Same-ticker re-entries averaged']
+  ])('applies the five-point threshold when both averages are positive and switching wins %s%%', async (win_rate, lead) => {
+    const wrapper = await renderReentry({
+      same_symbol: { trades: 31, win_rate: 3.2, avg_pnl: 1, total_pnl: 31 },
+      different_symbol: { trades: 1000, win_rate, avg_pnl: 2, total_pnl: 2000 }
+    })
+    expect(wrapper.text()).toContain(`${lead} +€1.00 per trade (3.2% win rate, +€31.00 total) vs. +€2.00 per trade (${win_rate}% win rate) when switching.`)
+  })
+
+  it.each([[2, 3], [3, 2]])('withholds a verdict with only %i same-ticker trades and %i switches', async (same, switched) => {
+    const { same_symbol, different_symbol } = result.diagnostics.post_loss_reentry
+    const wrapper = await renderReentry({
+      same_symbol: { ...same_symbol, trades: same },
+      different_symbol: { ...different_symbol, trades: switched }
+    })
+    expect(wrapper.text()).toContain('Not enough trades to compare yet — each group needs at least 3 post-loss trades.')
+  })
+
+  it('keeps both rows with dashes for empty samples', async () => {
+    const empty = { trades: 0, win_rate: 0, avg_pnl: 0, total_pnl: 0 }
+    const wrapper = await renderReentry({ same_symbol: empty, different_symbol: empty })
+    expect(wrapper.text()).toContain('No trades entered after a closed loss in this period.')
+    expect(reentryTable(wrapper).slice(1)).toEqual([
+      ['Same ticker as the loss', '0', '—', '—', '—'],
+      ['Switched to a different ticker', '0', '—', '—', '—']
+    ])
+  })
+
+  it('keeps the original streak table for legacy diagnostics without re-entry data', async () => {
+    const wrapper = await renderReentry(undefined)
+    expect(wrapper.text()).toContain('After 2+ losses in a row')
+    expect(wrapper.text()).not.toContain('After a Loss: Same Ticker vs. Switching')
+  })
+
+  it('sends current limits including MAE toggle, applies sweet spot, and isolates a single rule', async () => {
+    const wrapper = await render()
+    expect(api.get).toHaveBeenCalledWith('/behavioral-analytics/discipline-simulator', {
+      params: expect.objectContaining({
+        accounts: 'A,B', startDate: '2026-01-01', lockoutLosses: 2, stopCapMultiplier: 3,
+        includeMaeStopouts: true, excludeOneOffTickers: false, maxTradesPerDay: 0
+      })
+    })
+
+    // Toggle MAE winner stopouts off
+    await wrapper.get('[aria-label="Count winners stopped out intraday (MAE)"]').setValue(false)
+    expect(current().includeMaeStopouts).toBe(false)
+
+    // Click Apply Sweet Spot button -> sets multiplier to 5
+    await wrapper.findAll('button').find(b => b.text().includes('Apply €150.00 Sweet Spot')).trigger('click')
+    expect(current().stopCapMultiplier).toBe(5)
+
+    await wrapper.get('[aria-label="Daily Loss Lockout"]').setValue(false)
+    expect(current().lockoutLosses).toBe(0)
+    await wrapper.get('[aria-label="Max Loss Per Trade limit"]').setValue('1.5')
+    expect(current().stopCapMultiplier).toBe(1.5)
+    await wrapper.get('[aria-label="Max Trades Per Day"]').setValue(true)
+    expect(current().maxTradesPerDay).toBe(5)
+
+    await wrapper.findAll('button').find(b => b.text().trim() === 'Core Tickers Only').trigger('click')
+    expect(current()).toMatchObject({ lockoutLosses: 0, stopCapMultiplier: 0, excludeOneOffTickers: true, maxTradesPerDay: 0 })
+
+    // Clicking the #1 Lever card (Max Loss Per Trade) isolates only that rule
+    await wrapper.findAll('button').find(b => b.text().includes('#1 Lever')).trigger('click')
+    expect(current()).toMatchObject({ lockoutLosses: 0, stopCapMultiplier: 3, excludeOneOffTickers: false, maxTradesPerDay: 0 })
+
+    await wrapper.setProps({ filters: { endDate: '2026-01-31', accounts: 'C' } })
+    expect(current()).toMatchObject({ endDate: '2026-01-31', accounts: 'C' })
+  })
+
+  it('advises focusing on the top non-stop lever when MAE stop-outs make all stops net negative', async () => {
+    const noSweetSpot = {
+      ...result,
+      stop_sweep: { ...result.stop_sweep, optimal_stop: null }
+    }
+    api.get.mockResolvedValue(response(noSweetSpot))
+    const wrapper = await render()
+    expect(wrapper.text()).toContain('Tight hard stops choke too many of your winning trades')
+    expect(wrapper.text()).toContain('Isolate Skip One-Off Tickers')
+  })
+
+  it('keeps results mounted without layout shift while refreshing after a rule change', async () => {
+    const wrapper = await render()
+    let finishRefresh
+    api.get.mockImplementationOnce(() => new Promise(done => { finishRefresh = done }))
+    await wrapper.get('[aria-label="Skip One-Off Tickers"]').setValue(true)
+    // While the refresh is still in flight, the verdict, KPIs, and chart stay mounted
+    expect(wrapper.find('[data-testid="simulator-verdict"]').exists()).toBe(true)
+    expect(wrapper.find('canvas').exists()).toBe(true)
+    expect(wrapper.text()).toContain('After a Loss: Same Ticker vs. Switching')
+    expect(wrapper.get('[role="status"]').classes()).toContain('opacity-100')
+    finishRefresh(response(result))
+    await flushPromises()
+    expect(wrapper.get('[role="status"]').classes()).toContain('opacity-0')
+  })
+
+  it('disables the MAE checkbox clearly when no winning stock trades have MAE data', async () => {
+    const noMae = {
+      ...result,
+      stop_sweep: { ...result.stop_sweep, mae_adjusted: false, mae_covered_winners: 0, mae_coverage_pct: 0 }
+    }
+    api.get.mockResolvedValue(response(noMae))
+    const wrapper = await render()
+    expect(wrapper.get('[aria-label="Count winners stopped out intraday (MAE)"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.text()).toContain('Intraday MAE stop-outs unavailable (no stock MAE data yet)')
+  })
+
+  it('ignores an older response after a rapid toggle', async () => {
+    let resolve
+    api.get.mockImplementationOnce(() => new Promise(done => { resolve = done }))
+    const wrapper = await render()
+    await wrapper.get('[aria-label="Skip One-Off Tickers"]').setValue(true)
+    await flushPromises()
+    resolve(response({ ready: false, trade_count: 2 }))
+    await flushPromises()
+    expect(wrapper.text()).toContain('Flips Profitable!')
+  })
+
+  it('supports retry and a short history without rendering a chart', async () => {
+    api.get.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(response({ ready: false, trade_count: 4 }))
+    const wrapper = await render()
+    await wrapper.get('[role="alert"] button').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('at least 5 closed trades')
+    expect(wrapper.text()).toContain('We found 4')
+    expect(wrapper.find('canvas').exists()).toBe(false)
+  })
+})
+
+const up = { trades: 4, win_rate: 75, avg_pnl: 30, total_pnl: 120 }
+const down = { ...bucket, total_pnl: -90 }
+const open = { ...up, key: 'h09_11', label: '09:00–11:00' }
+const midday = { ...down, key: 'h11_1330', label: '11:00–13:30' }
+const cliff = { ...down, key: 'trades_6_10', label: 'Trades 6–10' }
+const adaptive = {
+  ...result,
+  profile: { primary_instrument: 'stock', hold_style: 'intraday', median_hold_minutes: 18, is_option_seller: false },
+  individual_rules: {
+    ...result.individual_rules,
+    skip_same_symbol_after_loss: { enabled_value: true, delta_pnl: 80, trades_removed: 3 },
+    lock_in_big_wins: { enabled_value: 2, threshold_amount: 120, delta_pnl: 220, trades_removed: 5 }
+  },
+  diagnostics: {
+    ...result.diagnostics,
+    session_windows: { timezone: 'America/Chicago', windows: [open, midday], best_window: open, worst_window: midday },
+    trade_fatigue: { buckets: [{ ...up, key: 'trades_1_2', label: 'Trades 1–2' }, cliff], cliff_bucket: cliff },
+    big_win_giveback: { big_win_threshold: 120, after_normal_win: up, after_big_win: down, after_green_start: up, after_red_start: down },
+    post_loss_sizing: { sized_up: down, same_size: up, sized_down: down },
+    hold_asymmetry: {
+      available: true, median_win_minutes: 12, median_loss_minutes: 204, loss_to_win_ratio: 17, is_option_seller: false,
+      mfe_capture_winners: 4, median_mfe_capture_pct: 40, post_exit_winners: 4, ran_2x_after_exit_count: 2, ran_2x_after_exit_pct: 50
+    },
+    options_breakdown: { available: false }
+  }
+}
+const optionData = {
+  available: true, by_direction: { long: down, short: up }, by_hold: { intraday: up, overnight: down },
+  by_dte: ['0DTE', '1–7 DTE', '8–30 DTE', '31+ DTE'].map(label => ({ ...down, label }))
+}
+
+describe('adaptive discipline simulator', () => {
+  beforeEach(() => api.get.mockReset().mockResolvedValue(response(adaptive)))
+
+  it('ranks all six rules, isolates each, and clears the new toggles in presets', async () => {
+    const wrapper = await render()
+    expect(wrapper.findAll('[role="switch"]')).toHaveLength(6)
+    const reset = { lockoutLosses: 0, stopCapMultiplier: 0, excludeOneOffTickers: false, maxTradesPerDay: 0,
+      skipSameSymbolAfterLoss: false, lockInBigWinMultiplier: 0 }
+    const recommended = { ...reset, lockoutLosses: 2, stopCapMultiplier: 3 }
+    expect(current()).toMatchObject(recommended)
+    const select = wrapper.get('[aria-label="Lock In Big Wins limit"]')
+    expect(select.findAll('option').map(item => item.text())).toEqual([
+      '2× typical win (€120.00)', '3× typical win (€180.00)', '5× typical win (€300.00)'
+    ])
+    await wrapper.get('[aria-label="Skip Same Ticker After Loss"]').setValue(true)
+    await wrapper.get('[aria-label="Lock In Big Wins"]').setValue(true)
+    await select.setValue('5')
+    expect(wrapper.text()).toContain('after a win of 5× your typical win or more')
+    expect(wrapper.text()).toContain('After a big win (≥2×)')
+    expect(wrapper.text()).toContain('Entries after wins of €120.00 or more')
+    expect(current()).toMatchObject({ ...recommended, skipSameSymbolAfterLoss: true, lockInBigWinMultiplier: 5 })
+    const buttons = wrapper.findAll('button').filter(b => b.find('.stat-value').exists())
+    const ranked = [
+      ['Lock In Big Wins', { lockInBigWinMultiplier: 2 }], ['Max Loss Per Trade', { stopCapMultiplier: 3 }],
+      ['Skip One-Off Tickers', { excludeOneOffTickers: true }], ['Skip Same Ticker After Loss', { skipSameSymbolAfterLoss: true }],
+      ['Daily Loss Lockout', { lockoutLosses: 2 }], ['Max Trades Per Day', { maxTradesPerDay: 5 }]
+    ]
+    expect(buttons).toHaveLength(6)
+    for (const [index, [label, settings]] of ranked.entries()) {
+      expect(buttons[index].text()).toContain(label)
+      await buttons[index].trigger('click')
+      expect(current()).toMatchObject({ ...reset, ...settings })
+    }
+    for (const [label, expected] of [['All Rules Off', reset], ['Stop Tilt + Blowups', recommended]]) {
+      await wrapper.get('[aria-label="Skip Same Ticker After Loss"]').setValue(true)
+      await wrapper.get('[aria-label="Lock In Big Wins"]').setValue(true)
+      await wrapper.findAll('button').find(b => b.text() === label).trigger('click')
+      expect(current()).toMatchObject(expected)
+    }
+  })
+
+  it('shows the profile, highlighted session and fatigue results, giveback, sizing and exit coaching', async () => {
+    const wrapper = await render()
+    for (const text of [
+      'Stock · Intraday (18m med)', '5. Session Edge & Trade Fatigue', 'Times shown in America/Chicago', '09:00–11:00',
+      '11:00–13:30 was your weakest window at -€90.00', 'Trades 6–10 averaged -€30.00',
+      '6. Euphoria, First-Trade Anchor & Post-Loss Sizing', 'After a big win (≥2×)', 'After a normal win',
+      'Rest of day after green start', 'Rest of day after red start', 'Entries after wins of €120.00',
+      'Sized up ≥1.5×', 'Same size', 'Sized down ≤0.67×', 'Sized-up entries after losses lost €90.00 in total',
+      '7. Hold-Time Asymmetry & Exit Timing', '12m', '3.4h', '17× as long', 'Median MFE Capture', '40%',
+      'Ran another +100% after exit', '50%', 'gave back over half of your open profit before exiting'
+    ]) expect(wrapper.text()).toContain(text)
+    expect(wrapper.findAll('article th span').map(span => span.text())).toEqual(['Best', 'Worst', 'Cliff'])
+    expect(wrapper.text()).not.toContain('Options Breakdown')
+    expect(wrapper.text()).not.toContain('exiting winners early')
+    expect(wrapper.text()).not.toContain('kept running well past your exit')
+  })
+
+  it.each([[100, true], [85, true], [84.9, false]])('explains the single-symbol effect at %s%% concentration', async (share, visible) => {
+    api.get.mockResolvedValueOnce(response({
+      ...adaptive, profile: { ...adaptive.profile, dominant_symbol_share_pct: share }
+    }))
+    const wrapper = await render()
+    expect(wrapper.text()).toContain('Stay off a ticker after a loss until another trade closes flat or green.')
+    expect(wrapper.text().includes('stopping after your first loss of the day')).toBe(visible)
+  })
+
+  it('shows multiplier choices without amounts when there are no wins or profile', async () => {
+    api.get.mockResolvedValueOnce(response({
+      ...adaptive, ready: true, profile: null,
+      individual_rules: {
+        ...adaptive.individual_rules, lock_in_big_wins: { enabled_value: 2, threshold_amount: null, delta_pnl: 0, trades_removed: 0 }
+      },
+      diagnostics: {
+        ...adaptive.diagnostics, big_win_giveback: { big_win_threshold: null, after_big_win: { trades: 0 } }
+      }
+    }))
+    const wrapper = await render()
+    const select = wrapper.get('[aria-label="Lock In Big Wins limit"]')
+    expect(select.findAll('option').map(item => item.text())).toEqual(['2× typical win', '3× typical win', '5× typical win'])
+    expect(wrapper.text()).toContain('No entries followed a big win')
+    expect(wrapper.text()).toContain('You held losers')
+    expect(wrapper.text()).not.toMatch(/NaN|undefined|Stock · Intraday|single-symbol account/)
+  })
+
+  it('warns about unreliable trade order for entries with identical timestamps', async () => {
+    api.get.mockResolvedValueOnce(response({
+      ...adaptive, diagnostics: {
+        ...adaptive.diagnostics, session_windows: { ...adaptive.diagnostics.session_windows, has_tied_entries: true }
+      }
+    }))
+    expect((await render()).text()).toContain('Some entries share a timestamp.')
+  })
+
+  it.each([
+    [3, 0, 0, 33.3, true, false],
+    [4, 4, 100, 50, false, false],
+    [10, 5, 50, 50, false, false],
+    [5, 3, 60, 50, false, true],
+    [5, 3, 60, 40, true, true]
+  ])('separates giveback and runner coaching with %i winners and %i runners at %s%% and %s%% capture',
+    async (sample, count, rate, capture, giveback, runner) => {
+      api.get.mockResolvedValueOnce(response({
+        ...adaptive, diagnostics: {
+          ...adaptive.diagnostics,
+          hold_asymmetry: {
+            ...adaptive.diagnostics.hold_asymmetry, median_mfe_capture_pct: capture,
+            post_exit_winners: sample, ran_2x_after_exit_count: count, ran_2x_after_exit_pct: rate
+          }
+        }
+      }))
+      const text = (await render()).text()
+      expect(text.includes('gave back over half of your open profit before exiting')).toBe(giveback)
+      expect(text.includes('kept running well past your exit')).toBe(runner)
+      expect(text.includes('scaling out or using a trailing stop')).toBe(runner)
+      expect(text).not.toContain('exiting winners early')
+    }
+  )
+
+  it('keeps stock hold and exit coaching when short options are a minority of all trades', async () => {
+    api.get.mockResolvedValueOnce(response({
+      ...adaptive, profile: { ...adaptive.profile, options_trade_count: 10, is_option_seller: true },
+      diagnostics: {
+        ...adaptive.diagnostics, hold_asymmetry: { ...adaptive.diagnostics.hold_asymmetry, is_option_seller: true }
+      }
+    }))
+    const text = (await render()).text()
+    expect(text).toContain('You held losers 17× as long as winners')
+    expect(text).toContain('gave back over half')
+    expect(text).not.toContain('credit selling and rolling')
+  })
+
+  it('recognizes credit selling, rolling and the options breakdown', async () => {
+    api.get.mockResolvedValueOnce(response({
+      ...adaptive, profile: { primary_instrument: 'option', is_option_seller: true, hold_style: 'multi_day_swing', median_hold_minutes: 3024 },
+      diagnostics: {
+        ...adaptive.diagnostics, options_breakdown: optionData,
+        hold_asymmetry: { ...adaptive.diagnostics.hold_asymmetry, is_option_seller: true }
+      }
+    }))
+    const wrapper = await render()
+    for (const text of ['Options (Seller) · Multi-day Swing (2.1d med)', 'credit selling and rolling',
+      '8. Options Breakdown: Direction, DTE & Overnight', 'Long Options', 'Short Options', '0DTE',
+      '1–7 DTE', '8–30 DTE', '31+ DTE', 'Intraday', 'Overnight', '0DTE contracts totaled -€90.00']) {
+      expect(wrapper.text()).toContain(text)
+    }
+    expect(wrapper.text()).not.toContain('stayed past your planned exit')
+    expect(wrapper.text()).not.toContain('exiting winners early')
+  })
+
+  it.each([[2, false, 7], [3, true, 8]])('numbers cards without gaps for %i MFE observations', async (count, visible, number) => {
+    api.get.mockResolvedValueOnce(response({
+      ...adaptive, diagnostics: {
+        ...adaptive.diagnostics, options_breakdown: optionData,
+        hold_asymmetry: { available: false, mfe_capture_winners: count, median_mfe_capture_pct: count >= 3 ? 35 : null }
+      }
+    }))
+    const wrapper = await render()
+    expect(wrapper.text().includes('Hold-Time Asymmetry')).toBe(visible)
+    expect(wrapper.text()).toContain(`${number}. Options Breakdown`)
+    expect(wrapper.text()).not.toContain('Ran another +100% after exit')
+  })
+})

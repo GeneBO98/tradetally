@@ -129,3 +129,94 @@ describe('behavioral analytics responses follow the display currency', () => {
     expect(body.data.analysis.financialImpact.estimatedMonthlyCost).toBe(300);
   });
 });
+
+jest.mock('../../src/middleware/auth', () => ({
+  authenticate: (req, res, next) => { req.user = { id: 'me' }; next(); }
+}));
+jest.mock('../../src/middleware/tierAuth', () => ({
+  attachTierInfo: (req, res, next) => next(),
+  requiresTier: tier => (req, res, next) => req.get('tier') === tier ? next() : res.sendStatus(403)
+}));
+
+test('GET discipline-simulator requires Pro and converts only monetary fields at every level', async () => {
+  const express = require('express');
+  const request = require('supertest');
+  const service = require('../../src/services/disciplineSimulatorService');
+  const app = express();
+  app.use('/api/behavioral-analytics', require('../../src/routes/behavioralAnalytics.routes'));
+  const path = '/api/behavioral-analytics/discipline-simulator';
+  const trades = [-10, -10, -10, 100, -200, 40].map((pnl, i) => ({
+    trade_date: '2026-01-01', pnl, symbol: i === 5 ? 'B' : 'A', has_notes: i !== 5,
+    instrument_type: 'stock', entry_price: 100, quantity: 10, mae: i === 3 ? 50 : 10
+  }));
+  const options = { lockoutLosses: '1', stopCapMultiplier: '2', includeMaeStopouts: 'true', excludeOneOffTickers: 'true', maxTradesPerDay: '3',
+    skipSameSymbolAfterLoss: 'true', lockInBigWinMultiplier: '3' };
+  const source = service.simulateTrades(trades, options);
+  const run = jest.spyOn(service, 'getDisciplineSimulator').mockResolvedValue(source);
+  User.getSettings.mockResolvedValue({ display_currency: 'EUR' });
+  currencyConverter.getDailyCrossRate.mockResolvedValue(0.5);
+  try {
+    await request(app).get(path).expect(403);
+    expect(run).not.toHaveBeenCalled();
+    const { body } = await request(app).get(path).set('tier', 'pro').query({
+      ...options, startDate: '2026-01-01', endDate: '2026-01-31', accounts: 'a,b'
+    }).expect(200);
+    expect(run).toHaveBeenCalledWith('me', { startDate: '2026-01-01', endDate: '2026-01-31', accounts: ['a', 'b'] }, options);
+    expect(body.data.rules.big_win_lock_amount).toBe(105);
+    expect(body.data.individual_rules.lock_in_big_wins.threshold_amount).toBe(105);
+    expect(body.data.diagnostics.big_win_giveback.big_win_threshold).toBe(70);
+    expect(body.data.diagnostics.post_loss_reentry).toEqual({
+      same_symbol: { trades: 3, win_rate: 33.3, avg_pnl: 26.67 / 2, total_pnl: 40 },
+      different_symbol: { trades: 1, win_rate: 100, avg_pnl: 20, total_pnl: 20 }
+    });
+    const money = new Set([
+      'actual_pnl', 'simulated_pnl', 'delta_pnl', 'daily_pnl', 'cumulative_pnl', 'actual_avg_win', 'actual_avg_loss',
+      'median_loss', 'stop_cap_amount', 'cap_amount', 'big_win_lock_amount', 'threshold_amount', 'big_win_threshold', 'loss_cap_savings', 'winner_stopout_cost',
+      'avg_pnl', 'total_pnl', 'core_pnl', 'one_off_pnl', 'worst_loss', 'biggest_win', 'noted_pnl', 'unnoted_pnl'
+    ]);
+    const expected = JSON.parse(JSON.stringify(source, (key, value) =>
+      money.has(key) && typeof value === 'number' ? value / 2 : value));
+    expect(body).toEqual({ success: true, data: expected, display_currency: 'EUR' });
+
+    const history = [20, 20, 20, -60, -30, -30].map((pnl, i) => {
+      const entry = Date.UTC(2026, 0, 1, i < 3 ? 10 : 12, (i % 3) * 20);
+      return {
+        ...trades[i], pnl, instrument_type: 'option', side: i < 3 ? 'long' : 'short',
+        expiration_date: '2026-01-07', mfe: 50, post_exit_mfe: 60,
+        entry_time: new Date(entry), exit_time: new Date(entry + (pnl > 0 ? 10 : 20) * 60000)
+      };
+    });
+    const original = service.simulateTrades(history, options);
+    const converted = JSON.parse(JSON.stringify(original, (key, value) =>
+      money.has(key) && typeof value === 'number' ? value / 2 : value));
+    run.mockResolvedValueOnce(original);
+    const next = await request(app).get(path).set('tier', 'pro').query(options).expect(200);
+    expect(next.body.data).toEqual(converted);
+    const { profile, diagnostics } = next.body.data;
+    expect(profile).toMatchObject({ median_hold_minutes: 15, options_trade_count: 6 });
+    expect(diagnostics.hold_asymmetry).toMatchObject({
+      median_win_minutes: 10, median_loss_minutes: 20, loss_to_win_ratio: 2,
+      mfe_capture_winners: 0, median_mfe_capture_pct: null, post_exit_winners: 0,
+      ran_2x_after_exit_count: 0, ran_2x_after_exit_pct: 0
+    });
+    const { windows, best_window, worst_window } = diagnostics.session_windows;
+    expect(best_window).toEqual(windows[0]);
+    expect(best_window).toMatchObject({ trades: 3, total_pnl: 30, avg_pnl: 10, win_rate: 100 });
+    expect(worst_window).toEqual(windows[1]);
+    expect(worst_window).toMatchObject({ trades: 3, total_pnl: -60, avg_pnl: -20 });
+    const { buckets, cliff_bucket } = diagnostics.trade_fatigue;
+    expect(cliff_bucket).toEqual(buckets[1]);
+    expect(cliff_bucket).toMatchObject({ trades: 3, total_pnl: -35, avg_pnl: -23.33 / 2, win_rate: 33.3 });
+
+    const stocks = history.map(row => ({ ...row, instrument_type: 'stock', post_exit_mfe: 70 }));
+    run.mockResolvedValueOnce(service.simulateTrades(stocks, options));
+    const stockResponse = await request(app).get(path).set('tier', 'pro').query(options).expect(200);
+    expect(stockResponse.body.data.profile.dominant_symbol_share_pct).toBe(83.3);
+    expect(stockResponse.body.data.diagnostics.hold_asymmetry).toMatchObject({
+      mfe_capture_winners: 3, median_mfe_capture_pct: 40, post_exit_winners: 3,
+      ran_2x_after_exit_count: 3, ran_2x_after_exit_pct: 100
+    });
+  } finally {
+    run.mockRestore();
+  }
+});
