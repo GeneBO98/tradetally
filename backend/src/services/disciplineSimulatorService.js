@@ -145,17 +145,16 @@ function prepare(trades, userTimezone) {
     const instrument = instrumentOf(row);
     const notional = entryNotional(row, instrument);
     // Option excursions can reflect underlying candles rather than the premium.
-    // Stop-outs and the green-to-red loss funnel remain stock-only.
-    const validMae = instrument === 'stock' ? validExcursion(row.mae, notional) : null;
-    const useMfe = instrument === 'stock' || instrument === 'future';
-    const validMfe = useMfe ? validExcursion(row.mfe, notional) : null;
+    const exitEligible = instrument === 'stock' || instrument === 'future';
+    const validMae = exitEligible ? validExcursion(row.mae, notional) : null;
+    const validMfe = exitEligible ? validExcursion(row.mfe, notional) : null;
     if (validMfe > 0) mfeCoveredTrades++;
     const validPostExitMfe = pnl > 0 && validMfe !== null ? validExcursion(row.post_exit_mfe, notional) : null;
     counts[instrument]++;
     if (instrument === 'option' && row.side === 'short') shortOptions++;
     const hold = row.entry_time != null ? (closed - opened) / 60000 : 0;
     if (hold > 0) holds.push(hold);
-    const trade = { row, pnl, opened, closed, validMae, validMfe, validPostExitMfe, notional, instrument, hold };
+    const trade = { row, pnl, opened, closed, exitEligible, validMae, validMfe, validPostExitMfe, notional, instrument, hold };
     if (!sessions.has(date)) sessions.set(date, []);
     sessions.get(date).push({ time: opened, trade, exit: false }, { time: closed, trade, exit: true });
     const symbolCount = (symbols.get(row.symbol) || 0) + 1;
@@ -218,11 +217,16 @@ function stopCap(mode, value, median) {
 }
 
 function exitPnl({ pnl, validMfe }, unitR, { exit_strategy, exit_param }) {
+  // A realized gain proves a target was reached, even with missing or
+  // understated MFE. Path-dependent stops still require measured MFE.
+  const targetExit = exit_strategy === 'fixed_target' || exit_strategy === 'partial_scale';
+  const peak = targetExit ? Math.max(validMfe ?? 0, pnl) : validMfe;
+  if (peak === null || peak <= 0) return pnl;
   if (exit_strategy === 'trailing_stop') {
-    return validMfe >= unitR ? Math.max(pnl, validMfe * (1 - exit_param / 100)) : pnl;
+    return peak >= unitR ? Math.max(pnl, peak * (1 - exit_param / 100)) : pnl;
   }
   const target = exit_param * unitR;
-  if (validMfe < target) return pnl;
+  if (peak < target) return pnl;
   if (exit_strategy === 'breakeven_stop') return Math.max(0, pnl);
   if (exit_strategy === 'partial_scale') return 0.5 * target + 0.5 * pnl;
   return target;
@@ -267,20 +271,19 @@ function replay({ days, symbols, median, medianWin }, rules = {}, capFor = null,
       count++;
       let pnl = trade.pnl;
       const tradeCap = capFor?.(trade) ?? null;
-      if (tradeCap !== null) {
-        if (trade.pnl < -tradeCap) {
-          pnl = -tradeCap;
-          capped++;
-          lossCapSavings += (-trade.pnl - tradeCap);
-        } else if (includeMaeStopouts && trade.pnl >= 0 && trade.validMae !== null && trade.validMae > tradeCap) {
-          pnl = -tradeCap;
-          winnersStoppedOut++;
-          winnerStopoutCost += (trade.pnl + tradeCap);
-        }
+      const maeBreach = tradeCap !== null && includeMaeStopouts && trade.validMae !== null && trade.validMae > tradeCap;
+      if (tradeCap !== null && trade.pnl < -tradeCap) {
+        pnl = -tradeCap;
+        capped++;
+        lossCapSavings += (-trade.pnl - tradeCap);
+      } else if (maeBreach && trade.pnl >= 0) {
+        pnl = -tradeCap;
+        winnersStoppedOut++;
+        winnerStopoutCost += (trade.pnl + tradeCap);
       }
-      // A stop closes the position first. Summary excursions cannot establish
-      // that the profit target was reached before a breached stop.
-      if (rules.exit_param && pnl === trade.pnl && trade.validMfe > 0) {
+      // Even a loser that closed inside the cap may have breached it first.
+      // Summary excursions cannot put a profit exit ahead of that stop.
+      if (rules.exit_param && trade.exitEligible && pnl === trade.pnl && !maeBreach) {
         const unitR = tradeCap ?? median;
         if (unitR > 0) {
           pnl = exitPnl(trade, unitR, rules);
@@ -601,17 +604,17 @@ const stopChoice = (multiplier, percent = 0) => ({
 // The first value in each dimension is off. Both stop modes share one
 // dimension so a candidate cannot accidentally enable two caps.
 const planDimensions = [
-  [0, 1, 2, 3].map(lockout_losses => ({ lockout_losses })),
+  [0, 1, 2, 3, 4].map(lockout_losses => ({ lockout_losses })),
   [false, true].map(skip_same_symbol_after_loss => ({ skip_same_symbol_after_loss })),
   [false, true].map(exclude_one_off_tickers => ({ exclude_one_off_tickers })),
-  [0, 2, 3].map(lock_in_big_win_multiplier => ({ lock_in_big_win_multiplier })),
-  [0, 3, 5, 8].map(max_trades_per_day => ({ max_trades_per_day })),
-  [...[0, 1.5, 2, 3, 4, 5].map(x => stopChoice(x)), ...[2, 3, 5, 8].map(x => stopChoice(0, x))]
+  [0, 2, 3, 5].map(lock_in_big_win_multiplier => ({ lock_in_big_win_multiplier })),
+  [0, 3, 5, 8, 10].map(max_trades_per_day => ({ max_trades_per_day })),
+  [stopChoice(0), ...STOP_SWEEP_MULTIPLIERS.map(x => stopChoice(x)), ...STOP_SWEEP_PERCENTS.map(x => stopChoice(0, x))]
 ];
 
 function findBestPlan(baseline, actual) {
   const { totalWinners, maeCoveredWinners, median } = baseline;
-  const allowStops = totalWinners > 0 && maeCoveredWinners / totalWinners >= 0.2;
+  const allowStops = totalWinners === 0 || maeCoveredWinners / totalWinners >= 0.2;
   const dimensions = allowStops ? planDimensions : planDimensions.slice(0, -1);
   const minRetained = Math.max(MIN_TRADES, Math.ceil(actual.trades * 0.25));
   const off = planDimensions.map(() => 0);
@@ -619,12 +622,17 @@ function findBestPlan(baseline, actual) {
     ...choices.map((choice, i) => planDimensions[i][choice]));
   const initial = { choices: off, rules: rulesForPlan(off), count: 0, result: actual };
 
+  const evaluated = new Map([[off.join(','), initial]]);
   function evaluate(choices) {
+    const key = choices.join(',');
+    if (evaluated.has(key)) return evaluated.get(key);
     const rules = rulesForPlan(choices);
     const setting = rules.stop_cap_multiplier || rules.stop_cap_percent;
     const capFor = setting ? stopCap(rules.stop_cap_mode, setting, median).capFor : null;
     const result = replay(baseline, { ...rules, max_one_off_count: 2 }, capFor);
-    return { choices, rules, count: choices.filter(Boolean).length, result };
+    const candidate = { choices, rules, count: choices.filter(Boolean).length, result };
+    evaluated.set(key, candidate);
+    return candidate;
   }
   function better(candidate, best) {
     if (candidate.result.trades < minRetained) return false;
@@ -644,30 +652,29 @@ function findBestPlan(baseline, actual) {
     return best;
   }
 
-  // Seed with the strongest single rule, greedily adding the other
-  // individually beneficial settings only if they still improve the plan.
-  const singles = dimensions.map((_, i) => optimizeDimension(initial, i));
-  const bestSingle = singles.reduce((best, next) => better(next, best) ? next : best, initial);
-  let best = bestSingle;
-  for (const [i, single] of singles.entries()) {
-    if (single === initial || single === bestSingle) continue;
-    const choices = best.choices.slice();
-    choices[i] = single.choices[i];
-    const candidate = evaluate(choices);
-    if (better(candidate, best)) best = candidate;
+  // Include every eligible standalone sweep point, then try two passes
+  // from each seed. Reuse overlapping candidates across both searches.
+  let bestSingle = initial;
+  for (let i = 0; i < dimensions.length; i++) {
+    const single = optimizeDimension(initial, i);
+    if (better(single, bestSingle)) bestSingle = single;
   }
-  // At most two further sweeps. Every move must beat the current plan,
-  // so the final result can never be worse than the best single rule.
-  for (let pass = 0; pass < 2 && best !== initial; pass++) {
-    const start = best;
-    for (let i = 0; i < dimensions.length; i++) best = optimizeDimension(best, i);
-    if (best === start) break;
+  let best = bestSingle;
+  for (const seed of new Set([initial, bestSingle])) {
+    let current = seed;
+    for (let pass = 0; pass < 2; pass++) {
+      const start = current;
+      for (let i = 0; i < dimensions.length; i++) current = optimizeDimension(current, i);
+      if (current === start) break;
+    }
+    if (better(current, best)) best = current;
   }
   const { rules, result } = best;
   const delta = round(result.net - actual.net);
   return {
     available: best.count > 0 && delta > 0,
-    mae_verified: true,
+    mae_verified: Boolean(rules.stop_cap_multiplier || rules.stop_cap_percent) &&
+      totalWinners > 0 && maeCoveredWinners === totalWinners,
     stop_excluded_for_low_mae: !allowStops,
     rules,
     simulated_pnl: result.net,
@@ -683,7 +690,7 @@ function findBestPlan(baseline, actual) {
 const exitModels = [
   { strategy: 'fixed_target', param: 1.5, label: 'Fixed Target (1.5R)' },
   { strategy: 'fixed_target', param: 2, label: 'Fixed Target (2R)' },
-  { strategy: 'breakeven_stop', param: 1, label: 'Breakeven Stop (+1R → $0)' },
+  { strategy: 'breakeven_stop', param: 1, label: 'Breakeven Stop (+1R → breakeven)' },
   { strategy: 'partial_scale', param: 1.5, label: 'Partial Scale-Out (50% at 1.5R)' },
   { strategy: 'trailing_stop', param: 35, label: 'Trailing Floor (35% max giveback)' }
 ];
@@ -728,6 +735,10 @@ function simulateTrades(trades, options = {}) {
   const exitAnalysis = { mfe_covered_trades: baseline.mfeCoveredTrades, total_trades: trades.length };
   const compareExits = baseline.mfeCoveredTrades >= 5 && (median > 0 || (mode === 'percent' && setting > 0));
 
+  const guardrailsNet = compareExits && rules.exit_param
+    ? replay(baseline, { ...rules, exit_strategy: 'none', exit_param: null }, activeCap.capFor, false, rules.include_mae_stopouts).net
+    : simulated.net;
+
   return {
     ready: true, profile: baseline.profile, trade_count: trades.length, trading_days: baseline.days.length, rules,
     best_plan: findBestPlan(baseline, actual),
@@ -741,7 +752,7 @@ function simulateTrades(trades, options = {}) {
         const modelRules = { ...rules, exit_strategy: strategy, exit_param: param };
         const result = replay(baseline, modelRules, activeCap.capFor, false, rules.include_mae_stopouts);
         return {
-          ...model, ...impact(result),
+          ...model, ...impact(result), exit_delta_pnl: round(result.net - guardrailsNet),
           trades_modified: result.exitTradesModified,
           gains_added: result.exitGainsAdded,
           upside_capped: result.exitUpsideCapped,

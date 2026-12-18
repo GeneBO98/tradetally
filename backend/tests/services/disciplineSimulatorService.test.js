@@ -18,7 +18,7 @@ describe('best discipline plan', () => {
     ];
     const { best_plan: plan } = simulateTrades(trades);
     expect(plan).toMatchObject({
-      available: true, stop_excluded_for_low_mae: true, mae_verified: true, simulated_pnl: 60,
+      available: true, stop_excluded_for_low_mae: true, mae_verified: false, simulated_pnl: 60,
       delta_pnl: 220, flipped_profitable: true, trades_kept: 6, trades_removed: 3,
       rules: { exclude_one_off_tickers: true, max_trades_per_day: 3, lockout_losses: 0, stop_cap_multiplier: 0 }
     });
@@ -51,6 +51,26 @@ describe('best discipline plan', () => {
     });
   });
 
+  test('allows stops without any winners and tests the tightest percentage cap', () => {
+    const trades = rows([-10, -10, -10, -200, -300]).map(t => ({ ...t, entry_price: 100, quantity: 10 }));
+    const result = simulateTrades(trades, { stopCapMode: 'percent' });
+    expect(result.summary.total_winners).toBe(0);
+    expect(result.best_plan).toMatchObject({
+      available: true, stop_excluded_for_low_mae: false, simulated_pnl: -50,
+      rules: { stop_cap_percent: 1, include_mae_stopouts: true }
+    });
+  });
+
+  test.each([
+    ['fixed', 10, 100, 25, { stop_cap_multiplier: 2.5 }],
+    ['percent', 100, 10, 35, { stop_cap_percent: 4 }]
+  ])('matches or beats every eligible %s Sweet Spot point', (mode, loss, quantity, mae, settings) => {
+    const trades = rows([-loss, -loss, -300, 500, 500]).map(t => ({ ...t, entry_price: 100, quantity, mae }));
+    const { best_plan, stop_sweep } = simulateTrades(trades, { stopCapMode: mode });
+    expect(best_plan).toMatchObject({ mae_verified: true, rules: settings });
+    expect(best_plan.simulated_pnl).toBeGreaterThanOrEqual(Math.max(...stop_sweep.points.map(p => p.simulated_pnl)));
+  });
+
   test('gates caps below 20% and charges recovering winners at the boundary even with hindsight selected', () => {
     const trades = [-10, -10, -200, 80, 10, 10, 10, 10, 10].map((pnl, i) => ({
       trade_date: '2026-04-0' + (i + 1), symbol: 'A', entry_price: 100, quantity: 10, pnl, mae: i === 3 ? 50 : null
@@ -60,12 +80,12 @@ describe('best discipline plan', () => {
       available: false, stop_excluded_for_low_mae: true, rules: { stop_cap_multiplier: 0, stop_cap_percent: 0 }
     });
     expect(simulateTrades(trades.slice(0, 8), opts).best_plan).toMatchObject({
-      available: true, stop_excluded_for_low_mae: false, delta_pnl: 150, mae_verified: true,
+      available: true, stop_excluded_for_low_mae: false, delta_pnl: 150, mae_verified: false,
       rules: { include_mae_stopouts: true, stop_cap_multiplier: 5 }, winners_stopped_out: 0
     });
-    trades[3].mae = 100;
+    trades[3].mae = 101;
     expect(simulateTrades(trades.slice(0, 8), opts).best_plan).toMatchObject({
-      delta_pnl: 90, winners_stopped_out: 1, rules: { stop_cap_multiplier: 1.5 }
+      delta_pnl: 100, winners_stopped_out: 1, rules: { stop_cap_percent: 1 }
     });
   });
 });
@@ -87,6 +107,36 @@ describe('profit-taking exits', () => {
     });
     expect(result.simulated_equity_curve[0].daily_pnl).toBe(net);
   });
+  test.each([
+    ['fixed_target', 320], ['partial_scale', 160]
+  ])('%s caps stock and futures runners even with missing or understated MFE', (exitStrategy, cost) => {
+    const runners = rows([100, 100, 100, 100, 100, -10]).map((row, i) => ({
+      ...row, entry_price: 100, quantity: 10, point_value: 5,
+      instrument_type: ['stock', 'stock', 'future', 'future', 'option', 'stock'][i],
+      mfe: [null, 15, null, 15, 120, null][i]
+    }));
+    const result = simulateTrades(runners, { ...off, exitStrategy, exitParam: 2 });
+    expect(result.summary).toMatchObject({
+      simulated_pnl: 490 - cost, exit_trades_modified: 4, exit_upside_capped: cost, exit_gains_added: 0
+    });
+    expect(result.exit_comparison.mfe_covered_trades).toBe(2);
+  });
+
+  test.each(['fixed_target', 'trailing_stop', 'partial_scale', 'breakeven_stop'])('%s respects MAE breaches on inside-cap losers and futures winners', exitStrategy => {
+    const breached = rows([-5, -5, 50, -10, -10, -10, 50]).map((row, i) => ({
+      ...row, entry_price: 100, quantity: 10, point_value: 5, mae: 50, mfe: 100,
+      instrument_type: ['stock', 'future', 'future', 'stock', 'stock', 'stock', 'option'][i]
+    }));
+    const options = { ...off, stopCapMultiplier: 2, exitStrategy };
+    const result = simulateTrades(breached, options);
+    expect(result.summary).toMatchObject({
+      simulated_pnl: -10, mae_covered_winners: 1, total_winners: 2, winners_stopped_out: 1,
+      losses_capped: 0, exit_trades_modified: 0, trades_affected: 1
+    });
+    expect(result.exit_comparison.models.map(m => m.exit_delta_pnl)).toEqual([0, 0, 0, 0, 0]);
+    expect(simulateTrades(breached, { ...options, includeMaeStopouts: false }).summary.exit_gains_added).toBeGreaterThan(0);
+  });
+
   test.each(['fixed_target', 'trailing_stop', 'partial_scale', 'breakeven_stop'])('%s cannot rescue either kind of stop', exitStrategy => {
     const stopped = trades.map((t, i) => i === 0 ? { ...t, pnl: -100, mfe: 200 } : { ...t, mae: i === 1 ? 21 : 0 });
     const options = { ...off, exitStrategy, stopCapMultiplier: 2 };
@@ -98,19 +148,21 @@ describe('profit-taking exits', () => {
     const hindsight = simulateTrades(stopped, { ...options, includeMaeStopouts: false });
     expect(hindsight.exit_comparison.models[1]).toMatchObject({ trades_modified: 1, upside_capped: 10 });
   });
-  test('only validated positive stock and futures MFE can change exits', () => {
+  test('only validated positive stock and futures MFE counts toward comparison coverage', () => {
     const mixed = [
       { ...trades[0], instrument_type: 'option' }, { ...trades[1], mfe: 3100 }, { ...trades[2], mfe: null },
       { ...trades[3], mfe: 0 }, { ...trades[0], instrument_type: 'future', point_value: 5 }
     ];
     const result = simulateTrades(mixed, { ...off, exitStrategy: 'fixed_target' });
     expect(result.exit_comparison).toMatchObject({ available: false, mfe_covered_trades: 1, total_trades: 5 });
-    expect(result.summary).toMatchObject({ exit_gains_added: 30, exit_trades_modified: 1, exit_upside_capped: 0 });
+    expect(result.summary).toMatchObject({ exit_gains_added: 30, exit_trades_modified: 2, exit_upside_capped: 30 });
     expect(result.diagnostics.green_to_red.losing_trades_analyzed).toBe(0);
   });
   test('compares all five models against actual using the same active rules as an applied model', () => {
     const options = { lockoutLosses: 1, stopCapMultiplier: 1.5 };
-    const { exit_comparison: comparison } = simulateTrades(trades, options);
+    const guardrailsNet = simulateTrades(trades, options).summary.simulated_pnl;
+    const { exit_comparison: comparison } = simulateTrades(trades, { ...options, exitStrategy: 'fixed_target' });
+    expect(comparison.models[2].label).toBe('Breakeven Stop (+1R → breakeven)');
     expect(comparison).toMatchObject({ available: true, mfe_covered_trades: 5, total_trades: 5, unit_r_amount: 15 });
     expect(comparison.models.map(m => [m.strategy, m.param, m.path_caveat])).toEqual([
       ['fixed_target', 1.5, false], ['fixed_target', 2, false], ['breakeven_stop', 1, true],
@@ -119,6 +171,7 @@ describe('profit-taking exits', () => {
     for (const m of comparison.models) {
       const { summary } = simulateTrades(trades, { ...options, exitStrategy: m.strategy, exitParam: m.param });
       expect(m).toMatchObject({
+        exit_delta_pnl: summary.simulated_pnl - guardrailsNet,
         delta_pnl: summary.delta_pnl, simulated_pnl: summary.simulated_pnl, trades_modified: summary.exit_trades_modified,
         gains_added: summary.exit_gains_added, upside_capped: summary.exit_upside_capped
       });

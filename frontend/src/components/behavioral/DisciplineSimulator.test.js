@@ -77,11 +77,11 @@ const upgraded = {
     available: true, mfe_covered_trades: 9, total_trades: 12, unit_r_amount: 90,
     models: [
       ['fixed_target', 1.5, 'Fixed Target (1.5R)'], ['fixed_target', 2, 'Fixed Target (2R)'],
-      ['breakeven_stop', 1, 'Breakeven Stop (+1R → $0)', true],
+      ['breakeven_stop', 1, 'Breakeven Stop (+1R → breakeven)', true],
       ['partial_scale', 1.5, 'Partial Scale-Out (50% at 1.5R)'],
       ['trailing_stop', 35, 'Trailing Floor (35% max giveback)', true]
     ].map(([strategy, param, label, path_caveat = false]) => ({
-      strategy, param, label, path_caveat, trades_modified: 3, gains_added: 110, upside_capped: 35, delta_pnl: 75
+      strategy, param, label, path_caveat, trades_modified: 3, gains_added: 110, upside_capped: 35, exit_delta_pnl: -25, delta_pnl: 75
     }))
   }
 }
@@ -116,9 +116,9 @@ describe('DisciplineSimulator', () => {
   it('puts the personalized plan before presets and applies all settings in one request without trade data in telemetry', async () => {
     api.get.mockResolvedValue(response(upgraded))
     const wrapper = await render()
-    const hero = wrapper.get('[aria-label="Best For My Trades"]')
-    expect(wrapper.text().indexOf('Best For Your Trades')).toBeLessThan(wrapper.text().indexOf('Other presets'))
-    expect(hero.text()).toContain('Best For Your Trades: +€250.00 (-€150.00 → €100.00)')
+    const hero = wrapper.get('[aria-label="Best plan found"]')
+    expect(wrapper.text().indexOf('Best plan found')).toBeLessThan(wrapper.text().indexOf('Other presets'))
+    expect(hero.text()).toContain('Best plan found +€250.00 (-€150.00 → €100.00)')
     expect(hero.findAll('li').map(li => li.text())).toEqual([
       'Stop after 3 losses', 'Max 5% loss/trade', 'Skip one-off tickers', 'Max 8 trades/day',
       'Skip same ticker after loss', 'Stop after a 3× median win', 'MAE-verified'
@@ -128,7 +128,7 @@ describe('DisciplineSimulator', () => {
     await flushPromises()
     track.mockClear()
     api.get.mockClear()
-    expect(hero.get('button').text()).toBe('Apply Best For My Trades')
+    expect(hero.get('button').text()).toBe('Apply Best Plan')
     await hero.get('button').trigger('click')
     await flushPromises()
     expect(api.get).toHaveBeenCalledTimes(1)
@@ -146,18 +146,50 @@ describe('DisciplineSimulator', () => {
     expect(hero.get('button').element.disabled).toBe(false)
   })
 
+  it.each([
+    [5, 1, 5, 'MAE checked (1/5 winners)'],
+    [0, 1, 5, 'Exact trade-skip replay'],
+    [5, 0, 0, null]
+  ])('labels a %i%% plan with %i/%i winners covered honestly', async (percent, covered, winners, badge) => {
+    api.get.mockResolvedValue(response({
+      ...upgraded,
+      summary: { ...upgraded.summary, mae_covered_winners: covered, total_winners: winners },
+      best_plan: { ...upgraded.best_plan, rules: { ...upgraded.best_plan.rules, stop_cap_percent: percent } }
+    }))
+    const hero = (await render()).get('[aria-label="Best plan found"]')
+    const badges = hero.findAll('.badge-success, .badge-warning').map(item => item.text())
+    expect(badges).toEqual(badge ? [badge] : [])
+  })
+
   it('explains excluded stops and disables exits when coverage is missing', async () => {
     api.get.mockResolvedValue(response({
       ...result, best_plan: { available: false, stop_excluded_for_low_mae: true },
       exit_comparison: { available: false, mfe_covered_trades: 0, total_trades: 12 }
     }))
     const wrapper = await render()
-    expect(wrapper.text()).toContain('Your actual execution already outperforms')
+    expect(wrapper.text()).toContain('No tested rule combination beat your actual results on this history.')
     expect(wrapper.text()).toContain('fewer than 20% of your winners')
-    expect(wrapper.text()).not.toContain('Apply Best For My Trades')
+    expect(wrapper.text()).not.toContain('Apply Best Plan')
     expect(wrapper.get('[aria-label="Profit-taking exit strategy"]').element.disabled).toBe(true)
     expect(wrapper.text()).toContain('No verified positive stock or futures MFE')
     expect(wrapper.text()).not.toContain('Profit-Taking Exit Comparison')
+  })
+
+  it.each(['breakeven_stop', 'trailing_stop'])('flags %s on the verdict and simulated KPI alongside hindsight', async strategy => {
+    api.get.mockResolvedValue(response(upgraded))
+    const wrapper = await render()
+    await maeCheckbox(wrapper).setValue(false)
+    const select = wrapper.get('[aria-label="Profit-taking exit strategy"]')
+    await select.setValue(strategy)
+    await flushPromises()
+    for (const section of [verdict(wrapper), activeRulesCard(wrapper)]) {
+      expect(section.findAll('.badge-warning').map(b => b.text())).toEqual(['Hindsight Only', 'Upper Bound'])
+    }
+    expect(verdict(wrapper).text()).toContain('Summary MFE can’t verify the tick-by-tick order')
+    await select.setValue('fixed_target')
+    expect(wrapper.text()).not.toContain('Upper Bound')
+    await wrapper.get('[aria-label="Max Loss Per Trade"]').setValue(false)
+    expect(wrapper.text()).toContain('1R = your €30.00 median loss (yardstick only — no stop-loss is simulated)')
   })
 
   it('switches models and parameters once per action and keeps the comparison mounted during replays', async () => {
@@ -166,6 +198,8 @@ describe('DisciplineSimulator', () => {
     const table = wrapper.get('table[aria-labelledby="exit-comparison-heading"]')
     const rows = table.findAll('tbody tr')
     expect(rows).toHaveLength(5)
+    expect(table.findAll('thead th').slice(4, 6).map(cell => cell.text())).toEqual(['Exit Impact', 'Net Impact'])
+    expect(rows[0].findAll('td').slice(3, 5).map(cell => cell.text())).toEqual(['-€25.00', '+€75.00'])
     expect(rows.map(row => row.get('th').text().endsWith('*'))).toEqual([false, false, true, false, true])
     expect(wrapper.text()).toContain('*Summary MFE upper bound')
     expect(wrapper.text()).toContain('1R = your €90.00 stop cap')
@@ -486,13 +520,13 @@ describe('DisciplineSimulator', () => {
     }
     api.get.mockResolvedValue(response(noMae))
     const wrapper = await render()
-    const label = 'Intraday MAE stop-outs unavailable (no stock MAE data yet)'
+    const label = 'Intraday MAE stop-outs unavailable (no stock or futures MAE data yet)'
     const checkbox = wrapper.get(`[aria-label="${label}"]`)
     expect(checkbox.element.disabled).toBe(true)
     expect(checkbox.element.labels[0].textContent.trim()).toBe(label)
-    expect(wrapper.get('#mae-stop-help').text()).toBe('Hindsight only: no intraday stock MAE data yet, so recovering winners are not deducted.')
+    expect(wrapper.get('#mae-stop-help').text()).toBe('Hindsight only: no intraday stock or futures MAE data yet, so recovering winners are not deducted.')
     expectHindsightBadges(wrapper)
-    expect(verdict(wrapper).text()).toContain('Closed-loss ceiling — intraday stock MAE data isn’t available in this filter, so stopped-out winners aren’t deducted.')
+    expect(verdict(wrapper).text()).toContain('Closed-loss ceiling — intraday stock or futures MAE data isn’t available in this filter, so stopped-out winners aren’t deducted.')
     await wrapper.get('[aria-label="Max Loss Per Trade"]').setValue(false)
     await flushPromises()
     expect(wrapper.text()).not.toContain('Hindsight Only')

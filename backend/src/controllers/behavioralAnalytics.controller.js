@@ -22,7 +22,7 @@ const BEHAVIORAL_MONEY_KEYS = new Set([
   'actual_avg_win', 'actual_avg_loss', 'median_loss', 'stop_cap_amount', 'cap_amount',
   'big_win_lock_amount', 'threshold_amount', 'big_win_threshold',
   'loss_cap_savings', 'winner_stopout_cost',
-  'exit_gains_added', 'exit_upside_capped', 'gains_added', 'upside_capped', 'unit_r_amount',
+  'exit_delta_pnl', 'exit_gains_added', 'exit_upside_capped', 'gains_added', 'upside_capped', 'unit_r_amount',
   'avg_pnl', 'total_pnl', 'core_pnl', 'one_off_pnl', 'worst_loss', 'biggest_win',
   'noted_pnl', 'unnoted_pnl',
   'totalMissedProfit', 'actualMissedProfit', 'actualProfit', 'optimal',
