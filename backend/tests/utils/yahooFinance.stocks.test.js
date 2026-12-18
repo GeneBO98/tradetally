@@ -238,6 +238,35 @@ describe('Yahoo Finance quotes', () => {
     expect(quote.source).toBe('yahoo');
   });
 
+  test('measures the day change from the previous session, not the start of the range', async () => {
+    const day = 24 * 60 * 60;
+    const timestamp = [0, 1, 2, 3, 4].map(index => 1765809000 + index * day);
+    axios.get.mockResolvedValue({
+      data: {
+        chart: {
+          error: null,
+          result: [{
+            meta: {
+              regularMarketPrice: 100,
+              regularMarketTime: timestamp[4] + 3600,
+              // Close before the first bar of the 5d range.
+              chartPreviousClose: 80,
+              currency: 'USD'
+            },
+            timestamp,
+            indicators: { quote: [{ close: [90, 92, 94, 96, 100] }] }
+          }]
+        }
+      }
+    });
+
+    const quote = await yahooFinance.getQuote('AAPL');
+
+    expect(quote.pc).toBe(96);
+    expect(quote.d).toBeCloseTo(4, 6);
+    expect(quote.dp).toBeCloseTo(4.1667, 3);
+  });
+
   test('returns null rather than a bogus quote when there is no price', async () => {
     axios.get.mockResolvedValue(quoteResponse({ currency: 'EUR' }));
     expect(await yahooFinance.getQuote('EXCO.DE')).toBeNull();

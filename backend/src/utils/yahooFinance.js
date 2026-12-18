@@ -73,6 +73,25 @@ function asNumber(value) {
   return Number.isFinite(number) ? number : null;
 }
 
+// chartPreviousClose is the close before the first bar of the requested range,
+// so on a 5d daily chart it is five sessions old. The previous session's close
+// is the last daily close before the bar holding the latest regular trade.
+function previousSessionClose(result) {
+  const timestamps = Array.isArray(result?.timestamp) ? result.timestamp : [];
+  const closes = result?.indicators?.quote?.[0]?.close;
+  if (!Array.isArray(closes)) return null;
+
+  const marketTime = asNumber(result?.meta?.regularMarketTime);
+  let current = timestamps.length - 1;
+  while (current >= 0 && marketTime !== null && timestamps[current] > marketTime) current--;
+
+  for (let index = current - 1; index >= 0; index--) {
+    const close = asNumber(closes[index]);
+    if (close !== null) return close;
+  }
+  return null;
+}
+
 function isRetryableNetworkError(error) {
   const code = error?.code || error?.cause?.code;
   return RETRYABLE_NETWORK_CODES.has(code) || error?.response?.status >= 500;
@@ -411,11 +430,13 @@ class YahooFinanceClient {
         }
       );
 
-      const meta = response.data?.chart?.result?.[0]?.meta;
+      const result = response.data?.chart?.result?.[0];
+      const meta = result?.meta;
       const current = asNumber(meta?.regularMarketPrice);
       if (current === null) return null;
 
-      const previousClose = asNumber(meta?.chartPreviousClose) ?? asNumber(meta?.previousClose) ?? 0;
+      const previousClose = previousSessionClose(result) ?? asNumber(meta?.previousClose)
+        ?? asNumber(meta?.chartPreviousClose) ?? 0;
       const change = previousClose ? current - previousClose : 0;
 
       const quote = {
