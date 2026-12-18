@@ -429,9 +429,15 @@ class FinnhubClient {
       // price is usd / (1 + change / 100) and the change in $ is the
       // difference from it (not usd * change / 100, which is measured from
       // the current price). A 0% change is a real value, not a missing one.
-      const changePercent = Number(data.usd_24h_change);
-      const hasChange = data.usd_24h_change != null && Number.isFinite(changePercent);
-      const previousClose = hasChange ? data.usd / (1 + changePercent / 100) : null;
+      const rawChange = data.usd_24h_change;
+      const changePercent = typeof rawChange === 'string' && rawChange.trim()
+        ? Number(rawChange)
+        : rawChange;
+      const priorPrice = Number.isFinite(changePercent) && changePercent > -100
+        ? data.usd / (1 + changePercent / 100)
+        : null;
+      const hasChange = Number.isFinite(priorPrice) && priorPrice > 0;
+      const previousClose = hasChange ? priorPrice : null;
 
       // Format as a quote-like object (matching stock quote structure)
       const quote = {

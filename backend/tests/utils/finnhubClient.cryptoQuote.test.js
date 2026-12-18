@@ -61,13 +61,22 @@ describe('getCryptoQuote day change', () => {
     expect(quote.pc).toBe(1);
   });
 
-  test('a missing 24h change leaves change fields empty', async () => {
-    coinGecko('ethereum', 3000, undefined);
-    const quote = await finnhub.getCryptoQuote('ETH');
-
-    expect(quote.c).toBe(3000);
-    expect(quote.d).toBeNull();
-    expect(quote.dp).toBeNull();
-    expect(quote.pc).toBeNull();
+  test('accepts a numeric percentage string', async () => {
+    coinGecko('bitcoin', 125, '25');
+    const quote = await finnhub.getCryptoQuote('BTC');
+    expect(quote).toMatchObject({ pc: 100, d: 25, dp: 25 });
   });
+
+  test.each([undefined, null, -100, -101, '-100', '', '  ', false, 'invalid', Infinity])(
+    'leaves change fields empty for %p',
+    async (change) => {
+      coinGecko('ethereum', 3000, change);
+      const quote = await finnhub.getCryptoQuote('ETH');
+
+      expect(quote.c).toBe(3000);
+      expect(quote.d).toBeNull();
+      expect(quote.dp).toBeNull();
+      expect(quote.pc).toBeNull();
+    }
+  );
 });
