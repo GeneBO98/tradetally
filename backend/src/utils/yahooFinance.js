@@ -82,10 +82,16 @@ function previousSessionClose(result) {
   if (!Array.isArray(closes)) return null;
 
   const marketTime = asNumber(result?.meta?.regularMarketTime);
-  let current = timestamps.length - 1;
-  while (current >= 0 && marketTime !== null && timestamps[current] > marketTime) current--;
-
-  for (let index = current - 1; index >= 0; index--) {
+  // The latest trade can arrive before its daily bar. Compare exchange
+  // dates so that yesterday's bar is still eligible in that window.
+  const offset = asNumber(result?.meta?.gmtoffset) ?? 0;
+  const tradingDay = seconds => Math.floor((seconds + offset) / 86400);
+  const lastIndex = timestamps.length - 1;
+  const firstCandidate = marketTime === null ? lastIndex - 1 : lastIndex;
+  for (let index = firstCandidate; index >= 0; index--) {
+    const timestamp = asNumber(timestamps[index]);
+    if (timestamp === null) continue;
+    if (marketTime !== null && tradingDay(timestamp) >= tradingDay(marketTime)) continue;
     const close = asNumber(closes[index]);
     if (close !== null) return close;
   }
@@ -435,7 +441,7 @@ class YahooFinanceClient {
       const current = asNumber(meta?.regularMarketPrice);
       if (current === null) return null;
 
-      const previousClose = previousSessionClose(result) ?? asNumber(meta?.previousClose)
+      const previousClose = asNumber(meta?.previousClose) ?? previousSessionClose(result)
         ?? asNumber(meta?.chartPreviousClose) ?? 0;
       const change = previousClose ? current - previousClose : 0;
 
