@@ -5,7 +5,10 @@
       <div class="card-body space-y-5">
         <div class="flex flex-wrap items-start justify-between gap-3">
           <div class="max-w-2xl">
-            <h2 id="simulator-title" class="heading-card">What-If Discipline Simulator</h2>
+            <div class="flex flex-wrap items-center gap-2">
+              <h2 id="simulator-title" class="heading-card">What-If Discipline Simulator</h2>
+              <span v-if="data?.ready && data.profile" class="badge-primary max-w-full !whitespace-normal">{{ profileLabel(data.profile) }}</span>
+            </div>
             <p class="text-data-secondary mt-1">
               See how simple risk guardrails would have changed your past P&amp;L. Toggle rules below to replay your actual closed trades — your real journal is never modified.
             </p>
@@ -61,7 +64,7 @@
         </div>
 
         <!-- Rule Toggles with Plain-English Explanations -->
-        <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           <div
             v-for="rule in controls"
             :key="rule.key"
@@ -182,7 +185,7 @@
                 Each rule tested by itself against your actual P&amp;L. Click any card to isolate that rule on the chart.
               </p>
             </div>
-            <div class="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            <div class="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
               <button
                 v-for="(item, idx) in impacts"
                 :key="item.key"
@@ -311,7 +314,7 @@
       <div>
         <h2 class="heading-section">Why These Rules Matter (From Your Actual Trades)</h2>
         <p class="text-data-secondary mt-1">
-          A breakdown of four behavioral leaks measured on your unfiltered history so you can see exactly where money is slipping away.
+          These patterns come from your actual closed trades. Changing the replay rules leaves them unchanged.
         </p>
       </div>
 
@@ -454,6 +457,53 @@
             </div>
           </div>
         </article>
+
+        <article v-for="(card, index) in adaptiveCards" :key="card.title" class="card min-w-0">
+          <div class="card-body space-y-4">
+            <h3 class="heading-card">{{ index + 5 }}. {{ card.title }}</h3>
+            <dl v-if="card.metrics" class="grid grid-cols-2 gap-3">
+              <div v-for="metric in card.metrics" :key="metric.label"
+                class="rounded-lg bg-gray-50 p-3 last:odd:col-span-2 dark:bg-gray-900/50">
+                <dt class="text-data-secondary">{{ metric.label }}</dt>
+                <dd class="mt-1 text-lg font-semibold">{{ metric.value }}</dd>
+                <dd v-if="metric.detail" class="text-data-secondary">{{ metric.detail }}</dd>
+              </div>
+            </dl>
+            <section v-for="group in card.groups" :key="group.title" class="space-y-2">
+              <h4 class="heading-sub">{{ group.title }}</h4>
+              <div v-if="group.rows.length" class="@container overflow-x-auto">
+                <table class="w-full text-right text-xs @lg:text-sm" :aria-label="group.title">
+                  <thead class="table-head">
+                    <tr class="grid grid-cols-[19%_21%_28%_32%] items-center @lg:table-row">
+                      <th class="table-th hidden px-3 py-2 text-left @lg:table-cell">{{ group.label }}</th>
+                      <th class="table-th px-1 py-2 @lg:px-3">Trades</th>
+                      <th class="table-th px-1 py-2 @lg:px-3">Win Rate</th>
+                      <th class="table-th px-1 py-2 @lg:px-3">Avg P&amp;L</th>
+                      <th class="table-th px-1 py-2 @lg:px-3">Total P&amp;L</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
+                    <tr v-for="row in group.rows" :key="row.label" class="grid grid-cols-[19%_21%_28%_32%] items-center @lg:table-row">
+                      <th scope="row" class="table-th col-span-4 px-1 pt-2 text-left @lg:px-3 @lg:pb-2">
+                        {{ row.label }}
+                        <span v-if="row.highlight" :class="row.highlight === 'Best' ? 'badge-success' : 'badge-danger'">
+                          {{ row.highlight }}
+                        </span>
+                      </th>
+                      <td class="py-2 pr-1 @lg:px-3">{{ row.trades }}</td>
+                      <td class="py-2 pr-1 @lg:px-3">{{ rate(row.win_rate, row.trades) }}</td>
+                      <td class="break-words py-2 pr-1 @lg:whitespace-nowrap @lg:px-3" :class="tone(row.avg_pnl)">{{ row.trades ? signed(row.avg_pnl) : '—' }}</td>
+                      <td class="break-words py-2 pr-1 @lg:whitespace-nowrap @lg:px-3" :class="tone(row.total_pnl)">{{ row.trades ? signed(row.total_pnl) : '—' }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <p v-else class="text-data-secondary">{{ group.empty }}</p>
+              <p v-if="group.note" class="text-sm text-gray-700 dark:text-gray-300">{{ group.note }}</p>
+            </section>
+            <p v-if="card.note" class="callout-info">{{ card.note }}</p>
+          </div>
+        </article>
       </div>
 
       <footer class="text-data-secondary">
@@ -470,39 +520,52 @@ import { chartAccent, chartGain } from '@/lib/chartSetup'
 import { useCurrencyFormatter } from '@/composables/useCurrencyFormatter'
 import { resolveMonthlyFilterParams } from '@/utils/datePresets'
 import api from '@/services/api'
+import { diagnosticCards, profileLabel } from './disciplineDiagnostics'
 
 const props = defineProps({ filters: { type: Object, default: () => ({}) } })
 
 const controls = [
   {
-    key: 'lockoutLosses',
+    key: 'lockoutLosses', result: 'daily_loss_lockout',
     label: 'Daily Loss Lockout',
     values: [1, 2, 3, 4],
     describe: n => `Stop after ${n} ${n === 1 ? 'loss' : 'losses'}/day`,
     help: n => `Stop trading for the rest of the day once you have closed ${n} losing ${n === 1 ? 'trade' : 'trades'}.`
   },
   {
-    key: 'stopCapMultiplier',
+    key: 'stopCapMultiplier', result: 'hard_stop_cap',
     label: 'Max Loss Per Trade',
     values: [1.5, 2, 2.5, 3, 4, 5, 6, 8, 10],
     describe: n => `${n}× typical loss`,
     help: n => `Caps total dollar loss on any single trade at ${n}× your median losing trade (via a tighter stop or smaller size).`
   },
   {
-    key: 'excludeOneOffTickers',
+    key: 'excludeOneOffTickers', result: 'exclude_one_off_tickers',
     label: 'Skip One-Off Tickers',
     help: () => 'Exclude symbols you only traded 1–2 times in this period (impulse / FOMO trades).'
   },
   {
-    key: 'maxTradesPerDay',
+    key: 'maxTradesPerDay', result: 'daily_trade_cap',
     label: 'Max Trades Per Day',
     values: [3, 5, 10],
     describe: n => `Max ${n} trades/day`,
     help: n => `Stop opening new trades once you reach ${n} trades in a single session.`
+  },
+  {
+    key: 'skipSameSymbolAfterLoss', result: 'skip_same_symbol_after_loss',
+    label: 'Skip Same Ticker After Loss',
+    help: () => 'Skip re-entering a ticker you just lost on during the same losing streak.'
+  },
+  {
+    key: 'lockInBigWinMultiplier', result: 'lock_in_big_wins',
+    label: 'Lock In Big Wins',
+    values: [2, 3, 5],
+    describe: n => `${n}× typical win`,
+    help: () => 'Stop trading for the day after closing a home-run winner so you don’t give it back.'
   }
 ]
 
-const defaults = { lockoutLosses: 2, stopCapMultiplier: 3, maxTradesPerDay: 5 }
+const defaults = { lockoutLosses: 2, stopCapMultiplier: 3, maxTradesPerDay: 5, lockInBigWinMultiplier: 2 }
 const limits = reactive({ ...defaults })
 const enabled = reactive({})
 const includeMaeStopouts = ref(true)
@@ -512,14 +575,17 @@ function preset(name) {
   enabled.lockoutLosses = enabled.stopCapMultiplier = name === 'recommended'
   enabled.excludeOneOffTickers = name === 'fomo'
   enabled.maxTradesPerDay = false
+  enabled.skipSameSymbolAfterLoss = enabled.lockInBigWinMultiplier = false
 }
 preset('recommended')
 
 function isolateRule(key) {
-  enabled.lockoutLosses = key === 'lockoutLosses'
-  enabled.stopCapMultiplier = key === 'stopCapMultiplier'
-  enabled.excludeOneOffTickers = key === 'excludeOneOffTickers'
-  enabled.maxTradesPerDay = key === 'maxTradesPerDay'
+  for (const rule of controls) {
+    enabled[rule.key] = rule.key === key
+    if (rule.key === key && rule.values) {
+      limits[key] = data.value.individual_rules[rule.result].enabled_value
+    }
+  }
 }
 
 function applyStopCap(multiplier) {
@@ -529,20 +595,15 @@ function applyStopCap(multiplier) {
 
 const isActiveCap = multiplier => enabled.stopCapMultiplier && Number(limits.stopCapMultiplier) === Number(multiplier)
 
+const activeCount = computed(() => controls.filter(rule => enabled[rule.key]).length)
+const anyRuleActive = computed(() => activeCount.value > 0)
 const activePreset = computed(() => {
-  const rec = enabled.lockoutLosses && enabled.stopCapMultiplier && !enabled.excludeOneOffTickers && !enabled.maxTradesPerDay &&
-    Number(limits.lockoutLosses) === 2 && Number(limits.stopCapMultiplier) === 3
-  if (rec) return 'recommended'
-  const fomo = !enabled.lockoutLosses && !enabled.stopCapMultiplier && enabled.excludeOneOffTickers && !enabled.maxTradesPerDay
-  if (fomo) return 'fomo'
-  const none = !enabled.lockoutLosses && !enabled.stopCapMultiplier && !enabled.excludeOneOffTickers && !enabled.maxTradesPerDay
-  if (none) return 'reset'
+  if (!activeCount.value) return 'reset'
+  if (activeCount.value === 1 && enabled.excludeOneOffTickers) return 'fomo'
+  if (activeCount.value === 2 && enabled.lockoutLosses && enabled.stopCapMultiplier &&
+    limits.lockoutLosses === defaults.lockoutLosses && limits.stopCapMultiplier === defaults.stopCapMultiplier) return 'recommended'
   return ''
 })
-
-const anyRuleActive = computed(() =>
-  Boolean(enabled.lockoutLosses || enabled.stopCapMultiplier || enabled.excludeOneOffTickers || enabled.maxTradesPerDay)
-)
 
 const data = ref(null)
 const loading = ref(true)
@@ -561,7 +622,9 @@ const params = computed(() => {
     stopCapMultiplier: enabled.stopCapMultiplier ? limits.stopCapMultiplier : 0,
     includeMaeStopouts: includeMaeStopouts.value,
     excludeOneOffTickers: enabled.excludeOneOffTickers,
-    maxTradesPerDay: enabled.maxTradesPerDay ? limits.maxTradesPerDay : 0
+    maxTradesPerDay: enabled.maxTradesPerDay ? limits.maxTradesPerDay : 0,
+    skipSameSymbolAfterLoss: enabled.skipSameSymbolAfterLoss,
+    lockInBigWinMultiplier: enabled.lockInBigWinMultiplier ? limits.lockInBigWinMultiplier : 0
   }
 })
 
@@ -590,6 +653,13 @@ const optionLabel = (rule, value) => {
   if (rule.key === 'stopCapMultiplier' && data.value?.ready && data.value?.summary?.median_loss > 0) {
     const cap = Math.round(value * data.value.summary.median_loss * 100) / 100
     return `${value}× typical (${money(cap)} max/trade)`
+  }
+  if (rule.key === 'lockInBigWinMultiplier') {
+    const win = data.value?.individual_rules?.lock_in_big_wins
+    if (win?.threshold_amount != null) {
+      const threshold = win.threshold_amount * value / win.enabled_value
+      return `${rule.describe(value)} (${money(threshold)})`
+    }
   }
   return rule.describe(value)
 }
@@ -671,42 +741,29 @@ const kpis = computed(() => {
 })
 
 const impacts = computed(() => {
-  const r = data.value.individual_rules
-  const stopNote = r.hard_stop_cap.winners_stopped_out > 0
-    ? `${r.hard_stop_cap.losses_capped} losers capped · ${r.hard_stop_cap.winners_stopped_out} winners stopped`
-    : `${r.hard_stop_cap.losses_capped} oversized losses capped`
-  const rows = [
-    {
-      key: 'lockoutLosses',
-      label: controls[0].label,
-      setting: controls[0].describe(r.daily_loss_lockout.enabled_value),
-      delta: r.daily_loss_lockout.delta_pnl,
-      impactNote: `${r.daily_loss_lockout.trades_removed} trades skipped`
-    },
-    {
-      key: 'stopCapMultiplier',
-      label: controls[1].label,
-      setting: r.hard_stop_cap.cap_amount != null
-        ? `${money(r.hard_stop_cap.cap_amount)} max/trade (${r.hard_stop_cap.enabled_value}×)`
-        : controls[1].describe(r.hard_stop_cap.enabled_value),
-      delta: r.hard_stop_cap.delta_pnl,
-      impactNote: stopNote
-    },
-    {
-      key: 'excludeOneOffTickers',
-      label: controls[2].label,
-      setting: `${r.exclude_one_off_tickers.unique_one_off_symbols} one-off symbols`,
-      delta: r.exclude_one_off_tickers.delta_pnl,
-      impactNote: `${r.exclude_one_off_tickers.trades_removed} one-off trades skipped`
-    },
-    {
-      key: 'maxTradesPerDay',
-      label: controls[3].label,
-      setting: controls[3].describe(r.daily_trade_cap.enabled_value),
-      delta: r.daily_trade_cap.delta_pnl,
-      impactNote: `${r.daily_trade_cap.trades_removed} extra trades skipped`
+  const rows = []
+  for (const rule of controls) {
+    const result = data.value.individual_rules[rule.result]
+    if (!result) continue
+    let setting = rule.describe?.(result.enabled_value)
+    let impactNote = `${result.trades_removed} trades skipped`
+    if (rule.key === 'stopCapMultiplier') {
+      if (result.cap_amount != null) setting = `${money(result.cap_amount)} max/trade (${result.enabled_value}×)`
+      impactNote = result.winners_stopped_out > 0
+        ? `${result.losses_capped} losers capped · ${result.winners_stopped_out} winners stopped`
+        : `${result.losses_capped} oversized losses capped`
+    } else if (rule.key === 'excludeOneOffTickers') {
+      setting = `${result.unique_one_off_symbols} one-off symbols`
+      impactNote = `${result.trades_removed} one-off trades skipped`
+    } else if (rule.key === 'maxTradesPerDay') {
+      impactNote = `${result.trades_removed} extra trades skipped`
+    } else if (rule.key === 'skipSameSymbolAfterLoss') {
+      setting = 'During the same losing streak'
+    } else if (rule.key === 'lockInBigWinMultiplier') {
+      setting = optionLabel(rule, result.enabled_value)
     }
-  ]
+    rows.push({ key: rule.key, label: rule.label, setting, delta: result.delta_pnl, impactNote })
+  }
   return rows.sort((a, b) => b.delta - a.delta)
 })
 
@@ -799,6 +856,7 @@ const chartOptions = {
 }
 
 const diagnostics = computed(() => data.value.diagnostics)
+const adaptiveCards = computed(() => diagnosticCards(diagnostics.value, money, signed))
 
 const streaks = computed(() => Object.entries({
   fresh_day: 'First trade of the day',

@@ -139,7 +139,7 @@ describe('discipline replay', () => {
 
   test('requires five closed trades', () => {
     expect(simulateTrades(rows([1, 2, 3, 4]))).toEqual({
-      ready: false, trade_count: 4, min_trades_required: 5, rules: expect.any(Object), summary: null,
+      ready: false, profile: null, trade_count: 4, min_trades_required: 5, rules: expect.any(Object), summary: null,
       actual_equity_curve: [], simulated_equity_curve: [], individual_rules: null, stop_sweep: null, diagnostics: null
     });
   });
@@ -160,12 +160,15 @@ describe('discipline replay', () => {
   });
 
   test('binds the date, account and time zone and excludes sample, simulated and open rows', async () => {
-    db.query.mockResolvedValueOnce({ rows: [{ timezone: 'America/Chicago' }] }).mockResolvedValueOnce({ rows: [] });
-    await Simulator.getDisciplineSimulator('me', { startDate: '2026-03-01', endDate: '2026-04-01', accounts: ['A'] });
+    db.query.mockResolvedValueOnce({ rows: [{ timezone: 'America/Chicago' }] }).mockResolvedValueOnce({ rows: rows([1, 2, 3, 4, 5]) });
+    const result = await Simulator.getDisciplineSimulator('me', { startDate: '2026-03-01', endDate: '2026-04-01', accounts: ['A'] });
+    expect(result.diagnostics.session_windows.timezone).toBe('America/Chicago');
+    expect(result.diagnostics.session_windows.windows[0].key).toBe('premarket');
     const [sql, values] = db.query.mock.calls.at(-1);
     expect(values).toEqual(['me', '2026-03-01', '2026-04-01', 'A', 'America/Chicago']);
     for (const predicate of ['AT TIME ZONE $5', "broker = 'Sample'", 'COALESCE(t.is_simulated, false) = false',
-      't.exit_time IS NOT NULL', 't.pnl IS NOT NULL', 'trade_amount_usd(t.pnl']) expect(sql).toContain(predicate);
+      't.exit_time IS NOT NULL', 't.pnl IS NOT NULL', 'trade_amount_usd(t.pnl', 't.side',
+      't.expiration_date', 't.option_type', 'trade_amount_usd(t.post_exit_mfe']) expect(sql).toContain(predicate);
   });
 });
 
@@ -225,5 +228,148 @@ describe('baseline diagnostics', () => {
       unnoted_win_rate: 80, unnoted_pnl: 30, loss_note_bias: true
     });
     expect(computeDiagnostics(trades.slice(1)).journaling_balance.loss_note_bias).toBe(false);
+  });
+});
+
+describe('adaptive profile and replay', () => {
+  test('normalizes instruments, uses 60% dominance and excludes invalid holds', () => {
+    const trades = rows([5, -5, 0, 10, 20]).map((row, i) => ({
+      ...row, instrument_type: [undefined, '', ' Stock ', 'Futures', 'crypto'][i],
+      exit_time: i === 4 ? null : new Date(Date.parse(row.entry_time) + [5, 16, 20, 60][i] * 60000)
+    }));
+    expect(simulateTrades(trades).profile).toEqual({
+      primary_instrument: 'stock', instrument_counts: { stock: 3, option: 0, future: 1, forex: 0, crypto: 1, other: 0 },
+      hold_style: 'intraday', median_hold_minutes: 18, options_trade_count: 0, is_option_seller: false
+    });
+    trades[0].instrument_type = 'forex';
+    trades[1].instrument_type = 'bond';
+    expect(simulateTrades(trades.map(t => ({ ...t, exit_time: t.entry_time }))).profile).toMatchObject({
+      primary_instrument: 'mixed', hold_style: null, median_hold_minutes: null,
+      instrument_counts: { stock: 1, forex: 1, other: 1 }
+    });
+  });
+
+  test.each([[0.5, 'scalper'], [5, 'intraday'], [60, 'day_swing'], [1440, 'multi_day_swing']])(
+    'classifies %s minute holds as %s', (minutes, style) => {
+      const trades = rows([1, 2, 3, 4, 5]).map(row => ({
+        ...row, exit_time: new Date(Date.parse(row.entry_time) + minutes * 60000)
+      }));
+      expect(simulateTrades(trades).profile).toMatchObject({ hold_style: style, median_hold_minutes: minutes });
+    }
+  );
+
+  test('ignores skipped exits, clears on breakeven, and keeps the daily loss count separate', () => {
+    const trades = rows([-5, -10, 100, 5, 0, -10, 10]).map((row, i) => ({
+      ...row, symbol: ['A', 'B', 'A', 'B', 'C', 'A', 'C'][i]
+    }));
+    const baseline = simulateTrades(trades, off);
+    expect(baseline.rules).toMatchObject({ skip_same_symbol_after_loss: false, lock_in_big_win_multiplier: 0, big_win_lock_amount: null });
+    expect(baseline.summary.trades_removed).toBe(0);
+    expect(baseline.individual_rules.skip_same_symbol_after_loss).toMatchObject({ enabled_value: true, trades_removed: 2, delta_pnl: -105 });
+    const result = simulateTrades(trades, { ...off, skipSameSymbolAfterLoss: 'true', lockInBigWinMultiplier: 2, lockoutLosses: 3 });
+    expect(result.summary).toMatchObject({ trades_removed: 3, simulated_pnl: -25 });
+  });
+
+  test('locks only on a taken, realized big win, resetting the next day', () => {
+    const trades = [...rows([20, 10, -60, 10]), ...rows([10, -1], '2026-04-02')];
+    trades[0].exit_time = '2026-04-01T10:01:45Z';
+    const result = simulateTrades(trades, { ...off, lockInBigWinMultiplier: '2' });
+    expect(result.rules.big_win_lock_amount).toBe(20);
+    expect(result.individual_rules.lock_in_big_wins).toMatchObject({ enabled_value: 2, threshold_amount: 20, trades_removed: 2, delta_pnl: 50 });
+    expect(result.simulated_equity_curve.map(day => day.daily_pnl)).toEqual([30, 9]);
+    expect(simulateTrades(trades, { lockInBigWinMultiplier: '1' }).rules.lock_in_big_win_multiplier).toBe(1.5);
+    expect(simulateTrades(trades, { lockInBigWinMultiplier: 11 }).rules.lock_in_big_win_multiplier).toBe(10);
+    const noWins = simulateTrades(rows([-1, -2, 0, -4, -5]), { ...off, lockInBigWinMultiplier: 2 });
+    expect(noWins.rules.big_win_lock_amount).toBeNull();
+    expect(noWins.summary.trades_removed).toBe(0);
+  });
+
+  test('a stopped-out home run triggers symbol avoidance instead of a big-win lock', () => {
+    const trades = rows([100, 10, 10, -5, -5]);
+    Object.assign(trades[0], { instrument_type: 'stock', quantity: 1, entry_price: 100, mae: 30 });
+    trades[2].symbol = 'B';
+    const result = simulateTrades(trades, { lockoutLosses: 0, skipSameSymbolAfterLoss: true, lockInBigWinMultiplier: 2 });
+    expect(result.summary).toMatchObject({ winners_stopped_out: 1, trades_removed: 2, simulated_pnl: -10 });
+  });
+});
+
+describe('adaptive diagnostics', () => {
+  test('uses the first close and the latest close independently even for overlapping entries', () => {
+    const trades = [...rows([50, 10, -20, -5]), ...rows([-10, 10, 10], '2026-04-02')];
+    trades[0].exit_time = '2026-04-01T10:02:15Z';
+    expect(computeDiagnostics(trades).big_win_giveback).toMatchObject({
+      big_win_threshold: 20,
+      after_normal_win: { trades: 2, total_pnl: -10 }, after_big_win: { trades: 0 },
+      after_green_start: { trades: 2, total_pnl: -25 }, after_red_start: { trades: 2, total_pnl: 20 }
+    });
+    trades[0].exit_time = '2026-04-01T10:02:45Z';
+    expect(computeDiagnostics(trades).big_win_giveback.after_big_win).toMatchObject({ trades: 1, total_pnl: -5 });
+  });
+
+  test('sizes against the latest valid loss within a streak, including the ratio boundaries', () => {
+    const trades = rows([-1, -2, -3, -4, -5, 10, 30]).map((row, i) => ({
+      ...row, entry_price: [100, 75, 100.5, 100, null, 200, 600][i], quantity: i === 1 ? 2 : 1
+    }));
+    expect(computeDiagnostics(trades).post_loss_sizing).toMatchObject({
+      sized_up: { trades: 1, total_pnl: -2 }, sized_down: { trades: 1, total_pnl: -3 }, same_size: { trades: 1, total_pnl: -4 }
+    });
+  });
+
+  test('orders local clock windows, handles midnight, and keeps highlights independent', () => {
+    const trades = rows([1, 10, 10, 10, 1, -5, -5, -5, 1, 1]).map((row, i) => ({
+      ...row, entry_time: '2026-04-01T' + ['04:00', '13:30', '13:40', '13:59', '14:00', '15:30', '16:00', '17:59', '18:00', '20:00'][i] + ':00Z'
+    }));
+    const { windows, best_window, worst_window, timezone } = computeDiagnostics(trades, { timezone: 'America/New_York' }).session_windows;
+    expect(timezone).toBe('America/New_York');
+    expect(windows.map(w => w.key)).toEqual(['premarket', 'open_30m', 'morning', 'midday', 'power_hour', 'after_hours']);
+    expect(best_window).toEqual(windows[1]);
+    expect(best_window).not.toBe(windows[1]);
+    expect(worst_window).toEqual(windows[3]);
+    expect(worst_window).not.toBe(windows[3]);
+    expect(computeDiagnostics([{ pnl: 1 }], { timezone: 'bad/zone' }).session_windows)
+      .toEqual({ timezone: 'UTC', windows: [], best_window: null, worst_window: null });
+  });
+
+  test('selects the first fatigue cliff after gains or the worst negative group otherwise', () => {
+    const { buckets, cliff_bucket } = computeDiagnostics(rows([10, 10, -2, -2, -2, -5, -5, -5, -5, -5, 1])).trade_fatigue;
+    expect(buckets.map(b => b.trades)).toEqual([2, 3, 5, 1]);
+    expect(cliff_bucket).toEqual(buckets[1]);
+    expect(cliff_bucket).not.toBe(buckets[1]);
+    expect(computeDiagnostics(rows([-5, -5, -1, -1, -1, -9, -9, -9])).trade_fatigue.cliff_bucket.key).toBe('trades_6_10');
+  });
+
+  test('validates stock excursions, clamps capture, and counts strictly greater than 2× runners', () => {
+    const trades = rows([10, 10, 10, 10, -5, -5, -5]).map((row, i) => ({
+      ...row, instrument_type: 'stock', quantity: 1, entry_price: 100, mfe: [5, 20, 40, 301][i],
+      post_exit_mfe: [20, 21, 30, null][i], exit_time: new Date(Date.parse(row.entry_time) + (i < 4 ? 12 : 30) * 60000)
+    }));
+    expect(simulateTrades(trades).diagnostics.hold_asymmetry).toEqual({
+      available: true, median_win_minutes: 12, median_loss_minutes: 30, loss_to_win_ratio: 2.5,
+      is_option_seller: false, mfe_capture_winners: 3, median_mfe_capture_pct: 50,
+      post_exit_winners: 3, ran_2x_after_exit_count: 2, ran_2x_after_exit_pct: 66.7
+    });
+    expect(computeDiagnostics(trades.slice(0, 2)).hold_asymmetry).toMatchObject({
+      available: false, loss_to_win_ratio: null, median_loss_minutes: null, median_mfe_capture_pct: null
+    });
+  });
+
+  test('detects a seller at 40%, groups DTE by session date and holds by local midnight', () => {
+    const trades = rows([10, 10, 10, 10, -10, -10, -10, -10, -10, -10]).map((row, i) => ({
+      ...row, instrument_type: 'option', side: i < 4 ? 'short' : 'long', mfe: 20,
+      session_date: '2026-04-02', entry_time: '2026-04-02T03:00:00Z',
+      exit_time: i === 0 ? '2026-04-02T03:30:00Z' : i === 1 ? '2026-04-02T04:00:00Z' : '2026-04-03T05:00:00Z',
+      expiration_date: ['2026-04-01', '2026-04-02', '2026-04-03', '2026-04-09', '2026-04-10',
+        '2026-05-02', '2026-05-03', null, 'bad', '2026-02-30'][i]
+    }));
+    const { profile, diagnostics } = simulateTrades(trades, { timezone: 'America/New_York' });
+    expect(profile).toMatchObject({ primary_instrument: 'option', is_option_seller: true, options_trade_count: 10, hold_style: 'multi_day_swing' });
+    expect(diagnostics.hold_asymmetry).toMatchObject({ is_option_seller: true, median_mfe_capture_pct: 50 });
+    expect(diagnostics.options_breakdown).toMatchObject({
+      available: true, by_direction: { long: { trades: 6, total_pnl: -60 }, short: { trades: 4, total_pnl: 40 } },
+      by_hold: { intraday: { trades: 1 }, overnight: { trades: 9 } },
+      by_dte: [{ key: 'dte_0', trades: 2 }, { key: 'dte_1_7', trades: 2 }, { key: 'dte_8_30', trades: 2 }, { key: 'dte_31_plus', trades: 1 }]
+    });
+    expect(simulateTrades(trades.slice(0, 9)).profile.is_option_seller).toBe(false);
+    expect(computeDiagnostics(trades.slice(0, 4)).options_breakdown).toEqual({ available: false, by_direction: null, by_dte: [], by_hold: null });
   });
 });

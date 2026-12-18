@@ -20,6 +20,7 @@ const { resolveDisplayCurrency, getRatesToDisplay, convertForDisplay } = require
 const BEHAVIORAL_MONEY_KEYS = new Set([
   'actual_pnl', 'simulated_pnl', 'delta_pnl', 'daily_pnl', 'cumulative_pnl',
   'actual_avg_win', 'actual_avg_loss', 'median_loss', 'stop_cap_amount', 'cap_amount',
+  'big_win_lock_amount', 'threshold_amount', 'big_win_threshold',
   'loss_cap_savings', 'winner_stopout_cost',
   'avg_pnl', 'total_pnl', 'core_pnl', 'one_off_pnl', 'worst_loss', 'biggest_win',
   'noted_pnl', 'unnoted_pnl',
@@ -192,9 +193,11 @@ const behavioralAnalyticsController = {
 
   async getDisciplineSimulator(req, res, next) {
     try {
-      const { lockoutLosses, stopCapMultiplier, includeMaeStopouts, excludeOneOffTickers, maxTradesPerDay } = req.query;
+      const { lockoutLosses, stopCapMultiplier, includeMaeStopouts, excludeOneOffTickers, maxTradesPerDay,
+        skipSameSymbolAfterLoss, lockInBigWinMultiplier } = req.query;
       const data = await DisciplineSimulatorService.getDisciplineSimulator(req.user.id, parseDateFilter(req.query), {
-        lockoutLosses, stopCapMultiplier, includeMaeStopouts, excludeOneOffTickers, maxTradesPerDay
+        lockoutLosses, stopCapMultiplier, includeMaeStopouts, excludeOneOffTickers, maxTradesPerDay,
+        skipSameSymbolAfterLoss, lockInBigWinMultiplier
       });
       await sendInDisplayCurrency(req, res, { success: true, data });
     } catch (error) {

@@ -254,3 +254,119 @@ describe('DisciplineSimulator', () => {
     expect(wrapper.find('canvas').exists()).toBe(false)
   })
 })
+
+const up = { trades: 4, win_rate: 75, avg_pnl: 30, total_pnl: 120 }
+const down = { ...bucket, total_pnl: -90 }
+const open = { ...up, key: 'open_30m', label: 'Market Open (9:30–10:00)' }
+const midday = { ...down, key: 'midday', label: 'Midday (11:30–14:00)' }
+const cliff = { ...down, key: 'trades_6_10', label: 'Trades 6–10' }
+const adaptive = {
+  ...result,
+  profile: { primary_instrument: 'stock', hold_style: 'intraday', median_hold_minutes: 18, is_option_seller: false },
+  individual_rules: {
+    ...result.individual_rules,
+    skip_same_symbol_after_loss: { enabled_value: true, delta_pnl: 80, trades_removed: 3 },
+    lock_in_big_wins: { enabled_value: 2, threshold_amount: 120, delta_pnl: 220, trades_removed: 5 }
+  },
+  diagnostics: {
+    ...result.diagnostics,
+    session_windows: { timezone: 'America/Chicago', windows: [open, midday], best_window: open, worst_window: midday },
+    trade_fatigue: { buckets: [{ ...up, key: 'trades_1_2', label: 'Trades 1–2' }, cliff], cliff_bucket: cliff },
+    big_win_giveback: { big_win_threshold: 120, after_normal_win: up, after_big_win: down, after_green_start: up, after_red_start: down },
+    post_loss_sizing: { sized_up: down, same_size: up, sized_down: down },
+    hold_asymmetry: {
+      available: true, median_win_minutes: 12, median_loss_minutes: 204, loss_to_win_ratio: 17, is_option_seller: false,
+      mfe_capture_winners: 4, median_mfe_capture_pct: 40, post_exit_winners: 4, ran_2x_after_exit_count: 2, ran_2x_after_exit_pct: 50
+    },
+    options_breakdown: { available: false }
+  }
+}
+const optionData = {
+  available: true, by_direction: { long: down, short: up }, by_hold: { intraday: up, overnight: down },
+  by_dte: ['0DTE', '1–7 DTE', '8–30 DTE', '31+ DTE'].map(label => ({ ...down, label }))
+}
+
+describe('adaptive discipline simulator', () => {
+  beforeEach(() => api.get.mockReset().mockResolvedValue(response(adaptive)))
+
+  it('ranks all six rules, isolates each, and clears the new toggles in presets', async () => {
+    const wrapper = await render()
+    expect(wrapper.findAll('[role="switch"]')).toHaveLength(6)
+    const reset = { lockoutLosses: 0, stopCapMultiplier: 0, excludeOneOffTickers: false, maxTradesPerDay: 0,
+      skipSameSymbolAfterLoss: false, lockInBigWinMultiplier: 0 }
+    const recommended = { ...reset, lockoutLosses: 2, stopCapMultiplier: 3 }
+    expect(current()).toMatchObject(recommended)
+    const select = wrapper.get('[aria-label="Lock In Big Wins limit"]')
+    expect(select.findAll('option').map(item => item.text())).toEqual([
+      '2× typical win (€120.00)', '3× typical win (€180.00)', '5× typical win (€300.00)'
+    ])
+    await wrapper.get('[aria-label="Skip Same Ticker After Loss"]').setValue(true)
+    await wrapper.get('[aria-label="Lock In Big Wins"]').setValue(true)
+    await select.setValue('5')
+    expect(current()).toMatchObject({ ...recommended, skipSameSymbolAfterLoss: true, lockInBigWinMultiplier: 5 })
+    const buttons = wrapper.findAll('button').filter(b => b.find('.stat-value').exists())
+    const ranked = [
+      ['Lock In Big Wins', { lockInBigWinMultiplier: 2 }], ['Max Loss Per Trade', { stopCapMultiplier: 3 }],
+      ['Skip One-Off Tickers', { excludeOneOffTickers: true }], ['Skip Same Ticker After Loss', { skipSameSymbolAfterLoss: true }],
+      ['Daily Loss Lockout', { lockoutLosses: 2 }], ['Max Trades Per Day', { maxTradesPerDay: 5 }]
+    ]
+    expect(buttons).toHaveLength(6)
+    for (const [index, [label, settings]] of ranked.entries()) {
+      expect(buttons[index].text()).toContain(label)
+      await buttons[index].trigger('click')
+      expect(current()).toMatchObject({ ...reset, ...settings })
+    }
+    for (const [label, expected] of [['All Rules Off', reset], ['Stop Tilt + Blowups', recommended]]) {
+      await wrapper.get('[aria-label="Skip Same Ticker After Loss"]').setValue(true)
+      await wrapper.get('[aria-label="Lock In Big Wins"]').setValue(true)
+      await wrapper.findAll('button').find(b => b.text() === label).trigger('click')
+      expect(current()).toMatchObject(expected)
+    }
+  })
+
+  it('shows the profile, highlighted session and fatigue results, giveback, sizing and exit coaching', async () => {
+    const wrapper = await render()
+    for (const text of [
+      'Stock · Intraday (18m med)', '5. Session Edge & Trade Fatigue', 'America/Chicago',
+      'Midday (11:30–14:00) was your weakest window at -€90.00', 'Trades 6–10 averaged -€30.00',
+      '6. Euphoria, First-Trade Anchor & Post-Loss Sizing', 'After a big win (≥2×)', 'After a normal win',
+      'Rest of day after green start', 'Rest of day after red start', 'Entries after wins of €120.00',
+      'Sized up ≥1.5×', 'Same size', 'Sized down ≤0.67×', 'Sizing up after losses cost you €90.00',
+      '7. Hold-Time Asymmetry & Exit Timing', '12m', '3.4h', '17× as long', 'Median MFE Capture', '40%',
+      'Post-Exit 2× Runner Rate', '50%', 'exiting winners early'
+    ]) expect(wrapper.text()).toContain(text)
+    expect(wrapper.findAll('article th span').map(span => span.text())).toEqual(['Best', 'Worst', 'Cliff'])
+    expect(wrapper.text()).not.toContain('Options Breakdown')
+  })
+
+  it('recognizes credit selling, rolling and the options breakdown', async () => {
+    api.get.mockResolvedValueOnce(response({
+      ...adaptive, profile: { primary_instrument: 'option', is_option_seller: true, hold_style: 'multi_day_swing', median_hold_minutes: 3024 },
+      diagnostics: {
+        ...adaptive.diagnostics, options_breakdown: optionData,
+        hold_asymmetry: { ...adaptive.diagnostics.hold_asymmetry, is_option_seller: true }
+      }
+    }))
+    const wrapper = await render()
+    for (const text of ['Options (Seller) · Multi-day Swing (2.1d med)', 'credit selling and rolling',
+      '8. Options Breakdown: Direction, DTE & Overnight', 'Long Options', 'Short Options', '0DTE',
+      '1–7 DTE', '8–30 DTE', '31+ DTE', 'Intraday', 'Overnight', '0DTE contracts totaled -€90.00']) {
+      expect(wrapper.text()).toContain(text)
+    }
+    expect(wrapper.text()).not.toContain('stayed past your planned exit')
+    expect(wrapper.text()).not.toContain('exiting winners early')
+  })
+
+  it.each([[2, false, 7], [3, true, 8]])('numbers cards without gaps for %i MFE observations', async (count, visible, number) => {
+    api.get.mockResolvedValueOnce(response({
+      ...adaptive, diagnostics: {
+        ...adaptive.diagnostics, options_breakdown: optionData,
+        hold_asymmetry: { available: false, mfe_capture_winners: count, median_mfe_capture_pct: count >= 3 ? 35 : null }
+      }
+    }))
+    const wrapper = await render()
+    expect(wrapper.text().includes('Hold-Time Asymmetry')).toBe(visible)
+    expect(wrapper.text()).toContain(`${number}. Options Breakdown`)
+    expect(wrapper.text()).not.toContain('Post-Exit 2× Runner Rate')
+  })
+})
