@@ -1,4 +1,8 @@
 {
+  "generic_fractional_balances": [
+    { "opening": "0.3", "closing": "0.29999999", "remaining": 0.00000001 },
+    { "opening": "0.00000001", "closing": "0.00000001", "remaining": 0 }
+  ],
   "webull_fractional_exit": {
     "opening_quantity": "0.3",
     "partial_quantity": "0.1",
