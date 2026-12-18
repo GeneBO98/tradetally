@@ -193,10 +193,10 @@ const behavioralAnalyticsController = {
 
   async getDisciplineSimulator(req, res, next) {
     try {
-      const { lockoutLosses, stopCapMultiplier, includeMaeStopouts, excludeOneOffTickers, maxTradesPerDay,
+      const { lockoutLosses, stopCapMode, stopCapPercent, stopCapMultiplier, includeMaeStopouts, excludeOneOffTickers, maxTradesPerDay,
         skipSameSymbolAfterLoss, lockInBigWinMultiplier } = req.query;
       const data = await DisciplineSimulatorService.getDisciplineSimulator(req.user.id, parseDateFilter(req.query), {
-        lockoutLosses, stopCapMultiplier, includeMaeStopouts, excludeOneOffTickers, maxTradesPerDay,
+        lockoutLosses, stopCapMode, stopCapPercent, stopCapMultiplier, includeMaeStopouts, excludeOneOffTickers, maxTradesPerDay,
         skipSameSymbolAfterLoss, lockInBigWinMultiplier
       });
       await sendInDisplayCurrency(req, res, { success: true, data });

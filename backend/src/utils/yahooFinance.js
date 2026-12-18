@@ -142,11 +142,14 @@ class YahooFinanceClient {
     return ['D'];
   }
 
-  effectiveResolution(requestedResolution, entryDate) {
+  effectiveResolution(requestedResolution, entryDate, { allowHourlyFallback = false } = {}) {
     const requested = Object.hasOwn(RESOLUTIONS, requestedResolution) ? requestedResolution : '1';
     const available = this.availableResolutions(entryDate);
     if (available.includes(requested)) return requested;
     if (requested === '1' && available.includes('5')) return '5';
+    // Stock excursions can use hourly history beyond the shorter intraday
+    // retention window. Charts and futures keep their existing daily fallback.
+    if (allowHourlyFallback && toDate(entryDate)?.getTime() >= Date.now() - 730 * DAY_MS) return '60';
     return 'D';
   }
 

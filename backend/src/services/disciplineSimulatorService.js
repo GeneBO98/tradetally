@@ -6,6 +6,7 @@ const { getDateInTimezone, getUserTimezone } = require('../utils/timezone');
 
 const MIN_TRADES = 5;
 const STOP_SWEEP_MULTIPLIERS = [1.5, 2, 2.5, 3, 4, 5, 6, 8, 10];
+const STOP_SWEEP_PERCENTS = [1, 2, 3, 4, 5, 6, 8, 10];
 const round = n => Math.round(n * 100) / 100;
 const percent = (n, total) => total ? Math.round(n / total * 1000) / 10 : 0;
 const ratio = (n, total) => total ? round(n / total) : null;
@@ -86,9 +87,12 @@ function profileFor(counts, total, shortOptions, holds, dominantCount) {
 
 function rulesFor(options, medianLoss, medianWin) {
   const bigWin = limit(options.lockInBigWinMultiplier, 0, 1.5, 10, false);
-  const multiplier = limit(options.stopCapMultiplier, 3, 1.5, 10, false);
+  const isPercent = options.stopCapMode === 'percent';
+  const multiplier = isPercent ? 0 : limit(options.stopCapMultiplier, 3, 1.5, 10, false);
   return {
     lockout_losses: limit(options.lockoutLosses, 2, 1, 5),
+    stop_cap_mode: isPercent ? 'percent' : 'fixed',
+    stop_cap_percent: isPercent ? limit(options.stopCapPercent, 3, 0.5, 25, false) : 0,
     stop_cap_multiplier: multiplier,
     include_mae_stopouts: parseBool(options.includeMaeStopouts, true),
     exclude_one_off_tickers: parseBool(options.excludeOneOffTickers, false),
@@ -178,7 +182,21 @@ function bucket(s) {
   };
 }
 
-function replay({ days, symbols, medianWin }, rules = {}, cap = null, withCurve = false, includeMaeStopouts = true) {
+// Use unrounded caps for all comparisons. A zero setting disables the rule,
+// while a missing position size disables only that trade's percentage cap.
+function stopCap(mode, value, median) {
+  if (mode === 'percent') {
+    const fraction = value / 100;
+    return {
+      amount: null,
+      capFor: trade => fraction && trade.notional ? trade.notional * fraction : null
+    };
+  }
+  const cap = median && value ? median * value : null;
+  return { amount: cap === null ? null : round(cap), capFor: () => cap };
+}
+
+function replay({ days, symbols, medianWin }, rules = {}, capFor = null, withCurve = false, includeMaeStopouts = true) {
   const bigWin = rules.lock_in_big_win_multiplier && medianWin ? rules.lock_in_big_win_multiplier * medianWin : null;
   const trackExits = rules.lockout_losses || bigWin || rules.skip_same_symbol_after_loss;
   const totals = stats();
@@ -215,15 +233,16 @@ function replay({ days, symbols, medianWin }, rules = {}, cap = null, withCurve 
       if (bigWinLocked || consecutiveLossSymbols?.has(trade.row.symbol)) continue;
       count++;
       let pnl = trade.pnl;
-      if (cap !== null) {
-        if (trade.pnl < -cap) {
-          pnl = -cap;
+      const tradeCap = capFor?.(trade) ?? null;
+      if (tradeCap !== null) {
+        if (trade.pnl < -tradeCap) {
+          pnl = -tradeCap;
           capped++;
-          lossCapSavings += (-trade.pnl - cap);
-        } else if (includeMaeStopouts && trade.pnl >= 0 && trade.validMae !== null && trade.validMae > cap) {
-          pnl = -cap;
+          lossCapSavings += (-trade.pnl - tradeCap);
+        } else if (includeMaeStopouts && trade.pnl >= 0 && trade.validMae !== null && trade.validMae > tradeCap) {
+          pnl = -tradeCap;
           winnersStoppedOut++;
-          winnerStopoutCost += (trade.pnl + cap);
+          winnerStopoutCost += (trade.pnl + tradeCap);
         }
       }
       pending?.set(trade, pnl);
@@ -487,9 +506,11 @@ function diagnostics({ days, symbols, median, medianWin, timezone, profile }) {
   };
 }
 
-function buildStopSweep(baseline, actualNet, includeMaeStopouts) {
+function buildStopSweep(baseline, actualNet, includeMaeStopouts, mode) {
+  const isPercent = mode === 'percent';
   const { median, totalWinners, maeCoveredWinners } = baseline;
   const base = {
+    mode,
     mae_adjusted: includeMaeStopouts && maeCoveredWinners > 0,
     mae_covered_winners: maeCoveredWinners,
     total_winners: totalWinners,
@@ -497,15 +518,16 @@ function buildStopSweep(baseline, actualNet, includeMaeStopouts) {
     optimal_stop: null,
     points: []
   };
-  if (!median) return base;
+  if (!isPercent && !median) return base;
 
-  const points = STOP_SWEEP_MULTIPLIERS.map(multiplier => {
-    const cap = multiplier * median;
-    const res = replay(baseline, {}, cap, false, includeMaeStopouts);
+  const settings = isPercent ? STOP_SWEEP_PERCENTS : STOP_SWEEP_MULTIPLIERS;
+  const points = settings.map(value => {
+    const { amount, capFor } = stopCap(mode, value, median);
+    const res = replay(baseline, {}, capFor, false, includeMaeStopouts);
     const delta = round(res.net - actualNet);
     return {
-      multiplier,
-      cap_amount: round(cap),
+      ...(isPercent ? { percent: value, multiplier: null } : { multiplier: value }),
+      cap_amount: amount,
       simulated_pnl: res.net,
       delta_pnl: delta,
       losses_capped: res.capped,
@@ -535,8 +557,10 @@ function simulateTrades(trades, options = {}) {
   }
 
   const actual = replay(baseline, {}, null, true, false);
-  const activeCap = rules.stop_cap_multiplier && median ? rules.stop_cap_multiplier * median : null;
-  const simulated = replay(baseline, rules, activeCap, true, rules.include_mae_stopouts);
+  const mode = rules.stop_cap_mode;
+  const setting = mode === 'percent' ? rules.stop_cap_percent : rules.stop_cap_multiplier;
+  const activeCap = stopCap(mode, setting, median);
+  const simulated = replay(baseline, rules, activeCap.capFor, true, rules.include_mae_stopouts);
   const avgWin = actual.wins ? actual.grossWin / actual.wins : 0;
   const avgLoss = actual.losses ? actual.grossLoss / actual.losses : 0;
   function impact(result) {
@@ -550,13 +574,13 @@ function simulateTrades(trades, options = {}) {
     return { ...impact(result), trades_removed: actual.trades - result.trades };
   }
   const lockout = rules.lockout_losses || 2;
-  const multiplier = rules.stop_cap_multiplier || 3;
+  const enabledValue = setting || 3;
   const bigWinMult = rules.lock_in_big_win_multiplier || 2;
   const maxCount = rules.max_one_off_count;
   const maxTrades = rules.max_trades_per_day || 5;
-  const cap = median ? multiplier * median : null;
-  const stopped = replay(baseline, {}, cap, false, rules.include_mae_stopouts);
-  const stopSweep = buildStopSweep(baseline, actual.net, rules.include_mae_stopouts);
+  const standaloneCap = setting ? activeCap : stopCap(mode, enabledValue, median);
+  const stopped = replay(baseline, {}, standaloneCap.capFor, false, rules.include_mae_stopouts);
+  const stopSweep = buildStopSweep(baseline, actual.net, rules.include_mae_stopouts, mode);
 
   return {
     ready: true, profile: baseline.profile, trade_count: trades.length, trading_days: baseline.days.length, rules,
@@ -580,8 +604,9 @@ function simulateTrades(trades, options = {}) {
     individual_rules: {
       daily_loss_lockout: { enabled_value: lockout, ...exclusion({ lockout_losses: lockout }) },
       hard_stop_cap: {
-        enabled_value: multiplier,
-        cap_amount: cap === null ? null : round(cap),
+        mode,
+        enabled_value: enabledValue,
+        cap_amount: standaloneCap.amount,
         ...impact(stopped),
         losses_capped: stopped.capped,
         loss_cap_savings: stopped.lossCapSavings,

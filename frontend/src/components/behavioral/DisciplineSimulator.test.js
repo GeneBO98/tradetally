@@ -80,7 +80,7 @@ const reentryTable = wrapper => tiltCard(wrapper).get('section').findAll('tr').m
 )
 
 describe('DisciplineSimulator', () => {
-  beforeEach(() => api.get.mockReset().mockResolvedValue(response(result)))
+  beforeEach(() => { api.get.mockReset().mockResolvedValue(response(result)) })
 
   it('renders plain-English verdict, MAE Stop-Loss Reality Check, sweet-spot recommendation, and diagnostics', async () => {
     const wrapper = await render()
@@ -196,6 +196,85 @@ describe('DisciplineSimulator', () => {
 
     await wrapper.setProps({ filters: { endDate: '2026-01-31', accounts: 'C' } })
     expect(current()).toMatchObject({ endDate: '2026-01-31', accounts: 'C' })
+  })
+
+  it('explains the MAE checkbox in both states and hides the explanation without coverage', async () => {
+    const wrapper = await render()
+    const checkbox = wrapper.get('[aria-label="Count winners stopped out intraday (MAE)"]')
+    const help = wrapper.get('#' + checkbox.attributes('aria-describedby'))
+    expect(help.text()).toBe('Realistic stop: stops out winners that dipped past your cap before recovering.')
+    await checkbox.setValue(false)
+    expect(help.text()).toBe('Hindsight only: clips closed losers without stopping out recovering winners.')
+    expect(current().includeMaeStopouts).toBe(false)
+    api.get.mockResolvedValueOnce(response({
+      ...result, stop_sweep: { ...result.stop_sweep, mae_covered_winners: 0, mae_adjusted: false }
+    }))
+    await checkbox.setValue(true)
+    await flushPromises()
+    expect(wrapper.find('#mae-stop-help').exists()).toBe(false)
+  })
+
+  it('switches stop units, applies percentage sweep points and sends only rule settings to analytics', async () => {
+    const points = result.stop_sweep.points.map(pt => ({
+      ...pt, percent: pt.multiplier, multiplier: null, cap_amount: null
+    }))
+    api.get.mockImplementation((url, { params }) => Promise.resolve(response(params.stopCapMode === 'percent' ? {
+      ...result,
+      notes: 'private trade text',
+      rules: { ...result.rules, stop_cap_mode: 'percent', stop_cap_percent: params.stopCapPercent, stop_cap_amount: null },
+      individual_rules: {
+        ...result.individual_rules,
+        hard_stop_cap: { ...result.individual_rules.hard_stop_cap, mode: 'percent', enabled_value: params.stopCapPercent || 3, cap_amount: null }
+      },
+      stop_sweep: { ...result.stop_sweep, mode: 'percent', points, optimal_stop: { ...points[1] } }
+    } : result)))
+    const wrapper = await render()
+    const select = wrapper.get('[aria-label="Max Loss Per Trade limit"]')
+    const click = async label => {
+      await wrapper.findAll('button').find(b => b.text() === label).trigger('click')
+      await flushPromises()
+    }
+    expect(current()).toMatchObject({ stopCapMode: 'fixed', stopCapMultiplier: 3, stopCapPercent: 0 })
+    await select.setValue('1.5')
+    track.mockClear()
+    await click('% Position')
+    expect(wrapper.get('[aria-label="Stop cap mode"] [aria-pressed="true"]').text()).toBe('% Position')
+    expect(current()).toMatchObject({ stopCapMode: 'percent', stopCapPercent: 3, stopCapMultiplier: 0 })
+    expect(select.findAll('option').map(o => o.text())).toEqual([1, 2, 3, 4, 5, 6, 8, 10].map(n => `${n}% of position`))
+    expect(wrapper.text()).toContain('Caps loss on each trade at 3% of its entry position size (ideal when your trade sizes vary).')
+    expect(wrapper.text()).not.toContain('No losing trades')
+    const reality = wrapper.get('[data-testid="stop-reality-check"]')
+    expect(reality.text()).toContain('Trade-Off at 3% of position')
+    expect(reality.text()).toContain('Your sweet-spot cap: 5% of position')
+    expect(reality.text()).not.toContain('×')
+    expect(reality.findAll('tbody .badge-success')).toHaveLength(1)
+    expect(reality.findAll('tbody tr')[0].text()).toContain('Active')
+    await select.setValue('4')
+    expect(current().stopCapPercent).toBe(4)
+    await click('Apply 5% Sweet Spot')
+    expect(current().stopCapPercent).toBe(5)
+    expect(reality.findAll('tbody tr')[1].text()).toContain('Active')
+    await click('Apply')
+    expect(current().stopCapPercent).toBe(3)
+    expect(track.mock.calls).toEqual([
+      ['discipline_simulator_rule_changed', {
+        rule: 'stopCapMode', mode: 'percent', enabled: true, limit: 3, include_mae_stopouts: true, active_rules_count: 2
+      }],
+      ['discipline_simulator_rule_changed', {
+        rule: 'stopCapPercent', mode: 'percent', enabled: true, limit: 4, include_mae_stopouts: true, active_rules_count: 2
+      }],
+      ['discipline_simulator_stop_applied', { mode: 'percent', percent: 5, source: 'sweet_spot' }],
+      ['discipline_simulator_stop_applied', { mode: 'percent', percent: 3, source: 'sweep_table' }]
+    ])
+    await wrapper.get('[aria-label="Max Loss Per Trade"]').setValue(false)
+    expect(current()).toMatchObject({ stopCapMode: 'percent', stopCapPercent: 0, stopCapMultiplier: 0 })
+    await flushPromises()
+    await wrapper.findAll('button').find(b => b.text().includes('#1 Lever')).trigger('click')
+    expect(current()).toMatchObject({ stopCapMode: 'percent', stopCapPercent: 3, lockoutLosses: 0 })
+    await click('$ Fixed')
+    expect(current()).toMatchObject({ stopCapMode: 'fixed', stopCapMultiplier: 1.5, stopCapPercent: 0 })
+    expect(select.element.value).toBe('1.5')
+    expect(reality.text()).toContain('3× (€90.00)')
   })
 
   it('advises focusing on the top non-stop lever when MAE stop-outs make all stops net negative', async () => {
@@ -354,8 +433,8 @@ describe('adaptive discipline simulator', () => {
       ['discipline_simulator_preset_applied', { preset: 'reset' }],
       ['discipline_simulator_preset_applied', { preset: 'recommended' }],
       ['discipline_simulator_lever_isolated', { rule: 'lockInBigWinMultiplier' }],
-      ['discipline_simulator_stop_applied', { multiplier: 5, source: 'sweet_spot' }],
-      ['discipline_simulator_stop_applied', { multiplier: 3, source: 'sweep_table' }]
+      ['discipline_simulator_stop_applied', { mode: 'fixed', multiplier: 5, source: 'sweet_spot' }],
+      ['discipline_simulator_stop_applied', { mode: 'fixed', multiplier: 3, source: 'sweep_table' }]
     ])
   })
 
