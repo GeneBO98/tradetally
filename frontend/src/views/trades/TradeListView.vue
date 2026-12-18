@@ -3,8 +3,11 @@
     <StickyFilterBar
       :filters="tradesStore.filters"
       :anchor="titleRowRef"
-      @open="openFiltersModal"
-    />
+      v-model:overlay-open="showFiltersModal"
+      overlay
+    >
+      <TradeFilters :auto-apply-on-mount="false" @filter="handleFilter" />
+    </StickyFilterBar>
 
     <!-- Title with filters + Add trade actions -->
     <div ref="titleRowRef" class="mb-6 flex flex-wrap items-end justify-between gap-4">
@@ -15,18 +18,7 @@
         </p>
       </div>
       <div class="flex items-center gap-2">
-        <button
-          @click="openFiltersModal"
-          class="btn-secondary relative gap-2"
-          :aria-label="hasActiveFilters ? 'Filters (active)' : 'Filters'"
-        >
-          <FunnelIcon class="h-4 w-4" />
-          <span>Filters</span>
-          <span
-            v-if="hasActiveFilters"
-            class="absolute -top-1 -right-1 h-2.5 w-2.5 rounded-full bg-primary-500 ring-2 ring-white dark:ring-gray-900"
-          ></span>
-        </button>
+        <FilterButton :open="showFiltersModal" :has-active-filters="hasActiveFilters" @click="showFiltersModal = true" />
         <router-link to="/trades/new" class="btn-primary">
           Add trade
         </router-link>
@@ -161,45 +153,6 @@
 
     <!-- Enrichment Status -->
     <EnrichmentStatus />
-
-    <!-- Filters modal (teleported so the overlay covers the sidebar too) -->
-    <Teleport to="body">
-
-    <transition
-      enter-active-class="transition-opacity duration-150"
-      enter-from-class="opacity-0"
-      enter-to-class="opacity-100"
-      leave-active-class="transition-opacity duration-150"
-      leave-from-class="opacity-100"
-      leave-to-class="opacity-0"
-    >
-      <div
-        v-if="showFiltersModal"
-        class="modal-overlay flex items-center justify-center overflow-y-auto p-4 sm:p-6"
-        @click.self="showFiltersModal = false"
-        @keydown.esc="showFiltersModal = false"
-      >
-        <div role="dialog" aria-modal="true" class="modal-panel my-8 w-full max-w-4xl">
-          <div class="flex items-center justify-between border-b border-gray-200 px-5 py-3 dark:border-gray-700">
-            <h3 class="modal-title flex items-center gap-2">
-              <FunnelIcon class="h-5 w-5 text-primary-700 dark:text-primary-400" />
-              Filters
-            </h3>
-            <button
-              @click="showFiltersModal = false"
-              class="btn-icon p-1"
-              aria-label="Close filters"
-            >
-              <XMarkIcon class="h-5 w-5" />
-            </button>
-          </div>
-          <div class="p-5">
-            <TradeFilters :auto-apply-on-mount="false" @filter="handleFilter" />
-          </div>
-        </div>
-      </div>
-    </transition>
-    </Teleport>
 
     <div class="mt-2">
       <div v-if="tradesStore.initialLoading" class="flex justify-center py-12">
@@ -1196,8 +1149,8 @@ import { useUiPreferencesStore } from '@/stores/uiPreferences'
 import { useGlobalAccountFilter } from '@/composables/useGlobalAccountFilter'
 import { useUserTimezone } from '@/composables/useUserTimezone'
 import { useNotification } from '@/composables/useNotification'
-import { DocumentTextIcon, ChatBubbleLeftIcon, FunnelIcon, XMarkIcon, ExclamationTriangleIcon, CheckIcon } from '@heroicons/vue/24/outline'
-// TradeFilters only ever renders inside the filters modal (v-if="showFiltersModal"),
+import { DocumentTextIcon, ChatBubbleLeftIcon, ExclamationTriangleIcon, CheckIcon } from '@heroicons/vue/24/outline'
+// TradeFilters only ever renders inside the filters modal (mounted only while open),
 // so lazy-load it to keep its ~50 KB out of the TradeListView entry chunk.
 const TradeFilters = defineAsyncComponent(() => import('@/components/trades/TradeFilters.vue'))
 const BulkTradeAllocationModal = defineAsyncComponent(() => import('@/components/trades/BulkTradeAllocationModal.vue'))
@@ -1205,6 +1158,7 @@ const BulkTradeEditModal = defineAsyncComponent(() => import('@/components/trade
 const BulkTradeStopsModal = defineAsyncComponent(() => import('@/components/trades/BulkTradeStopsModal.vue'))
 const BulkTradeChartsModal = defineAsyncComponent(() => import('@/components/trades/BulkTradeChartsModal.vue'))
 import TradeCommentsDialog from '@/components/trades/TradeCommentsDialog.vue'
+import FilterButton from '@/components/common/FilterButton.vue'
 import StickyFilterBar from '@/components/common/StickyFilterBar.vue'
 import ConfidenceMeter from '@/components/common/ConfidenceMeter.vue'
 import EnrichmentStatus from '@/components/trades/EnrichmentStatus.vue'
@@ -1338,19 +1292,6 @@ const showBulkStopsModal = ref(false)
 const showFiltersModal = ref(false)
 const titleRowRef = ref(null)
 const hasActiveFilters = ref(false)
-// TradeFilters' onMounted auto-emits 'filter' when saved/store filters exist,
-// which would immediately close a freshly opened modal. Suppress the close
-// for a short window after open so the auto-apply emit doesn't dismiss it.
-const ignoreNextFilterClose = ref(false)
-
-function openFiltersModal() {
-  showFiltersModal.value = true
-  ignoreNextFilterClose.value = true
-  setTimeout(() => {
-    ignoreNextFilterClose.value = false
-  }, 250)
-}
-
 // Column management
 const tableColumns = ref([])
 
@@ -1655,7 +1596,7 @@ watch(
 
 // React to the global account selector here in the view. TradeFilters has its
 // own watch on selectedAccount, but it lives inside the filters modal
-// (v-if="showFiltersModal") which is unmounted on page load — so its watcher is
+// (mounted only while open) which is unmounted on page load — so its watcher is
 // dormant whenever the modal is closed (the normal state). Without this, the
 // trades list ignored global account switches until a full page reload, while
 // the dashboard (which watches selectedAccount directly) updated correctly
@@ -1828,11 +1769,7 @@ function handleFilter(filters) {
   )
   tradesStore.setFilters(filters)
   tradesStore.fetchTrades() // fetchTrades now includes analytics in parallel
-  // Close the filters modal after applying — but skip the auto-emit fired by
-  // TradeFilters' onMounted (issue #327: modal flashed open then closed).
-  if (showFiltersModal.value && !ignoreNextFilterClose.value) {
-    showFiltersModal.value = false
-  }
+  showFiltersModal.value = false
 }
 
 function goToPage(page) {
@@ -2050,7 +1987,7 @@ onMounted(() => {
   };
 
   // Apply any URL filter params and load trades. We must NOT defer this to
-  // TradeFilters: it now lives inside a modal (v-if="showFiltersModal") that is
+  // TradeFilters: it now lives inside a modal (mounted only while open) that is
   // closed on page load, so it never mounts to parse the URL — which left deep
   // links (e.g. holdings "View Trades" -> /trades?status=open&symbol=X) stuck on
   // the loading spinner forever. The view owns the initial fetch instead.

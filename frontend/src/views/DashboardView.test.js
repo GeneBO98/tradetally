@@ -162,6 +162,7 @@ describe('DashboardView loading and advanced filter wiring', () => {
       global: {
         plugins: [pinia],
         stubs: {
+          teleport: true,
           RouterLink: { template: '<a><slot /></a>' }
         }
       }
@@ -431,6 +432,7 @@ describe('DashboardView loading and advanced filter wiring', () => {
       global: {
         plugins: [pinia],
         stubs: {
+          teleport: true,
           RouterLink: { template: '<a><slot /></a>' }
         }
       }

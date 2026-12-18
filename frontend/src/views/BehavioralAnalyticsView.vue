@@ -1,34 +1,29 @@
 <template>
-    <div class="content-wrapper py-8">
-        <!-- Back Button and Title -->
-        <div class="flex items-center justify-between mb-6">
-            <button
-                @click="goBack"
-                class="btn-ghost btn-sm"
-            >
-                <svg
-                    class="w-4 h-4 mr-1"
-                    fill="none"
-                    stroke="currentColor"
-                    viewBox="0 0 24 24"
-                >
-                    <path
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        stroke-width="2"
-                        d="M15 19l-7-7 7-7"
-                    ></path>
-                </svg>
-                Back
-            </button>
-        </div>
+    <div class="content-wrapper py-5">
+        <StickyFilterBar
+            v-if="hasAccess"
+            v-model:overlay-open="filterOverlayOpen"
+            :filters="visibleFilters"
+            :anchor="filterCardRef"
+            :compact-overlay="activeBehavioralTab === 'simulator'"
+            overlay
+            keep-mounted
+        >
+            <TradeFilters :dialog-open="filterOverlayOpen" v-if="!initialLoading" :period-only="activeBehavioralTab === 'simulator'" @filter="handleFilter" />
+        </StickyFilterBar>
 
-        <div class="mb-8">
-            <h1 class="heading-page">Behavioral Analytics</h1>
-            <p class="mt-2 text-gray-600 dark:text-gray-400">
-                Analyze your trading behavior patterns and emotional
-                decision-making
-            </p>
+        <!-- Back Button and Title -->
+        <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2">
+                <button type="button" @click="goBack" class="btn-icon" aria-label="Back" title="Back">
+                    <ChevronLeftIcon class="h-5 w-5" aria-hidden="true" />
+                </button>
+                <h1 class="heading-page">Behavioral Analytics</h1>
+            </div>
+            <div v-if="hasAccess && !initialLoading" ref="filterCardRef" class="ml-auto flex items-center gap-2">
+                <span class="text-data-secondary">{{ dateRangeLabel }}</span>
+                <FilterButton class="btn-sm" :open="filterOverlayOpen" :filters="visibleFilters" @click="filterOverlayOpen = true" />
+            </div>
         </div>
 
         <!-- Pro onboarding: step 1 -->
@@ -44,14 +39,6 @@
             cta-route="markets"
         />
 
-        <StickyFilterBar
-            v-if="hasAccess"
-            v-model:overlay-open="filterOverlayOpen"
-            :filters="filters"
-            :anchor="filterCardRef"
-            overlay
-        />
-
         <!-- Initial Loading State - only shows on first load -->
         <div v-if="initialLoading" class="flex justify-center py-12">
             <div
@@ -60,7 +47,7 @@
         </div>
 
         <!-- Main Content - stays mounted after initial load to prevent infinite loop -->
-        <div v-else class="space-y-8 relative">
+        <div v-else class="space-y-4 relative">
             <!-- Subtle refresh indicator -->
             <div v-if="loading" class="absolute top-0 right-0 z-10">
                 <div
@@ -74,55 +61,9 @@
                     >
                 </div>
             </div>
-            <!-- Filters -->
-            <div v-if="hasAccess" ref="filterCardRef" class="card">
-                <div class="card-body">
-                    <!-- Moves into the sticky bar's overlay while it is open
-                         (same instance, so filter state is shared) -->
-                    <Teleport defer :to="`#${FILTER_OVERLAY_TARGET}`" :disabled="!filterOverlayOpen">
-                        <TradeFilters @filter="handleFilter" />
-                    </Teleport>
-
-                    <!-- Analyze History Button -->
-                    <div
-                        class="mt-4 border-t border-gray-200 dark:border-gray-700 pt-4"
-                    >
-                        <button
-                            @click="analyzeHistoricalTrades"
-                            :disabled="loadingHistorical"
-                            class="btn-primary w-full sm:w-auto flex"
-                        >
-                            <svg
-                                class="w-4 h-4 mr-2 flex-shrink-0"
-                                fill="none"
-                                stroke="currentColor"
-                                viewBox="0 0 24 24"
-                            >
-                                <path
-                                    stroke-linecap="round"
-                                    stroke-linejoin="round"
-                                    stroke-width="2"
-                                    d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"
-                                />
-                            </svg>
-                            <span
-                                v-if="loadingHistorical"
-                                class="flex items-center"
-                            >
-                                <div
-                                    class="spinner spinner-xs spinner-current mr-2"
-                                ></div>
-                                Analyzing Historical Trades...
-                            </span>
-                            <span v-else> Analyze Historical Trades </span>
-                        </button>
-                    </div>
-                </div>
-            </div>
-
             <!-- Section Tabs -->
             <div class="border-b border-gray-200 dark:border-gray-700">
-                <nav class="-mb-px flex space-x-8 overflow-x-auto" aria-label="Behavioral analytics sections">
+                <nav class="-mb-px flex space-x-3 overflow-x-auto sm:space-x-8" aria-label="Behavioral analytics sections">
                     <button
                         v-for="tab in behavioralTabs"
                         :key="tab.id"
@@ -144,8 +85,40 @@
             />
         </div>
 
-        <div v-if="hasAccess && !initialLoading" class="mt-8 space-y-8">
-            <DisciplineSimulator v-if="activeBehavioralTab === 'simulator'" :filters="filters" />
+        <div v-if="hasAccess && !initialLoading" class="mt-4 space-y-6">
+            <DisciplineSimulator v-if="activeBehavioralTab === 'simulator'" :filters="visibleFilters" />
+
+            <div v-if="activeBehavioralTab === 'overview' || activeBehavioralTab === 'patterns'">
+                <button
+                    @click="analyzeHistoricalTrades"
+                    :disabled="loadingHistorical"
+                    class="btn-secondary btn-sm"
+                >
+                    <svg
+                        class="w-4 h-4 mr-2 flex-shrink-0"
+                        fill="none"
+                        stroke="currentColor"
+                        viewBox="0 0 24 24"
+                    >
+                        <path
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                            stroke-width="2"
+                            d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"
+                        />
+                    </svg>
+                    <span
+                        v-if="loadingHistorical"
+                        class="flex items-center"
+                    >
+                        <div
+                            class="spinner spinner-xs spinner-current mr-2"
+                        ></div>
+                        Analyzing Historical Trades...
+                    </span>
+                    <span v-else> Analyze Historical Trades </span>
+                </button>
+            </div>
 
             <!-- Active Alerts -->
             <div v-if="activeBehavioralTab === 'overview' && activeAlerts.length > 0" class="space-y-4">
@@ -1515,6 +1488,8 @@
 </template>
 
 <script setup>
+import { ChevronLeftIcon } from '@heroicons/vue/24/outline'
+import { formatDateRange } from '@/utils/filterSummary'
 import { resolveMonthlyFilterParams } from '@/utils/datePresets'
 import { ref, onMounted, computed, nextTick, watch } from "vue";
 import { useRouter, useRoute } from "vue-router";
@@ -1528,7 +1503,8 @@ import { useGlobalAccountFilter } from "@/composables/useGlobalAccountFilter";
 import ProUpgradePrompt from "@/components/ProUpgradePrompt.vue";
 import MdiIcon from "@/components/MdiIcon.vue";
 import TradeFilters from "@/components/trades/TradeFilters.vue";
-import StickyFilterBar, { FILTER_OVERLAY_TARGET } from "@/components/common/StickyFilterBar.vue";
+import FilterButton from "@/components/common/FilterButton.vue";
+import StickyFilterBar from "@/components/common/StickyFilterBar.vue";
 import BaseSelect from "@/components/common/BaseSelect.vue";
 import BehavioralRevengeTrading from "@/components/behavioral/BehavioralRevengeTrading.vue";
 import DisciplineSimulator from "@/components/behavioral/DisciplineSimulator.vue";
@@ -1808,6 +1784,15 @@ const applyFilters = async () => {
 // Handle filter changes from TradeFilters component
 const filterOverlayOpen = ref(false);
 const filterCardRef = ref(null);
+const visibleFilters = computed(() => {
+    if (activeBehavioralTab.value !== "simulator") return filters.value;
+    const { startDate, endDate, accounts } = resolveMonthlyFilterParams(filters.value);
+    return { startDate, endDate, accounts };
+});
+const dateRangeLabel = computed(() => {
+    const { startDate, endDate } = resolveMonthlyFilterParams(filters.value);
+    return formatDateRange(startDate, endDate) || "All time";
+});
 
 const handleFilter = (newFilters) => {
     filterOverlayOpen.value = false;
@@ -1892,9 +1877,9 @@ const loadFilters = () => {
 
 // Set default date range
 const setDefaultDateRange = () => {
-    // Set default to cover actual trade data instead of current date
-    filters.value.endDate = "2024-12-31";
-    filters.value.startDate = "2024-01-01";
+    // Match the filter panel's All Time selection for accounts without saved dates.
+    filters.value.endDate = "";
+    filters.value.startDate = "";
 };
 
 // Analyze historical trades for revenge trading patterns
