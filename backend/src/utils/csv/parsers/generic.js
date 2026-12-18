@@ -2,7 +2,7 @@ const { brokerParsers } = require('../brokerParsers');
 const { isExecutionDuplicate } = require('../dedup');
 const { extractAccountFromRecord } = require('../detect');
 const { buildGenericValidationReason } = require('../diagnostics');
-const { parseDate, parseDateTime, getExecutionTimeBounds, parseSide, parseInstrumentData, parseNumeric } = require('../shared');
+const { parseDate, parseDateTime, getExecutionTimeBounds, parseSide, parseInstrumentData, parseNumeric, normalizePositionQuantity } = require('../shared');
 
 
 function hasClockTime(value) {
@@ -343,7 +343,7 @@ async function parseGenericTransactions(records, existingPositions = {}, customM
 
       // Process the transaction and update position
       if (transaction.side === 'buy') {
-        currentPosition += qty;
+        currentPosition = normalizePositionQuantity(currentPosition + qty);
 
         if (currentTrade) {
           if (currentTrade.side === 'long') {
@@ -377,7 +377,7 @@ async function parseGenericTransactions(records, existingPositions = {}, customM
           }
         }
       } else if (transaction.side === 'sell') {
-        currentPosition -= qty;
+        currentPosition = normalizePositionQuantity(currentPosition - qty);
 
         if (currentTrade) {
           if (currentTrade.side === 'short') {
