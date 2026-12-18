@@ -711,30 +711,22 @@ describe('pnlEngine.computeTradePnl closing fill that carries its entry', () => 
   // position's entryTime/entryPrice beside its own exitTime/exitPrice, with no
   // price or datetime. Pricing and dating it by the entry fields made the
   // partial close worth nothing and booked it on the entry day.
-  const executions = [
-    { entryTime: '2025-12-01T10:00:00Z', entryPrice: 10, quantity: 100, side: 'long', commission: 1, fees: 0 },
-    {
-      entryTime: '2025-12-01T10:00:00Z', entryPrice: 10,
-      exitTime: '2025-12-02T10:00:00Z', exitPrice: 12,
-      quantity: 40, side: 'sell', commission: 1, fees: 0
-    },
-    { exitTime: '2025-12-03T10:00:00Z', exitPrice: 11, quantity: 60, side: 'sell', commission: 1, fees: 0 }
-  ];
+  const fixture = require('../../../tests/fixtures/trading-calculation-contracts.json').questrade_partial_close;
 
   test('the partial close is priced and dated by its exit', () => {
     const { aggregate, annotatedExecutions } = computeTradePnl({
       side: 'long',
       instrumentType: 'stock',
-      executions,
+      executions: fixture.executions,
       timezone: 'UTC'
     });
 
     // 40 x (12 - 10) + 60 x (11 - 10) - 3 commissions
-    nearly(aggregate.pnl, 137);
-    nearly(aggregate.exit_price, 11.4);
+    nearly(aggregate.pnl, fixture.expected_pnl);
+    nearly(aggregate.exit_price, fixture.expected_exit_price);
     expect(aggregate.is_fully_closed).toBe(true);
-    nearly(annotatedExecutions[1].realized_pnl, 78.6);
-    expect(annotatedExecutions[1].exit_date).toBe('2025-12-02');
+    nearly(annotatedExecutions[1].realized_pnl, fixture.partial_pnl);
+    expect(annotatedExecutions[1].exit_date).toBe(fixture.partial_exit_date);
   });
 
   test('a short partial cover is priced by its exit', () => {
