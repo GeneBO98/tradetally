@@ -1,7 +1,7 @@
 const { isExecutionDuplicate } = require('../dedup');
 const { extractAccountFromRecord } = require('../detect');
 const { normalizeExecutionCollections } = require('../grouping');
-const { parseDate, parseDateTime, getExecutionTimeBounds, cleanString, parseInstrumentData, parseNumeric } = require('../shared');
+const { parseDate, parseDateTime, getExecutionTimeBounds, cleanString, parseInstrumentData, parseNumeric, normalizePositionQuantity } = require('../shared');
 
 
 /**
@@ -347,7 +347,7 @@ async function parseWebullTransactions(records, existingPositions = {}, context 
 
       // Update position and values (only for non-duplicate transactions)
       if (transaction.action === 'buy') {
-        currentPosition += qty;
+        currentPosition = normalizePositionQuantity(currentPosition + qty);
 
         if (currentTrade && currentTrade.side === 'long') {
           currentTrade.entryValue += qty * transaction.price * valueMultiplier;
@@ -356,7 +356,7 @@ async function parseWebullTransactions(records, existingPositions = {}, context 
           currentTrade.exitValue += qty * transaction.price * valueMultiplier;
         }
       } else if (transaction.action === 'sell') {
-        currentPosition -= qty;
+        currentPosition = normalizePositionQuantity(currentPosition - qty);
 
         if (currentTrade && currentTrade.side === 'short') {
           currentTrade.entryValue += qty * transaction.price * valueMultiplier;
