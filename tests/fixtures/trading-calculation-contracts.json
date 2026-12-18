@@ -1,4 +1,9 @@
 {
+  "tradingview_paper_quantities": [
+    { "qty": "0.05", "quantity": 0.05, "pnl": 50 },
+    { "qty": "1.5", "quantity": 1.5, "pnl": 1500 },
+    { "qty": "-0.125", "quantity": 0.125, "pnl": 125 }
+  ],
   "tastytrade_occ_cases": [
     {
       "description": "only the strike is missing",
