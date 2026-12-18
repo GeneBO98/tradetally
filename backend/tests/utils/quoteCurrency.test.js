@@ -130,3 +130,36 @@ describe('one raw quote converted for two currency-split positions', () => {
     expect(currencyConverter.getForexRate).not.toHaveBeenCalled();
   });
 });
+
+describe('other minor-unit listings Yahoo reports', () => {
+  // No stale rate from an earlier test: an unknown code must not resolve.
+  beforeEach(() => currencyConverter.getForexRate.mockReset());
+
+  test('treats ZAc (Johannesburg) as cents, not an unknown currency', async () => {
+    // 25,000 cents = ZAR 250.
+    const converted = await convertQuoteCurrency(quote({ c: 25000, pc: 24000, d: 1000, currency: 'ZAc' }), 'ZAR');
+
+    expect(converted.c).toBeCloseTo(250, 3);
+    expect(converted.pc).toBeCloseTo(240, 3);
+    expect(converted.currency).toBe('ZAR');
+    expect(currencyConverter.getForexRate).not.toHaveBeenCalled();
+  });
+
+  test('treats ILA (Tel Aviv) as agorot and converts via ILS', async () => {
+    currencyConverter.getForexRate.mockResolvedValue(0.25);
+
+    // 4,000 agorot = ILS 40 = USD 10.
+    const converted = await convertQuoteCurrency(quote({ c: 4000, currency: 'ILA' }), 'USD');
+
+    expect(converted.c).toBeCloseTo(10, 3);
+    expect(currencyConverter.getForexRate).toHaveBeenCalledWith('ILS', 'USD');
+  });
+
+  test('normaliseMinorUnit maps the Yahoo minor codes to their majors', () => {
+    expect(normaliseMinorUnit('ZAc')).toEqual({ code: 'ZAR', divisor: 100 });
+    expect(normaliseMinorUnit('ILA')).toEqual({ code: 'ILS', divisor: 100 });
+    expect(normaliseMinorUnit('GBX')).toEqual({ code: 'GBP', divisor: 100 });
+    expect(normaliseMinorUnit('ZAR')).toEqual({ code: 'ZAR', divisor: 1 });
+    expect(normaliseMinorUnit('ILS')).toEqual({ code: 'ILS', divisor: 1 });
+  });
+});
