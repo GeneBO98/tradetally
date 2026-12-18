@@ -52,15 +52,8 @@
             overlay
         />
 
-        <!-- Pro Tier Gate -->
-        <ProUpgradePrompt
-            v-if="!hasAccess"
-            variant="card"
-            description="Behavioral Analytics is a Pro feature that helps identify emotional trading patterns like revenge trading, overtrading, and FOMO."
-        />
-
         <!-- Initial Loading State - only shows on first load -->
-        <div v-else-if="initialLoading" class="flex justify-center py-12">
+        <div v-if="initialLoading" class="flex justify-center py-12">
             <div
                 class="spinner spinner-lg"
             ></div>
@@ -82,7 +75,7 @@
                 </div>
             </div>
             <!-- Filters -->
-            <div ref="filterCardRef" class="card">
+            <div v-if="hasAccess" ref="filterCardRef" class="card">
                 <div class="card-body">
                     <!-- Moves into the sticky bar's overlay while it is open
                          (same instance, so filter state is shared) -->
@@ -142,6 +135,16 @@
                 </nav>
             </div>
 
+            <ProUpgradePrompt
+                v-if="!hasAccess"
+                variant="card"
+                :description="activeBehavioralTab === 'simulator'
+                    ? 'Upgrade to Pro to replay your trades with different risk rules in the What-If Discipline Simulator.'
+                    : 'Behavioral Analytics is a Pro feature that helps identify emotional trading patterns like revenge trading, overtrading, and FOMO.'"
+            />
+        </div>
+
+        <div v-if="hasAccess && !initialLoading" class="mt-8 space-y-8">
             <DisciplineSimulator v-if="activeBehavioralTab === 'simulator'" :filters="filters" />
 
             <!-- Active Alerts -->
@@ -1516,6 +1519,7 @@ import { resolveMonthlyFilterParams } from '@/utils/datePresets'
 import { ref, onMounted, computed, nextTick, watch } from "vue";
 import { useRouter, useRoute } from "vue-router";
 import api from "@/services/api";
+import { useAnalytics } from "@/composables/useAnalytics";
 import { useNotification } from "@/composables/useNotification";
 import { useAuthStore } from "@/stores/auth";
 import { useUiPreferencesStore } from "@/stores/uiPreferences";
@@ -1545,6 +1549,7 @@ const price = (v, o = {}) => _fmtCurrency(Number(v) || 0, { currency: 'USD', ...
 const moneySigned = (v, o = {}) => _fmtSigned(Number(v) || 0, o)
 
 const { showSuccess, showError } = useNotification();
+const { track } = useAnalytics();
 const authStore = useAuthStore();
 const uiPreferencesStore = useUiPreferencesStore();
 const { selectedAccount } = useGlobalAccountFilter();
@@ -1575,6 +1580,13 @@ const loadingOverconfidence = ref(false);
 const loadingPersonality = ref(false);
 const loadingTopMissedTrades = ref(false);
 const hasAccess = ref(false);
+// Wait for access resolution on direct links as well as in-page tab switches.
+watch(
+    () => !initialLoading.value && activeBehavioralTab.value === "simulator",
+    (selected) => {
+        if (selected) track("discipline_simulator_tab_selected", { has_access: Boolean(hasAccess.value) });
+    },
+);
 const overview = ref(null);
 const revengeAnalysis = ref(null);
 const sessionTimeline = ref(null);
