@@ -147,10 +147,10 @@ test('GET discipline-simulator requires Pro and converts only monetary fields at
   const path = '/api/behavioral-analytics/discipline-simulator';
   const trades = [-10, -10, -10, 100, -200, 40].map((pnl, i) => ({
     trade_date: '2026-01-01', pnl, symbol: i === 5 ? 'B' : 'A', has_notes: i !== 5,
-    instrument_type: 'stock', entry_price: 100, quantity: 10, mae: i === 3 ? 50 : 10
+    instrument_type: 'stock', entry_price: 100, quantity: 10, mae: i === 3 ? 50 : 10, mfe: 120
   }));
   const options = { lockoutLosses: '1', stopCapMultiplier: '2', includeMaeStopouts: 'true', excludeOneOffTickers: 'true', maxTradesPerDay: '3',
-    skipSameSymbolAfterLoss: 'true', lockInBigWinMultiplier: '3' };
+    skipSameSymbolAfterLoss: 'true', lockInBigWinMultiplier: '3', exitStrategy: 'fixed_target', exitParam: '1.5' };
   const source = service.simulateTrades(trades, options);
   const run = jest.spyOn(service, 'getDisciplineSimulator').mockResolvedValue(source);
   User.getSettings.mockResolvedValue({ display_currency: 'EUR' });
@@ -172,11 +172,22 @@ test('GET discipline-simulator requires Pro and converts only monetary fields at
     const money = new Set([
       'actual_pnl', 'simulated_pnl', 'delta_pnl', 'daily_pnl', 'cumulative_pnl', 'actual_avg_win', 'actual_avg_loss',
       'median_loss', 'stop_cap_amount', 'cap_amount', 'big_win_lock_amount', 'threshold_amount', 'big_win_threshold', 'loss_cap_savings', 'winner_stopout_cost',
+      'exit_delta_pnl', 'exit_gains_added', 'exit_upside_capped', 'gains_added', 'upside_capped', 'unit_r_amount',
       'avg_pnl', 'total_pnl', 'core_pnl', 'one_off_pnl', 'worst_loss', 'biggest_win', 'noted_pnl', 'unnoted_pnl'
     ]);
-    const expected = JSON.parse(JSON.stringify(source, (key, value) =>
+    const expected = JSON.parse(JSON.stringify(service.simulateTrades(trades, options), (key, value) =>
       money.has(key) && typeof value === 'number' ? value / 2 : value));
     expect(body).toEqual({ success: true, data: expected, display_currency: 'EUR' });
+    expect(body.data.best_plan).toMatchObject({ available: true, delta_pnl: 75, simulated_pnl: 30 });
+    expect(body.data.exit_comparison.unit_r_amount).toBe(10);
+    expect(body.data.rules.exit_param).toBe(1.5);
+    expect(body.data.exit_comparison.models[0]).toMatchObject({ param: 1.5, trades_modified: 3, gains_added: 60 });
+
+    const exitOnly = { exitStrategy: 'fixed_target', exitParam: '2', lockoutLosses: '0', stopCapMultiplier: '0' };
+    run.mockResolvedValueOnce(service.simulateTrades(trades, exitOnly));
+    const exits = await request(app).get(path).set('tier', 'pro').query(exitOnly).expect(200);
+    expect(exits.body.data.summary).toMatchObject({ exit_trades_modified: 6, exit_gains_added: 155, exit_upside_capped: 50 });
+    expect(exits.body.data.exit_comparison.models[1]).toMatchObject({ param: 2, trades_modified: 6, gains_added: 155, upside_capped: 50, exit_delta_pnl: 105 });
 
     const percentOptions = { ...options, stopCapMode: 'percent', stopCapPercent: '3' };
     const percentSource = service.simulateTrades(trades, percentOptions);
