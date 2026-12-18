@@ -257,8 +257,8 @@ describe('DisciplineSimulator', () => {
 
 const up = { trades: 4, win_rate: 75, avg_pnl: 30, total_pnl: 120 }
 const down = { ...bucket, total_pnl: -90 }
-const open = { ...up, key: 'open_30m', label: 'Market Open (9:30–10:00)' }
-const midday = { ...down, key: 'midday', label: 'Midday (11:30–14:00)' }
+const open = { ...up, key: 'h09_11', label: '09:00–11:00' }
+const midday = { ...down, key: 'h11_1330', label: '11:00–13:30' }
 const cliff = { ...down, key: 'trades_6_10', label: 'Trades 6–10' }
 const adaptive = {
   ...result,
@@ -303,6 +303,9 @@ describe('adaptive discipline simulator', () => {
     await wrapper.get('[aria-label="Skip Same Ticker After Loss"]').setValue(true)
     await wrapper.get('[aria-label="Lock In Big Wins"]').setValue(true)
     await select.setValue('5')
+    expect(wrapper.text()).toContain('after a win of 5× your typical win or more')
+    expect(wrapper.text()).toContain('After a big win (≥2×)')
+    expect(wrapper.text()).toContain('Entries after wins of €120.00 or more')
     expect(current()).toMatchObject({ ...recommended, skipSameSymbolAfterLoss: true, lockInBigWinMultiplier: 5 })
     const buttons = wrapper.findAll('button').filter(b => b.find('.stat-value').exists())
     const ranked = [
@@ -327,16 +330,92 @@ describe('adaptive discipline simulator', () => {
   it('shows the profile, highlighted session and fatigue results, giveback, sizing and exit coaching', async () => {
     const wrapper = await render()
     for (const text of [
-      'Stock · Intraday (18m med)', '5. Session Edge & Trade Fatigue', 'America/Chicago',
-      'Midday (11:30–14:00) was your weakest window at -€90.00', 'Trades 6–10 averaged -€30.00',
+      'Stock · Intraday (18m med)', '5. Session Edge & Trade Fatigue', 'Times shown in America/Chicago', '09:00–11:00',
+      '11:00–13:30 was your weakest window at -€90.00', 'Trades 6–10 averaged -€30.00',
       '6. Euphoria, First-Trade Anchor & Post-Loss Sizing', 'After a big win (≥2×)', 'After a normal win',
       'Rest of day after green start', 'Rest of day after red start', 'Entries after wins of €120.00',
-      'Sized up ≥1.5×', 'Same size', 'Sized down ≤0.67×', 'Sizing up after losses cost you €90.00',
+      'Sized up ≥1.5×', 'Same size', 'Sized down ≤0.67×', 'Sized-up entries after losses lost €90.00 in total',
       '7. Hold-Time Asymmetry & Exit Timing', '12m', '3.4h', '17× as long', 'Median MFE Capture', '40%',
-      'Post-Exit 2× Runner Rate', '50%', 'exiting winners early'
+      'Ran another +100% after exit', '50%', 'gave back over half of your open profit before exiting'
     ]) expect(wrapper.text()).toContain(text)
     expect(wrapper.findAll('article th span').map(span => span.text())).toEqual(['Best', 'Worst', 'Cliff'])
     expect(wrapper.text()).not.toContain('Options Breakdown')
+    expect(wrapper.text()).not.toContain('exiting winners early')
+    expect(wrapper.text()).not.toContain('kept running well past your exit')
+  })
+
+  it.each([[100, true], [85, true], [84.9, false]])('explains the single-symbol effect at %s%% concentration', async (share, visible) => {
+    api.get.mockResolvedValueOnce(response({
+      ...adaptive, profile: { ...adaptive.profile, dominant_symbol_share_pct: share }
+    }))
+    const wrapper = await render()
+    expect(wrapper.text()).toContain('Stay off a ticker after a loss until another trade closes flat or green.')
+    expect(wrapper.text().includes('stopping after your first loss of the day')).toBe(visible)
+  })
+
+  it('shows multiplier choices without amounts when there are no wins or profile', async () => {
+    api.get.mockResolvedValueOnce(response({
+      ...adaptive, ready: true, profile: null,
+      individual_rules: {
+        ...adaptive.individual_rules, lock_in_big_wins: { enabled_value: 2, threshold_amount: null, delta_pnl: 0, trades_removed: 0 }
+      },
+      diagnostics: {
+        ...adaptive.diagnostics, big_win_giveback: { big_win_threshold: null, after_big_win: { trades: 0 } }
+      }
+    }))
+    const wrapper = await render()
+    const select = wrapper.get('[aria-label="Lock In Big Wins limit"]')
+    expect(select.findAll('option').map(item => item.text())).toEqual(['2× typical win', '3× typical win', '5× typical win'])
+    expect(wrapper.text()).toContain('No entries followed a big win')
+    expect(wrapper.text()).toContain('You held losers')
+    expect(wrapper.text()).not.toMatch(/NaN|undefined|Stock · Intraday|single-symbol account/)
+  })
+
+  it('warns about unreliable trade order for entries with identical timestamps', async () => {
+    api.get.mockResolvedValueOnce(response({
+      ...adaptive, diagnostics: {
+        ...adaptive.diagnostics, session_windows: { ...adaptive.diagnostics.session_windows, has_tied_entries: true }
+      }
+    }))
+    expect((await render()).text()).toContain('Some entries share a timestamp.')
+  })
+
+  it.each([
+    [3, 0, 0, 33.3, true, false],
+    [4, 4, 100, 50, false, false],
+    [10, 5, 50, 50, false, false],
+    [5, 3, 60, 50, false, true],
+    [5, 3, 60, 40, true, true]
+  ])('separates giveback and runner coaching with %i winners and %i runners at %s%% and %s%% capture',
+    async (sample, count, rate, capture, giveback, runner) => {
+      api.get.mockResolvedValueOnce(response({
+        ...adaptive, diagnostics: {
+          ...adaptive.diagnostics,
+          hold_asymmetry: {
+            ...adaptive.diagnostics.hold_asymmetry, median_mfe_capture_pct: capture,
+            post_exit_winners: sample, ran_2x_after_exit_count: count, ran_2x_after_exit_pct: rate
+          }
+        }
+      }))
+      const text = (await render()).text()
+      expect(text.includes('gave back over half of your open profit before exiting')).toBe(giveback)
+      expect(text.includes('kept running well past your exit')).toBe(runner)
+      expect(text.includes('scaling out or using a trailing stop')).toBe(runner)
+      expect(text).not.toContain('exiting winners early')
+    }
+  )
+
+  it('keeps stock hold and exit coaching when short options are a minority of all trades', async () => {
+    api.get.mockResolvedValueOnce(response({
+      ...adaptive, profile: { ...adaptive.profile, options_trade_count: 10, is_option_seller: true },
+      diagnostics: {
+        ...adaptive.diagnostics, hold_asymmetry: { ...adaptive.diagnostics.hold_asymmetry, is_option_seller: true }
+      }
+    }))
+    const text = (await render()).text()
+    expect(text).toContain('You held losers 17× as long as winners')
+    expect(text).toContain('gave back over half')
+    expect(text).not.toContain('credit selling and rolling')
   })
 
   it('recognizes credit selling, rolling and the options breakdown', async () => {
@@ -367,6 +446,6 @@ describe('adaptive discipline simulator', () => {
     const wrapper = await render()
     expect(wrapper.text().includes('Hold-Time Asymmetry')).toBe(visible)
     expect(wrapper.text()).toContain(`${number}. Options Breakdown`)
-    expect(wrapper.text()).not.toContain('Post-Exit 2× Runner Rate')
+    expect(wrapper.text()).not.toContain('Ran another +100% after exit')
   })
 })

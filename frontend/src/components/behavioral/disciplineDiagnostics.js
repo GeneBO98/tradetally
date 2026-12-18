@@ -28,11 +28,12 @@ function sessionCard(session, fatigue, signed) {
   const cliff = fatigue?.cliff_bucket
   if (session) {
     groups.push({
-      title: `Time of Day · ${session.timezone}`, label: 'Entry window', empty: 'No entry times recorded.',
+      title: 'Time of Day', label: 'Entry window', empty: 'No entry times recorded.',
       rows: session.windows.map(row => ({
         ...row, highlight: row.key === best?.key ? 'Best' : row.key === worst?.key ? 'Worst' : null
       }))
     })
+    if (session.has_tied_entries) notes.push('Some entries share a timestamp. If your import only recorded dates, the time bands and trade order may be unreliable.')
     if (worst) notes.push(`${worst.label} was your weakest window at ${signed(worst.total_pnl)} across ${worst.trades} trades.`)
     else if (best) notes.push(`${best.label} was your strongest window at ${signed(best.total_pnl)}.`)
   }
@@ -45,6 +46,7 @@ function sessionCard(session, fatigue, signed) {
   }
   return {
     title: 'Session Edge & Trade Fatigue', groups,
+    subtitle: session?.timezone ? `Times shown in ${session.timezone}` : null,
     note: notes.join(' ') || 'No losing window or later trade group stands out with at least three trades.'
   }
 }
@@ -54,9 +56,9 @@ function behaviorCard(wins, sizing, money, signed) {
   if (wins) {
     const big = wins.after_big_win
     const notes = []
-    if (big?.trades) {
+    if (big?.trades && wins.big_win_threshold != null) {
       notes.push(`Entries after wins of ${money(wins.big_win_threshold)} or more averaged ${signed(big.avg_pnl)}.`)
-      if (big.total_pnl < 0) notes.push('Try Lock In Big Wins to see how ending the session there would have changed your result.')
+      if (big.total_pnl < 0) notes.push('Try Lock In Big Wins at 2× to see how ending the session there would have changed your result.')
     } else {
       notes.push('No entries followed a big win in this period.')
     }
@@ -73,10 +75,10 @@ function behaviorCard(wins, sizing, money, signed) {
   }
   if (sizing) {
     const up = sizing.sized_up
-    let note = 'No entries with recorded size increased by 1.5× or more after a loss.'
+    let note = 'No comparable entries increased in size by 1.5× or more after a loss.'
     if (up?.trades) {
       note = up.total_pnl < 0
-        ? `Sizing up after losses cost you ${money(-up.total_pnl)}. Check whether you increased size to recover a loss.`
+        ? `Sized-up entries after losses lost ${money(-up.total_pnl)} in total. Check whether you increased size to recover a loss.`
         : `Larger entries after losses averaged ${signed(up.avg_pnl)} each. Check whether they followed your sizing plan.`
     }
     groups.push({
@@ -87,7 +89,7 @@ function behaviorCard(wins, sizing, money, signed) {
   return { title: 'Euphoria, First-Trade Anchor & Post-Loss Sizing', groups }
 }
 
-function holdCard(hold) {
+function holdCard(hold, profile) {
   const capture = hold.median_mfe_capture_pct
   const runners = hold.post_exit_winners > 0 ? hold.ran_2x_after_exit_pct : null
   const metrics = [
@@ -99,18 +101,21 @@ function holdCard(hold) {
     label: 'Median MFE Capture', value: `${capture}%`, detail: `Share of peak open profit across ${hold.mfe_capture_winners} winners`
   })
   if (runners != null) metrics.push({
-    label: 'Post-Exit 2× Runner Rate', value: `${runners}%`,
-    detail: `${hold.ran_2x_after_exit_count} of ${hold.post_exit_winners} winners ran past twice the realized gain`
+    label: 'Ran another +100% after exit', value: `${runners}%`,
+    detail: `${hold.ran_2x_after_exit_count} of ${hold.post_exit_winners} winners exceeded their in-trade peak by at least the amount you earned`
   })
   const notes = []
-  if (hold.is_option_seller) {
+  if (profile?.primary_instrument === 'option' && hold.is_option_seller) {
     notes.push('For an option seller, credit selling and rolling can extend losing holds. Review each roll against your original risk limit and the combined result across legs.')
   } else {
     if (hold.loss_to_win_ratio > 1.25) {
       notes.push(`You held losers ${hold.loss_to_win_ratio}× as long as winners. Check where you stayed past your planned exit.`)
     }
-    if ((capture != null && capture < 50) || runners >= 50) {
-      notes.push('You may be exiting winners early. Review the price path after your exits and compare it with your original target.')
+    if (capture != null && capture < 50) {
+      notes.push('On a typical measured winner, you gave back over half of your open profit before exiting.')
+    }
+    if (hold.post_exit_winners >= 5 && runners >= 60) {
+      notes.push('Winners frequently kept running well past your exit. Consider scaling out or using a trailing stop.')
     }
   }
   return {
@@ -138,13 +143,13 @@ function optionsCard(options, signed) {
   }
 }
 
-export function diagnosticCards(diagnostics, money, signed) {
+export function diagnosticCards(diagnostics, money, signed, profile) {
   const { session_windows: session, trade_fatigue: fatigue, big_win_giveback: wins,
     post_loss_sizing: sizing, hold_asymmetry: hold, options_breakdown: options } = diagnostics
   const cards = []
   if (session || fatigue) cards.push(sessionCard(session, fatigue, signed))
   if (wins || sizing) cards.push(behaviorCard(wins, sizing, money, signed))
-  if (hold?.available || hold?.mfe_capture_winners >= 3) cards.push(holdCard(hold))
+  if (hold?.available || hold?.mfe_capture_winners >= 3 || hold?.post_exit_winners >= 5) cards.push(holdCard(hold, profile))
   if (options?.available) cards.push(optionsCard(options, signed))
   return cards
 }

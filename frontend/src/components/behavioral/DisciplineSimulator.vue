@@ -81,6 +81,9 @@
               </label>
               <p class="text-xs leading-relaxed text-gray-600 dark:text-gray-400">
                 {{ rule.help(limits[rule.key]) }}
+                <span v-if="rule.key === 'skipSameSymbolAfterLoss' && data?.profile?.dominant_symbol_share_pct >= 85">
+                  On a single-symbol account, this works like stopping after your first loss of the day.
+                </span>
               </p>
             </div>
             <div class="mt-3 space-y-2">
@@ -461,6 +464,7 @@
         <article v-for="(card, index) in adaptiveCards" :key="card.title" class="card min-w-0">
           <div class="card-body space-y-4">
             <h3 class="heading-card">{{ index + 5 }}. {{ card.title }}</h3>
+            <p v-if="card.subtitle" class="text-data-secondary">{{ card.subtitle }}</p>
             <dl v-if="card.metrics" class="grid grid-cols-2 gap-3">
               <div v-for="metric in card.metrics" :key="metric.label"
                 class="rounded-lg bg-gray-50 p-3 last:odd:col-span-2 dark:bg-gray-900/50">
@@ -554,14 +558,14 @@ const controls = [
   {
     key: 'skipSameSymbolAfterLoss', result: 'skip_same_symbol_after_loss',
     label: 'Skip Same Ticker After Loss',
-    help: () => 'Skip re-entering a ticker you just lost on during the same losing streak.'
+    help: () => 'Stay off a ticker after a loss until another trade closes flat or green.'
   },
   {
     key: 'lockInBigWinMultiplier', result: 'lock_in_big_wins',
     label: 'Lock In Big Wins',
     values: [2, 3, 5],
     describe: n => `${n}× typical win`,
-    help: () => 'Stop trading for the day after closing a home-run winner so you don’t give it back.'
+    help: n => `Stop trading for the day after a win of ${n}× your typical win or more.`
   }
 ]
 
@@ -758,7 +762,7 @@ const impacts = computed(() => {
     } else if (rule.key === 'maxTradesPerDay') {
       impactNote = `${result.trades_removed} extra trades skipped`
     } else if (rule.key === 'skipSameSymbolAfterLoss') {
-      setting = 'During the same losing streak'
+      setting = 'Until another trade closes flat or green'
     } else if (rule.key === 'lockInBigWinMultiplier') {
       setting = optionLabel(rule, result.enabled_value)
     }
@@ -856,7 +860,7 @@ const chartOptions = {
 }
 
 const diagnostics = computed(() => data.value.diagnostics)
-const adaptiveCards = computed(() => diagnosticCards(diagnostics.value, money, signed))
+const adaptiveCards = computed(() => diagnosticCards(diagnostics.value, money, signed, data.value?.profile))
 
 const streaks = computed(() => Object.entries({
   fresh_day: 'First trade of the day',

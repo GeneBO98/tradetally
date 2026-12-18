@@ -196,7 +196,8 @@ test('GET discipline-simulator requires Pro and converts only monetary fields at
     expect(profile).toMatchObject({ median_hold_minutes: 15, options_trade_count: 6 });
     expect(diagnostics.hold_asymmetry).toMatchObject({
       median_win_minutes: 10, median_loss_minutes: 20, loss_to_win_ratio: 2,
-      median_mfe_capture_pct: 40, ran_2x_after_exit_count: 3, ran_2x_after_exit_pct: 100
+      mfe_capture_winners: 0, median_mfe_capture_pct: null, post_exit_winners: 0,
+      ran_2x_after_exit_count: 0, ran_2x_after_exit_pct: 0
     });
     const { windows, best_window, worst_window } = diagnostics.session_windows;
     expect(best_window).toEqual(windows[0]);
@@ -206,6 +207,15 @@ test('GET discipline-simulator requires Pro and converts only monetary fields at
     const { buckets, cliff_bucket } = diagnostics.trade_fatigue;
     expect(cliff_bucket).toEqual(buckets[1]);
     expect(cliff_bucket).toMatchObject({ trades: 3, total_pnl: -35, avg_pnl: -23.33 / 2, win_rate: 33.3 });
+
+    const stocks = history.map(row => ({ ...row, instrument_type: 'stock', post_exit_mfe: 70 }));
+    run.mockResolvedValueOnce(service.simulateTrades(stocks, options));
+    const stockResponse = await request(app).get(path).set('tier', 'pro').query(options).expect(200);
+    expect(stockResponse.body.data.profile.dominant_symbol_share_pct).toBe(83.3);
+    expect(stockResponse.body.data.diagnostics.hold_asymmetry).toMatchObject({
+      mfe_capture_winners: 3, median_mfe_capture_pct: 40, post_exit_winners: 3,
+      ran_2x_after_exit_count: 3, ran_2x_after_exit_pct: 100
+    });
   } finally {
     run.mockRestore();
   }

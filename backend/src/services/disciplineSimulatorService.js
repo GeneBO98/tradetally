@@ -1,5 +1,6 @@
 const { realTrades, queryRealTrades } = require('../utils/realTradeQuery');
 const TradeQueries = require('./tradeQueries');
+const { getFuturesPointValue, resolveFuturesRoot } = require('../utils/futuresUtils');
 const { fxUsd } = require('../utils/tradeFx');
 const { getDateInTimezone, getUserTimezone } = require('../utils/timezone');
 
@@ -24,15 +25,25 @@ function parseBool(value, fallback) {
   return fallback;
 }
 
-function validStockExcursion(row, field, instrument = row.instrument_type) {
-  if (instrument !== 'stock' || row[field] == null) return null;
-  const value = Number(row[field]);
-  const entry = Number(row.entry_price);
-  const qty = Number(row.quantity);
-  if (!Number.isFinite(value) || value < 0 || !Number.isFinite(entry) || entry <= 0 || !Number.isFinite(qty) || qty <= 0) {
-    return null;
+function entryNotional(row, instrument) {
+  if (!(row.entry_price > 0 && row.quantity > 0)) return null;
+  let multiplier = 1;
+  if (instrument === 'option') {
+    multiplier = Number(row.contract_size) || 100;
+  } else if (instrument === 'future') {
+    const stored = Number(row.point_value);
+    multiplier = Number.isFinite(stored) && stored > 0 ? stored
+      : getFuturesPointValue(row.underlying_asset || resolveFuturesRoot(row.symbol));
+    if (multiplier == null) return null;
   }
-  return value <= entry * qty * 3 ? value : null;
+  const value = row.entry_price * row.quantity * multiplier;
+  return Number.isFinite(value) && value > 0 ? value : null;
+}
+
+function validExcursion(raw, notional) {
+  if (raw == null || notional == null) return null;
+  const value = Number(raw);
+  return Number.isFinite(value) && value >= 0 && value <= notional * 3 ? value : null;
 }
 
 const round1 = n => Math.round(n * 10) / 10;
@@ -59,16 +70,17 @@ function instrumentOf(row) {
   return instruments.includes(type) ? type : 'other';
 }
 
-function profileFor(counts, total, shortOptions, holds) {
+function profileFor(counts, total, shortOptions, holds, dominantCount) {
   const minutes = medianOf(holds);
   return {
     primary_instrument: instruments.find(type => total && counts[type] >= 0.6 * total) || 'mixed',
     instrument_counts: counts,
+    dominant_symbol_share_pct: percent(dominantCount, total),
     hold_style: !minutes ? null : minutes < 5 ? 'scalper' : minutes < 60 ? 'intraday'
       : minutes < 1440 ? 'day_swing' : 'multi_day_swing',
     median_hold_minutes: minutes ? round1(minutes) : null,
     options_trade_count: counts.option,
-    is_option_seller: counts.option >= 10 && shortOptions / counts.option >= 0.4
+    is_option_seller: counts.option >= 10 && shortOptions / counts.option >= 0.6
   };
 }
 
@@ -95,7 +107,7 @@ function prepare(trades, userTimezone) {
   const timezone = safeTimezone(userTimezone);
   const counts = { stock: 0, option: 0, future: 0, crypto: 0, forex: 0, other: 0 };
   const holds = [], wins = [];
-  let shortOptions = 0;
+  let shortOptions = 0, dominantCount = 0;
   const symbols = new Map();
   const sessions = new Map();
   const losses = [];
@@ -106,20 +118,24 @@ function prepare(trades, userTimezone) {
     const date = row.session_date ?? row.trade_date ?? getDateInTimezone(entry, timezone, false);
     const opened = entry == null ? index : new Date(entry).getTime();
     const closed = row.exit_time == null ? opened : Math.max(opened, new Date(row.exit_time).getTime());
-    const validMae = validStockExcursion(row, 'mae');
     const instrument = instrumentOf(row);
-    // Preserve the stock-only green-to-red funnel for losses. Winner capture also
-    // supports normalized stock types and the other instruments' monetary MFE.
-    const validMfe = pnl > 0 && instrument !== 'stock'
-      ? Number(row.mfe) : validStockExcursion(row, 'mfe', pnl > 0 ? instrument : row.instrument_type);
+    const notional = entryNotional(row, instrument);
+    // Option excursions can reflect underlying candles rather than the premium.
+    // Stop-outs and the green-to-red loss funnel remain stock-only.
+    const validMae = instrument === 'stock' ? validExcursion(row.mae, notional) : null;
+    const useMfe = instrument === 'stock' || (pnl > 0 && instrument === 'future');
+    const validMfe = useMfe ? validExcursion(row.mfe, notional) : null;
+    const validPostExitMfe = pnl > 0 && validMfe !== null ? validExcursion(row.post_exit_mfe, notional) : null;
     counts[instrument]++;
     if (instrument === 'option' && row.side === 'short') shortOptions++;
     const hold = row.entry_time != null ? (closed - opened) / 60000 : 0;
     if (hold > 0) holds.push(hold);
-    const trade = { row, pnl, opened, closed, validMae, validMfe, instrument, hold };
+    const trade = { row, pnl, opened, closed, validMae, validMfe, validPostExitMfe, notional, instrument, hold };
     if (!sessions.has(date)) sessions.set(date, []);
     sessions.get(date).push({ time: opened, trade, exit: false }, { time: closed, trade, exit: true });
-    symbols.set(row.symbol, (symbols.get(row.symbol) || 0) + 1);
+    const symbolCount = (symbols.get(row.symbol) || 0) + 1;
+    symbols.set(row.symbol, symbolCount);
+    dominantCount = Math.max(dominantCount, symbolCount);
     if (pnl < 0) losses.push(-pnl);
     else if (pnl > 0) {
       wins.push(pnl);
@@ -135,7 +151,7 @@ function prepare(trades, userTimezone) {
   });
   return {
     days, symbols, median: medianOf(losses), medianWin: medianOf(wins), totalWinners: wins.length, maeCoveredWinners,
-    timezone, profile: profileFor(counts, trades.length, shortOptions, holds)
+    timezone, profile: profileFor(counts, trades.length, shortOptions, holds, dominantCount)
   };
 }
 
@@ -233,12 +249,11 @@ function computeDiagnostics(trades, options = {}) {
 
 // Upper bounds are exclusive. Keep empty groups out of the ordered tables.
 const sessionBands = [
-  [570, 'premarket', 'Pre-Market (<9:30)'],
-  [600, 'open_30m', 'Market Open (9:30–10:00)'],
-  [690, 'morning', 'Morning (10:00–11:30)'],
-  [840, 'midday', 'Midday (11:30–14:00)'],
-  [960, 'power_hour', 'Power Hour (14:00–16:00)'],
-  [Infinity, 'after_hours', 'After-Hours / ETH (16:00+)']
+  [540, 'before_09', 'Before 09:00'],
+  [660, 'h09_11', '09:00–11:00'],
+  [810, 'h11_1330', '11:00–13:30'],
+  [960, 'h1330_16', '13:30–16:00'],
+  [Infinity, 'after_16', '16:00+']
 ];
 const fatigueBands = [
   [3, 'trades_1_2', 'Trades 1–2'], [6, 'trades_3_5', 'Trades 3–5'],
@@ -278,20 +293,15 @@ function sessionWindows(timezone, windows) {
 }
 
 function tradeFatigue(buckets) {
-  let earlierNet = 0, cliff = null;
+  let earlierNet = 0, earlierTrades = 0;
   for (const row of buckets) {
-    if (row.key !== 'trades_1_2' && row.trades >= 3 && row.total_pnl < 0) {
-      if (earlierNet > 0) return { buckets, cliff_bucket: { ...row } };
-      if (!cliff || row.total_pnl < cliff.total_pnl) cliff = row;
+    if (row.key !== 'trades_1_2' && row.trades >= 3 && row.avg_pnl < 0 && row.avg_pnl < earlierNet / earlierTrades) {
+      return { buckets, cliff_bucket: { ...row } };
     }
     earlierNet += row.total_pnl;
+    earlierTrades += row.trades;
   }
-  return { buckets, cliff_bucket: cliff ? { ...cliff } : null };
-}
-
-function notional(row) {
-  const value = row.entry_price * row.quantity;
-  return row.entry_price > 0 && row.quantity > 0 && Number.isFinite(value) ? value : 0;
+  return { buckets, cliff_bucket: null };
 }
 
 // DATE columns are calendar dates. Compare their UTC midnights to avoid DST offsets.
@@ -312,7 +322,7 @@ function optionStats(profile, timezone) {
       if (!available) return;
       if (row.side === 'long' || row.side === 'short') record(direction[row.side], pnl);
       const days = calendarDay(row.expiration_date) - calendarDay(date);
-      if (Number.isFinite(days)) dte.add(days, pnl);
+      if (Number.isFinite(days) && days >= 0) dte.add(days, pnl);
       if (row.entry_time != null && row.exit_time != null && Number.isFinite(opened) && Number.isFinite(closed)) {
         const sameDay = getDateInTimezone(row.entry_time, timezone, false) === getDateInTimezone(row.exit_time, timezone, false);
         record(sameDay ? hold.intraday : hold.overnight, pnl);
@@ -331,14 +341,15 @@ function holdStats(profile) {
   const winners = [], losers = [], captures = [];
   let postExit = 0, runners = 0;
   return {
-    add({ row, pnl, hold, validMfe }) {
+    add({ pnl, hold, validMfe, validPostExitMfe }) {
       if (hold > 0 && pnl !== 0) (pnl > 0 ? winners : losers).push(hold);
-      if (pnl <= 0) return;
-      if (Number.isFinite(validMfe) && validMfe > 0) captures.push(Math.min(100, pnl / validMfe * 100));
-      const after = Number(row.post_exit_mfe);
-      if (Number.isFinite(after) && after > 0) {
+      if (pnl <= 0 || validMfe === null) return;
+      if (validMfe > 0) captures.push(Math.min(100, pnl / validMfe * 100));
+      if (validPostExitMfe !== null) {
+        // The extended window starts at entry, so subtract the high already reached.
+        const postExitExtension = Math.max(0, validPostExitMfe - Math.max(validMfe, pnl));
         postExit++;
-        if (after > pnl * 2) runners++;
+        if (postExitExtension >= pnl) runners++;
       }
     },
     result() {
@@ -356,7 +367,7 @@ function holdStats(profile) {
 }
 
 function diagnostics({ days, symbols, median, medianWin, timezone, profile }) {
-  const clock = new Intl.DateTimeFormat('en-US', { timeZone: timezone, hour12: false, hour: '2-digit', minute: '2-digit' });
+  const clock = new Intl.DateTimeFormat('en-US', { timeZone: timezone, hourCycle: 'h23', hour: '2-digit', minute: '2-digit' });
   const windows = groupedStats(sessionBands), fatigue = groupedStats(fatigueBands);
   const holds = holdStats(profile), options = optionStats(profile, timezone);
   const giveback = { after_big_win: stats(), after_normal_win: stats(), after_green_start: stats(), after_red_start: stats() };
@@ -365,9 +376,11 @@ function diagnostics({ days, symbols, median, medianWin, timezone, profile }) {
   const postLossSameSymbol = stats(), postLossDiffSymbol = stats();
   const core = stats(), oneOff = stats(), noted = stats(), unnoted = stats();
   let worst = 0, best = 0, grossLoss = 0, outliers = 0, outlierLoss = 0;
+  let hasTiedEntries = false;
   let analyzed = 0, green = 0, half = 0, full = 0;
   for (const { date, events } of days) {
-    let firstClose = null, lastLossNotional = 0, tradeNumber = 0;
+    let previousEntry = null;
+    let firstClose = null, lastLoss = null, tradeNumber = 0;
     const streakSymbols = new Set();
     let streak = 0;
     let previousPnl = 0;
@@ -378,19 +391,21 @@ function diagnostics({ days, symbols, median, medianWin, timezone, profile }) {
         previousPnl = pnl;
         if (pnl < 0) {
           streak++;
-          lastLossNotional = notional(row);
+          lastLoss = trade;
           streakSymbols.add(row.symbol);
         } else {
           streak = 0;
-          lastLossNotional = 0;
+          lastLoss = null;
           streakSymbols.clear();
         }
         continue;
       }
       fatigue.add(++tradeNumber, pnl);
       if (row.entry_time != null && Number.isFinite(trade.opened)) {
+        if (previousEntry === trade.opened) hasTiedEntries = true;
+        previousEntry = trade.opened;
         const [hour, minute] = clock.format(trade.opened).split(':').map(Number);
-        windows.add(hour % 24 * 60 + minute, pnl);
+        windows.add(hour * 60 + minute, pnl);
       }
       holds.add(trade);
       if (trade.instrument === 'option') options.add(trade, date);
@@ -403,9 +418,8 @@ function diagnostics({ days, symbols, median, medianWin, timezone, profile }) {
         : previousPnl > 0 ? tilt.after_win : tilt.fresh_day;
       record(prior, pnl);
       if (streak >= 1) {
-        const current = notional(row);
-        if (lastLossNotional && current) {
-          const size = current / lastLossNotional;
+        if (lastLoss.instrument === trade.instrument && lastLoss.notional && trade.notional) {
+          const size = trade.notional / lastLoss.notional;
           record(size >= 1.5 ? sizing.sized_up : size <= 0.67 ? sizing.sized_down : sizing.same_size, pnl);
         }
         record(streakSymbols.has(row.symbol) ? postLossSameSymbol : postLossDiffSymbol, pnl);
@@ -436,7 +450,7 @@ function diagnostics({ days, symbols, median, medianWin, timezone, profile }) {
   return {
     big_win_giveback: { big_win_threshold: medianWin ? round(2 * medianWin) : null, ...buckets(giveback) },
     post_loss_sizing: buckets(sizing),
-    session_windows: sessionWindows(timezone, windows.rows()),
+    session_windows: { ...sessionWindows(timezone, windows.rows()), has_tied_entries: hasTiedEntries },
     trade_fatigue: tradeFatigue(fatigue.rows()),
     hold_asymmetry: holds.result(),
     options_breakdown: options.result(),
@@ -597,7 +611,7 @@ class DisciplineSimulatorService {
     const timezone = safeTimezone(await getUserTimezone(userId));
     const { rows } = await queryRealTrades(`
       SELECT t.id, t.symbol, t.trade_date, t.entry_time, t.exit_time, t.instrument_type, t.quantity,
-        t.side, t.expiration_date, t.option_type, ${fxUsd('post_exit_mfe', 't')} AS post_exit_mfe,
+        t.side, t.expiration_date, t.point_value, t.contract_size, t.underlying_asset, ${fxUsd('post_exit_mfe', 't')} AS post_exit_mfe,
         COALESCE(t.trade_date, (COALESCE(t.entry_time, t.exit_time) AT TIME ZONE $${values.length + 1})::date) AS session_date,
         ${fxUsd('pnl', 't')} AS pnl, ${fxUsd('entry_price', 't')} AS entry_price,
         ${fxUsd('mfe', 't')} AS mfe, ${fxUsd('mae', 't')} AS mae,
