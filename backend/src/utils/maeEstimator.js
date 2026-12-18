@@ -338,20 +338,24 @@ class MAEEstimator {
   }
 
   static validateStockPriceSanity(trade, candles) {
-    const entryPrice = Number(trade.entry_price);
-    if (!Number.isFinite(entryPrice) || entryPrice <= 0 || !candles.length) return;
-    const first = candles[0];
-    const refPrice = Number.isFinite(first.open) && first.open > 0 ? first.open : first.close;
-    if (!Number.isFinite(refPrice) || refPrice <= 0) return;
-
-    // Reject unadjusted reverse splits or recycled tickers whose bar prices
-    // diverge drastically from the trade's recorded entry price.
-    const relativeDifference = Math.abs(refPrice - entryPrice) / entryPrice;
-    if (relativeDifference > 0.5) {
-      throw new Error(
-        `Yahoo stock candle price differs from ${trade.symbol} entry price by ${(relativeDifference * 100).toFixed(1)}%`
-      );
+    if (!candles.length) return;
+    // Check both ends independently: a split during the hold can leave the
+    // first candle on the correct price scale but invalidate the last one.
+    function checkPrice(endpoint, recorded, reference) {
+      const price = Number(recorded);
+      if (!Number.isFinite(price) || price <= 0 || !Number.isFinite(reference) || reference <= 0) return;
+      const difference = Math.abs(reference - price) / price;
+      if (difference > 0.5) {
+        throw new Error(
+          `Yahoo stock candle price differs from ${trade.symbol} ${endpoint} price by ${(difference * 100).toFixed(1)}% (possible split)`
+        );
+      }
     }
+
+    const first = candles[0];
+    const last = candles.at(-1);
+    checkPrice('entry', trade.entry_price, Number.isFinite(first.open) && first.open > 0 ? first.open : first.close);
+    checkPrice('exit', trade.exit_price, Number.isFinite(last.close) && last.close > 0 ? last.close : last.open);
   }
 
   static async getYahooStockCandles(trade, startTime, endTime) {
@@ -363,11 +367,19 @@ class MAEEstimator {
     const endMs = new Date(endTime).getTime();
     const durationMinutes = (endMs - startMs) / 60000;
     const requestedResolution = this.getResolutionForTrade(startTime, endTime);
-    const effectiveResolution = yahooFinance.effectiveResolution(requestedResolution, startTime);
+    const effectiveResolution = yahooFinance.effectiveResolution(requestedResolution, startTime, {
+      allowHourlyFallback: durationMinutes < 1440
+    });
 
     // Never fabricate intraday (<24h) MAE/MFE from a full-day high/low candle.
     if (durationMinutes < 1440 && effectiveResolution === 'D') {
       throw new Error(`Yahoo Finance intraday candles are unavailable for ${trade.symbol} (${startTime})`);
+    }
+
+    const barMinutes = Number(effectiveResolution);
+    if (barMinutes >= 15 && durationMinutes < barMinutes) {
+      const hold = barMinutes >= 60 ? 'sub-hour' : 'short';
+      throw new Error(`Yahoo Finance ${barMinutes}m candles are too coarse for ${hold} trade ${trade.symbol} (${durationMinutes}m)`);
     }
 
     const yahooSymbol = yahooFinance.getYahooSymbol(trade.symbol);
@@ -387,9 +399,9 @@ class MAEEstimator {
         return day >= startDay && day <= endDay;
       });
     } else {
-      const barSeconds = Number(effectiveResolution) * 60;
+      const barSeconds = barMinutes * 60;
       filteredCandles = candles.filter(candle => candle.time >= fromSeconds && candle.time <= toSeconds);
-      // Include the enclosing bar when a short hold sits inside a single 5m/15m/60m bar.
+      // Include the enclosing bar when a short hold sits inside a single 1m/5m bar.
       if (!filteredCandles.length && Number.isFinite(barSeconds) && barSeconds > 0) {
         filteredCandles = candles.filter(
           candle => candle.time <= toSeconds && (candle.time + barSeconds) >= fromSeconds
@@ -397,11 +409,18 @@ class MAEEstimator {
       }
     }
 
-    if (!filteredCandles.length) {
+    // Post-exit estimates can extend beyond the exit. Only compare the exit
+    // price to candles from the actual holding period.
+    const exitMs = new Date(trade.exit_time).getTime();
+    const heldCandles = exitMs > 0 && exitMs < endMs
+      ? filteredCandles.filter(candle => effectiveResolution === 'D'
+        ? Math.floor(candle.time / 86400) <= Math.floor(exitMs / 86400000)
+        : candle.time <= exitMs / 1000)
+      : filteredCandles;
+    if (!heldCandles.length) {
       throw new Error(`No Yahoo Finance candles within the trade window for ${trade.symbol}`);
     }
-
-    this.validateStockPriceSanity(trade, filteredCandles);
+    this.validateStockPriceSanity(trade, heldCandles);
     return this.normalizeCandles(filteredCandles);
   }
 

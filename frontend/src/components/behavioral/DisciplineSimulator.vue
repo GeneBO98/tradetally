@@ -79,22 +79,33 @@
                 <input
                   v-model="enabled[rule.key]"
                   class="peer sr-only" type="checkbox" role="switch" :aria-label="rule.label"
-                  @change="trackRuleChange(rule.key)"
+                  @change="trackRuleChange(rule.limitKey || rule.key)"
                 />
                 <span aria-hidden="true" class="switch-track shrink-0"></span>
               </label>
               <p class="text-xs leading-relaxed text-gray-600 dark:text-gray-400">
-                {{ rule.help(limits[rule.key]) }}
+                {{ rule.help(limits[rule.limitKey || rule.key]) }}
                 <span v-if="rule.key === 'skipSameSymbolAfterLoss' && data?.profile?.dominant_symbol_share_pct >= 85">
                   On a single-symbol account, this works like stopping after your first loss of the day.
                 </span>
               </p>
             </div>
             <div class="mt-3 space-y-2">
+              <div v-if="rule.key === 'stopCapMultiplier'" class="segmented w-full" role="group" aria-label="Stop cap mode">
+                <button
+                  v-for="(label, mode) in stopModes"
+                  :key="mode"
+                  type="button"
+                  class="segment flex-1 justify-center"
+                  :class="{ 'segment-active': stopCapMode === mode }"
+                  :aria-pressed="stopCapMode === mode"
+                  @click="changeStopMode(mode)"
+                >{{ label }}</button>
+              </div>
               <select
                 v-if="rule.values"
-                v-model="limits[rule.key]"
-                @change="trackRuleChange(rule.key)"
+                v-model="limits[rule.limitKey || rule.key]"
+                @change="trackRuleChange(rule.limitKey || rule.key)"
                 :aria-label="rule.label + ' limit'"
                 class="input input-sm w-full disabled:opacity-50"
                 :disabled="!enabled[rule.key]"
@@ -112,6 +123,7 @@
                     type="checkbox"
                     :disabled="!enabled[rule.key] || (data?.ready && !hasMaeCoverage)"
                     aria-label="Count winners stopped out intraday (MAE)"
+                    :aria-describedby="hasMaeCoverage ? 'mae-stop-help' : undefined"
                     class="checkbox mt-0.5"
                   />
                   <span>
@@ -120,19 +132,22 @@
                       : 'Count winners that dipped past cap intraday (MAE)' }}
                   </span>
                 </label>
-                <p
-                  v-if="data?.ready"
-                  class="text-xs text-gray-600 dark:text-gray-400"
-                  :class="{ 'opacity-50': !enabled[rule.key] }"
-                >
-                  <template v-if="data.rules.stop_cap_amount == null">
+                <p v-if="hasMaeCoverage" id="mae-stop-help" class="text-xs text-gray-600 dark:text-gray-400">
+                  {{ includeMaeStopouts
+                    ? 'Realistic stop: stops out winners that dipped past your cap before recovering.'
+                    : 'Hindsight only: clips closed losers without stopping out recovering winners.' }}
+                </p>
+                <p v-if="data?.ready" class="text-xs text-gray-600 dark:text-gray-400">
+                  <template v-if="!enabled[rule.key]">Max loss cap is off.</template>
+                  <template v-else-if="!isPercent && !summary.median_loss">
                     No losing trades in this range to cap.
                   </template>
-                  <template v-else-if="hasMaeCoverage">
-                    Total cap: {{ money(data.rules.stop_cap_amount) }}/trade · MAE checked on {{ stopSweep.mae_covered_winners }}/{{ stopSweep.total_winners }} winners
-                  </template>
                   <template v-else>
-                    Total cap: {{ money(data.rules.stop_cap_amount) }}/trade · Enrich stock MAE/MFE to check stopped-out winners
+                    <template v-if="isPercent">Cap varies by position · </template>
+                    <template v-else-if="data.rules.stop_cap_amount != null">Total cap: {{ money(data.rules.stop_cap_amount) }}/trade · </template>
+                    {{ hasMaeCoverage
+                      ? `MAE available on ${stopSweep.mae_covered_winners}/${stopSweep.total_winners} winners`
+                      : 'Enrich stock MAE/MFE to check stopped-out winners' }}
                   </template>
                 </p>
               </template>
@@ -236,7 +251,9 @@
             <!-- Active / Standalone Cap Trade-Off Breakdown -->
             <div class="rounded-lg border border-gray-200 bg-gray-50/70 p-4 dark:border-gray-700 dark:bg-gray-900/40 space-y-2.5">
               <p class="heading-sub">
-                Trade-Off at {{ standaloneStop.enabled_value }}× ({{ money(standaloneStop.cap_amount) }} max/trade)
+                Trade-Off at {{ standaloneStop.mode === 'percent'
+                  ? positionLabel(standaloneStop.enabled_value)
+                  : `${standaloneStop.enabled_value}× (${money(standaloneStop.cap_amount)} max/trade)` }}
               </p>
               <div class="flex items-center justify-between gap-2">
                 <span class="text-gray-600 dark:text-gray-400">
@@ -287,13 +304,13 @@
               <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
                 <tr
                   v-for="pt in stopSweep.points"
-                  :key="pt.multiplier"
-                  :class="isActiveCap(pt.multiplier) ? 'bg-primary-50/50 dark:bg-primary-900/20' : ''"
+                  :key="pointValue(pt)"
+                  :class="isActiveCap(pt) ? 'bg-primary-50/50 dark:bg-primary-900/20' : ''"
                 >
                   <th scope="row" class="table-th px-3 py-2 text-left">
-                    <span>{{ pt.multiplier }}× ({{ money(pt.cap_amount) }})</span>
+                    <span>{{ pt.percent != null ? positionLabel(pt.percent) : `${pt.multiplier}× (${money(pt.cap_amount)})` }}</span>
                     <span
-                      v-if="stopSweep.optimal_stop && stopSweep.optimal_stop.multiplier === pt.multiplier"
+                      v-if="stopSweep.optimal_stop && pointValue(stopSweep.optimal_stop) === pointValue(pt)"
                       class="badge-success ml-2"
                     >Sweet Spot</span>
                   </th>
@@ -307,10 +324,10 @@
                     <button
                       type="button"
                       class="btn-link text-xs"
-                      :disabled="isActiveCap(pt.multiplier)"
-                      @click="applyStopCap(pt.multiplier, 'sweep_table')"
+                      :disabled="isActiveCap(pt)"
+                      @click="applyStopCap(pt, 'sweep_table')"
                     >
-                      {{ isActiveCap(pt.multiplier) ? 'Active' : 'Apply' }}
+                      {{ isActiveCap(pt) ? 'Active' : 'Apply' }}
                     </button>
                   </td>
                 </tr>
@@ -537,6 +554,12 @@ import { diagnosticCards, profileLabel } from './disciplineDiagnostics'
 const props = defineProps({ filters: { type: Object, default: () => ({}) } })
 const { track } = useAnalytics()
 
+const stopModes = { fixed: '$ Fixed', percent: '% Position' }
+const stopCapMode = ref('fixed')
+const isPercent = computed(() => stopCapMode.value === 'percent')
+const stopLimitKey = computed(() => isPercent.value ? 'stopCapPercent' : 'stopCapMultiplier')
+const positionLabel = value => `${value}% of position`
+
 const controls = [
   {
     key: 'lockoutLosses', result: 'daily_loss_lockout',
@@ -548,9 +571,12 @@ const controls = [
   {
     key: 'stopCapMultiplier', result: 'hard_stop_cap',
     label: 'Max Loss Per Trade',
-    values: [1.5, 2, 2.5, 3, 4, 5, 6, 8, 10],
+    get limitKey() { return stopLimitKey.value },
+    get values() { return isPercent.value ? [1, 2, 3, 4, 5, 6, 8, 10] : [1.5, 2, 2.5, 3, 4, 5, 6, 8, 10] },
     describe: n => `${n}× typical loss`,
-    help: n => `Caps total dollar loss on any single trade at ${n}× your median losing trade (via a tighter stop or smaller size).`
+    help: n => isPercent.value
+      ? `Caps loss on each trade at ${n}% of its entry position size (ideal when your trade sizes vary).`
+      : `Caps total dollar loss on any single trade at ${n}× your median losing trade (via a tighter stop or smaller size).`
   },
   {
     key: 'excludeOneOffTickers', result: 'exclude_one_off_tickers',
@@ -578,12 +604,13 @@ const controls = [
   }
 ]
 
-const defaults = { lockoutLosses: 2, stopCapMultiplier: 3, maxTradesPerDay: 5, lockInBigWinMultiplier: 2 }
+const defaults = { lockoutLosses: 2, stopCapMultiplier: 3, stopCapPercent: 3, maxTradesPerDay: 5, lockInBigWinMultiplier: 2 }
 const limits = reactive({ ...defaults })
 const enabled = reactive({})
 const includeMaeStopouts = ref(true)
 
 function setPreset(name) {
+  stopCapMode.value = 'fixed'
   Object.assign(limits, defaults)
   enabled.lockoutLosses = enabled.stopCapMultiplier = name === 'recommended'
   enabled.excludeOneOffTickers = name === 'fomo'
@@ -597,12 +624,21 @@ function preset(name) {
   track('discipline_simulator_preset_applied', { preset: name })
 }
 
-// Only native change events represent individual edits. Presets and CTAs have their own events.
+function changeStopMode(mode) {
+  if (stopCapMode.value === mode) return
+  stopCapMode.value = mode
+  trackRuleChange('stopCapMode')
+}
+
+// Presets and CTAs have their own events. Only send rule choices, never account or trade data.
 function trackRuleChange(rule) {
+  const stopChange = rule === 'stopCapMode' || rule === 'stopCapPercent'
+  const key = stopChange ? 'stopCapMultiplier' : rule
   track('discipline_simulator_rule_changed', {
     rule,
-    enabled: rule === 'includeMaeStopouts' ? includeMaeStopouts.value : enabled[rule],
-    limit: limits[rule] ?? null,
+    enabled: rule === 'includeMaeStopouts' ? includeMaeStopouts.value : enabled[key],
+    limit: limits[stopChange ? stopLimitKey.value : rule] ?? null,
+    ...(stopChange ? { mode: stopCapMode.value } : {}),
     include_mae_stopouts: includeMaeStopouts.value,
     active_rules_count: activeCount.value
   })
@@ -612,26 +648,35 @@ function isolateRule(key) {
   for (const rule of controls) {
     enabled[rule.key] = rule.key === key
     if (rule.key === key && rule.values) {
-      limits[key] = data.value.individual_rules[rule.result].enabled_value
+      const result = data.value.individual_rules[rule.result]
+      if (key === 'stopCapMultiplier') stopCapMode.value = result.mode || 'fixed'
+      limits[rule.limitKey || key] = result.enabled_value
     }
   }
   track('discipline_simulator_lever_isolated', { rule: key })
 }
 
-function applyStopCap(multiplier, source) {
-  enabled.stopCapMultiplier = true
-  limits.stopCapMultiplier = multiplier
-  track('discipline_simulator_stop_applied', { multiplier, source })
-}
+const pointValue = point => point.percent ?? point.multiplier
+const pointMode = point => point.percent != null ? 'percent' : 'fixed'
+const isActiveCap = point => enabled.stopCapMultiplier && stopCapMode.value === pointMode(point) &&
+  limits[stopLimitKey.value] === pointValue(point)
 
-const isActiveCap = multiplier => enabled.stopCapMultiplier && Number(limits.stopCapMultiplier) === Number(multiplier)
+function applyStopCap(point, source) {
+  stopCapMode.value = pointMode(point)
+  enabled.stopCapMultiplier = true
+  limits[stopLimitKey.value] = pointValue(point)
+  track('discipline_simulator_stop_applied', {
+    mode: stopCapMode.value, source,
+    ...(isPercent.value ? { percent: point.percent } : { multiplier: point.multiplier })
+  })
+}
 
 const activeCount = computed(() => controls.filter(rule => enabled[rule.key]).length)
 const anyRuleActive = computed(() => activeCount.value > 0)
 const activePreset = computed(() => {
   if (!activeCount.value) return 'reset'
   if (activeCount.value === 1 && enabled.excludeOneOffTickers) return 'fomo'
-  if (activeCount.value === 2 && enabled.lockoutLosses && enabled.stopCapMultiplier &&
+  if (!isPercent.value && activeCount.value === 2 && enabled.lockoutLosses && enabled.stopCapMultiplier &&
     limits.lockoutLosses === defaults.lockoutLosses && limits.stopCapMultiplier === defaults.stopCapMultiplier) return 'recommended'
   return ''
 })
@@ -650,7 +695,9 @@ const params = computed(() => {
     endDate: endDate || undefined,
     accounts: (Array.isArray(accounts) ? accounts.join(',') : accounts) || undefined,
     lockoutLosses: enabled.lockoutLosses ? limits.lockoutLosses : 0,
-    stopCapMultiplier: enabled.stopCapMultiplier ? limits.stopCapMultiplier : 0,
+    stopCapMode: stopCapMode.value,
+    stopCapPercent: enabled.stopCapMultiplier && isPercent.value ? limits.stopCapPercent : 0,
+    stopCapMultiplier: enabled.stopCapMultiplier && !isPercent.value ? limits.stopCapMultiplier : 0,
     includeMaeStopouts: includeMaeStopouts.value,
     excludeOneOffTickers: enabled.excludeOneOffTickers,
     maxTradesPerDay: enabled.maxTradesPerDay ? limits.maxTradesPerDay : 0,
@@ -691,6 +738,7 @@ const { formatCurrency, formatSignedCurrency } = useCurrencyFormatter()
 const money = value => formatCurrency(value, { currency: currency.value })
 const signed = value => formatSignedCurrency(value, { currency: currency.value })
 const optionLabel = (rule, value) => {
+  if (rule.limitKey === 'stopCapPercent') return positionLabel(value)
   if (rule.key === 'stopCapMultiplier' && data.value?.ready && data.value?.summary?.median_loss > 0) {
     const cap = Math.round(value * data.value.summary.median_loss * 100) / 100
     return `${value}× typical (${money(cap)} max/trade)`
@@ -789,7 +837,8 @@ const impacts = computed(() => {
     let setting = rule.describe?.(result.enabled_value)
     let impactNote = `${result.trades_removed} trades skipped`
     if (rule.key === 'stopCapMultiplier') {
-      if (result.cap_amount != null) setting = `${money(result.cap_amount)} max/trade (${result.enabled_value}×)`
+      if (result.mode === 'percent') setting = positionLabel(result.enabled_value)
+      else if (result.cap_amount != null) setting = `${money(result.cap_amount)} max/trade (${result.enabled_value}×)`
       impactNote = result.winners_stopped_out > 0
         ? `${result.losses_capped} losers capped · ${result.winners_stopped_out} winners stopped`
         : `${result.losses_capped} oversized losses capped`
@@ -812,6 +861,8 @@ const guruStopAdvice = computed(() => {
   const sw = stopSweep.value
   if (!sw) return { boxClass: 'border-gray-200 dark:border-gray-700', headline: '', detail: '' }
   const opt = sw.optimal_stop
+  const percentMode = sw.mode === 'percent'
+  const range = percentMode ? '1%–10% of position' : '1.5×–10×'
   const bestNonStop = impacts.value.find(item => item.key !== 'stopCapMultiplier' && item.delta > 0)
 
   if (!sw.mae_adjusted) {
@@ -829,13 +880,15 @@ const guruStopAdvice = computed(() => {
   }
 
   if (opt) {
-    const alreadyActive = isActiveCap(opt.multiplier)
+    const alreadyActive = isActiveCap(opt)
+    const label = percentMode ? positionLabel(opt.percent) : `${money(opt.cap_amount)}/trade (${opt.multiplier}× typical)`
+    const level = percentMode ? `${opt.percent}%` : `${opt.multiplier}×`
     return {
       boxClass: 'border-green-200 bg-green-50/60 dark:border-green-800 dark:bg-green-900/15',
-      headline: `Your sweet-spot cap: ${money(opt.cap_amount)}/trade (${opt.multiplier}× typical)`,
-      detail: `Across 1.5×–10× caps, ${opt.multiplier}× delivers the highest net gain (${signed(opt.delta_pnl)}): capping ${opt.losses_capped} oversized ${opt.losses_capped === 1 ? 'loser' : 'losers'} while stopping out ${opt.winners_stopped_out} ${opt.winners_stopped_out === 1 ? 'winner' : 'winners'}.`,
-      actionLabel: alreadyActive ? null : `Apply ${money(opt.cap_amount)} Sweet Spot`,
-      action: () => applyStopCap(opt.multiplier, 'sweet_spot')
+      headline: `Your sweet-spot cap: ${label}`,
+      detail: `Across ${range} caps, ${level} delivers the highest net gain (${signed(opt.delta_pnl)}): capping ${opt.losses_capped} oversized ${opt.losses_capped === 1 ? 'loser' : 'losers'} while stopping out ${opt.winners_stopped_out} ${opt.winners_stopped_out === 1 ? 'winner' : 'winners'}.`,
+      actionLabel: alreadyActive ? null : `Apply ${percentMode ? level : money(opt.cap_amount)} Sweet Spot`,
+      action: () => applyStopCap(opt, 'sweet_spot')
     }
   }
 
@@ -843,7 +896,7 @@ const guruStopAdvice = computed(() => {
     return {
       boxClass: 'border-yellow-200 bg-yellow-50/60 dark:border-yellow-800 dark:bg-yellow-900/15',
       headline: 'Tight hard stops choke too many of your winning trades',
-      detail: `Every cap from 1.5× to 10× costs more in stopped-out winners than it saves on losers. Your highest-impact lever isn’t a tighter stop — it’s ${bestNonStop.label} (${signed(bestNonStop.delta)}).`,
+      detail: `None of the tested caps (${range}) improves net P&L. Your highest-impact lever isn’t a tighter stop — it’s ${bestNonStop.label} (${signed(bestNonStop.delta)}).`,
       actionLabel: `Isolate ${bestNonStop.label}`,
       action: () => isolateRule(bestNonStop.key)
     }
@@ -852,7 +905,7 @@ const guruStopAdvice = computed(() => {
   return {
     boxClass: 'border-gray-200 bg-gray-50/70 dark:border-gray-700 dark:bg-gray-900/40',
     headline: 'Tight hard stops hurt your winning trades in this sample',
-    detail: 'Your winning trades routinely absorb deeper intraday drawdowns than 1.5×–10× your median loss before recovering, so a fixed dollar cap reduces net P&L.'
+    detail: `None of the tested caps (${range}) improves net P&L after accounting for winners stopped out before recovery.`
   }
 })
 

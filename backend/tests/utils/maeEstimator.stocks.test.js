@@ -7,6 +7,8 @@ jest.mock('../../src/utils/finnhub', () => ({
   getStockCandles: jest.fn()
 }));
 
+jest.mock('../../src/utils/cache', () => ({}));
+
 jest.mock('../../src/utils/yahooFinance', () => ({
   isEnabled: jest.fn(() => true),
   getYahooSymbol: jest.fn(sym => sym.replace('.', '-').toUpperCase()),
@@ -22,6 +24,8 @@ describe('MAEEstimator stock Yahoo Finance fallback', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     yahooFinance.isEnabled.mockReturnValue(true);
+    const provider = jest.requireActual('../../src/utils/yahooFinance');
+    yahooFinance.effectiveResolution.mockImplementation(provider.effectiveResolution.bind(provider));
   });
 
   test('falls back to Yahoo intraday candles for recent stock trades when Finnhub fails', async () => {
@@ -100,6 +104,72 @@ describe('MAEEstimator stock Yahoo Finance fallback', () => {
       fees: 0
     })).rejects.toThrow(/intraday candles are unavailable/i);
     expect(yahooFinance.fetchCandles).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    [100, 10, /60m candles are too coarse for sub-hour trade/],
+    [100, 45, /60m candles are too coarse for sub-hour trade/],
+    [731, 90, /intraday candles are unavailable/]
+  ])('rejects coarse bars at age %i days for a %i-minute hold before fetching', async (age, minutes, error) => {
+    const start = Date.now() - age * 86400000;
+    await expect(MAEEstimator.getYahooStockCandles({ symbol: 'AAPL' }, start, start + minutes * 60000))
+      .rejects.toThrow(error);
+    expect(yahooFinance.fetchCandles).not.toHaveBeenCalled();
+  });
+
+  test('rejects 15m bars for a 5-minute trade', async () => {
+    yahooFinance.effectiveResolution.mockReturnValue('15');
+    await expect(MAEEstimator.getYahooStockCandles(
+      { symbol: 'AAPL' }, '2026-12-10T14:30:00Z', '2026-12-10T14:35:00Z'
+    )).rejects.toThrow(/15m candles are too coarse for short trade/);
+    expect(yahooFinance.fetchCandles).not.toHaveBeenCalled();
+  });
+
+  test.each([[100, 90, '60'], [100, 60, '60'], [45, 2, '5']])(
+    'allows age %i days and %i-minute hold at %sm resolution', async (age, minutes, resolution) => {
+      const start = Date.now() - age * 86400000;
+      const end = start + minutes * 60000;
+      yahooFinance.fetchCandles.mockResolvedValue([
+        { time: Math.floor(start / 1000), open: 100, high: 104, low: 98, close: 101 }
+      ]);
+      await expect(MAEEstimator.getYahooStockCandles({ symbol: 'AAPL', entry_price: 100, exit_price: 101 }, start, end))
+        .resolves.toEqual({ h: [104], l: [98], c: [101] });
+      expect(yahooFinance.fetchCandles).toHaveBeenCalledWith('AAPL', start, end, resolution, { spanHoldingPeriod: true });
+    }
+  );
+
+  test.each([25, 0])('rejects a mid-hold split even when entry matches (final close %i)', async close => {
+    yahooFinance.effectiveResolution.mockReturnValue('D');
+    yahooFinance.fetchCandles.mockResolvedValue([
+      { time: Date.parse('2022-01-12T14:30:00Z') / 1000, open: 100, high: 101, low: 98, close: 99 },
+      { time: Date.parse('2022-02-08T14:30:00Z') / 1000, open: 26, high: 27, low: 24, close }
+    ]);
+    await expect(MAEEstimator.getYahooStockCandles(
+      { symbol: 'TQQQ', entry_price: 100, exit_price: 102.5 }, '2022-01-12T15:00:00Z', '2022-02-08T20:00:00Z'
+    )).rejects.toThrow(/TQQQ exit price.*possible split/);
+  });
+
+  test('accepts exactly 50% divergence and ignores moves after exit when checking the exit price', async () => {
+    yahooFinance.effectiveResolution.mockReturnValue('1');
+    yahooFinance.fetchCandles.mockResolvedValue([
+      { time: Date.parse('2026-12-10T14:30:00Z') / 1000, open: 100, high: 101, low: 50, close: 50 },
+      { time: Date.parse('2026-12-10T14:32:00Z') / 1000, open: 50, high: 50, low: 40, close: 40 }
+    ]);
+    await expect(MAEEstimator.getYahooStockCandles(
+      { symbol: 'AAPL', entry_price: 100, exit_price: 100, exit_time: '2026-12-10T14:31:00Z' },
+      '2026-12-10T14:30:00Z', '2026-12-10T14:33:00Z'
+    )).resolves.toMatchObject({ c: [50, 40] });
+  });
+
+  test('rejects a post-exit window with no candles during the hold', async () => {
+    yahooFinance.effectiveResolution.mockReturnValue('1');
+    yahooFinance.fetchCandles.mockResolvedValue([
+      { time: Date.parse('2026-12-10T14:32:00Z') / 1000, open: 100, high: 101, low: 99, close: 100 }
+    ]);
+    await expect(MAEEstimator.getYahooStockCandles(
+      { symbol: 'AAPL', entry_price: 100, exit_price: 100, exit_time: '2026-12-10T14:31:00Z' },
+      '2026-12-10T14:30:00Z', '2026-12-10T14:33:00Z'
+    )).rejects.toThrow(/No Yahoo Finance candles within the trade window/);
   });
 
   test('rejects split-mismatched Yahoo stock candles (>50% away from entry price)', async () => {

@@ -178,6 +178,20 @@ test('GET discipline-simulator requires Pro and converts only monetary fields at
       money.has(key) && typeof value === 'number' ? value / 2 : value));
     expect(body).toEqual({ success: true, data: expected, display_currency: 'EUR' });
 
+    const percentOptions = { ...options, stopCapMode: 'percent', stopCapPercent: '3' };
+    const percentSource = service.simulateTrades(trades, percentOptions);
+    const percentExpected = JSON.parse(JSON.stringify(percentSource, (key, value) =>
+      money.has(key) && typeof value === 'number' ? value / 2 : value));
+    run.mockResolvedValueOnce(percentSource);
+    const percentResponse = await request(app).get(path).set('tier', 'pro').query(percentOptions).expect(200);
+    expect(run).toHaveBeenLastCalledWith('me', expect.any(Object), percentOptions);
+    expect(percentResponse.body.data).toEqual(percentExpected);
+    expect(percentResponse.body.data.rules).toMatchObject({ stop_cap_percent: 3, stop_cap_amount: null });
+    expect(percentResponse.body.data.stop_sweep.points[2]).toMatchObject({
+      percent: 3, cap_amount: null, loss_cap_savings: 85, winner_stopout_cost: 65
+    });
+    expect(percentResponse.body.data.stop_sweep.optimal_stop).toMatchObject({ percent: 5, delta_pnl: 75 });
+
     const history = [20, 20, 20, -60, -30, -30].map((pnl, i) => {
       const entry = Date.UTC(2026, 0, 1, i < 3 ? 10 : 12, (i % 3) * 20);
       return {

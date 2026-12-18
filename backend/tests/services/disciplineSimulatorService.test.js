@@ -93,6 +93,63 @@ describe('discipline replay', () => {
     expect(maeOff.summary).toMatchObject({ simulated_pnl: 50, delta_pnl: 170, winners_stopped_out: 0, winner_stopout_cost: 0 });
   });
 
+  test('percent caps use each entry size, skip missing notional and apply the same MAE rule throughout the sweep', () => {
+    const trades = rows([-200, -200, 80, 40, -100]).map((trade, i) => ({
+      ...trade, entry_price: 100, quantity: [10, 200, 10, 200, null][i], mae: [200, 200, 50, 50, 100][i]
+    }));
+    const options = { lockoutLosses: 0, stopCapMode: 'percent', stopCapMultiplier: 10 };
+    const result = simulateTrades(trades, options);
+    expect(result.rules).toMatchObject({ stop_cap_mode: 'percent', stop_cap_percent: 3, stop_cap_amount: null });
+    const impact = {
+      simulated_pnl: -320, delta_pnl: 60, losses_capped: 1, loss_cap_savings: 170,
+      winners_stopped_out: 1, winner_stopout_cost: 110, flipped_profitable: false
+    };
+    expect(result.summary).toMatchObject({ actual_pnl: -380, ...impact });
+    expect(result.individual_rules.hard_stop_cap).toEqual({
+      mode: 'percent', enabled_value: 3, cap_amount: null, ...impact
+    });
+    const sweep = result.stop_sweep;
+    expect(sweep.mode).toBe('percent');
+    expect(sweep.points.map(p => p.percent)).toEqual([1, 2, 3, 4, 5, 6, 8, 10]);
+    expect(sweep.points[2]).toEqual({ percent: 3, multiplier: null, cap_amount: null, ...impact });
+    expect(sweep.optimal_stop).toEqual(sweep.points[4]);
+    expect(sweep.optimal_stop).not.toBe(sweep.points[4]);
+    expect(sweep.optimal_stop).toMatchObject({ percent: 5, delta_pnl: 150, winners_stopped_out: 0 });
+    const hindsight = simulateTrades(trades, { ...options, includeMaeStopouts: false });
+    expect(hindsight.summary).toMatchObject({ simulated_pnl: -210, winners_stopped_out: 0 });
+    expect(hindsight.stop_sweep.optimal_stop).toMatchObject({ percent: 1, delta_pnl: 190 });
+    const disabled = simulateTrades(trades, { ...options, stopCapPercent: '0' });
+    expect(disabled.summary).toMatchObject({ delta_pnl: 0, trades_affected: 0 });
+    expect(disabled.individual_rules.hard_stop_cap).toEqual(result.individual_rules.hard_stop_cap);
+  });
+
+  test('percent stops still check winners with no median loss and respect instrument multipliers', () => {
+    const trades = rows([10, 20, 30, 40, 50]).map(trade => ({ ...trade, entry_price: 10, quantity: 10, mae: 4 }));
+    const options = { ...off, stopCapMode: 'percent', stopCapPercent: '2.5' };
+    const winners = simulateTrades(trades, options);
+    expect(winners.summary).toMatchObject({ median_loss: 0, winners_stopped_out: 5, simulated_pnl: -12.5 });
+    expect(winners.stop_sweep.points[3]).toMatchObject({ percent: 4, winners_stopped_out: 0 });
+    expect(winners.stop_sweep.optimal_stop).toBeNull();
+    Object.assign(trades[0], { instrument_type: 'option', contract_size: 100, pnl: -500 });
+    Object.assign(trades[1], { instrument_type: 'future', point_value: 50, pnl: -500 });
+    expect(simulateTrades(trades, options).summary).toMatchObject({ losses_capped: 2, loss_cap_savings: 625 });
+  });
+
+  test.each([['0.1', 0.5], ['50', 25], ['invalid', 3], ['0', 0]])('normalizes percent setting %s', (input, expected) => {
+    expect(simulateTrades([], { stopCapMode: 'percent', stopCapPercent: input }).rules.stop_cap_percent).toBe(expected);
+  });
+
+  test('omitted or unknown stop mode keeps the fixed sweep and ignores percentages', () => {
+    const trades = rows([-5, -10, -20, -200, 100]);
+    const result = simulateTrades(trades, { lockoutLosses: 0 });
+    for (const stopCapMode of ['fixed', 'other']) {
+      expect(simulateTrades(trades, { lockoutLosses: 0, stopCapMode, stopCapPercent: 12 })).toEqual(result);
+    }
+    expect(result.stop_sweep.mode).toBe('fixed');
+    expect(result.stop_sweep.points.map(p => p.multiplier)).toEqual([1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]);
+    expect(result.individual_rules.hard_stop_cap).toMatchObject({ mode: 'fixed', cap_amount: 45 });
+  });
+
   test('a MAE-stopped winner counts as a realized loss toward daily loss lockout', () => {
     // On day 1: trade 1 loses (-10), trade 2 was a +80 winner with MAE=50 (>30 cap -> becomes -30 loss),
     // so trade 3 (+50) on the same day is skipped by a 2-loss daily lockout!
