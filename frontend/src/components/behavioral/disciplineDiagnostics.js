@@ -28,7 +28,7 @@ function sessionCard(session, fatigue, signed) {
   const cliff = fatigue?.cliff_bucket
   if (session) {
     groups.push({
-      title: 'Time of Day', label: 'Entry window', empty: 'No entry times recorded.',
+      title: 'Time of Day', label: 'Entry window',
       rows: session.windows.map(row => ({
         ...row, highlight: row.key === best?.key ? 'Best' : row.key === worst?.key ? 'Worst' : null
       }))
@@ -58,7 +58,7 @@ function behaviorCard(wins, sizing, money, signed) {
     const notes = []
     if (big?.trades && wins.big_win_threshold != null) {
       notes.push(`Entries after wins of ${money(wins.big_win_threshold)} or more averaged ${signed(big.avg_pnl)}.`)
-      if (big.total_pnl < 0) notes.push('Try Lock In Big Wins at 2× to see how ending the session there would have changed your result.')
+      if (big.total_pnl < 0) notes.push('Try Stop After a Big Win at 2× to see how ending the session there would have changed your result.')
     } else {
       notes.push('No entries followed a big win in this period.')
     }
@@ -86,7 +86,7 @@ function behaviorCard(wins, sizing, money, signed) {
       rows: labeledRows(sizing, { sized_up: 'Sized up ≥1.5×', same_size: 'Same size', sized_down: 'Sized down ≤0.67×' })
     })
   }
-  return { title: 'Euphoria, First-Trade Anchor & Post-Loss Sizing', groups }
+  return { title: 'Wins and position sizing', groups }
 }
 
 function holdCard(hold, profile) {
@@ -98,7 +98,7 @@ function holdCard(hold, profile) {
   ]
   if (hold.loss_to_win_ratio != null) metrics.push({ label: 'Loss-to-win hold ratio', value: `${hold.loss_to_win_ratio}×` })
   if (capture != null) metrics.push({
-    label: 'Median MFE Capture', value: `${capture}%`, detail: `Share of peak open profit across ${hold.mfe_capture_winners} winners`
+    label: 'Median share of peak profit kept', value: `${capture}%`, detail: `Share of peak open profit across ${hold.mfe_capture_winners} winners`
   })
   if (runners != null) metrics.push({
     label: 'Ran another +100% after exit', value: `${runners}%`,
@@ -119,7 +119,7 @@ function holdCard(hold, profile) {
     }
   }
   return {
-    title: 'Hold-Time Asymmetry & Exit Timing', metrics,
+    title: 'Holding time and exits', metrics,
     note: notes.join(' ') || 'Compare holds within the same setup to see whether your exit timing matches your plan.'
   }
 }
@@ -137,7 +137,7 @@ function optionsCard(options, signed) {
     title: 'Options Breakdown: Direction, DTE & Overnight', note,
     groups: [
       { title: 'Direction', label: 'Position', rows: labeledRows(options.by_direction, { long: 'Long Options', short: 'Short Options' }) },
-      { title: 'Days to Expiration', label: 'DTE at entry', rows: dte, empty: 'No valid expiration dates recorded.' },
+      { title: 'Days to Expiration', label: 'DTE at entry', rows: dte },
       { title: 'Intraday vs. Overnight', label: 'Hold', rows: labeledRows(options.by_hold, { intraday: 'Intraday', overnight: 'Overnight' }) }
     ]
   }
@@ -151,5 +151,9 @@ export function diagnosticCards(diagnostics, money, signed, profile) {
   if (wins || sizing) cards.push(behaviorCard(wins, sizing, money, signed))
   if (hold?.available || hold?.mfe_capture_winners >= 3 || hold?.post_exit_winners >= 5) cards.push(holdCard(hold, profile))
   if (options?.available) cards.push(optionsCard(options, signed))
-  return cards
+  for (const card of cards) {
+    if (card.groups) card.groups = card.groups.filter(group => group.rows.some(row => row.trades > 0))
+    if (card.metrics) card.metrics = card.metrics.filter(metric => metric.value !== '—')
+  }
+  return cards.filter(card => card.groups?.length || card.metrics?.length)
 }

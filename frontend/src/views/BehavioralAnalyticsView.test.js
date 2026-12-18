@@ -25,7 +25,7 @@ async function render(hasAccess, query = {}) {
   })
   await router.replace({ name: 'behavioral-analytics', query })
   expect(router.currentRoute.value.name).toBe('behavioral-analytics')
-  const wrapper = shallowMount(BehavioralAnalyticsView, { global: { plugins: [createPinia(), router] } })
+  const wrapper = shallowMount(BehavioralAnalyticsView, { global: { plugins: [createPinia(), router], stubs: { teleport: true } } })
   await flushPromises()
   return wrapper
 }
@@ -41,6 +41,36 @@ describe('discipline simulator tab', () => {
     expect(wrapper.findComponent({ name: 'ProUpgradePrompt' }).exists()).toBe(!hasAccess)
     if (!hasAccess) expect(api.get.mock.calls).toEqual([['/features/check/behavioral_analytics']])
     wrapper.unmount()
+  })
+
+  it('opens the shared popout on demand, applies the period and keeps the selected range visible', async () => {
+    localStorage.removeItem('behavioralAnalyticsFilters')
+    const wrapper = await render(true, { tab: 'simulator' })
+    const trigger = wrapper.get('button[aria-haspopup="dialog"]')
+    const bar = wrapper.getComponent({ name: 'StickyFilterBar' })
+    const panel = () => wrapper.getComponent({ name: 'TradeFilters' })
+    expect(wrapper.text()).toContain('All time')
+    expect(wrapper.text()).not.toContain('Analyze Historical Trades')
+    expect(trigger.attributes('aria-expanded')).toBe('false')
+    expect(bar.props('overlayOpen')).toBe(false)
+    expect(panel().props('periodOnly')).toBe(true)
+    expect(bar.props('compactOverlay')).toBe(true)
+    await trigger.trigger('click')
+    expect(bar.props('overlayOpen')).toBe(true)
+    panel().vm.$emit('filter', { startDate: '2026-03-01', endDate: '2026-03-15', accounts: 'A', symbol: 'XYZ' })
+    await flushPromises()
+    expect(bar.props('overlayOpen')).toBe(false)
+    expect(wrapper.text()).toContain('Mar 1 - Mar 15, 2026')
+    const scope = { startDate: '2026-03-01', endDate: '2026-03-15', accounts: 'A' }
+    expect(bar.props('filters')).toEqual(scope)
+    expect(wrapper.getComponent({ name: 'DisciplineSimulator' }).props('filters')).toEqual(scope)
+    await router.replace({ query: { tab: 'overview' } })
+    await flushPromises()
+    expect(panel().props('periodOnly')).toBe(false)
+    expect(bar.props('compactOverlay')).toBe(false)
+    expect(wrapper.text()).toContain('Analyze Historical Trades')
+    wrapper.unmount()
+    localStorage.removeItem('behavioralAnalyticsFilters')
   })
 
   it('resolves access before counting a direct link and ignores unrelated query changes', async () => {

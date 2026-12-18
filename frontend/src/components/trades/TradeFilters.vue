@@ -1,8 +1,8 @@
 <template>
   <div class="space-y-4">
     <!-- Basic filters always visible -->
-    <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-      <div>
+    <div class="grid grid-cols-1 gap-4 sm:grid-cols-2" :class="{ 'lg:grid-cols-4': !periodOnly }">
+      <div v-if="!periodOnly">
         <label for="symbol" class="label">Symbol</label>
         <SymbolAutocomplete
           id="symbol"
@@ -20,7 +20,13 @@
         </label>
       </div>
 
-      <div v-if="!hideTimePeriod">
+      <label v-if="periodOnly" class="sm:col-span-2">
+        <span class="label">Time Period</span>
+        <select class="input" :value="selectedPeriod" @change="selectTimePeriod($event.target.value)">
+          <option v-for="option in timePeriodOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
+        </select>
+      </label>
+      <div v-else-if="!hideTimePeriod">
         <label class="label">Time Period</label>
         <div class="relative" data-dropdown="timePeriod">
           <button
@@ -69,7 +75,7 @@
         />
       </div>
 
-      <div>
+      <div v-if="!periodOnly">
         <label class="label">Strategy</label>
         <div class="relative" data-dropdown="strategy">
           <button
@@ -123,7 +129,7 @@
         </div>
       </div>
 
-      <div>
+      <div v-if="!periodOnly">
         <label class="label">Setup</label>
         <div class="relative" data-dropdown="setup">
           <button
@@ -196,7 +202,7 @@
     />
 
     <!-- Second Row of Basic Filters -->
-    <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+    <div v-if="!periodOnly" class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
       <div>
         <label class="label">Trade Status</label>
         <div class="relative" data-dropdown="status">
@@ -303,7 +309,7 @@
     </div>
 
     <!-- Advanced filters toggle -->
-    <div class="pt-2">
+    <div v-if="!periodOnly" class="pt-2">
       <button
         type="button"
         @click.stop.prevent="showAdvanced = !showAdvanced"
@@ -324,13 +330,13 @@
     </div>
 
     <!-- Advanced filters (collapsible, Pro only) -->
-    <div v-if="showAdvanced && showProLock" class="border-t border-gray-200 dark:border-gray-700 pt-4">
+    <div v-if="!periodOnly && showAdvanced && showProLock" class="border-t border-gray-200 dark:border-gray-700 pt-4">
       <ProUpgradePrompt
         variant="compact"
         description="Filter by sector, price, quantity, P&L, hold time, broker, day of week, market session, and quality grade with Pro."
       />
     </div>
-    <div v-else-if="showAdvanced && isProUser" class="border-t border-gray-200 dark:border-gray-700 pt-4 space-y-6">
+    <div v-else-if="!periodOnly && showAdvanced && isProUser" class="border-t border-gray-200 dark:border-gray-700 pt-4 space-y-6">
       <!-- Range Filters and Timing & Options - Side by Side -->
       <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <!-- Range Filters Group -->
@@ -796,7 +802,8 @@
     </div>
 
     <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-      <div class="min-h-[1.25rem]">
+      <span v-if="periodOnly" class="text-data-secondary">Accounts follow the global selector.</span>
+      <div v-else class="min-h-[1.25rem]">
         <div
           v-if="filters.importId"
           class="callout-info inline-flex items-center gap-2"
@@ -815,7 +822,8 @@
         </div>
       </div>
       <div class="flex space-x-3">
-        <button @click="resetFilters" class="btn-secondary">
+        <button v-if="periodOnly" @click="selectedPeriod = 'all'; applyFilters()" class="btn-secondary">All time</button>
+        <button v-else @click="resetFilters" class="btn-secondary">
           Reset
         </button>
         <button @click="applyFilters" class="btn-primary">
@@ -858,7 +866,9 @@ const props = defineProps({
   // passes this because its header already has a dedicated quick-range
   // selector and intentionally ignores date filters from this panel, so the
   // duplicate (non-functional) date picker only caused confusion (issue #350).
-  hideTimePeriod: { type: Boolean, default: false }
+  hideTimePeriod: { type: Boolean, default: false },
+  // The simulator accepts only dates and the global account. Keep other saved filters intact.
+  periodOnly: { type: Boolean, default: false }
 })
 const emit = defineEmits(['filter'])
 const route = useRoute()

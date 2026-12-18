@@ -65,7 +65,8 @@
       @click.self="closeOverlay"
     >
       <div
-        class="modal-panel mx-auto w-full max-w-5xl"
+        class="modal-panel mx-auto w-full"
+        :class="compactOverlay ? 'max-w-lg' : 'max-w-5xl'"
         role="dialog"
         aria-modal="true"
         aria-labelledby="sticky-filter-overlay-title"
@@ -108,6 +109,7 @@ const props = defineProps({
   // false: clicking Filters emits `open` and the page shows its own modal
   overlay: { type: Boolean, default: false },
   overlayOpen: { type: Boolean, default: false },
+  compactOverlay: { type: Boolean, default: false },
   emptyLabel: { type: String, default: 'All trades' }
 })
 
