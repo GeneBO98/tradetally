@@ -1,4 +1,24 @@
 {
+  "tastytrade_occ_cases": [
+    {
+      "description": "only the strike is missing",
+      "columns": { "Root Symbol": "IBM", "Underlying Symbol": "IBM", "Expiration Date": "2/20/26", "Call or Put": "C" },
+      "option_type": "call",
+      "strike_price": 265
+    },
+    {
+      "description": "lowercase unpadded contract",
+      "columns": { "Symbol": "ibm260220c00265500" },
+      "option_type": "call",
+      "strike_price": 265.5
+    },
+    {
+      "description": "legacy put default when neither source identifies the side",
+      "columns": { "Symbol": "IBM", "Underlying Symbol": "IBM", "Expiration Date": "2/20/26", "Strike Price": "265" },
+      "option_type": "put",
+      "strike_price": 265
+    }
+  ],
   "questrade_partial_close": {
     "executions": [
       { "entry_time": "2025-12-01T10:00:00Z", "entry_price": 10, "quantity": 100, "side": "long", "commission": 1 },

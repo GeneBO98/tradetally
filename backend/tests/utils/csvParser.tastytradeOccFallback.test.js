@@ -44,6 +44,19 @@ function roundTrip(overrides = {}) {
 }
 
 describe('tastytrade CSV option metadata fallback from the OCC symbol', () => {
+  const cases = require('../../../tests/fixtures/trading-calculation-contracts.json').tastytrade_occ_cases;
+
+  test.each(cases)('$description', async ({ columns, option_type, strike_price }) => {
+    const trades = await parseTastytradeTransactions(roundTrip(columns), {}, {});
+
+    expect(trades).toHaveLength(1);
+    expect(trades[0]).toMatchObject({
+      underlyingSymbol: 'IBM',
+      optionType: option_type,
+      strikePrice: strike_price
+    });
+  });
+
   test('a call with blank option columns is imported as a call', async () => {
     const trades = await parseTastytradeTransactions(roundTrip(), {}, {});
 
