@@ -41,6 +41,27 @@ describe('Generic CSV fractional share round trips', () => {
     }
   });
 
+  test.each([
+    ['long', 'Buy', 'Sell', '210'],
+    ['short', 'Sell', 'Buy', '190']
+  ])('adds to and closes a stored %s with decimal strings', async (side, add, close, price) => {
+    const existing = {
+      AAPL: {
+        side, quantity: '0.1', entryPrice: '200', entryTime: '2025-11-14T09:30:00',
+        commission: '0.25', fees: '0.05', executions: []
+      }
+    };
+    const trades = await parseGenericTransactions([
+      row(add, '0.2', '200', '2025-11-14 10:00:00'),
+      row(close, '0.3', price, '2025-11-14 10:05:00')
+    ], existing, null, context());
+
+    expect(trades).toHaveLength(1);
+    expect(trades[0].exitTime).toBeTruthy();
+    expect(trades[0].quantity).toBeCloseTo(0.3, 8);
+    expect(trades[0].pnl).toBeCloseTo(2.7, 8);
+  });
+
   test('closes a long position built from fractional fills', async () => {
     const trades = await parseGenericTransactions([
       row('Buy', '0.1', '200.00', '2025-11-14 10:00:00'),
