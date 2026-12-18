@@ -768,12 +768,16 @@ class JobQueue {
    * number of newly created/imported trades).
    */
   async enqueueMAERecalc(userId, { batchSize = 5, maxTrades = 50, importId = null, includePostExit = false } = {}) {
-    // Only the generic user-wide sweep dedupes; import-scoped jobs (importId /
-    // includePostExit) cover different work and always insert.
+    // Only the generic user-wide root sweep dedupes; import-scoped jobs and
+    // already-paginated cursor follow-ups cover different work.
     if (!importId && !includePostExit) {
       const existing = await db.query(
         `SELECT 1 FROM job_queue
-         WHERE type = 'mae_recalc' AND user_id = $1 AND status = 'pending'
+         WHERE type = 'mae_recalc'
+           AND user_id = $1
+           AND status = 'pending'
+           AND (data->>'importId') IS NULL
+           AND (data->>'cursorId') IS NULL
          LIMIT 1`,
         [userId]
       );
@@ -789,7 +793,19 @@ class JobQueue {
     const AnalyticsCache = require('../services/analyticsCache');
     const { resolvePostExitWindow } = require('./postExitWindow');
     const TierService = require('../services/tierService');
-    const { userId, batchSize = 5, maxTrades = 50, importId = null, includePostExit = false } = data;
+    const {
+      userId,
+      batchSize = 5,
+      maxTrades = 50,
+      importId = null,
+      includePostExit = false,
+      cursorEntryTime = null,
+      cursorId = null,
+      batchesRun = 0,
+      maxBatches = 20,
+      consecutiveEmptyBatches = 0,
+      maxEmptyBatches = 4
+    } = data;
 
     // MAE/MFE is a Pro feature and every recalc hits market-data APIs, so
     // stop (without re-enqueueing) for users who are not currently Pro.
@@ -799,6 +815,8 @@ class JobQueue {
       return { message: 'MAE recalc skipped: user is not Pro', skipped: true };
     }
 
+    const limit = Math.max(1, parseInt(maxTrades, 10) || 50);
+
     // Post-exit windows are only computed when the enqueue site asks for them
     // (import backfill scoped by importId). A user-wide post-exit sweep would
     // fire candle-API calls for every historical trade that predates the
@@ -807,7 +825,9 @@ class JobQueue {
     let pendingCondition = `
       user_id = $1
       AND entry_time IS NOT NULL AND exit_time IS NOT NULL
+      AND exit_time > entry_time
       AND entry_price IS NOT NULL AND exit_price IS NOT NULL
+      AND entry_price > 0 AND exit_price > 0
       AND pnl IS NOT NULL
     `;
     if (importId) {
@@ -818,16 +838,26 @@ class JobQueue {
       ? ` AND (mae IS NULL OR mfe IS NULL OR post_exit_mae IS NULL OR post_exit_mfe IS NULL)`
       : ` AND (mae IS NULL AND mfe IS NULL)`;
 
+    // Keyset pagination prevents un-enrichable newest trades (delisted tickers,
+    // expired intraday candle windows) from blocking older enrichable trades.
+    let pageCondition = pendingCondition;
+    const pageParams = [...params];
+    if (cursorEntryTime && cursorId) {
+      const timeIdx = pageParams.push(cursorEntryTime);
+      const idIdx = pageParams.push(cursorId);
+      pageCondition += ` AND (entry_time < $${timeIdx} OR (entry_time = $${timeIdx} AND id < $${idIdx}))`;
+    }
+
     const result = await db.query(
       `SELECT id, symbol, entry_time, exit_time, entry_price, exit_price, side,
               pnl, commission, fees, quantity, instrument_type, point_value,
               underlying_asset, contract_size, mae, mfe,
               post_exit_mae, post_exit_mfe, post_exit_window_override_minutes
        FROM trades
-       WHERE ${pendingCondition}
-       ORDER BY entry_time DESC
-       LIMIT ${parseInt(maxTrades, 10) || 50}`,
-      params
+       WHERE ${pageCondition}
+       ORDER BY entry_time DESC, id DESC
+       LIMIT ${limit}`,
+      pageParams
     );
     const trades = result.rows;
 
@@ -889,15 +919,36 @@ class JobQueue {
       await AnalyticsCache.invalidate(userId);
     }
 
-    // Continue in a follow-up job while progress is being made
-    if (updated > 0) {
+    // Advance past this page with a keyset cursor so un-enrichable trades never
+    // block older trades or get re-attempted in the same sweep.
+    const nextBatchesRun = batchesRun + 1;
+    const nextEmptyBatches = updated > 0 ? 0 : consecutiveEmptyBatches + 1;
+    if (trades.length === limit && nextBatchesRun < maxBatches && nextEmptyBatches < maxEmptyBatches) {
+      const lastTrade = trades[trades.length - 1];
+      const nextParams = [...params, lastTrade.entry_time, lastTrade.id];
+      const nextTimeIdx = params.length + 1;
+      const nextIdIdx = params.length + 2;
       const remaining = await db.query(
-        `SELECT COUNT(*)::int AS n FROM trades WHERE ${pendingCondition}`,
-        params
+        `SELECT COUNT(*)::int AS n FROM trades
+         WHERE ${pendingCondition}
+           AND (entry_time < $${nextTimeIdx} OR (entry_time = $${nextTimeIdx} AND id < $${nextIdIdx}))`,
+        nextParams
       );
       if (remaining.rows[0].n > 0) {
-        await this.addJob('mae_recalc', { userId, batchSize, maxTrades, importId, includePostExit }, 4, userId);
-        logger.logImport(`MAE recalc: ${remaining.rows[0].n} trades remaining for user ${userId}, re-enqueued`);
+        await this.addJob('mae_recalc', {
+          userId,
+          batchSize,
+          maxTrades: limit,
+          importId,
+          includePostExit,
+          cursorEntryTime: lastTrade.entry_time,
+          cursorId: lastTrade.id,
+          batchesRun: nextBatchesRun,
+          maxBatches,
+          consecutiveEmptyBatches: nextEmptyBatches,
+          maxEmptyBatches
+        }, 4, userId);
+        logger.logImport(`MAE recalc: ${remaining.rows[0].n} older trades remaining for user ${userId}, enqueued next page`);
       }
     }
 
