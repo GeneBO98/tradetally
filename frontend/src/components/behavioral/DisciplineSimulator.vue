@@ -341,6 +341,32 @@
                 </tbody>
               </table>
             </div>
+            <section v-if="reentry" class="mt-4 border-t border-gray-200 pt-4 dark:border-gray-700">
+              <h4 class="heading-sub">After a Loss: Same Ticker vs. Switching</h4>
+              <p class="mt-1 text-sm text-gray-700 dark:text-gray-300">{{ reentrySummary }}</p>
+              <div class="mt-4 overflow-x-auto">
+                <table class="w-full text-right text-sm">
+                  <thead class="table-head">
+                    <tr>
+                      <th class="table-th px-3 py-2 text-left">Post-Loss Target</th>
+                      <th class="table-th px-3 py-2">Trades</th>
+                      <th class="table-th px-3 py-2">Win Rate</th>
+                      <th class="table-th px-3 py-2">Avg P&amp;L</th>
+                      <th class="table-th px-3 py-2">Total P&amp;L</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
+                    <tr v-for="{ label, stats } in reentryRows" :key="label">
+                      <th scope="row" class="table-th px-3 py-2 text-left">{{ label }}</th>
+                      <td class="px-3 py-2">{{ stats.trades }}</td>
+                      <td class="px-3 py-2">{{ rate(stats.win_rate, stats.trades) }}</td>
+                      <td class="px-3 py-2" :class="tone(stats.avg_pnl)">{{ stats.trades ? signed(stats.avg_pnl) : '—' }}</td>
+                      <td class="px-3 py-2" :class="tone(stats.total_pnl)">{{ stats.trades ? signed(stats.total_pnl) : '—' }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
           </div>
         </article>
 
@@ -792,6 +818,34 @@ const tiltSummary = computed(() => {
     return `After 2+ losses in a row, your win rate is ${t.after_two_plus_losses.win_rate}% (avg ${signed(t.after_two_plus_losses.avg_pnl)}/trade) vs. ${refBucket.win_rate}% ${refName}.`
   }
   return `You stay composed after 2+ losses in a row (${t.after_two_plus_losses.win_rate}% win rate, avg ${signed(t.after_two_plus_losses.avg_pnl)}/trade).`
+})
+
+const reentry = computed(() => diagnostics.value.post_loss_reentry)
+const reentryRows = computed(() => [
+  { label: 'Same ticker as the loss', stats: reentry.value.same_symbol },
+  { label: 'Switched to a different ticker', stats: reentry.value.different_symbol }
+])
+
+const reentrySummary = computed(() => {
+  const { same_symbol: same, different_symbol: switched } = reentry.value
+  if (same.trades + switched.trades === 0) {
+    return 'No trades entered after a closed loss in this period.'
+  }
+  if (same.trades < 3 || switched.trades < 3) {
+    return 'Not enough trades to compare yet — each group needs at least 3 post-loss trades.'
+  }
+
+  const comparison = `${signed(same.avg_pnl)} per trade (${same.win_rate}% win rate, ${signed(same.total_pnl)} total) ` +
+    `vs. ${signed(switched.avg_pnl)} per trade (${switched.win_rate}% win rate) when switching`
+  // Rates arrive in tenths of a percentage point. Keep exact five-point gaps at the threshold.
+  const winRateGap = Math.round((switched.win_rate - same.win_rate) * 10) / 10
+  if (same.avg_pnl < switched.avg_pnl && (same.avg_pnl < 0 || winRateGap >= 5)) {
+    return `Watch for revenge trading — same-ticker re-entries averaged ${comparison}.`
+  }
+  if (same.avg_pnl >= 0 && same.avg_pnl >= switched.avg_pnl) {
+    return `You stayed composed on same-ticker re-entries, averaging ${comparison}.`
+  }
+  return `Same-ticker re-entries averaged ${comparison}.`
 })
 
 const focus = computed(() => diagnostics.value.ticker_focus)

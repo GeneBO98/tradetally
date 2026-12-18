@@ -161,6 +161,10 @@ test('GET discipline-simulator requires Pro and converts only monetary fields at
       ...options, startDate: '2026-01-01', endDate: '2026-01-31', accounts: 'a,b'
     }).expect(200);
     expect(run).toHaveBeenCalledWith('me', { startDate: '2026-01-01', endDate: '2026-01-31', accounts: ['a', 'b'] }, options);
+    expect(body.data.diagnostics.post_loss_reentry).toEqual({
+      same_symbol: { trades: 3, win_rate: 33.3, avg_pnl: 26.67 / 2, total_pnl: 40 },
+      different_symbol: { trades: 1, win_rate: 100, avg_pnl: 20, total_pnl: 20 }
+    });
     const money = new Set([
       'actual_pnl', 'simulated_pnl', 'delta_pnl', 'daily_pnl', 'cumulative_pnl', 'actual_avg_win', 'actual_avg_loss',
       'median_loss', 'stop_cap_amount', 'cap_amount', 'loss_cap_savings', 'winner_stopout_cost',

@@ -166,21 +166,33 @@ function computeDiagnostics(trades, options = {}) {
 
 function diagnostics({ days, symbols, median }) {
   const tilt = { fresh_day: stats(), after_win: stats(), after_one_loss: stats(), after_two_plus_losses: stats() };
+  const postLossSameSymbol = stats(), postLossDiffSymbol = stats();
   const core = stats(), oneOff = stats(), noted = stats(), unnoted = stats();
   let worst = 0, best = 0, grossLoss = 0, outliers = 0, outlierLoss = 0;
   let analyzed = 0, green = 0, half = 0, full = 0;
   for (const { events } of days) {
+    const streakSymbols = new Set();
     let streak = 0;
     let previousWin = false;
     for (const { trade: { pnl, row, validMfe }, exit } of events) {
       if (exit) {
-        streak = pnl < 0 ? streak + 1 : 0;
-        previousWin = pnl > 0;
+        if (pnl < 0) {
+          streak++;
+          previousWin = false;
+          streakSymbols.add(row.symbol);
+        } else {
+          streak = 0;
+          previousWin = pnl > 0;
+          streakSymbols.clear();
+        }
         continue;
       }
       const prior = streak >= 2 ? tilt.after_two_plus_losses : streak === 1 ? tilt.after_one_loss
         : previousWin ? tilt.after_win : tilt.fresh_day;
       record(prior, pnl);
+      if (streak >= 1) {
+        record(streakSymbols.has(row.symbol) ? postLossSameSymbol : postLossDiffSymbol, pnl);
+      }
       record(row.has_notes ? noted : unnoted, pnl);
       if (symbols.get(row.symbol) >= 5) record(core, pnl);
       if (symbols.get(row.symbol) <= 2) record(oneOff, pnl);
@@ -206,6 +218,10 @@ function diagnostics({ days, symbols, median }) {
   const unnotedRate = percent(unnoted.wins, unnoted.trades);
   return {
     tilt_spiral: Object.fromEntries(Object.entries(tilt).map(([key, value]) => [key, bucket(value)])),
+    post_loss_reentry: {
+      same_symbol: bucket(postLossSameSymbol),
+      different_symbol: bucket(postLossDiffSymbol)
+    },
     ticker_focus: {
       unique_symbols: symbols.size,
       top_three_share_pct: percent(counts.slice(0, 3).reduce((a, b) => a + b, 0), total),

@@ -33,11 +33,17 @@ describe('discipline replay', () => {
   test('a position still open at entry cannot trigger a lockout or a tilt streak', () => {
     const trades = rows([-10, 5, -10, 8, 10]);
     trades[0].exit_time = '2026-04-01T10:03:15Z';
+    trades[2].symbol = 'B';
     trades[3].exit_time = '2026-04-01T10:04:30Z';
     const result = simulateTrades(trades);
     expect(result.summary.trades_removed).toBe(1);
     expect(result.diagnostics.tilt_spiral.fresh_day.trades).toBe(2);
     expect(result.diagnostics.tilt_spiral.after_two_plus_losses.trades).toBe(1);
+    // Only B has closed at a loss by 10:03. A joins the streak before the 10:04 entry.
+    expect(result.diagnostics.post_loss_reentry).toEqual({
+      same_symbol: { trades: 1, win_rate: 100, avg_pnl: 10, total_pnl: 10 },
+      different_symbol: { trades: 1, win_rate: 100, avg_pnl: 8, total_pnl: 8 }
+    });
   });
 
   test('uses midpoint median, caps strictly above the limit and flips profitable', () => {
@@ -164,6 +170,29 @@ describe('discipline replay', () => {
 });
 
 describe('baseline diagnostics', () => {
+  test('partitions every post-loss entry by all losing tickers in the current streak', () => {
+    const symbols = ['AAPL', 'NVDA', 'AAPL', 'MSFT', 'NVDA', 'TSLA', 'NVDA'];
+    const trades = rows([-10, -20, -30, -10, 40, -5, 15]).map((row, i) => ({ ...row, symbol: symbols[i] }));
+    const { tilt_spiral, post_loss_reentry } = computeDiagnostics(trades.reverse());
+    // The NVDA win clears the streak, so the final NVDA entry is a switch from TSLA.
+    expect(post_loss_reentry).toEqual({
+      same_symbol: { trades: 2, win_rate: 50, avg_pnl: 5, total_pnl: 10 },
+      different_symbol: { trades: 3, win_rate: 33.3, avg_pnl: -5, total_pnl: -15 }
+    });
+    expect(post_loss_reentry.same_symbol.trades + post_loss_reentry.different_symbol.trades)
+      .toBe(tilt_spiral.after_one_loss.trades + tilt_spiral.after_two_plus_losses.trades);
+  });
+
+  test('clears losing tickers at session boundaries and on breakeven exits', () => {
+    const trades = [...rows([-10]), ...rows([-20, 0, -5, 15], '2026-04-02', 'B')];
+    trades[2].symbol = 'A';
+    trades[3].symbol = 'C';
+    expect(computeDiagnostics(trades).post_loss_reentry).toEqual({
+      same_symbol: { trades: 0, win_rate: 0, avg_pnl: 0, total_pnl: 0 },
+      different_symbol: { trades: 2, win_rate: 50, avg_pnl: 7.5, total_pnl: 15 }
+    });
+  });
+
   test('separates streaks from daily loss counts and measures tail concentration and ticker use', () => {
     const trades = rows([-10, -10, 20, -10, -100]);
     trades.push(...rows([10, -10], '2026-04-02', 'B'), ...rows([5], '2026-04-03', 'C'), ...rows([5], '2026-04-04', 'D'));

@@ -43,6 +43,10 @@ const result = {
   },
   diagnostics: {
     tilt_spiral: { fresh_day: bucket, after_win: bucket, after_one_loss: bucket, after_two_plus_losses: bucket },
+    post_loss_reentry: {
+      same_symbol: { ...bucket, total_pnl: -90 },
+      different_symbol: { trades: 3, win_rate: 33.3, avg_pnl: 5.25, total_pnl: 15.75 }
+    },
     tail_risk: { worst_loss: 245, biggest_win: 100, worst_loss_to_best_win_ratio: 2.45, outlier_loss_count: 1, outlier_loss_share_pct: 60 },
     ticker_focus: {
       unique_symbols: 3, top_three_share_pct: 100, core_symbols_count: 1, core_trades: 9, core_win_rate: 33.3, core_pnl: -50,
@@ -62,6 +66,16 @@ const render = async () => {
   await flushPromises()
   return wrapper
 }
+const renderReentry = post_loss_reentry => {
+  api.get.mockResolvedValueOnce(response({
+    ...result, diagnostics: { ...result.diagnostics, post_loss_reentry }
+  }))
+  return render()
+}
+const tiltCard = wrapper => wrapper.findAll('article').find(item => item.text().includes('1. Do You Tilt After Losing?'))
+const reentryTable = wrapper => tiltCard(wrapper).get('section').findAll('tr').map(row =>
+  row.findAll('th, td').map(cell => cell.text())
+)
 
 describe('DisciplineSimulator', () => {
   beforeEach(() => api.get.mockReset().mockResolvedValue(response(result)))
@@ -87,6 +101,64 @@ describe('DisciplineSimulator', () => {
     const chart = wrapper.getComponent({ name: 'Line' })
     expect(chart.props('data').datasets.map(d => d.data)).toEqual([[-150], [50]])
     expect(chart.props('options').scales.y.ticks.callback(100)).toBe('€100.00')
+  })
+
+  it('compares post-loss targets below the streaks and flags weaker same-ticker results in display currency', async () => {
+    const wrapper = await render()
+    const section = tiltCard(wrapper).get('section')
+    expect(section.get('h4').text()).toBe('After a Loss: Same Ticker vs. Switching')
+    expect(section.get('p').text()).toBe(
+      'Watch for revenge trading — same-ticker re-entries averaged -€30.00 per trade (33.3% win rate, -€90.00 total) vs. +€5.25 per trade (33.3% win rate) when switching.'
+    )
+    expect(reentryTable(wrapper)).toEqual([
+      ['Post-Loss Target', 'Trades', 'Win Rate', 'Avg P&L', 'Total P&L'],
+      ['Same ticker as the loss', '3', '33.3%', '-€30.00', '-€90.00'],
+      ['Switched to a different ticker', '3', '33.3%', '+€5.25', '+€15.75']
+    ])
+  })
+
+  it('recognizes composure when same-ticker re-entries are profitable and outperform switching', async () => {
+    const { same_symbol, different_symbol } = result.diagnostics.post_loss_reentry
+    const wrapper = await renderReentry({ same_symbol: different_symbol, different_symbol: same_symbol })
+    expect(wrapper.text()).toContain(
+      'You stayed composed on same-ticker re-entries, averaging +€5.25 per trade (33.3% win rate, +€15.75 total) vs. -€30.00 per trade (33.3% win rate) when switching.'
+    )
+  })
+
+  it.each([
+    [8.2, 'Watch for revenge trading — same-ticker re-entries averaged'],
+    [8.1, 'Same-ticker re-entries averaged']
+  ])('applies the five-point threshold when both averages are positive and switching wins %s%%', async (win_rate, lead) => {
+    const wrapper = await renderReentry({
+      same_symbol: { trades: 31, win_rate: 3.2, avg_pnl: 1, total_pnl: 31 },
+      different_symbol: { trades: 1000, win_rate, avg_pnl: 2, total_pnl: 2000 }
+    })
+    expect(wrapper.text()).toContain(`${lead} +€1.00 per trade (3.2% win rate, +€31.00 total) vs. +€2.00 per trade (${win_rate}% win rate) when switching.`)
+  })
+
+  it.each([[2, 3], [3, 2]])('withholds a verdict with only %i same-ticker trades and %i switches', async (same, switched) => {
+    const { same_symbol, different_symbol } = result.diagnostics.post_loss_reentry
+    const wrapper = await renderReentry({
+      same_symbol: { ...same_symbol, trades: same },
+      different_symbol: { ...different_symbol, trades: switched }
+    })
+    expect(wrapper.text()).toContain('Not enough trades to compare yet — each group needs at least 3 post-loss trades.')
+  })
+
+  it('keeps both rows with dashes for empty samples', async () => {
+    const empty = { trades: 0, win_rate: 0, avg_pnl: 0, total_pnl: 0 }
+    const wrapper = await renderReentry({ same_symbol: empty, different_symbol: empty })
+    expect(wrapper.text()).toContain('No trades entered after a closed loss in this period.')
+    expect(reentryTable(wrapper).slice(1)).toEqual([
+      ['Same ticker as the loss', '0', '—', '—', '—'],
+      ['Switched to a different ticker', '0', '—', '—', '—']
+    ])
+  })
+
+  it('keeps the original streak table for legacy diagnostics without re-entry data', async () => {
+    const wrapper = await renderReentry(undefined)
+    expect(wrapper.text()).toContain('After 2+ losses in a row')
+    expect(wrapper.text()).not.toContain('After a Loss: Same Ticker vs. Switching')
   })
 
   it('sends current limits including MAE toggle, applies sweet spot, and isolates a single rule', async () => {
@@ -143,6 +215,7 @@ describe('DisciplineSimulator', () => {
     // While the refresh is still in flight, the verdict, KPIs, and chart stay mounted
     expect(wrapper.find('[data-testid="simulator-verdict"]').exists()).toBe(true)
     expect(wrapper.find('canvas').exists()).toBe(true)
+    expect(wrapper.text()).toContain('After a Loss: Same Ticker vs. Switching')
     expect(wrapper.get('[role="status"]').classes()).toContain('opacity-100')
     finishRefresh(response(result))
     await flushPromises()
