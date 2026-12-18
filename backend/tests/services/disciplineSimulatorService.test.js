@@ -536,3 +536,48 @@ describe('adaptive diagnostics', () => {
     expect(computeDiagnostics(trades.slice(0, 4)).options_breakdown).toEqual({ available: false, by_direction: null, by_dte: [], by_hold: null });
   });
 });
+
+test('strategy filters entries before loss lockout and daily counts in user time', () => {
+  const fixture = require('../../../tests/fixtures/trading-calculation-contracts.json').strategy_replay;
+  const trades = rows(fixture.pnl).map((row, i) => ({ ...row, side: i === 1 ? 'short' : 'long' }));
+  const options = {
+    ...off, timezone: 'America/New_York', entry_side: 'long', entry_start: fixture.entry_start,
+    entry_end: fixture.entry_end, lockoutLosses: 1, maxTradesPerDay: 3
+  };
+  expect(simulateTrades(trades, options).summary).toMatchObject({
+    actual_pnl: fixture.actual_pnl, simulated_pnl: fixture.simulated_pnl, trades_removed: 3
+  });
+  expect(simulateTrades(trades, { ...options, maxTradesPerDay: 1 }).summary.simulated_pnl).toBe(30);
+  expect(simulateTrades(trades, { ...options, entry_start: '22:00', entry_end: '06:01' }).summary.simulated_pnl).toBe(-50);
+});
+
+describe('paired stock exits', () => {
+  const fixture = require('../../../tests/fixtures/trading-calculation-contracts.json').paired_exit_replay;
+  const options = { ...off, ...fixture.rules };
+  const trades = rows(fixture.pnl).map((row, i) => ({
+    ...row, side: i % 2 ? 'short' : 'long', entry_price: 100, quantity: 10, commission: 1.5, fees: 0.5,
+    mae: fixture.excursions[i][0], mfe: fixture.excursions[i][1]
+  }));
+
+  test('touches include equality, charge fees once and retain missing or untouched trades', () => {
+    const result = simulateTrades(trades, options);
+    expect(result.summary).toMatchObject({ actual_pnl: 15, simulated_pnl: fixture.stop_first, trades_affected: 3 });
+    expect(result.exit_scenarios.stop_first).toMatchObject({ evaluated: 4, unscored: 1, both: 1, stops: 2, targets: 1 });
+    expect(result.exit_scenarios.target_first).toMatchObject({ simulated_pnl: fixture.target_first, stops: 1, targets: 2 });
+    expect(result.exit_scenarios.target_first_curve[0].cumulative_pnl).toBe(fixture.target_first);
+  });
+
+  test('each scenario recomputes lockouts after realized exits', () => {
+    const result = simulateTrades(trades, { ...options, lockoutLosses: 1 });
+    expect(result.exit_scenarios.stop_first).toMatchObject({ evaluated: 1, simulated_pnl: -12 });
+    expect(result.exit_scenarios.target_first).toMatchObject({ evaluated: 3, simulated_pnl: 24 });
+  });
+
+  test('unscorable trades keep net results and can still trigger lockout', () => {
+    const mixed = trades.map((trade, i) => ({
+      ...trade, ...[{ multiple_fills: true }, { instrument_type: 'option' }, { quantity: 0 }, { pnl: -50, mfe: null }, {}][i]
+    }));
+    expect(simulateTrades(mixed, { ...options, lockoutLosses: 1 }).exit_scenarios.stop_first)
+      .toMatchObject({ evaluated: 0, unscored: 4, simulated_pnl: -44 });
+  });
+});

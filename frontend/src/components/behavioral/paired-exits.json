@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "name": "Morning longs with a 2-to-1 target",
+  "entry_side": "long",
+  "entry_start": "09:30",
+  "entry_end": "11:00",
+  "stop_loss_percent": 1,
+  "take_profit_percent": 2,
+  "max_trades_per_day": 3
+}

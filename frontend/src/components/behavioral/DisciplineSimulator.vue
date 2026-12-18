@@ -46,6 +46,56 @@
           </div>
         </div>
 
+        <StrategyImport :current="anyRuleActive ? portable : null" @apply="applyStrategy" />
+        <a v-if="anyRuleActive" :href="downloadUrl" download="tradetally-strategy.json" class="btn-secondary btn-sm">
+          Download active rules
+        </a>
+        <div v-if="strategy" class="flex flex-wrap items-center gap-2" role="status">
+          <strong class="break-all">{{ strategy.name }}</strong>
+          <span v-for="key in strategy.signals" :key="key" class="badge-primary">{{ signalLabels[key] }}</span>
+          <span v-if="paired" class="badge-primary">{{ strategy.stop_loss_percent }}% stop · {{ strategy.take_profit_percent }}% target</span>
+          <span v-if="strategy.entry_side" class="badge-primary">{{ strategy.entry_side }} only</span>
+          <span v-if="strategy.entry_start" class="badge-primary">{{ strategy.entry_start }}–{{ strategy.entry_end }} local</span>
+          <button v-if="hasEntry" type="button" class="btn-secondary btn-sm" @click="clearEntry">Remove entry filters</button>
+        </div>
+        <p v-if="data?.signal_coverage && !refreshing && !error" class="text-data-secondary">
+          {{ data.signal_coverage.matched }} of {{ data.signal_coverage.eligible }} eligible entries matched all signals.
+          <span v-if="data.signal_coverage.missing">{{ data.signal_coverage.missing }} skipped for unavailable signals. Open Trade Replay to populate available stock sessions.</span>
+        </p>
+        <p v-if="hasEntry && data?.ready && !refreshing && !error" class="text-data-secondary">
+          {{ data.trade_count - summary.trades_removed }} of {{ data.trade_count }} trades kept.
+          Single-rule comparisons and typical win and loss amounts use the full selected history.
+        </p>
+
+        <div v-if="paired && data?.exit_scenarios && !error && !refreshing" class="space-y-2">
+          <h3 class="heading-sub">Which price was reached first?</h3>
+          <div class="overflow-x-auto">
+            <table class="w-full whitespace-nowrap text-right">
+              <thead class="table-head">
+                <tr>
+                  <th class="table-th px-3 py-2 text-left">If both hit</th>
+                  <th class="table-th px-3 py-2">Evaluated / kept</th>
+                  <th class="table-th px-3 py-2">Both hit</th>
+                  <th class="table-th px-3 py-2">Stops</th>
+                  <th class="table-th px-3 py-2">Targets</th>
+                  <th class="table-th px-3 py-2">Net P&amp;L</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="row in exitRows" :key="row.label" class="border-t border-gray-200 dark:border-gray-700">
+                  <th scope="row" class="table-th px-3 py-2 text-left">{{ row.label }}</th>
+                  <td>{{ row.evaluated }} / {{ row.evaluated + row.unscored }}</td>
+                  <td>{{ row.both }}</td><td>{{ row.stops }}</td><td>{{ row.targets }}</td>
+                  <td class="pl-4 font-semibold">{{ money(row.simulated_pnl) }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p v-if="strategy.candle_replay" class="text-data-secondary">{{ exitRows[0].candle_resolved }} stop-first exits resolved by one-minute candles. Remaining exits use excursion estimates.</p>
+          <p class="text-data-secondary">Stock MAE and MFE estimate price moves during each recorded trade. If both levels were touched, the order is unknown. Each replay applies daily rules at recorded close times and assumes fills at the levels with original costs and no slippage.</p>
+          <p v-if="exitRows.some(row => row.unscored)" class="callout-warning">Unevaluated trades keep their recorded P&amp;L and still count toward daily limits. Paired exits require stock trades with a known direction, position size, one execution record at most and either a resolved candle touch or both excursions.</p>
+        </div>
+
         <!-- Plain-English Verdict Callout (stays mounted while refreshing to prevent layout shift) -->
         <div
           v-if="data?.ready"
@@ -66,7 +116,7 @@
         <!-- Rule Toggles with Plain-English Explanations -->
         <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           <div
-            v-for="rule in controls"
+            v-for="rule in visibleControls"
             :key="rule.key"
             class="flex flex-col justify-between rounded-lg border p-3.5 transition-colors"
             :class="enabled[rule.key]
@@ -193,7 +243,8 @@
             <div>
               <h3 class="heading-card">Your Equity Curve: Actual vs. With Active Rules</h3>
               <p class="text-data-secondary mt-1">
-                Dashed line = your actual cumulative P&amp;L. Solid green line = if you had followed the active rules above. The gap between them is what those rules save (or cost).
+                <span v-if="data.exit_scenarios">The dashed line shows actual results. The solid line assumes the stop hit first. The dotted line assumes the target hit first.</span>
+                <span v-else>Dashed line = your actual cumulative P&amp;L. Solid green line = if you had followed the active rules above. The gap between them is what those rules save (or cost).</span>
               </p>
             </div>
             <span class="text-data-secondary shrink-0">{{ data.trade_count }} trades · {{ data.trading_days }} trading days</span>
@@ -231,7 +282,7 @@
       </div>
 
       <!-- Stop-Loss Reality Check (MAE Winner Stop-Outs + Optimal Sweet-Spot Sweep) -->
-      <div v-if="stopSweep && stopSweep.points.length > 0" class="card" data-testid="stop-reality-check">
+      <div v-if="!paired && stopSweep && stopSweep.points.length > 0" class="card" data-testid="stop-reality-check">
         <div class="card-body space-y-5">
           <div class="flex flex-wrap items-start justify-between gap-3">
             <div class="max-w-2xl">
@@ -542,6 +593,8 @@
 </template>
 
 <script setup>
+import StrategyImport from './StrategyImport.vue'
+import { thresholds, signalLabels } from './strategyImport'
 import { computed, reactive, ref, watch } from 'vue'
 import { Line } from 'vue-chartjs'
 import { chartAccent, chartGain } from '@/lib/chartSetup'
@@ -564,7 +617,7 @@ const controls = [
   {
     key: 'lockoutLosses', result: 'daily_loss_lockout',
     label: 'Daily Loss Lockout',
-    values: [1, 2, 3, 4],
+    values: thresholds.lockout_losses,
     describe: n => `Stop after ${n} ${n === 1 ? 'loss' : 'losses'}/day`,
     help: n => `Stop trading for the rest of the day once you have closed ${n} losing ${n === 1 ? 'trade' : 'trades'}.`
   },
@@ -572,7 +625,7 @@ const controls = [
     key: 'stopCapMultiplier', result: 'hard_stop_cap',
     label: 'Max Loss Per Trade',
     get limitKey() { return stopLimitKey.value },
-    get values() { return isPercent.value ? [1, 2, 3, 4, 5, 6, 8, 10] : [1.5, 2, 2.5, 3, 4, 5, 6, 8, 10] },
+    get values() { return isPercent.value ? thresholds.stop_cap_percent : thresholds.stop_cap_multiplier },
     describe: n => `${n}× typical loss`,
     help: n => isPercent.value
       ? `Caps loss on each trade at ${n}% of its entry position size (ideal when your trade sizes vary).`
@@ -586,7 +639,7 @@ const controls = [
   {
     key: 'maxTradesPerDay', result: 'daily_trade_cap',
     label: 'Max Trades Per Day',
-    values: [3, 5, 10],
+    values: thresholds.max_trades_per_day,
     describe: n => `Max ${n} trades/day`,
     help: n => `Stop opening new trades once you reach ${n} trades in a single session.`
   },
@@ -598,7 +651,7 @@ const controls = [
   {
     key: 'lockInBigWinMultiplier', result: 'lock_in_big_wins',
     label: 'Lock In Big Wins',
-    values: [2, 3, 5],
+    values: thresholds.lock_in_big_win_multiplier,
     describe: n => `${n}× typical win`,
     help: n => `Stop trading for the day after a win of ${n}× your typical win or more.`
   }
@@ -609,7 +662,37 @@ const limits = reactive({ ...defaults })
 const enabled = reactive({})
 const includeMaeStopouts = ref(true)
 
+const strategy = ref(null)
+const paired = computed(() => Boolean(strategy.value?.stop_loss_percent))
+const visibleControls = computed(() => paired.value ? controls.filter(rule => rule.key !== 'stopCapMultiplier') : controls)
+function clearEntry() {
+  const { name, stop_loss_percent, take_profit_percent, candle_replay } = strategy.value
+  strategy.value = paired.value ? { name, stop_loss_percent, take_profit_percent, candle_replay } : null
+}
+const hasEntry = computed(() => Boolean(strategy.value?.signals || strategy.value?.entry_side || strategy.value?.entry_start))
+
+function applyStrategy(spec) {
+  setPreset('reset')
+  strategy.value = spec
+  includeMaeStopouts.value = spec.include_mae_stopouts ?? true
+  stopCapMode.value = spec.stop_cap_percent ? 'percent' : 'fixed'
+  enabled.stopCapMultiplier = Boolean(spec.stop_cap_multiplier || spec.stop_cap_percent)
+  limits.stopCapPercent = spec.stop_cap_percent ?? defaults.stopCapPercent
+  limits.stopCapMultiplier = spec.stop_cap_multiplier ?? defaults.stopCapMultiplier
+  enabled.excludeOneOffTickers = spec.exclude_one_off_tickers ?? false
+  enabled.skipSameSymbolAfterLoss = spec.skip_same_symbol_after_loss ?? false
+  for (const [key, value] of Object.entries({
+    lockoutLosses: spec.lockout_losses,
+    maxTradesPerDay: spec.max_trades_per_day,
+    lockInBigWinMultiplier: spec.lock_in_big_win_multiplier
+  })) {
+    enabled[key] = Boolean(value)
+    limits[key] = value ?? defaults[key]
+  }
+}
+
 function setPreset(name) {
+  strategy.value = null
   stopCapMode.value = 'fixed'
   Object.assign(limits, defaults)
   enabled.lockoutLosses = enabled.stopCapMultiplier = name === 'recommended'
@@ -645,6 +728,7 @@ function trackRuleChange(rule) {
 }
 
 function isolateRule(key) {
+  strategy.value = null
   for (const rule of controls) {
     enabled[rule.key] = rule.key === key
     if (rule.key === key && rule.values) {
@@ -672,8 +756,9 @@ function applyStopCap(point, source) {
 }
 
 const activeCount = computed(() => controls.filter(rule => enabled[rule.key]).length)
-const anyRuleActive = computed(() => activeCount.value > 0)
+const anyRuleActive = computed(() => paired.value || hasEntry.value || activeCount.value > 0)
 const activePreset = computed(() => {
+  if (paired.value || hasEntry.value) return ''
   if (!activeCount.value) return 'reset'
   if (activeCount.value === 1 && enabled.excludeOneOffTickers) return 'fomo'
   if (!isPercent.value && activeCount.value === 2 && enabled.lockoutLosses && enabled.stopCapMultiplier &&
@@ -694,6 +779,13 @@ const params = computed(() => {
     startDate: startDate || undefined,
     endDate: endDate || undefined,
     accounts: (Array.isArray(accounts) ? accounts.join(',') : accounts) || undefined,
+    stop_loss_percent: strategy.value?.stop_loss_percent,
+    take_profit_percent: strategy.value?.take_profit_percent,
+    signals: strategy.value?.signals?.join(','),
+    candle_replay: strategy.value?.candle_replay,
+    entry_side: strategy.value?.entry_side,
+    entry_start: strategy.value?.entry_start,
+    entry_end: strategy.value?.entry_end,
     lockoutLosses: enabled.lockoutLosses ? limits.lockoutLosses : 0,
     stopCapMode: stopCapMode.value,
     stopCapPercent: enabled.stopCapMultiplier && isPercent.value ? limits.stopCapPercent : 0,
@@ -706,6 +798,32 @@ const params = computed(() => {
   }
 })
 
+// Whitelist rule fields so a shared file never carries account or trade data.
+const portable = computed(() => {
+  const rules = params.value
+  const spec = {
+    version: 1,
+    name: strategy.value?.name ?? 'My TradeTally strategy',
+    signals: strategy.value?.signals,
+    candle_replay: rules.candle_replay,
+    entry_side: rules.entry_side,
+    entry_start: rules.entry_start,
+    entry_end: rules.entry_end,
+    stop_loss_percent: rules.stop_loss_percent,
+    take_profit_percent: rules.take_profit_percent,
+    lockout_losses: rules.lockoutLosses || undefined,
+    stop_cap_percent: rules.stopCapPercent || undefined,
+    stop_cap_multiplier: rules.stopCapMultiplier || undefined,
+    include_mae_stopouts: enabled.stopCapMultiplier ? rules.includeMaeStopouts : undefined,
+    exclude_one_off_tickers: rules.excludeOneOffTickers || undefined,
+    max_trades_per_day: rules.maxTradesPerDay || undefined,
+    skip_same_symbol_after_loss: rules.skipSameSymbolAfterLoss || undefined,
+    lock_in_big_win_multiplier: rules.lockInBigWinMultiplier || undefined
+  }
+  return JSON.parse(JSON.stringify(spec))
+})
+const downloadUrl = computed(() => 'data:application/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(portable.value, null, 2)))
+
 let requestId = 0
 async function load() {
   const id = ++requestId
@@ -714,7 +832,9 @@ async function load() {
   try {
     const response = await api.get('/behavioral-analytics/discipline-simulator', { params: params.value })
     if (id !== requestId) return
-    data.value = response.data.data
+    const payload = response.data.data
+    if (payload.ready && ((paired.value && !payload.exit_scenarios) || (strategy.value?.signals && !payload.signal_coverage))) throw new Error('Paired exit replay unavailable')
+    data.value = payload
     currency.value = response.data.display_currency
   } catch {
     if (id === requestId) error.value = true
@@ -757,6 +877,10 @@ const gain = 'text-green-700 dark:text-green-400'
 const loss = 'text-red-600 dark:text-red-400'
 const tone = value => value > 0 ? gain : value < 0 ? loss : ''
 
+const exitRows = computed(() => [
+  { label: 'Stop first', ...data.value.exit_scenarios.stop_first },
+  { label: 'Target first', ...data.value.exit_scenarios.target_first }
+])
 const summary = computed(() => data.value.summary)
 const stopSweep = computed(() => data.value?.stop_sweep || null)
 const hasMaeCoverage = computed(() => Boolean(stopSweep.value && stopSweep.value.mae_covered_winners > 0))
@@ -770,6 +894,29 @@ const verdict = computed(() => {
       toneClass: 'callout-info',
       headline: 'All rules are off — showing your actual trading history',
       detail: `Toggle any rule below or pick a preset to see how it would have changed your ${money(s.actual_pnl)} P&L across ${total} trades.`
+    }
+  }
+  const coverage = data.value.signal_coverage
+  if (coverage?.eligible && coverage.eligible === coverage.missing) {
+    return {
+      toneClass: 'callout-warning',
+      headline: 'No entries had enough indicator history',
+      detail: 'The zero simulated total reflects missing coverage. Try a cached stock session or remove the indicator filters.'
+    }
+  }
+  if (hasEntry.value && s.trades_removed === total) {
+    return {
+      toneClass: 'callout-info',
+      headline: 'No trades matched the active rules',
+      detail: 'Check the direction, entry window and profile timezone or widen the date range. No trades were simulated.'
+    }
+  }
+  if (data.value.exit_scenarios) {
+    const first = data.value.exit_scenarios.stop_first
+    return {
+      toneClass: 'callout-info',
+      headline: first.evaluated ? `Stop-first replay · ${money(s.simulated_pnl)} net P&L` : 'No retained trades could be evaluated for paired exits',
+      detail: 'The metrics below use stop-first results. Daily lockouts can change which trades qualify, so either scenario can finish ahead.'
     }
   }
   const changes = []
@@ -801,14 +948,16 @@ const verdict = computed(() => {
   }
   return {
     toneClass: 'callout-info',
-    headline: 'No trades triggered the active rules',
+    headline: changes.length ? 'The active rules had no net effect on P&L' : 'No trades triggered the active rules',
     detail: `Your P&L stays ${money(s.actual_pnl)} across all ${total} trades. Try a tighter limit or toggle another rule below.`
   }
 })
 
 const kpis = computed(() => {
   const s = summary.value
-  const affectedParts = [`${s.trades_removed} skipped`, `${s.losses_capped} losses capped`]
+  const affectedParts = data.value.exit_scenarios
+    ? [`${s.trades_removed} skipped`, `${data.value.exit_scenarios.stop_first.changed} exits changed`]
+    : [`${s.trades_removed} skipped`, `${s.losses_capped} losses capped`]
   if (s.winners_stopped_out > 0) affectedParts.push(`${s.winners_stopped_out} winners stopped`)
   return [
     { label: 'Your Actual P&L', value: s.actual_pnl, text: money(s.actual_pnl), detail: `${s.actual_win_rate}% win rate · ${data.value.trade_count} trades` },
@@ -923,7 +1072,10 @@ const chartData = computed(() => {
     labels: actual.map(p => p.date),
     datasets: [
       { ...series('Actual P&L', actual, chartAccent(1)), borderDash: [5, 4] },
-      series('With Active Rules', simulated, chartGain(1))
+      series(data.value.exit_scenarios ? 'Stop first' : 'With Active Rules', simulated, chartGain(1)),
+      ...(data.value.exit_scenarios ? [{
+        ...series('Target first', data.value.exit_scenarios.target_first_curve, chartAccent(1)), borderDash: [2, 3]
+      }] : [])
     ]
   }
 })

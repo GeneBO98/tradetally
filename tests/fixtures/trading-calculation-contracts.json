@@ -1,4 +1,19 @@
 {
+  "candle_replay": {
+    "signals": ["macd_bull", "ema_bull", "above_vwap", "rsi_high"],
+    "actual_pnl": -50, "simulated_pnl": -10, "target_net_after_fees": 95
+  },
+  "paired_exit_replay": {
+    "rules": { "stop_loss_percent": 1, "take_profit_percent": 2 },
+    "pnl": [1, 2, 3, 4, 5],
+    "excursions": [[10, 20], [0, 20], [10, 6], [0, 6], [null, 25]],
+    "stop_first": 3, "target_first": 33
+  },
+  "strategy_replay": {
+    "pnl": [-50, -20, 30, 40, 70],
+    "entry_start": "06:01", "entry_end": "06:04",
+    "actual_pnl": 70, "simulated_pnl": 70
+  },
   "tradingview_paper_quantities": [
     { "qty": "0.05", "quantity": 0.05, "pnl": 50 },
     { "qty": "1.5", "quantity": 1.5, "pnl": 1500 },

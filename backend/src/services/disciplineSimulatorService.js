@@ -87,9 +87,19 @@ function profileFor(counts, total, shortOptions, holds, dominantCount) {
 
 function rulesFor(options, medianLoss, medianWin) {
   const bigWin = limit(options.lockInBigWinMultiplier, 0, 1.5, 10, false);
-  const isPercent = options.stopCapMode === 'percent';
-  const multiplier = isPercent ? 0 : limit(options.stopCapMultiplier, 3, 1.5, 10, false);
+  const paired = options.stop_loss_percent != null && options.take_profit_percent != null;
+  const isPercent = !paired && options.stopCapMode === 'percent';
+  const multiplier = paired || isPercent ? 0 : limit(options.stopCapMultiplier, 3, 1.5, 10, false);
   return {
+    ...(paired && {
+      stop_loss_percent: Number(options.stop_loss_percent),
+      take_profit_percent: Number(options.take_profit_percent)
+    }),
+    ...(options.signals && { signals: options.signals }),
+    ...(options.candle_replay && { candle_replay: true }),
+    entry_side: options.entry_side,
+    entry_start: options.entry_start,
+    entry_end: options.entry_end,
     lockout_losses: limit(options.lockoutLosses, 2, 1, 5),
     stop_cap_mode: isPercent ? 'percent' : 'fixed',
     stop_cap_percent: isPercent ? limit(options.stopCapPercent, 3, 0.5, 25, false) : 0,
@@ -196,10 +206,43 @@ function stopCap(mode, value, median) {
   return { amount: cap === null ? null : round(cap), capFor: () => cap };
 }
 
-function replay({ days, symbols, medianWin }, rules = {}, capFor = null, withCurve = false, includeMaeStopouts = true) {
+// MAE and MFE already encode direction. Each is a gross dollar magnitude.
+// They reveal touches during the holding period but cannot order them.
+function pairedExit(trade, rules, counts) {
+  const { row, validMae, validMfe, notional, pnl } = trade;
+  const touch = rules.candle_replay && row.first_touch;
+  if (trade.instrument !== 'stock' || !notional || (!touch && (validMae === null || validMfe === null)) ||
+      row.multiple_fills || !['long', 'short'].includes(row.side)) {
+    counts.unscored++;
+    return pnl;
+  }
+  counts.evaluated++;
+  const stop = notional * rules.stop_loss_percent / 100;
+  const target = notional * rules.take_profit_percent / 100;
+  const costs = Number(row.commission ?? 0) + Number(row.fees ?? 0);
+  // Include the actual fill when candle estimates understate the excursion.
+  if (touch) counts.candle_resolved++;
+  const hitStop = touch ? touch === 'stop' : Math.max(validMae, -(pnl + costs)) >= stop;
+  const hitTarget = touch ? touch === 'target' : Math.max(validMfe, pnl + costs) >= target;
+  if (hitStop && hitTarget) counts.both++;
+  if (!hitStop && !hitTarget) return pnl;
+  const takeTarget = hitTarget && (!hitStop || rules.target_first);
+  counts[takeTarget ? 'targets' : 'stops']++;
+  const net = round((takeTarget ? target : -stop) - costs);
+  if (net !== round(pnl)) counts.changed++;
+  return net;
+}
+
+function replay({ days, symbols, medianWin, timezone }, rules = {}, capFor = null, withCurve = false, includeMaeStopouts = true) {
   const bigWin = rules.lock_in_big_win_multiplier && medianWin ? rules.lock_in_big_win_multiplier * medianWin : null;
+  const { entry_start, entry_end, entry_side } = rules;
+  const clock = entry_start && new Intl.DateTimeFormat('en-US', {
+    timeZone: timezone, hourCycle: 'h23', hour: '2-digit', minute: '2-digit'
+  });
+  const coverage = { eligible: 0, missing: 0, matched: 0 };
   const trackExits = rules.lockout_losses || bigWin || rules.skip_same_symbol_after_loss;
   const totals = stats();
+  const exits = { candle_resolved: 0, evaluated: 0, unscored: 0, both: 0, targets: 0, stops: 0, changed: 0 };
   const curve = [];
   let capped = 0;
   let lossCapSavings = 0;
@@ -227,6 +270,21 @@ function replay({ days, symbols, medianWin }, rules = {}, capFor = null, withCur
         }
         continue;
       }
+      if (entry_side && trade.row.side !== entry_side) continue;
+      if (clock) {
+        if (trade.row.entry_time == null || !Number.isFinite(trade.opened)) continue;
+        const time = clock.format(trade.opened);
+        const inside = entry_start < entry_end
+          ? time >= entry_start && time < entry_end
+          : time >= entry_start || time < entry_end;
+        if (!inside) continue;
+      }
+      if (rules.signals) {
+        coverage.eligible++;
+        if (trade.row.signal_match == null) coverage.missing++;
+        if (!trade.row.signal_match) continue;
+        coverage.matched++;
+      }
       if (rules.exclude_one_off_tickers && symbols.get(trade.row.symbol) <= rules.max_one_off_count) continue;
       if (rules.max_trades_per_day && count >= rules.max_trades_per_day) continue;
       if (rules.lockout_losses && losses >= rules.lockout_losses) continue;
@@ -234,7 +292,9 @@ function replay({ days, symbols, medianWin }, rules = {}, capFor = null, withCur
       count++;
       let pnl = trade.pnl;
       const tradeCap = capFor?.(trade) ?? null;
-      if (tradeCap !== null) {
+      if (rules.stop_loss_percent) {
+        pnl = pairedExit(trade, rules, exits);
+      } else if (tradeCap !== null) {
         if (trade.pnl < -tradeCap) {
           pnl = -tradeCap;
           capped++;
@@ -253,6 +313,7 @@ function replay({ days, symbols, medianWin }, rules = {}, capFor = null, withCur
   }
   return {
     ...totals,
+    exits, coverage,
     net: round(totals.net),
     capped,
     lossCapSavings: round(lossCapSavings),
@@ -561,6 +622,11 @@ function simulateTrades(trades, options = {}) {
   const setting = mode === 'percent' ? rules.stop_cap_percent : rules.stop_cap_multiplier;
   const activeCap = stopCap(mode, setting, median);
   const simulated = replay(baseline, rules, activeCap.capFor, true, rules.include_mae_stopouts);
+  // Re-run all entry decisions. A different exit can change a later lockout,
+  // so these scenarios are not guaranteed upper and lower bounds.
+  const alternate = rules.stop_loss_percent
+    ? replay(baseline, { ...rules, target_first: true }, null, true)
+    : null;
   const avgWin = actual.wins ? actual.grossWin / actual.wins : 0;
   const avgLoss = actual.losses ? actual.grossLoss / actual.losses : 0;
   function impact(result) {
@@ -584,6 +650,14 @@ function simulateTrades(trades, options = {}) {
 
   return {
     ready: true, profile: baseline.profile, trade_count: trades.length, trading_days: baseline.days.length, rules,
+    ...(rules.signals && { signal_coverage: simulated.coverage }),
+    ...(alternate && {
+      exit_scenarios: {
+        stop_first: { ...simulated.exits, simulated_pnl: simulated.net },
+        target_first: { ...alternate.exits, simulated_pnl: alternate.net },
+        target_first_curve: alternate.curve
+      }
+    }),
     summary: {
       actual_pnl: actual.net, ...impact(simulated),
       actual_win_rate: percent(actual.wins, actual.trades), simulated_win_rate: percent(simulated.wins, simulated.trades),
@@ -598,7 +672,7 @@ function simulateTrades(trades, options = {}) {
       winner_stopout_cost: simulated.winnerStopoutCost,
       mae_covered_winners: maeCoveredWinners,
       total_winners: totalWinners,
-      trades_affected: actual.trades - simulated.trades + simulated.capped + simulated.winnersStoppedOut
+      trades_affected: actual.trades - simulated.trades + simulated.capped + simulated.winnersStoppedOut + simulated.exits.changed
     },
     actual_equity_curve: actual.curve, simulated_equity_curve: simulated.curve,
     individual_rules: {
@@ -634,8 +708,13 @@ class DisciplineSimulatorService {
   static async getDisciplineSimulator(userId, dateFilter = {}, options = {}) {
     const { whereClause, values } = await TradeQueries._buildWhereClause(userId, dateFilter);
     const timezone = safeTimezone(await getUserTimezone(userId));
+    const exitFields = options.stop_loss_percent ? `
+        ${fxUsd('commission', 't')} AS commission, ${fxUsd('fees', 't')} AS fees,
+        CASE WHEN jsonb_typeof(t.executions) = 'array' THEN jsonb_array_length(t.executions) > 1
+          ELSE false END AS multiple_fills,` : '';
     const { rows } = await queryRealTrades(`
       SELECT t.id, t.symbol, t.trade_date, t.entry_time, t.exit_time, t.instrument_type, t.quantity,
+        ${exitFields}
         t.side, t.expiration_date, t.point_value, t.contract_size, t.underlying_asset, ${fxUsd('post_exit_mfe', 't')} AS post_exit_mfe,
         COALESCE(t.trade_date, (COALESCE(t.entry_time, t.exit_time) AT TIME ZONE $${values.length + 1})::date) AS session_date,
         ${fxUsd('pnl', 't')} AS pnl, ${fxUsd('entry_price', 't')} AS entry_price,
@@ -647,6 +726,9 @@ class DisciplineSimulatorService {
         AND t.exit_time IS NOT NULL AND t.pnl IS NOT NULL
       ORDER BY COALESCE(t.entry_time, t.exit_time), t.exit_time, t.id
     `, [...values, timezone]);
+    if (rows.length >= MIN_TRADES && (options.signals || options.candle_replay)) {
+      await require('./strategyCandles').enrich(rows, options);
+    }
     return simulateTrades(rows, { ...options, timezone });
   }
 }

@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "name": "Morning longs",
+  "entry_side": "long",
+  "entry_start": "09:30",
+  "entry_end": "11:00",
+  "stop_cap_percent": 2,
+  "lockout_losses": 2,
+  "max_trades_per_day": 3
+}
