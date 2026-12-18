@@ -116,20 +116,27 @@ describe('DisciplineSimulator', () => {
   it('puts the personalized plan before presets and applies all settings in one request without trade data in telemetry', async () => {
     api.get.mockResolvedValue(response(upgraded))
     const wrapper = await render()
-    const hero = wrapper.get('[aria-label="Best plan found"]')
-    expect(wrapper.text().indexOf('Best plan found')).toBeLessThan(wrapper.text().indexOf('Other presets'))
-    expect(hero.text()).toContain('Best plan found +€250.00 (-€150.00 → €100.00)')
-    expect(hero.findAll('li').map(li => li.text())).toEqual([
+    const plan = wrapper.get('[aria-labelledby="plan-title"]')
+    const presets = wrapper.get('[aria-label="Rule presets"]')
+    expect(plan.get('h3').text()).toBe('Best historical plan')
+    expect(plan.element.compareDocumentPosition(presets.element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(plan.findAll('dt').map(el => el.text())).toEqual(['Actual P&L', 'Plan P&L', 'Improvement'])
+    expect(plan.findAll('dd').map(el => el.text())).toEqual(['-€150.00', '€100.00', '+€250.00'])
+    expect(plan.get('.badge-neutral').text()).toBe('MAE-verified')
+    expect(presets.classes()).toContain('segmented')
+    expect(presets.get('.segment-active[aria-pressed="true"]').text()).toBe('Stop Tilt + Blowups')
+    expect(plan.findAll('li').map(li => li.text())).toEqual([
       'Stop after 3 losses', 'Max 5% loss/trade', 'Skip one-off tickers', 'Max 8 trades/day',
-      'Skip same ticker after loss', 'Stop after a 3× median win', 'MAE-verified'
+      'Skip same ticker after loss', 'Stop after a 3× median win'
     ])
     await maeCheckbox(wrapper).setValue(false)
     await wrapper.get('[aria-label="Profit-taking exit strategy"]').setValue('partial_scale')
     await flushPromises()
     track.mockClear()
     api.get.mockClear()
-    expect(hero.get('button').text()).toBe('Apply Best Plan')
-    await hero.get('button').trigger('click')
+    expect(plan.text()).toContain('Applying this plan turns off simulated exits.')
+    expect(plan.get('button').text()).toBe('Apply Best Plan')
+    await plan.get('button').trigger('click')
     await flushPromises()
     expect(api.get).toHaveBeenCalledTimes(1)
     expect(current()).toMatchObject({
@@ -137,13 +144,14 @@ describe('DisciplineSimulator', () => {
       includeMaeStopouts: true, excludeOneOffTickers: true, maxTradesPerDay: 8, skipSameSymbolAfterLoss: true,
       lockInBigWinMultiplier: 3, exitStrategy: 'none'
     })
-    expect(hero.get('button').text()).toBe('Applied ✓')
-    expect(hero.get('button').element.disabled).toBe(true)
+    expect(plan.get('button').text()).toBe('Applied ✓')
+    expect(presets.find('[aria-pressed="true"]').exists()).toBe(false)
+    expect(plan.get('button').element.disabled).toBe(true)
     expect(track.mock.calls).toEqual([['discipline_simulator_best_plan_applied', {
       active_rules_count: 6, mae_verified: true, flipped_profitable: true
     }]])
     await wrapper.get('[aria-label="Lock In Big Wins"]').setValue(false)
-    expect(hero.get('button').element.disabled).toBe(false)
+    expect(plan.get('button').element.disabled).toBe(false)
   })
 
   it.each([
@@ -156,8 +164,8 @@ describe('DisciplineSimulator', () => {
       summary: { ...upgraded.summary, mae_covered_winners: covered, total_winners: winners },
       best_plan: { ...upgraded.best_plan, rules: { ...upgraded.best_plan.rules, stop_cap_percent: percent } }
     }))
-    const hero = (await render()).get('[aria-label="Best plan found"]')
-    const badges = hero.findAll('.badge-success, .badge-warning').map(item => item.text())
+    const plan = (await render()).get('[aria-labelledby="plan-title"]')
+    const badges = plan.findAll('.badge-neutral, .badge-warning').map(item => item.text())
     expect(badges).toEqual(badge ? [badge] : [])
   })
 
@@ -248,7 +256,7 @@ describe('DisciplineSimulator', () => {
     for (const text of [
       'These rules would have flipped you profitable (-€150.00 → €50.00)',
       'Your Actual P&L', '-€150.00', 'With Active Rules', '€50.00', 'Flips Profitable!', '+€200.00',
-      '3 skipped · 1 losses capped · 1 winners stopped', 'Profit Factor 0.7 → 1.1',
+      '3 skipped · 1 loss capped · 1 winner stopped', 'Profit Factor 0.7 → 1.1',
       '3× typical (€90.00 max/trade)',
       'Which Single Rule Helps You Most?', '#1 Lever',
       'Stop-Loss Reality Check: Does a Hard Cap Actually Help Your Style?',
@@ -450,7 +458,7 @@ describe('DisciplineSimulator', () => {
     expect(wrapper.get('[aria-label="Stop cap mode"] [aria-pressed="true"]').text()).toBe('% Position')
     expect(current()).toMatchObject({ stopCapMode: 'percent', stopCapPercent: 3, stopCapMultiplier: 0 })
     expect(select.findAll('option').map(o => o.text())).toEqual([1, 2, 3, 4, 5, 6, 8, 10].map(n => `${n}% of position`))
-    expect(wrapper.text()).toContain('Caps loss on each trade at 3% of its entry position size (ideal when your trade sizes vary).')
+    expect(wrapper.text()).toContain('Limit losses to 3% of the position’s value at entry.')
     expect(wrapper.text()).not.toContain('No losing trades')
     const reality = wrapper.get('[data-testid="stop-reality-check"]')
     expect(reality.text()).toContain('Trade-Off at 3% of position')
