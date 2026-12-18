@@ -85,3 +85,52 @@ describe('ImportInsightService', () => {
     });
   });
 });
+
+describe('import leak competition', () => {
+  async function detect(stats, symbols = [], hours = [], revenge = {}) {
+    db.query.mockReset()
+      .mockResolvedValueOnce({ rows: [{ trade_count: 12, ...stats }] })
+      .mockResolvedValueOnce({ rows: [revenge] })
+      .mockResolvedValueOnce({ rows: symbols })
+      .mockResolvedValueOnce({ rows: hours });
+    const { insight } = await ImportInsightService.getImportInsight('user-1');
+    for (const [sql] of db.query.mock.calls) {
+      expect(sql).toContain("t.broker = 'Sample'");
+      expect(sql).toContain('COALESCE(t.is_simulated, false) = false');
+    }
+    return insight;
+  }
+
+  test('values post-lockout trades net of wins and uses priority only on ties', async () => {
+    const stats = { followup_trades: 3, followup_sessions: 2, followup_pnl: '-450' };
+    const result = await detect(stats, [], [], { losing_hits: 2, net_pnl: -450 });
+    expect(result).toMatchObject({ kind: 'daily_loss_lockout', impact_amount: -450,
+      headline: 'Stopping after 2 losses/day would have saved $450', cta_route: '/metrics/behavioral?tab=simulator' });
+    expect(result.detail).toContain('3 trades followed a second loss in 2 sessions');
+    expect((await detect(stats, [], [], { losing_hits: 2, net_pnl: -451 })).kind).toBe('revenge_proxy');
+    expect(await detect({ ...stats, followup_trades: 1 })).toBeNull();
+    expect(await detect({ ...stats, followup_pnl: 5 })).toBeNull();
+  });
+
+  test('requires multiple outliers among five losses and reports a flip', async () => {
+    const stats = { losses: 5, outlier_count: 2, cap_savings: '1200', net_pnl: '-550' };
+    const result = await detect(stats);
+    expect(result).toMatchObject({ kind: 'tail_blowup_cap', impact_amount: -1200, cta_label: 'Simulate Loss Caps' });
+    expect(result.detail).toContain('and flipped you green');
+    expect(await detect({ ...stats, losses: 4 })).toBeNull();
+    expect(await detect({ ...stats, outlier_count: 1 })).toBeNull();
+  });
+
+  test('includes singleton symbols only in the one-off cohort and requires repeat volume', async () => {
+    const singles = [-200, -200, 100, -100, 50].map((total_pnl, i) => ({ name: String(i), trades: 1, total_pnl }));
+    const result = await detect({}, [...singles, { name: 'A', trades: 5, total_pnl: 100 }]);
+    expect(result).toMatchObject({ kind: 'one_off_ticker_leak', impact_amount: -350, headline: 'One-off tickers cost you $350' });
+    expect(await detect({}, [...singles, { name: 'A', trades: 4, total_pnl: 0 }])).toBeNull();
+  });
+
+  test('retains oversized loss, symbol and hour diagnostics', async () => {
+    expect((await detect({ losses: 3, avg_loss: 250, avg_win: 100 })).kind).toBe('oversized_losses');
+    expect((await detect({}, [{ name: 'AB', trades: 2, total_pnl: -100 }])).kind).toBe('symbol_leak');
+    expect((await detect({}, [], [{ hour_num: 10, trades: 3, total_pnl: -200 }])).kind).toBe('hour_leak');
+  });
+});

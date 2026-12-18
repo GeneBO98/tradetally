@@ -6,6 +6,7 @@ const TradingPersonalityService = require('../services/tradingPersonalityService
 const RevengeTradeDetector = require('../services/revengeTradeDetector');
 const TierService = require('../services/tierService');
 const TickDataService = require('../services/tickDataService');
+const DisciplineSimulatorService = require('../services/disciplineSimulatorService');
 const SessionTimelineService = require('../services/sessionTimelineService');
 const db = require('../config/database');
 const ensureString = require('../utils/ensureString');
@@ -17,6 +18,10 @@ const { resolveDisplayCurrency, getRatesToDisplay, convertForDisplay } = require
 // analysis fields) or deliberately reject (position sizes are dollar notional
 // here, not share counts).
 const BEHAVIORAL_MONEY_KEYS = new Set([
+  'actual_pnl', 'simulated_pnl', 'delta_pnl', 'daily_pnl', 'cumulative_pnl',
+  'actual_avg_win', 'actual_avg_loss', 'median_loss', 'stop_cap_amount', 'cap_amount',
+  'avg_pnl', 'total_pnl', 'core_pnl', 'one_off_pnl', 'worst_loss', 'biggest_win',
+  'noted_pnl', 'unnoted_pnl',
   'totalMissedProfit', 'actualMissedProfit', 'actualProfit', 'optimal',
   'withBetterEntry', 'improvement',
   'estimatedMonthlyCost', 'missedProfitPotential', 'unnecessaryLossExtension',
@@ -50,7 +55,8 @@ async function sendInDisplayCurrency(req, res, body) {
   return res.json(await convertForDisplay(req, body, {
     moneyKeys: BEHAVIORAL_MONEY_KEYS,
     moneyParentKeys: BEHAVIORAL_MONEY_PARENTS,
-    excludeKey: isBehavioralPriceKey,
+    // The generic _value suffix denotes money elsewhere. Here it is a rule threshold.
+    excludeKey: key => key === 'enabled_value' || isBehavioralPriceKey(key),
     moneyTextKeys: BEHAVIORAL_TEXT_KEYS,
     moneyArrayKeys: new Set(['recent_trade_pnls'])
   }));
@@ -178,6 +184,18 @@ const behavioralAnalyticsController = {
         success: true,
         data: analysis
       });
+    } catch (error) {
+      return handleAnalyticsError(error, res, next);
+    }
+  },
+
+  async getDisciplineSimulator(req, res, next) {
+    try {
+      const { lockoutLosses, stopCapMultiplier, excludeOneOffTickers, maxTradesPerDay } = req.query;
+      const data = await DisciplineSimulatorService.getDisciplineSimulator(req.user.id, parseDateFilter(req.query), {
+        lockoutLosses, stopCapMultiplier, excludeOneOffTickers, maxTradesPerDay
+      });
+      await sendInDisplayCurrency(req, res, { success: true, data });
     } catch (error) {
       return handleAnalyticsError(error, res, next);
     }

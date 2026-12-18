@@ -133,13 +133,16 @@
                     <button
                         v-for="tab in behavioralTabs"
                         :key="tab.id"
-                        @click="activeBehavioralTab = tab.id"
+                        @click="router.replace({ query: { ...route.query, tab: tab.id } })"
+                        :aria-current="activeBehavioralTab === tab.id ? 'page' : undefined"
                         :class="[ 'tab', activeBehavioralTab === tab.id ? 'tab-active' : 'tab-inactive' ]"
                     >
                         {{ tab.label }}
                     </button>
                 </nav>
             </div>
+
+            <DisciplineSimulator v-if="activeBehavioralTab === 'simulator'" :filters="filters" />
 
             <!-- Active Alerts -->
             <div v-if="activeBehavioralTab === 'overview' && activeAlerts.length > 0" class="space-y-4">
@@ -1524,6 +1527,7 @@ import TradeFilters from "@/components/trades/TradeFilters.vue";
 import StickyFilterBar, { FILTER_OVERLAY_TARGET } from "@/components/common/StickyFilterBar.vue";
 import BaseSelect from "@/components/common/BaseSelect.vue";
 import BehavioralRevengeTrading from "@/components/behavioral/BehavioralRevengeTrading.vue";
+import DisciplineSimulator from "@/components/behavioral/DisciplineSimulator.vue";
 import SessionActivityTimeline from "@/components/behavioral/SessionActivityTimeline.vue";
 import BehavioralPersonality from "@/components/behavioral/BehavioralPersonality.vue";
 import BehavioralLossAversion from "@/components/behavioral/BehavioralLossAversion.vue";
@@ -1549,10 +1553,18 @@ const route = useRoute();
 
 const behavioralTabs = [
     { id: "overview", label: "Overview" },
+    { id: "simulator", label: "What-If Simulator" },
     { id: "patterns", label: "Patterns" },
     { id: "settings", label: "Settings" },
 ];
 const activeBehavioralTab = ref("overview");
+watch(
+    () => route.query.tab,
+    (tab) => {
+        activeBehavioralTab.value = behavioralTabs.some(item => item.id === tab) ? tab : "overview";
+    },
+    { immediate: true },
+);
 
 const loading = ref(true);
 const initialLoading = ref(true); // Track initial load separately to preserve scroll position and prevent TradeFilters remount

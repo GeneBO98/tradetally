@@ -1,0 +1,147 @@
+jest.mock('../../src/config/database', () => ({ query: jest.fn() }));
+const db = require('../../src/config/database');
+const Simulator = require('../../src/services/disciplineSimulatorService');
+const { simulateTrades, computeDiagnostics } = Simulator;
+
+const rows = (pnls, day = '2026-04-01', symbol = 'A') => pnls.map((pnl, i) => ({
+  id: i, trade_date: day, symbol, pnl: String(pnl),
+  entry_time: `${day}T10:${String(i).padStart(2, '0')}:00Z`,
+  exit_time: `${day}T10:${String(i).padStart(2, '0')}:30Z`
+}));
+const off = { lockoutLosses: 0, stopCapMultiplier: 0 };
+
+describe('discipline replay', () => {
+  test.each([[1, 1, -10], [2, 3, -25], [3, 4, -55]])('locks after %i realized losses per session', (limit, count, net) => {
+    const trades = [...rows([-10, 5, -20, -30, 90]), ...rows([-10, 5, -20, -30, 90], '2026-04-02')];
+    const result = simulateTrades(trades.reverse(), { ...off, lockoutLosses: limit });
+    expect(result.trading_days).toBe(2);
+    expect(result.simulated_equity_curve).toEqual([
+      { date: '2026-04-01', trades: count, daily_pnl: net, cumulative_pnl: net },
+      { date: '2026-04-02', trades: count, daily_pnl: net, cumulative_pnl: net * 2 }
+    ]);
+    expect(result.summary.trades_removed).toBe(10 - 2 * count);
+  });
+
+  test('uses local midnight only when trade_date is absent', () => {
+    const trades = [-10, -10, 15, 15, 15].map((pnl, i) => ({
+      entry_time: new Date(Date.UTC(2026, 2, 7, 22 + i)), pnl, symbol: 'A'
+    }));
+    expect(simulateTrades(trades, { timezone: 'UTC' }).summary.simulated_pnl).toBe(25);
+    expect(simulateTrades(trades, { timezone: 'America/New_York' }).summary.simulated_pnl).toBe(-20);
+  });
+
+  test('a position still open at entry cannot trigger a lockout or a tilt streak', () => {
+    const trades = rows([-10, 5, -10, 8, 10]);
+    trades[0].exit_time = '2026-04-01T10:03:15Z';
+    trades[3].exit_time = '2026-04-01T10:04:30Z';
+    const result = simulateTrades(trades);
+    expect(result.summary.trades_removed).toBe(1);
+    expect(result.diagnostics.tilt_spiral.fresh_day.trades).toBe(2);
+    expect(result.diagnostics.tilt_spiral.after_two_plus_losses.trades).toBe(1);
+  });
+
+  test('uses midpoint median, caps strictly above the limit and flips profitable', () => {
+    const result = simulateTrades(rows([-5, -10, -20, -200, 100]), { lockoutLosses: 0 });
+    expect(result.rules.stop_cap_amount).toBe(45);
+    expect(result.summary).toEqual({
+      actual_pnl: -135, simulated_pnl: 20, delta_pnl: 155, flipped_profitable: true,
+      actual_win_rate: 20, simulated_win_rate: 20, actual_profit_factor: 0.43, simulated_profit_factor: 1.25,
+      actual_avg_win: 100, actual_avg_loss: 58.75, median_loss: 15, payoff_ratio: 1.7,
+      trades_removed: 0, losses_capped: 1, trades_affected: 1
+    });
+    expect(simulateTrades(rows([-10, -10, -30, 12, 15]), { lockoutLosses: 0 }).summary.losses_capped).toBe(0);
+  });
+
+  test('removes one-offs first, keeps the original median and retains empty days', () => {
+    const trades = rows([-20, -10, -200, 30, 90]);
+    trades[0].symbol = 'B';
+    trades[1].symbol = 'B';
+    trades.push(...rows([-10], '2026-04-02', 'C'));
+    const result = simulateTrades(trades, { excludeOneOffTickers: true, maxTradesPerDay: 2 });
+    expect(result.summary).toMatchObject({ median_loss: 15, trades_removed: 4, losses_capped: 1, simulated_pnl: -15 });
+    expect(result.simulated_equity_curve[1]).toEqual({ date: '2026-04-02', daily_pnl: 0, cumulative_pnl: -15, trades: 0 });
+    expect(result.individual_rules.daily_loss_lockout.trades_removed).toBe(3);
+    expect(result.individual_rules.daily_trade_cap.trades_removed).toBe(3);
+    expect(result.individual_rules.exclude_one_off_tickers).toMatchObject({ trades_removed: 3, unique_one_off_symbols: 2 });
+    expect(result.individual_rules.hard_stop_cap.delta_pnl).toBe(155);
+  });
+
+  test('returns null ratios for no losses, independent default rules and clamps query inputs', () => {
+    const trades = rows([1, 2, 3, 4, 5, 6]);
+    const result = simulateTrades(trades, off);
+    expect(result.summary.actual_profit_factor).toBeNull();
+    expect(result.rules.stop_cap_amount).toBeNull();
+    expect(result.individual_rules.daily_trade_cap).toMatchObject({ enabled_value: 5, delta_pnl: -6 });
+    expect(result.individual_rules.hard_stop_cap.enabled_value).toBe(3);
+    expect(result.individual_rules.daily_loss_lockout.enabled_value).toBe(2);
+    expect(simulateTrades(trades, { lockoutLosses: '9', stopCapMultiplier: '1', maxTradesPerDay: '29', excludeOneOffTickers: 'false' }).rules)
+      .toMatchObject({ lockout_losses: 5, stop_cap_multiplier: 1.5, max_trades_per_day: 25, exclude_one_off_tickers: false });
+  });
+
+  test('requires five closed trades', () => {
+    expect(simulateTrades(rows([1, 2, 3, 4]))).toEqual({
+      ready: false, trade_count: 4, min_trades_required: 5, rules: expect.any(Object), summary: null,
+      actual_equity_curve: [], simulated_equity_curve: [], individual_rules: null, diagnostics: null
+    });
+  });
+
+  test('supports base schemas without the flag but never retries unrelated errors', async () => {
+    db.query.mockResolvedValueOnce({ rows: [{ timezone: 'UTC' }] })
+      .mockRejectedValueOnce(Object.assign(new Error('column t.is_simulated does not exist'), { code: '42703' }))
+      .mockResolvedValueOnce({ rows: [] });
+    await Simulator.getDisciplineSimulator('me');
+    const [sql, values] = db.query.mock.calls.at(-1);
+    expect(sql).toContain("to_jsonb(t)->>'is_simulated'");
+    expect(sql).toContain("broker = 'Sample'");
+    expect(sql).toContain('t.user_id = $1');
+    expect(values).toEqual(['me', 'UTC']);
+    const missing = Object.assign(new Error('column t.broker does not exist'), { code: '42703' });
+    db.query.mockResolvedValueOnce({ rows: [{ timezone: 'UTC' }] }).mockRejectedValueOnce(missing);
+    await expect(Simulator.getDisciplineSimulator('me')).rejects.toBe(missing);
+  });
+
+  test('binds the date, account and time zone and excludes sample, simulated and open rows', async () => {
+    db.query.mockResolvedValueOnce({ rows: [{ timezone: 'America/Chicago' }] }).mockResolvedValueOnce({ rows: [] });
+    await Simulator.getDisciplineSimulator('me', { startDate: '2026-03-01', endDate: '2026-04-01', accounts: ['A'] });
+    const [sql, values] = db.query.mock.calls.at(-1);
+    expect(values).toEqual(['me', '2026-03-01', '2026-04-01', 'A', 'America/Chicago']);
+    for (const predicate of ['AT TIME ZONE $5', "broker = 'Sample'", 'COALESCE(t.is_simulated, false) = false',
+      't.exit_time IS NOT NULL', 't.pnl IS NOT NULL', 'trade_amount_usd(t.pnl']) expect(sql).toContain(predicate);
+  });
+});
+
+describe('baseline diagnostics', () => {
+  test('separates streaks from daily loss counts and measures tail concentration and ticker use', () => {
+    const trades = rows([-10, -10, 20, -10, -100]);
+    trades.push(...rows([10, -10], '2026-04-02', 'B'), ...rows([5], '2026-04-03', 'C'), ...rows([5], '2026-04-04', 'D'));
+    const d = computeDiagnostics(trades);
+    expect(d.tilt_spiral.fresh_day.trades).toBe(4);
+    expect(d.tilt_spiral.after_one_loss.trades).toBe(2);
+    expect(d.tilt_spiral.after_two_plus_losses).toEqual({ trades: 1, win_rate: 100, avg_pnl: 20, total_pnl: 20 });
+    expect(d.tilt_spiral.after_win.trades).toBe(2);
+    expect(d.tail_risk).toEqual({ worst_loss: 100, biggest_win: 20, worst_loss_to_best_win_ratio: 5,
+      outlier_loss_count: 1, outlier_loss_trade_pct: 11.1, outlier_loss_share_pct: 71.4 });
+    expect(d.ticker_focus).toEqual({ unique_symbols: 4, top_three_share_pct: 88.9, core_symbols_count: 1,
+      core_trades: 5, core_win_rate: 20, core_pnl: -110, one_off_symbols_count: 3,
+      one_off_trades: 4, one_off_win_rate: 75, one_off_pnl: 10 });
+  });
+
+  test('restricts the MFE funnel to sane losing stock positions', () => {
+    const base = { ...rows([-20])[0], entry_price: 100, quantity: 1, instrument_type: 'stock' };
+    const trades = [0, 1, 10, 20, 300, 301, null, -1].map(mfe => ({ ...base, mfe }));
+    trades.push({ ...base, mfe: 30, instrument_type: 'option' }, { ...base, mfe: 30, pnl: 20 }, { ...base, mfe: 0, quantity: 0 });
+    expect(computeDiagnostics(trades).green_to_red).toEqual({ available: true, losing_trades_analyzed: 5,
+      went_green_count: 4, went_green_pct: 80, reached_half_loss_count: 3, reached_half_loss_pct: 60,
+      reached_full_r_count: 2, reached_full_r_pct: 40 });
+    expect(computeDiagnostics(trades.slice(1)).green_to_red.available).toBe(false);
+  });
+
+  test('flags note bias only with both samples large enough', () => {
+    const trades = rows([-10, -10, -10, 10, 10, 10, 10, 10, 10, -10]).map((row, i) => ({ ...row, has_notes: i < 5 }));
+    expect(computeDiagnostics(trades).journaling_balance).toEqual({
+      noted_trades: 5, noted_win_rate: 40, noted_pnl: -10, unnoted_trades: 5,
+      unnoted_win_rate: 80, unnoted_pnl: 30, loss_note_bias: true
+    });
+    expect(computeDiagnostics(trades.slice(1)).journaling_balance.loss_note_bias).toBe(false);
+  });
+});

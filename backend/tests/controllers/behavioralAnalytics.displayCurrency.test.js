@@ -129,3 +129,46 @@ describe('behavioral analytics responses follow the display currency', () => {
     expect(body.data.analysis.financialImpact.estimatedMonthlyCost).toBe(300);
   });
 });
+
+jest.mock('../../src/middleware/auth', () => ({
+  authenticate: (req, res, next) => { req.user = { id: 'me' }; next(); }
+}));
+jest.mock('../../src/middleware/tierAuth', () => ({
+  attachTierInfo: (req, res, next) => next(),
+  requiresTier: tier => (req, res, next) => req.get('tier') === tier ? next() : res.sendStatus(403)
+}));
+
+test('GET discipline-simulator requires Pro and converts only monetary fields at every level', async () => {
+  const express = require('express');
+  const request = require('supertest');
+  const service = require('../../src/services/disciplineSimulatorService');
+  const app = express();
+  app.use('/api/behavioral-analytics', require('../../src/routes/behavioralAnalytics.routes'));
+  const path = '/api/behavioral-analytics/discipline-simulator';
+  const trades = [-10, -10, -10, 100, -200, 40].map((pnl, i) => ({
+    trade_date: '2026-01-01', pnl, symbol: i === 5 ? 'B' : 'A', has_notes: i !== 5
+  }));
+  const options = { lockoutLosses: '1', stopCapMultiplier: '2', excludeOneOffTickers: 'true', maxTradesPerDay: '3' };
+  const source = service.simulateTrades(trades, options);
+  const run = jest.spyOn(service, 'getDisciplineSimulator').mockResolvedValue(source);
+  User.getSettings.mockResolvedValue({ display_currency: 'EUR' });
+  currencyConverter.getDailyCrossRate.mockResolvedValue(0.5);
+  try {
+    await request(app).get(path).expect(403);
+    expect(run).not.toHaveBeenCalled();
+    const { body } = await request(app).get(path).set('tier', 'pro').query({
+      ...options, startDate: '2026-01-01', endDate: '2026-01-31', accounts: 'a,b'
+    }).expect(200);
+    expect(run).toHaveBeenCalledWith('me', { startDate: '2026-01-01', endDate: '2026-01-31', accounts: ['a', 'b'] }, options);
+    const money = new Set([
+      'actual_pnl', 'simulated_pnl', 'delta_pnl', 'daily_pnl', 'cumulative_pnl', 'actual_avg_win', 'actual_avg_loss',
+      'median_loss', 'stop_cap_amount', 'cap_amount', 'avg_pnl', 'total_pnl', 'core_pnl', 'one_off_pnl',
+      'worst_loss', 'biggest_win', 'noted_pnl', 'unnoted_pnl'
+    ]);
+    const expected = JSON.parse(JSON.stringify(source, (key, value) =>
+      money.has(key) && typeof value === 'number' ? value / 2 : value));
+    expect(body).toEqual({ success: true, data: expected, display_currency: 'EUR' });
+  } finally {
+    run.mockRestore();
+  }
+});
