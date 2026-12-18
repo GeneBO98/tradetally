@@ -1,7 +1,7 @@
 const { getFuturesPointValue, extractUnderlyingFromFuturesSymbol } = require('../../futuresUtils');
 const { isExecutionDuplicate } = require('../dedup');
 const { extractAccountFromRecord } = require('../detect');
-const { parseDate, parseDateTime, getExecutionTimeBounds, normalizePositionQuantity, cleanString, parseNumeric, parseInteger } = require('../shared');
+const { parseDate, parseDateTime, getExecutionTimeBounds, normalizePositionQuantity, cleanString, parseNumeric } = require('../shared');
 
 const FOREX_CURRENCIES = new Set([
   'AUD', 'BRL', 'CAD', 'CHF', 'CNH', 'CNY', 'CZK', 'DKK', 'EUR', 'GBP',
@@ -613,7 +613,8 @@ async function parseTradingViewPaperTrades(records, context = {}) {
     rowIndex++;
     try {
       const rawSymbol = cleanString(getField(record, 'symbol'));
-      const quantity = Math.abs(parseInteger(getField(record, 'qty')));
+      // Crypto paper trades use fractional sizes (0.05 BTC); keep the decimals.
+      const quantity = Math.abs(parseNumeric(getField(record, 'qty')));
       const buyPrice = parseNumeric(getField(record, 'buyPrice'));
       const sellPrice = parseNumeric(getField(record, 'sellPrice'));
       const boughtTs = parseInt(getField(record, 'boughtTimestamp'));
