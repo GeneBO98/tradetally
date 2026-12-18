@@ -54,12 +54,19 @@
           aria-live="polite"
           data-testid="simulator-verdict"
         >
-          <div class="flex flex-wrap items-start justify-between gap-2">
-            <div class="space-y-1">
+          <div class="space-y-1">
+            <div class="flex flex-wrap items-center gap-2">
               <p class="font-semibold">{{ verdict.headline }}</p>
-              <p class="text-sm opacity-90">{{ verdict.detail }}</p>
+              <span v-if="summary.flipped_profitable" class="badge-success">Flips Profitable!</span>
+              <span v-if="isHindsightStop" class="badge-warning">Hindsight Only</span>
             </div>
-            <span v-if="summary.flipped_profitable" class="badge-success shrink-0">Flips Profitable!</span>
+            <p class="text-sm opacity-90">{{ verdict.detail }}</p>
+            <p v-if="stopBreakdown" class="font-medium">{{ stopBreakdown }}</p>
+            <p v-if="isHindsightStop" class="font-medium text-yellow-800 dark:text-yellow-300">
+              {{ hasMaeCoverage
+                ? 'Hindsight ceiling only — unchecking intraday stop-outs clips closed losers while leaving recovering winners untouched, which can’t be traded live.'
+                : 'Closed-loss ceiling — intraday stock MAE data isn’t available in this filter, so stopped-out winners aren’t deducted.' }}
+            </p>
           </div>
         </div>
 
@@ -122,20 +129,31 @@
                     @change="trackRuleChange('includeMaeStopouts')"
                     type="checkbox"
                     :disabled="!enabled[rule.key] || (data?.ready && !hasMaeCoverage)"
-                    aria-label="Count winners stopped out intraday (MAE)"
-                    :aria-describedby="hasMaeCoverage ? 'mae-stop-help' : undefined"
+                    :aria-label="maeStopLabel"
+                    :aria-describedby="data?.ready && enabled.stopCapMultiplier ? 'mae-stop-help' : undefined"
                     class="checkbox mt-0.5"
                   />
-                  <span>
-                    {{ data?.ready && !hasMaeCoverage
-                      ? 'Intraday MAE stop-outs unavailable (no stock MAE data yet)'
-                      : 'Count winners that dipped past cap intraday (MAE)' }}
-                  </span>
+                  <span>{{ maeStopLabel }}</span>
                 </label>
-                <p v-if="hasMaeCoverage" id="mae-stop-help" class="text-xs text-gray-600 dark:text-gray-400">
-                  {{ includeMaeStopouts
-                    ? 'Realistic stop: stops out winners that dipped past your cap before recovering.'
-                    : 'Hindsight only: clips closed losers without stopping out recovering winners.' }}
+                <p
+                  v-if="data?.ready && enabled.stopCapMultiplier"
+                  id="mae-stop-help"
+                  class="text-xs"
+                  :class="isHindsightStop ? 'font-medium text-yellow-700 dark:text-yellow-400' : 'text-gray-600 dark:text-gray-400'"
+                >
+                  <template v-if="!hasMaeCoverage">
+                    Hindsight only: no intraday stock MAE data yet, so recovering winners are not deducted.
+                  </template>
+                  <template v-else-if="!includeMaeStopouts">
+                    Hindsight only: caps closed losers without stopping out recovering winners (not achievable in live trading).
+                  </template>
+                  <template v-else-if="summary.winners_stopped_out > 0">
+                    Realistic stop: cuts {{ summary.winners_stopped_out }} recovering {{ summary.winners_stopped_out === 1 ? 'winner' : 'winners' }}
+                    <strong :class="loss">({{ signed(-summary.winner_stopout_cost) }})</strong> that dipped past your cap intraday.
+                  </template>
+                  <template v-else>
+                    Realistic stop: 0 of your {{ stopSweep.mae_covered_winners }} MAE-tracked winners dipped past this cap intraday.
+                  </template>
                 </p>
                 <p v-if="data?.ready" class="text-xs text-gray-600 dark:text-gray-400">
                   <template v-if="!enabled[rule.key]">Max loss cap is off.</template>
@@ -178,7 +196,10 @@
       <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4" aria-live="polite">
         <div v-for="kpi in kpis" :key="kpi.label" class="card">
           <div class="card-body space-y-1.5">
-            <h3 class="heading-sub">{{ kpi.label }}</h3>
+            <div class="flex flex-wrap items-center gap-2">
+              <h3 class="heading-sub">{{ kpi.label }}</h3>
+              <span v-if="kpi.hindsight" class="badge-warning">Hindsight Only</span>
+            </div>
             <p class="stat-value break-words" :class="tone(kpi.value)">{{ kpi.text }}</p>
             <p class="text-data-secondary">{{ kpi.detail }}</p>
             <span v-if="kpi.flipped" class="badge-success">Flips Profitable!</span>
@@ -760,7 +781,20 @@ const tone = value => value > 0 ? gain : value < 0 ? loss : ''
 const summary = computed(() => data.value.summary)
 const stopSweep = computed(() => data.value?.stop_sweep || null)
 const hasMaeCoverage = computed(() => Boolean(stopSweep.value && stopSweep.value.mae_covered_winners > 0))
+const maeStopLabel = computed(() => data.value?.ready && !hasMaeCoverage.value
+  ? 'Intraday MAE stop-outs unavailable (no stock MAE data yet)'
+  : 'Simulate realistic intraday stop-outs (recommended)')
+const isHindsightStop = computed(() => Boolean(data.value?.ready && enabled.stopCapMultiplier && (!hasMaeCoverage.value || !includeMaeStopouts.value)))
 const standaloneStop = computed(() => data.value.individual_rules.hard_stop_cap)
+
+const stopBreakdown = computed(() => {
+  const s = summary.value
+  if (!enabled.stopCapMultiplier || !(s.losses_capped > 0 || s.winners_stopped_out > 0)) return ''
+  const savings = `Max-loss cap: +${money(s.loss_cap_savings)} saved on ${s.losses_capped} oversized ${s.losses_capped === 1 ? 'loser' : 'losers'}`
+  return isHindsightStop.value
+    ? `${savings} (hindsight ceiling — assumes 0 winners were stopped out intraday).`
+    : `${savings}, minus ${money(s.winner_stopout_cost)} from ${s.winners_stopped_out} ${s.winners_stopped_out === 1 ? 'winner' : 'winners'} stopped out intraday.`
+})
 
 const verdict = computed(() => {
   const s = summary.value
@@ -772,36 +806,34 @@ const verdict = computed(() => {
       detail: `Toggle any rule below or pick a preset to see how it would have changed your ${money(s.actual_pnl)} P&L across ${total} trades.`
     }
   }
-  const changes = []
-  if (s.trades_removed > 0) changes.push(`skipping ${s.trades_removed} ${s.trades_removed === 1 ? 'trade' : 'trades'}`)
-  if (s.losses_capped > 0) changes.push(`capping ${s.losses_capped} oversized ${s.losses_capped === 1 ? 'loss' : 'losses'}`)
-  if (s.winners_stopped_out > 0) changes.push(`stopping out ${s.winners_stopped_out} ${s.winners_stopped_out === 1 ? 'winner' : 'winners'} that dipped past your cap`)
-  const changePhrase = changes.length ? `After ${changes.join(', ')}, ` : ''
+  const changePhrase = s.trades_removed > 0
+    ? `After skipping ${s.trades_removed} ${s.trades_removed === 1 ? 'trade' : 'trades'}, your`
+    : 'Your'
 
   if (s.flipped_profitable) {
     return {
       toneClass: 'callout-success',
       headline: `These rules would have flipped you profitable (${money(s.actual_pnl)} → ${money(s.simulated_pnl)})`,
-      detail: `${changePhrase}you would have saved ${signed(s.delta_pnl)} across ${total} closed trades.`
+      detail: `${changePhrase} rules would have saved ${signed(s.delta_pnl)} across ${total} closed trades.`
     }
   }
   if (s.delta_pnl > 0) {
     return {
       toneClass: 'callout-success',
       headline: `These rules would have improved your P&L by ${signed(s.delta_pnl)}`,
-      detail: `${changePhrase}your simulated P&L moves from ${money(s.actual_pnl)} to ${money(s.simulated_pnl)} across ${total} closed trades.`
+      detail: `${changePhrase} simulated P&L moves from ${money(s.actual_pnl)} to ${money(s.simulated_pnl)} across ${total} closed trades.`
     }
   }
   if (s.delta_pnl < 0) {
     return {
       toneClass: 'callout-warning',
       headline: `These rules would have reduced your P&L by ${signed(s.delta_pnl)}`,
-      detail: `${changePhrase}your P&L drops from ${money(s.actual_pnl)} to ${money(s.simulated_pnl)}. Check the Stop-Loss Reality Check or click a single rule below to find what fits your style.`
+      detail: `${changePhrase} P&L drops from ${money(s.actual_pnl)} to ${money(s.simulated_pnl)}. Check the Stop-Loss Reality Check or click a single rule below to find what fits your style.`
     }
   }
   return {
     toneClass: 'callout-info',
-    headline: 'No trades triggered the active rules',
+    headline: s.trades_affected > 0 ? 'These rules would have left your P&L unchanged' : 'No trades triggered the active rules',
     detail: `Your P&L stays ${money(s.actual_pnl)} across all ${total} trades. Try a tighter limit or toggle another rule below.`
   }
 })
@@ -814,6 +846,7 @@ const kpis = computed(() => {
     { label: 'Your Actual P&L', value: s.actual_pnl, text: money(s.actual_pnl), detail: `${s.actual_win_rate}% win rate · ${data.value.trade_count} trades` },
     {
       label: 'With Active Rules',
+      hindsight: isHindsightStop.value,
       value: s.simulated_pnl,
       text: money(s.simulated_pnl),
       flipped: s.flipped_profitable,
@@ -872,7 +905,7 @@ const guruStopAdvice = computed(() => {
         ? 'MAE winner stop-outs are currently turned off'
         : 'Upper-bound estimate — no intraday MAE on winners yet',
       detail: sw.mae_covered_winners > 0
-        ? `Turn on "Count winners that dipped past cap intraday (MAE)" to see how many of your ${sw.mae_covered_winners} MAE-tracked winners would have been stopped out.`
+        ? `Turn on "${maeStopLabel.value}" to see how many of your ${sw.mae_covered_winners} MAE-tracked winners would have been stopped out.`
         : 'None of your winning trades in this range have intraday stock MAE data yet, so this cap only clips closed losers and does not deduct winners that dipped deep before recovering.',
       actionLabel: sw.mae_covered_winners > 0 ? 'Turn On MAE Reality Check' : null,
       action: () => { includeMaeStopouts.value = true }
