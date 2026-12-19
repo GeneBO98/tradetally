@@ -53,24 +53,18 @@
 
       <div v-if="!hideTimePeriod && selectedPeriod === 'custom'">
         <label for="startDate" class="label">Start Date</label>
-        <input
+        <BaseDatePicker
           id="startDate"
           v-model="filters.startDate"
-          type="date"
-          class="input"
-          @keydown.enter="applyFilters"
-        />
+          @keydown.enter="applyFilters" />
       </div>
 
       <div v-if="!hideTimePeriod && selectedPeriod === 'custom'">
         <label for="endDate" class="label">End Date</label>
-        <input
+        <BaseDatePicker
           id="endDate"
           v-model="filters.endDate"
-          type="date"
-          class="input"
-          @keydown.enter="applyFilters"
-        />
+          @keydown.enter="applyFilters" />
       </div>
 
       <div v-if="!periodOnly">
@@ -835,6 +829,7 @@
 </template>
 
 <script setup>
+import BaseDatePicker from '@/components/common/BaseDatePicker.vue'
 import BaseSelect from '@/components/common/BaseSelect.vue'
 import { resolveDatePreset, monthPresetOptions } from '@/utils/datePresets'
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'

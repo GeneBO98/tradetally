@@ -35,11 +35,11 @@
           </label>
           <label>
             <span class="label">Start Date</span>
-            <input v-model="draft.startDate" type="date" class="input" :max="draft.endDate" @input="draft.period = 'custom'" />
+            <BaseDatePicker v-model="draft.startDate" :max="draft.endDate" @change="draft.period = 'custom'" />
           </label>
           <label>
             <span class="label">End Date</span>
-            <input v-model="draft.endDate" type="date" class="input" :min="draft.startDate" @input="draft.period = 'custom'" />
+            <BaseDatePicker v-model="draft.endDate" :min="draft.startDate" @change="draft.period = 'custom'" />
           </label>
         </div>
         <div>
@@ -536,6 +536,7 @@
 </template>
 
 <script setup>
+import BaseDatePicker from '@/components/common/BaseDatePicker.vue'
 import BaseSelect from '@/components/common/BaseSelect.vue'
 import { resolveDatePreset, monthPresetOptions } from '@/utils/datePresets'
 import { ref, computed, onMounted, watch } from 'vue'

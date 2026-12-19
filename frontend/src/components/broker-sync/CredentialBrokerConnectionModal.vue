@@ -100,7 +100,7 @@
 
             <div v-if="form.auto_sync_enabled">
               <label :for="fieldId('sync-time')" class="label">Sync time</label>
-              <input :id="fieldId('sync-time')" v-model="form.sync_time" type="time" class="input" />
+              <BaseTimePicker :id="fieldId('sync-time')" v-model="form.sync_time" />
             </div>
 
             <div>
@@ -116,7 +116,7 @@
                   {{ preset.label }}
                 </button>
               </div>
-              <input v-if="activePreset === 'custom'" v-model="form.syncStartDate" type="date" class="input" :max="todayIso" />
+              <BaseDatePicker v-if="activePreset === 'custom'" v-model="form.syncStartDate" :max="todayIso" />
             </div>
           </form>
         </div>
@@ -137,6 +137,8 @@
 </template>
 
 <script setup>
+import BaseDatePicker from '@/components/common/BaseDatePicker.vue'
+import BaseTimePicker from '@/components/common/BaseTimePicker.vue'
 import BaseSelect from '@/components/common/BaseSelect.vue'
 import { computed, ref } from 'vue'
 import { syncRangePresets, applyPresetToForm, todayIso } from '@/utils/syncRangePresets'

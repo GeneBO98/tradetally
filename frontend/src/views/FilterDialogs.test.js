@@ -5,6 +5,7 @@ import DiaryView from './DiaryView.vue'
 import PartialExitAnalyticsView from './PartialExitAnalyticsView.vue'
 import api from '@/services/api'
 import { pick, selectHandle, optionsOf, selectedValue } from '@/test/baseSelect'
+import { pickDate } from '@/test/datePicker'
 
 const { diary } = vi.hoisted(() => ({
   diary: {
@@ -63,7 +64,7 @@ describe('page filters', () => {
     await wrapper.get('#diary-filter-search').setValue('#pu')
     await wrapper.get('.dropdown-menu button').trigger('click')
     await pick(wrapper, '[aria-label="Entry type"]', 'playbook')
-    await wrapper.get('input[type="date"]').setValue('2026-03-01')
+    await pickDate(wrapper, null, '2026-03-01')
     expect(diary.fetchEntries).toHaveBeenCalledTimes(1)
     await wrapper.get('form').trigger('submit')
     await flushPromises()

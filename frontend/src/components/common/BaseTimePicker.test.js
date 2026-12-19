@@ -1,0 +1,76 @@
+import { mount } from '@vue/test-utils'
+import { nextTick } from 'vue'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import BaseTimePicker from './BaseTimePicker.vue'
+
+const list = () => document.querySelector('[role="listbox"]')
+const mountPicker = (props = {}) => mount(BaseTimePicker, {
+  props: { modelValue: '09:30', ...props },
+  attrs: { id: 'sync-time', 'data-testid': 'sync-time' },
+  attachTo: document.body
+})
+
+describe('BaseTimePicker', () => {
+  afterEach(() => { document.body.innerHTML = '' })
+
+  it('shows 12-hour time and keeps id, test id and required on the field', () => {
+    const wrapper = mountPicker({ required: true, modelValue: '21:05:00' })
+    const input = wrapper.find('[data-testid="sync-time"]')
+    expect(input.attributes('id')).toBe('sync-time')
+    expect(input.element.value).toBe('9:05 PM')
+    expect(input.attributes('required')).toBeDefined()
+    wrapper.unmount()
+  })
+
+  it('commits any typed minute once, when the field is left', async () => {
+    const wrapper = mountPicker()
+    const input = wrapper.find('input')
+    input.element.value = '4:07 pm'
+    await input.trigger('input')
+    expect(wrapper.emitted('change')).toBeUndefined()
+    await input.trigger('change')
+    expect(wrapper.emitted('change')).toEqual([['16:07']])
+    expect(input.element.value).toBe('4:07 PM')
+    wrapper.unmount()
+  })
+
+  it('flags text that is not a time', async () => {
+    const wrapper = mountPicker()
+    const input = wrapper.find('input')
+    input.element.value = 'after lunch'
+    await input.trigger('input')
+    await input.trigger('change')
+    expect(input.element.validationMessage).toBe('Enter a time like 9:30 AM.')
+    expect(wrapper.emitted('update:modelValue')).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('picks from the list with the keyboard', async () => {
+    const wrapper = mountPicker()
+    const input = wrapper.find('input')
+    await input.trigger('keydown', { key: 'ArrowDown' })
+    expect(list()).not.toBeNull()
+    expect(input.attributes('aria-activedescendant')).toBe(document.querySelector('[data-time="09:30"]').id)
+    await input.trigger('keydown', { key: 'ArrowDown' })
+    await input.trigger('keydown', { key: 'Enter' })
+    expect(wrapper.emitted('change')).toEqual([['09:45']])
+    expect(list()).toBeNull()
+    wrapper.unmount()
+  })
+
+  it('picks with a click and Escape closes only the list', async () => {
+    const outer = vi.fn()
+    document.addEventListener('keydown', outer)
+    const wrapper = mountPicker()
+    await wrapper.find('input').trigger('click')
+    await wrapper.find('input').trigger('keydown', { key: 'Escape' })
+    expect(list()).toBeNull()
+    expect(outer).not.toHaveBeenCalled()
+    await wrapper.find('input').trigger('click')
+    document.querySelector('[data-time="18:00"]').click()
+    await nextTick()
+    expect(wrapper.emitted('change')).toEqual([['18:00']])
+    document.removeEventListener('keydown', outer)
+    wrapper.unmount()
+  })
+})

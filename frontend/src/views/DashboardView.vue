@@ -84,22 +84,14 @@
 
           <!-- Custom Date Range Inputs -->
           <div v-if="filters.timeRange === 'custom'" class="flex gap-2">
-            <input
-              type="date"
+            <BaseDatePicker
               v-model="filters.startDate"
               @change="applyFilters"
-              @keydown.enter="applyFilters"
-              class="input input-sm"
-              placeholder="Start Date"
-            />
-            <input
-              type="date"
+              placeholder="Start Date" size="sm" />
+            <BaseDatePicker
               v-model="filters.endDate"
               @change="applyFilters"
-              @keydown.enter="applyFilters"
-              class="input input-sm"
-              placeholder="End Date"
-            />
+              placeholder="End Date" size="sm" />
           </div>
 
           <FilterButton
@@ -1662,6 +1654,7 @@
 </template>
 
 <script setup>
+import BaseDatePicker from '@/components/common/BaseDatePicker.vue'
 import { winRateClass, profitFactorClass, pnlClass } from '@/utils/metricTone'
 import { tradePriceFractionDigits } from '@/composables/useTradePriceFormatter'
 import { resolveDatePreset, monthPresetOptions } from '@/utils/datePresets'

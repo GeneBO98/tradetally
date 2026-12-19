@@ -76,12 +76,9 @@
 
             <div v-if="form.autoSyncEnabled">
               <label for="syncTime" class="label">Sync Time</label>
-              <input
+              <BaseTimePicker
                 id="syncTime"
-                v-model="form.syncTime"
-                type="time"
-                class="input"
-              />
+                v-model="form.syncTime" />
               <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
                 Time to automatically sync each day (in your local timezone)
               </p>
@@ -100,13 +97,10 @@
                   {{ preset.label }}
                 </button>
               </div>
-              <input
+              <BaseDatePicker
                 v-if="activePreset === 'custom'"
                 v-model="form.syncStartDate"
-                type="date"
-                class="input"
-                :max="todayIso"
-              />
+                :max="todayIso" />
               <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
                 Only sync trades on or after this date. For IBKR, "All Time" imports up to the latest 10 years in paced 365-day windows.
               </p>
@@ -141,6 +135,8 @@
 </template>
 
 <script setup>
+import BaseDatePicker from '@/components/common/BaseDatePicker.vue'
+import BaseTimePicker from '@/components/common/BaseTimePicker.vue'
 import IBKRConfirmationInterval from './IBKRConfirmationInterval.vue'
 import { validConfirmationInterval } from '@/utils/ibkrConfirmationInterval'
 import { ref, computed } from 'vue'

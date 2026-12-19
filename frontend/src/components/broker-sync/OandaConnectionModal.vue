@@ -43,7 +43,7 @@
           </div>
           <div>
             <label for="oanda-start" class="label">Sync trades closed from (optional)</label>
-            <input id="oanda-start" v-model="form.sync_start_date" type="date" class="input" :max="today" :disabled="loading" />
+            <BaseDatePicker id="oanda-start" v-model="form.sync_start_date" :max="today" :disabled="loading" />
             <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">Open trades are included with their full execution history. Leave blank for all history.</p>
           </div>
           <label class="flex items-center gap-2 text-sm">
@@ -52,7 +52,7 @@
           </label>
           <div v-if="form.auto_sync_enabled">
             <label for="oanda-time" class="label">Daily sync time</label>
-            <input id="oanda-time" v-model="form.sync_time" type="time" class="input" required :disabled="loading" />
+            <BaseTimePicker id="oanda-time" v-model="form.sync_time" required :disabled="loading" />
           </div>
           <div class="modal-footer border-t border-gray-200 pt-4 dark:border-gray-700">
             <button type="button" class="btn-secondary" :disabled="loading" @click="close">Cancel</button>
@@ -65,6 +65,8 @@
 </template>
 
 <script setup>
+import BaseDatePicker from '@/components/common/BaseDatePicker.vue'
+import BaseTimePicker from '@/components/common/BaseTimePicker.vue'
 import BaseSelect from '@/components/common/BaseSelect.vue'
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import api from '@/services/api'
