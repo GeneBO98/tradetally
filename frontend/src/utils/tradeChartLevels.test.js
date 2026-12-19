@@ -41,9 +41,15 @@ describe('buildTradeLevels', () => {
     ])
   })
 
-  test('colours the exit by recorded P&L, not by price', () => {
-    const levels = buildTradeLevels({ ...long_trade, exitPrice: 50.01, pnl: -4 })
-    expect(levels.find(({ id }) => id === 'exit').color).toBe('#dc2626')
+  test('colours entry and exit like their markers: buys green, sells red', () => {
+    const color = (levels, id) => levels.find((level) => level.id === id).color
+    const long_levels = buildTradeLevels({ ...long_trade, exitPrice: 50.01, pnl: -4 })
+    expect(color(long_levels, 'entry')).toBe('#15803d')
+    expect(color(long_levels, 'exit')).toBe('#dc2626')
+
+    const short_levels = buildTradeLevels({ side: 'short', entry_price: 20, exit_price: 18, pnl: 50 })
+    expect(color(short_levels, 'entry')).toBe('#dc2626')
+    expect(color(short_levels, 'exit')).toBe('#15803d')
   })
 
   test('reads a short trade from its own side', () => {

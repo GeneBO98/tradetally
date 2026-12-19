@@ -48,7 +48,13 @@ export function buildTradeLevels(trade, { price_comparable = true } = {}) {
   const exit_price = finite(trade.exit_price ?? trade.exitPrice)
   const stop_loss = finite(trade.stop_loss ?? trade.stopLoss)
   const take_profit = finite(trade.take_profit ?? trade.takeProfit)
-  const pnl = finite(trade.pnl)
+  // Entry and exit lines take their execution marker's colour: buys green,
+  // sells red. A long enters with a buy and exits with a sell; a short is the
+  // other way round.
+  const buy_color = LEVEL_COLORS.profit
+  const sell_color = LEVEL_COLORS.loss
+  const entry_color = side === 'short' ? sell_color : buy_color
+  const exit_color = side === 'short' ? buy_color : sell_color
 
   const levels = []
   const percent = (price) => directionalPercentFromEntry(entry_price, price, side)
@@ -58,7 +64,7 @@ export function buildTradeLevels(trade, { price_comparable = true } = {}) {
   }
 
   if (entry_price !== null) {
-    levels.push({ id: 'entry', name: 'Entry', price: entry_price, color: LEVEL_COLORS.neutral, label: 'Entry' })
+    levels.push({ id: 'entry', name: 'Entry', price: entry_price, color: entry_color, label: 'Entry' })
   }
 
   if (stop_loss !== null && stop_loss > 0) {
@@ -70,12 +76,7 @@ export function buildTradeLevels(trade, { price_comparable = true } = {}) {
   }
 
   if (exit_price !== null) {
-    // The recorded P&L decides the colour when it exists, so a trade that
-    // exited above entry but lost money to fees still reads as a loss.
-    const move = percent(exit_price)
-    const outcome = pnl !== null ? pnl : move
-    const color = outcome > 0 ? LEVEL_COLORS.profit : (outcome < 0 ? LEVEL_COLORS.loss : LEVEL_COLORS.neutral)
-    levels.push({ id: 'exit', name: 'Exit', price: exit_price, color, label: label('Exit', exit_price) })
+    levels.push({ id: 'exit', name: 'Exit', price: exit_price, color: exit_color, label: label('Exit', exit_price) })
   }
 
   return levels
