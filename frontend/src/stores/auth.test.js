@@ -167,6 +167,23 @@ describe('auth store', () => {
     expect(router.push).toHaveBeenCalledWith({ name: 'dashboard' })
   })
 
+  it('sends the browser timezone with registration', async () => {
+    const { useAuthStore } = await import('./auth')
+    const resolvedOptions = vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions')
+      .mockReturnValue({ timeZone: 'America/Chicago' })
+    api.post.mockResolvedValueOnce({ data: { requiresApproval: true } })
+    const store = useAuthStore()
+
+    await store.register({ email: 'trader@example.com', password: 'password123' })
+    resolvedOptions.mockRestore()
+
+    expect(api.post).toHaveBeenCalledWith('/auth/register', {
+      email: 'trader@example.com',
+      password: 'password123',
+      timezone: 'America/Chicago'
+    })
+  })
+
   it('throws the approval flow error and exposes the server message', async () => {
     const { useAuthStore } = await import('./auth')
     api.post.mockResolvedValueOnce({

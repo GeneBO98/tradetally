@@ -61,6 +61,9 @@ router.get('/config', authController.getRegistrationConfig);
  *                 minLength: 8
  *               fullName:
  *                 type: string
+ *               timezone:
+ *                 type: string
+ *                 description: IANA zone of the signup browser or device (e.g. America/Chicago). Invalid or missing values fall back to UTC.
  *     responses:
  *       201:
  *         description: User registered successfully

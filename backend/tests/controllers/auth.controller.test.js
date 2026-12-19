@@ -490,6 +490,19 @@ describe('auth controller registration mode on a fresh instance', () => {
     }));
   });
 
+  test('passes the browser timezone from the signup form to User.create', async () => {
+    process.env.REGISTRATION_MODE = 'open';
+    User.hasAnyUsers.mockResolvedValue(false);
+    mockFirstUserCreate();
+    const req = registerReq();
+    req.body.timezone = 'America/Chicago';
+
+    await authController.register(req, createResponse(), jest.fn());
+    await flushImmediate();
+
+    expect(User.create).toHaveBeenCalledWith(expect.objectContaining({ timezone: 'America/Chicago' }));
+  });
+
   test('still blocks registration in disabled mode once any account exists', async () => {
     process.env.REGISTRATION_MODE = 'disabled';
     User.hasAnyUsers.mockResolvedValue(true);
