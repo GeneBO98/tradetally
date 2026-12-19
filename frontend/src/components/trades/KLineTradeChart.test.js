@@ -204,6 +204,7 @@ describe('KLineTradeChart', () => {
           contract_size: 100,
           point_value: 1,
           entry_price: 101,
+          price_precision: 2,
           currency_code: 'CAD',
           show_dollar_pnl: true,
         },
@@ -257,7 +258,25 @@ describe('KLineTradeChart', () => {
     expect(points[0].value).toBe(101)
   })
 
-  it('updates a saved P&L drawing to the trade entry price when restoring it', async () => {
+  it('lets a placed P&L box be dragged anywhere and measures from its new start', () => {
+    const pnlTemplate = registeredOverlays.get('tradePnlMeasurement')
+    expect(pnlTemplate.performEventPressedMove).toBeUndefined()
+
+    const figures = pnlTemplate.createPointFigures({
+      coordinates: [{ x: 40, y: 200 }, { x: 240, y: 120 }],
+      overlay: {
+        points: [{ value: 99 }, { value: 104 }],
+        extendData: { entry_price: 101, quantity: 25, side: 'long', instrument_type: 'stock', currency_code: 'USD', price_precision: 2 },
+      },
+      bounding: { width: 800, height: 480 },
+    })
+    const rect = figures.find((figure) => figure.type === 'rect')
+    const label = figures.find((figure) => figure.type === 'text')
+    expect(rect.ignoreEvent).toBeUndefined()
+    expect(label.attrs.text).toBe('+$125.00 (+5.05% from 99.00)')
+  })
+
+  it('restores a saved P&L drawing where the user left it', async () => {
     localStorage.setItem('trade_chart_drawings:trade-1', JSON.stringify([{
       name: 'tradePnlMeasurement',
       points: [
@@ -277,11 +296,33 @@ describe('KLineTradeChart', () => {
     expect(restoredDrawing).toMatchObject({
       name: 'tradePnlMeasurement',
       points: [
-        expect.objectContaining({ value: 101 }),
+        expect.objectContaining({ value: 99 }),
         expect.objectContaining({ value: 105 }),
       ],
       extendData: expect.objectContaining({ entry_price: 101, quantity: 25 }),
     })
+
+    wrapper.unmount()
+  })
+
+  it('drops the saved label colour from restored drawings so the theme keeps them readable', async () => {
+    localStorage.setItem('trade_chart_drawings:trade-1', JSON.stringify([{
+      name: 'fibonacciLine',
+      points: [
+        { timestamp: 1_700_000_000_000, value: 99 },
+        { timestamp: 1_700_086_400_000, value: 105 },
+      ],
+      styles: { line: { color: '#F0812A', size: 2 }, text: { color: '#F0812A' } },
+    }]))
+
+    const wrapper = mount(KLineTradeChart, { props: { chartData } })
+
+    await vi.waitFor(() => expect(chartMock.setDataLoader).toHaveBeenCalledOnce())
+    const restoredDrawing = chartMock.createOverlay.mock.calls
+      .map(([overlay]) => overlay)
+      .find((overlay) => overlay.groupId === 'trade-user-drawings')
+
+    expect(restoredDrawing.styles).toEqual({ line: { color: '#F0812A', size: 2 } })
 
     wrapper.unmount()
   })

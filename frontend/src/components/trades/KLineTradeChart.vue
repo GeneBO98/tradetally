@@ -215,23 +215,17 @@ function registerPnlOverlay() {
       performPoint.value = entry_price
       points[0].value = entry_price
     },
-    performEventPressedMove: function ({ performPointIndex, performPoint, points }) {
-      if (performPointIndex !== 0) return
-      const raw_entry_price = this.extendData?.entry_price
-      if (raw_entry_price === null || raw_entry_price === undefined || raw_entry_price === '') return
-      const entry_price = Number(raw_entry_price)
-      if (!Number.isFinite(entry_price)) return
-      performPoint.value = entry_price
-      points[0].value = entry_price
-    },
     createPointFigures: ({ coordinates, overlay, bounding }) => {
       if (coordinates.length < 2 || overlay.points.length < 2) return []
 
       const start = coordinates[0]
       const end = coordinates[1]
       const data = overlay.extendData || {}
+      // The box starts at the recorded entry but can be dragged anywhere, so
+      // measure from its current start rather than the trade's entry.
+      const anchor_price = overlay.points[0]?.value
       const measurement = calculateChartPnlMeasurement({
-        entry_price: data.entry_price ?? overlay.points[0]?.value,
+        entry_price: anchor_price,
         exit_price: overlay.points[1]?.value,
         quantity: data.quantity,
         side: data.side,
@@ -257,9 +251,16 @@ function registerPnlOverlay() {
       const currency_label = data.show_dollar_pnl === false
         ? null
         : formatSignedChartCurrency(measurement.dollar_pnl, data.currency_code)
+      const entry_price = Number(data.entry_price)
+      // Older saved boxes carry no entry price; they always started at entry.
+      const at_entry = !Number.isFinite(entry_price) ||
+        Math.abs(anchor_price - entry_price) <= Math.max(Math.abs(entry_price) * 1e-6, 1e-9)
+      const basis = at_entry
+        ? 'trade return'
+        : `from ${formatDecimal(anchor_price, { digits: data.price_precision ?? 2 })}`
       const label = currency_label
-        ? `${currency_label} (${percent_label} trade return)`
-        : `${percent_label} underlying move`
+        ? `${currency_label} (${percent_label} ${basis})`
+        : `${percent_label} ${at_entry ? 'underlying move' : basis}`
 
       return [
         {
@@ -274,7 +275,6 @@ function registerPnlOverlay() {
             borderStyle: 'solid',
             borderRadius: 2,
           },
-          ignoreEvent: ['onPressedMoveStart', 'onPressedMoving', 'onPressedMoveEnd'],
         },
         {
           key: 'pnl-label',
@@ -728,6 +728,7 @@ function pnlMeasurementExtendData() {
     contract_size: Number(trade.contract_size ?? trade.contractSize) || 100,
     point_value: instrument_type === 'future' ? (trade.point_value ?? trade.pointValue ?? null) : 1,
     entry_price: Number.isFinite(entry_price) ? entry_price : null,
+    price_precision: pricePrecision(),
     currency_code: props.currencyCode,
     show_dollar_pnl: instrument_type !== 'option',
   }
@@ -804,7 +805,26 @@ function chartStyles() {
         activeBorderColor: dark ? '#ffffff' : '#111827',
       },
       line: { color: primary, size: 2 },
-      text: { color: primary },
+      // Drawing labels (Fib levels, price lines) sit on top of candles and
+      // gridlines, so give them a chart-coloured backing and neutral text
+      // instead of the library's blue fill.
+      text: {
+        style: 'fill',
+        color: dark ? '#e5e7eb' : '#1f2937',
+        size: 11,
+        weight: 600,
+        backgroundColor: dark ? 'rgba(17, 24, 39, 0.88)' : 'rgba(255, 255, 255, 0.9)',
+        borderColor: 'transparent',
+        borderSize: 0,
+        paddingLeft: 4,
+        paddingRight: 4,
+        paddingTop: 2,
+        paddingBottom: 2,
+      },
+      rect: { color: `${primary}1f`, borderColor: primary },
+      polygon: { color: primary, borderColor: primary },
+      circle: { color: `${primary}1f`, borderColor: primary },
+      arc: { color: primary },
     },
   }
 }
@@ -872,6 +892,15 @@ function pricePrecision() {
   return 2
 }
 
+// Drawings saved before the chart themed its own labels carry a primary text
+// colour that is unreadable on the label backing; keep only their line style.
+function drawingLineStyles(styles) {
+  if (!styles || typeof styles !== 'object') return styles
+  const line_styles = { ...styles }
+  delete line_styles.text
+  return line_styles
+}
+
 function drawingStorageKey() {
   const tradeId = props.chartData?.trade?.id
   return tradeId ? `trade_chart_drawings:${tradeId}` : null
@@ -922,21 +951,11 @@ function restoreDrawings() {
       const extend_data = drawing.name === PNL_OVERLAY
         ? { ...(drawing.extendData || {}), ...pnlMeasurementExtendData() }
         : drawing.extendData
-      const raw_entry_price = extend_data?.entry_price
-      const entry_price = Number(raw_entry_price)
-      const has_entry_price = raw_entry_price !== null && raw_entry_price !== undefined &&
-        raw_entry_price !== '' && Number.isFinite(entry_price)
-      const points = drawing.name === PNL_OVERLAY && has_entry_price
-        ? drawing.points.map((point, index) => (
-          index === 0 ? { ...point, value: entry_price } : point
-        ))
-        : drawing.points
-
       chart.createOverlay({
         name: drawing.name,
         groupId: USER_DRAWING_GROUP,
-        points,
-        styles: drawing.styles,
+        points: drawing.points,
+        styles: drawingLineStyles(drawing.styles),
         extendData: extend_data,
         mode: 'weak_magnet',
         modeSensitivity: 8,
@@ -1254,10 +1273,8 @@ function startDrawing(tool) {
     groupId: USER_DRAWING_GROUP,
     mode: 'weak_magnet',
     modeSensitivity: 8,
-    styles: {
-      line: { color: getPrimaryColor(), size: 2 },
-      text: { color: getPrimaryColor() },
-    },
+    // Text styling comes from the chart theme so labels stay readable.
+    styles: { line: { color: getPrimaryColor(), size: 2 } },
     extendData: tool.id === 'pnl' ? pnlMeasurementExtendData() : undefined,
     ...drawingCallbacks(),
   })
