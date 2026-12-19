@@ -1287,8 +1287,11 @@ class OverconfidenceAnalyticsService {
         .slice(0, 3);
       console.log(`[AI REC] Kept ${recommendations.length} recommendations from AI response`);
       if (recommendations.length === 0) {
+        // Store the static checks so this event does not call the provider
+        // again on every page view.
+        await this.storeAIRecommendations(event.id, FALLBACK_RECOMMENDATIONS, 'fallback');
         await this.updateAIRateLimit(aiSettings.provider);
-        return null;
+        return FALLBACK_RECOMMENDATIONS;
       }
 
       // Store the AI recommendations for future use and caching with event data for similarity hashing

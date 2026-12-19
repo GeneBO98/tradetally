@@ -57,9 +57,13 @@ describe('overconfidence AI recommendations', () => {
     expect(stored.prompt_version).toBe(2);
   });
 
-  it('falls back to the static checks when no line survives', async () => {
+  it('stores the static checks when no line survives, so the provider is not called again', async () => {
     aiService.providers.openai.mockResolvedValue('- Your fear of missing out drove this, so always halve your size.');
-    await expect(Service.generateAIRecommendations(event, 'user-1')).resolves.toBeNull();
+    const recs = await Service.generateAIRecommendations(event, 'user-1');
+    expect(recs[0]).toBe('Compare your position size after winning runs with your normal size.');
+    const [data, provider] = db.query.mock.calls.find(([sql]) => sql.includes('UPDATE overconfidence_events'))[1];
+    expect(JSON.parse(data)).toMatchObject({ prompt_version: 2, recommendations: recs });
+    expect(provider).toBe('fallback');
   });
 
   it('regenerates advice stored by the older prompt', async () => {

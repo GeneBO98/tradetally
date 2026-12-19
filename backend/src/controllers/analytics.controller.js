@@ -4278,7 +4278,7 @@ Respond with the JSON array now.`;
       : '';
 
     // The shared dossier carries the full profile (declared + observed),
-    // known tendencies, Edge Report, playbooks and risk limits. The short
+    // flagged patterns, Edge Report, playbooks and risk limits. The short
     // settings-only block is the fallback when no dossier could be built.
     const tradingProfileInfo = dossierText
       ? `\n\n${dossierText}\n\n${AITraderContext.focusGuidelines()}`

@@ -11,6 +11,7 @@ const { checkedText } = require('../utils/aiTextChecks');
 // The confidence a health insight shows is set by how it was graded, never by
 // the model: a link that clears the strong bar, or one with limited support.
 const CONFIDENCE = { strong: 0.8, weak: 0.5 };
+const INSIGHT_WINDOW_DAYS = 180;
 const NOT_CAUSE = 'This is a link in your data so far, not proof that one causes the other.';
 
 const statsOf = values => values.reduce(
@@ -212,6 +213,9 @@ class HealthController {
       // Default to last 30 days if no range specified
       const end = endDate ? new Date(endDate) : new Date();
       const start = startDate ? new Date(startDate) : new Date(end.getTime() - (30 * 24 * 60 * 60 * 1000));
+      // Insights compare groups of days (for example 7+ hours of sleep against
+      // under 6), which a month rarely fills, so they read a longer window.
+      const insightStart = new Date(Math.min(start.getTime(), end.getTime() - INSIGHT_WINDOW_DAYS * 24 * 60 * 60 * 1000));
 
       logger.info(`Analyzing health-trading correlations for user ${userId} from ${start.toISOString()} to ${end.toISOString()}`, 'health');
 
@@ -222,7 +226,7 @@ class HealthController {
         WHERE user_id = $1 AND date >= $2 AND date <= $3
         ORDER BY date, data_type
       `;
-      const healthData = await db.query(healthQuery, [userId, start.toISOString().split('T')[0], end.toISOString().split('T')[0]]);
+      const healthData = await db.query(healthQuery, [userId, insightStart.toISOString().split('T')[0], end.toISOString().split('T')[0]]);
 
       // Get trading data for the same period
       const tradesQuery = `
@@ -237,10 +241,12 @@ class HealthController {
         GROUP BY DATE(trade_date)
         ORDER BY trade_date
       `;
-      const tradeData = await db.query(tradesQuery, [userId, start, end]);
+      const tradeData = await db.query(tradesQuery, [userId, insightStart, end]);
 
       // Process and correlate the data
-      const correlations = this.calculateCorrelations(healthData.rows, tradeData.rows);
+      const allCorrelations = this.calculateCorrelations(healthData.rows, tradeData.rows);
+      const startKey = this.getDateKey(start);
+      const correlations = allCorrelations.filter(c => this.getDateKey(c.date) >= startKey);
 
       // Store correlation results
       if (correlations.length > 0) {
@@ -248,7 +254,7 @@ class HealthController {
       }
 
       // Generate insights
-      const insights = await this.generateInsights(userId, correlations);
+      const insights = await this.generateInsights(userId, allCorrelations);
 
       res.status(200).json(await convertForDisplay(req, {
         success: true,
@@ -258,7 +264,7 @@ class HealthController {
           summary: {
             dateRange: { start: start.toISOString(), end: end.toISOString() },
             healthDataPoints: healthData.rows.length,
-            tradingDays: tradeData.rows.length
+            tradingDays: tradeData.rows.filter(r => this.getDateKey(r.trade_date) >= startKey).length
           }
         }
       }, { clone: false }));
@@ -409,7 +415,7 @@ class HealthController {
       insights = [{
         type: 'insufficient_data',
         title: 'No clear link yet',
-        description: `Nothing in your health and trading data differs clearly enough to report yet. A comparison needs at least ${MIN_GROUP.weak} days in each group, for example ${MIN_GROUP.weak} days with 7+ hours of sleep and ${MIN_GROUP.weak} with under 6.`,
+        description: `Nothing in your health and trading data differs clearly enough to report yet. A comparison needs at least ${MIN_GROUP.weak} days in each group within the last ${INSIGHT_WINDOW_DAYS} days, for example ${MIN_GROUP.weak} trading days after 7+ hours of sleep and ${MIN_GROUP.weak} after under 6.`,
         confidence: 0,
         actionable: false
       }];

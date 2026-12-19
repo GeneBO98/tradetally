@@ -115,7 +115,7 @@
                   <span :class="pnlClass(report.edge.total_pnl)">{{ formatSignedMoney(report.edge.total_pnl) }}</span>
                 </p>
                 <p v-if="report.edge.trades < 5" class="mt-1 text-sm text-gray-500 dark:text-gray-400" data-edge-small-sample>
-                  {{ report.edge.trades }} trades is too few to call this an edge yet.
+                  {{ report.edge.trades === 1 ? 'One trade is' : `${report.edge.trades} trades is` }} too few to call this an edge yet.
                 </p>
               </template>
               <p v-else class="mt-2 text-sm text-gray-500 dark:text-gray-400">

@@ -1,6 +1,7 @@
 jest.mock('../../src/config/database', () => ({ query: jest.fn(), withTransaction: jest.fn() }));
 jest.mock('../../src/utils/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../../src/utils/aiService', () => ({ generateResponse: jest.fn() }));
+jest.mock('../../src/utils/displayCurrency', () => ({ convertForDisplay: jest.fn(async (_req, body) => body) }));
 
 const db = require('../../src/config/database');
 const aiService = require('../../src/utils/aiService');
@@ -64,5 +65,32 @@ describe('health insights evidence', () => {
     ]));
     const [kept] = await health.generateInsights('user-1', correlations);
     expect(kept.description).toMatch(/^Your average day was \$200\.00/);
+  });
+
+  it('grades over 180 days but returns only the requested range', async () => {
+    const res = { status: jest.fn(() => res), json: jest.fn(() => res) };
+    db.query.mockImplementation(async (sql) => {
+      if (sql.includes('FROM health_data')) {
+        return { rows: [
+          { date: '2026-07-01', data_type: 'sleep', value: 8, metadata: {} },
+          { date: '2026-12-10', data_type: 'sleep', value: 8, metadata: {} }
+        ] };
+      }
+      if (sql.includes('GROUP BY DATE(trade_date)')) {
+        return { rows: [
+          { trade_date: '2026-07-01', total_pnl: 50, total_trades: 1, avg_pnl: 50, wins: 1 },
+          { trade_date: '2026-12-10', total_pnl: 20, total_trades: 1, avg_pnl: 20, wins: 1 }
+        ] };
+      }
+      return { rows: [] };
+    });
+
+    await health.analyzeCorrelations({ user: { id: 'user-1' }, body: { startDate: '2026-11-18', endDate: '2026-12-18' } }, res);
+
+    const healthCall = db.query.mock.calls.find(([sql]) => sql.includes('FROM health_data'));
+    expect(healthCall[1][1]).toBe('2026-06-21');
+    const body = res.json.mock.calls[0][0];
+    expect(body.data.correlations.map(c => c.date)).toEqual(['2026-12-10']);
+    expect(body.data.summary.tradingDays).toBe(1);
   });
 });
