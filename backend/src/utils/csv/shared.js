@@ -758,6 +758,8 @@ function parseSide(sideStr) {
   const normalized = sideStr.toString().trim().toLowerCase();
   if (
     normalized === 's' ||
+    normalized === 'ss' ||
+    normalized === 'sld' ||
     normalized === 'short' ||
     normalized === 'sell' ||
     normalized === 'sold' ||
