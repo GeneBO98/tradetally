@@ -326,7 +326,7 @@ describe('DisciplineSimulator', () => {
     }
     const chart = wrapper.getComponent({ name: 'Line' })
     expect(chart.props('data').datasets.map(d => d.data)).toEqual([[-150], [50]])
-    expect(chart.props('options').scales.y.ticks.callback(25000)).toBe('€25,000')
+    expect([25000, 0.5].map(chart.props('options').scales.y.ticks.callback)).toEqual(['€25,000', '€0.50'])
   })
 
   it('compares post-loss targets below the streaks and flags weaker same-ticker results in display currency', async () => {
@@ -352,14 +352,15 @@ describe('DisciplineSimulator', () => {
   })
 
   it.each([
-    [8.2, 'Watch for revenge trading: going back into the same ticker after a loss did worse than switching.'],
-    [8.1, 'No clear pattern between same-ticker re-entries and switching after a loss.']
-  ])('applies the five-point threshold when both averages are positive and switching wins %s%%', async (win_rate, verdict) => {
+    [8.2, true], [8.1, false]
+  ])('applies the five-point threshold when both averages are positive and switching wins %s%%', async (win_rate, flagged) => {
     const wrapper = await renderReentry({
       same_symbol: { trades: 31, win_rate: 3.2, avg_pnl: 1, total_pnl: 31 },
       different_symbol: { trades: 1000, win_rate, avg_pnl: 2, total_pnl: 2000 }
     })
-    expect(wrapper.text()).toContain(verdict)
+    const section = tiltCard(wrapper).get('section')
+    expect(section.text().includes('Watch for revenge trading: going back into the same ticker after a loss did worse than switching.')).toBe(flagged)
+    expect(section.find('p').exists()).toBe(flagged)
     expect(wrapper.text()).not.toContain('per trade (')
   })
 

@@ -320,7 +320,7 @@
                 </div>
                 <section v-if="reentry && (reentry.same_symbol.trades || reentry.different_symbol.trades)" class="mt-4 border-t border-gray-200 pt-4 dark:border-gray-700">
                   <h4 class="heading-sub">After a loss: same ticker vs. switching</h4>
-                  <p class="mt-1 text-sm text-gray-700 dark:text-gray-300">{{ reentrySummary }}</p>
+                  <p v-if="reentrySummary" class="mt-1 text-sm text-gray-700 dark:text-gray-300">{{ reentrySummary }}</p>
                   <div class="@container mt-3 overflow-x-auto">
                     <table class="w-full text-right text-xs @lg:text-sm">
                       <thead class="table-head">
@@ -947,7 +947,8 @@ const chartOptions = {
         }
       }
     },
-    y: { ticks: { callback: value => formatCurrency(value, { currency: currency.value, minimumFractionDigits: 0, maximumFractionDigits: 0 }) } }
+    // Whole amounts drop the cents; a small account whose axis steps in cents keeps them.
+    y: { ticks: { callback: value => Number.isInteger(value) ? formatCurrency(value, { currency: currency.value, minimumFractionDigits: 0, maximumFractionDigits: 0 }) : money(value) } }
   },
   plugins: { tooltip: { callbacks: { label: ctx => ctx.dataset.label + ': ' + money(ctx.parsed.y) } } }
 }
@@ -992,7 +993,8 @@ const reentrySummary = computed(() => {
   if (same.avg_pnl >= 0 && same.avg_pnl >= switched.avg_pnl) {
     return 'You stayed composed: same-ticker re-entries after a loss did at least as well as switching.'
   }
-  return 'No clear pattern between same-ticker re-entries and switching after a loss.'
+  // Mixed results (for example, both lose but same-ticker loses less): the table speaks for itself.
+  return ''
 })
 
 const focus = computed(() => diagnostics.value.ticker_focus)
