@@ -132,9 +132,9 @@
                                             class="mt-1.5 text-sm text-gray-500 dark:text-gray-400 leading-relaxed"
                                         >
                                             Get a weekly coaching digest every Monday:
-                                            your numbers vs last week, your best edge,
-                                            your biggest leak, and one concrete action
-                                            item. The narrative is written by your
+                                            your numbers vs last week, your best result,
+                                            your biggest drag, and one thing to check
+                                            next week. The narrative is written by your
                                             configured AI provider when available and
                                             delivered by email.
                                         </p>

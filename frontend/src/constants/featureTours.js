@@ -92,7 +92,7 @@ export const FEATURE_TOURS = [
         route: { name: 'import' },
         target: 'import-dropzone',
         title: 'Smarter CSV imports',
-        body: "If TradeTally doesn't recognize your broker's CSV, AI can now suggest how its columns map. You review the suggestion and confirm before anything is imported. After each import you also get a first diagnosis of your biggest leak or strongest edge."
+        body: "If TradeTally doesn't recognize your broker's CSV, AI can now suggest how its columns map. You review the suggestion and confirm before anything is imported. After each import you also get a first look at what cost you or made you the most."
       },
       {
         id: 'real-time-replay',
