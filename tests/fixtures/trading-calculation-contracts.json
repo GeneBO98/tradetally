@@ -102,6 +102,15 @@
     "entry_start": "06:01", "entry_end": "06:04",
     "actual_pnl": 70, "simulated_pnl": 70
   },
+  "webhook_quantities": [
+    { "input": "1000000000.00000001", "expected": null },
+    { "input": "1000000000000", "expected": null },
+    { "input": "999999999999.999999995", "expected": null },
+    { "input": "999999999999", "expected": 999999999999 },
+    { "input": "1000000000.125", "expected": 1000000000.125 },
+    { "input": "1.00000000499999999999", "expected": 1 },
+    { "input": "1.000000005", "expected": 1.00000001 }
+  ],
   "import_quantities": [
     { "first": "0.1", "second": "0.2", "total": 0.3, "net_pnl": 3 },
     { "first": "0.00000001", "second": "0.00000002", "total": 0.00000003, "net_pnl": 0.0000003 },

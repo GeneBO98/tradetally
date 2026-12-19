@@ -130,6 +130,20 @@ describe('public trade intake route', () => {
     expect(processDelivery).not.toHaveBeenCalled();
   });
 
+  test('rejects imprecise and overflowing quantities together before processing any fills', async () => {
+    const response = await request(buildApp()).post(`/api/trade-intake/in/${TOKEN}`)
+      .set('Content-Type', 'application/json')
+      .send(`[${JSON.stringify(fill)},
+        {"symbol":"AAPL","action":"buy","volume":1000000000.00000001,"price":1},
+        {"symbol":"AAPL","action":"buy","quantity":"1e12","price":1}]`);
+    expect(response.status).toBe(400);
+    expect(response.body.details).toEqual([
+      expect.objectContaining({ index: 1, field: 'quantity', message: expect.stringMatching(/precision/i) }),
+      expect.objectContaining({ index: 2, field: 'quantity', message: expect.stringMatching(/range/i) })
+    ]);
+    expect(processDelivery).not.toHaveBeenCalled();
+  });
+
   test('rejects bodies over 64 KB with 413', async () => {
     const app = buildApp();
     const response = await request(app)
