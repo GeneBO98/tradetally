@@ -2,6 +2,7 @@ const db = require('../config/database');
 const { fxUsd } = require('../utils/tradeFx');
 const TierService = require('./tierService');
 const logger = require('../utils/logger');
+const { compareRates, isGraded, worded } = require('./insightEvidence');
 
 class NewsCorrelationService {
   /**
@@ -384,9 +385,12 @@ class NewsCorrelationService {
     if (tally.with.trades >= MIN_GROUP_TRADES && tally.against.trades >= MIN_GROUP_TRADES) {
       const withRate = (tally.with.wins / tally.with.trades) * 100;
       const againstRate = (tally.against.wins / tally.against.trades) * 100;
-      const better = Math.abs(withRate - againstRate) < 5
-        ? 'Your results are about the same either way.'
-        : withRate > againstRate ? 'You do better trading with the news.' : 'You do better trading against the news.';
+      const shift = compareRates(tally.with.wins, tally.with.trades, tally.against.wins, tally.against.trades);
+      const better = !isGraded(shift.strength)
+        ? 'No clear difference either way yet.'
+        : worded(shift.strength, shift.direction === 'higher'
+          ? 'Trading with the news has won more often so far.'
+          : 'Trading against the news has won more often so far.');
       insights.push({
         type: 'alignment',
         level: 'info',

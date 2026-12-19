@@ -1,6 +1,9 @@
 const sectorBreakdown = require('../utils/sectorBreakdown');
 const { instructionsForPrompt } = require('../utils/aiAnalysisInstructions');
 const AITraderContext = require('../services/aiTraderContext');
+const { MIN_GROUP, CAUTION, compareMeans, compareRates, isGraded, worded } = require('../services/insightEvidence');
+const { EVIDENCE_RULES } = require('../utils/aiEvidenceRules');
+const { checkedText } = require('../utils/aiTextChecks');
 const { sendAIUnavailable } = require('../utils/aiErrorResponse');
 const db = require('../config/database');
 const crypto = require('crypto');
@@ -131,6 +134,8 @@ async function sendCachedAnalytics(req, res, name, keyParts, compute) {
 // to say something, widening from 30 to 90 days before falling back to the
 // whole filtered range.
 const EDGE_WINDOWS_DAYS = [30, 90];
+// Fewer flagged behavior episodes than this are too few to show as a pattern.
+const FEW_EPISODES = 5;
 const EDGE_MIN_WINDOW_TRADES = 8;
 
 // Lightweight keyword-based tone classifier for news headlines. NOT a real
@@ -3395,13 +3400,15 @@ const analyticsController = {
             ${windowClause}
         ),
         sym AS (
-          SELECT symbol, COUNT(*) AS n, COUNT(*) FILTER (WHERE ${be.isNot} AND pnl > 0) AS wins, COALESCE(SUM(pnl), 0) AS pnl
+          SELECT symbol, COUNT(*) AS n, COUNT(*) FILTER (WHERE ${be.isNot} AND pnl > 0) AS wins, COALESCE(SUM(pnl), 0) AS pnl,
+                 COALESCE(SUM(pnl * pnl), 0) AS sq
           FROM completed
           GROUP BY symbol
           HAVING COUNT(*) >= 3
         ),
         strat AS (
-          SELECT strategy, COUNT(*) AS n, COUNT(*) FILTER (WHERE ${be.isNot} AND pnl > 0) AS wins, COALESCE(SUM(pnl), 0) AS pnl
+          SELECT strategy, COUNT(*) AS n, COUNT(*) FILTER (WHERE ${be.isNot} AND pnl > 0) AS wins, COALESCE(SUM(pnl), 0) AS pnl,
+                 COALESCE(SUM(pnl * pnl), 0) AS sq
           FROM completed
           WHERE strategy IS NOT NULL AND strategy <> ''
           GROUP BY strategy
@@ -3410,13 +3417,14 @@ const analyticsController = {
         SELECT 'overall' AS kind, NULL AS label, COUNT(*) AS n,
                COUNT(*) FILTER (WHERE ${be.isNot} AND pnl > 0) AS wins,
                COALESCE(SUM(pnl), 0) AS pnl,
+               COALESCE(SUM(pnl * pnl), 0) AS sq,
                AVG(pnl) FILTER (WHERE ${be.isNot} AND pnl > 0) AS avg_win,
                AVG(pnl) FILTER (WHERE ${be.isNot} AND pnl < 0) AS avg_loss
         FROM completed
         UNION ALL
-        SELECT 'symbol', symbol, n, wins, pnl, NULL, NULL FROM sym
+        SELECT 'symbol', symbol, n, wins, pnl, sq, NULL, NULL FROM sym
         UNION ALL
-        SELECT 'strategy', strategy, n, wins, pnl, NULL, NULL FROM strat
+        SELECT 'strategy', strategy, n, wins, pnl, sq, NULL, NULL FROM strat
       `, windowParams);
 
       const rows = result.rows.map(row => ({
@@ -3425,10 +3433,11 @@ const analyticsController = {
         n: parseInt(row.n) || 0,
         wins: parseInt(row.wins) || 0,
         pnl: parseFloat(row.pnl) || 0,
+        sq: parseFloat(row.sq) || 0,
         avg_win: Math.abs(parseFloat(row.avg_win) || 0),
         avg_loss: Math.abs(parseFloat(row.avg_loss) || 0)
       }));
-      const overall = rows.find(row => row.kind === 'overall') || { n: 0, wins: 0, pnl: 0, avg_win: 0, avg_loss: 0 };
+      const overall = rows.find(row => row.kind === 'overall') || { n: 0, wins: 0, pnl: 0, sq: 0, avg_win: 0, avg_loss: 0 };
       if (windowDays === null || overall.n >= EDGE_MIN_WINDOW_TRADES) {
         return {
           windowDays,
@@ -3454,30 +3463,42 @@ const analyticsController = {
     const keyLabel = label => String(label).toLowerCase().slice(0, 100);
     const pct = (wins, n) => (n > 0 ? (wins / n) * 100 : 0);
 
+    // A symbol or setup is named only when its average trade stands apart
+    // from the rest of the window by more than chance (insightEvidence.js).
+    // The best and worst were picked from many groups, hence the 'picked'
+    // bar. Weak evidence keeps the caution; none means no card.
+    const rest = g => ({ n: overall.n - g.n, sum: overall.pnl - g.pnl, sq: (overall.sq || 0) - (g.sq || 0) });
+    const standing = g => (g.sq == null || overall.sq == null)
+      ? { strength: 'none', direction: 'same' }
+      : compareMeans({ n: g.n, sum: g.pnl, sq: g.sq }, rest(g), 'picked');
+    const graded = groups.map(g => ({ ...g, ...standing(g) }));
+
     // The top two winners, so a retired leader has a successor.
-    groups.filter(g => g.pnl > 0).slice(0, 2).forEach((best, rank) => {
+    graded.filter(g => g.pnl > 0 && g.direction === 'higher' && isGraded(g.strength)).slice(0, 2).forEach((best, rank) => {
       const isSymbol = best.kind === 'symbol';
       insights.push({
         type: 'edge',
         key: `edge:best:${best.kind}:${keyLabel(best.label)}`,
         priority: rank === 0 ? 30 : 26,
-        headline: isSymbol ? `${best.label} is carrying your edge` : `Your ${best.label} setup is working`,
-        body: `${pct(best.wins, best.n).toFixed(0)}% win rate across ${best.n} ${isSymbol ? 'trades on this symbol' : 'attempts of this setup'} ${span}, +$${best.pnl.toFixed(0)} net. Keep sizing it as your A setup.`,
+        headline: isSymbol ? `${best.label} stands out in your results` : `Your ${best.label} setup stands out`,
+        body: worded(best.strength, `${pct(best.wins, best.n).toFixed(0)}% win rate across ${best.n} ${isSymbol ? 'trades on this symbol' : 'attempts of this setup'} ${span}, +$${best.pnl.toFixed(0)} net, above your other trades. Compare these trades with the rest to see what sets them apart.`),
+        evidence: best.strength,
         source: 'computed',
         action_label: isSymbol ? `View ${best.label} trades` : 'View setup breakdown',
         action_url: isSymbol ? `/trades?symbol=${encodeURIComponent(best.label)}` : '/metrics#strategies'
       });
     });
 
-    const worst = groups.length ? groups[groups.length - 1] : null;
-    if (worst && worst.pnl < 0) {
+    const worst = graded.filter(g => g.pnl < 0 && g.direction === 'lower' && isGraded(g.strength)).pop() || null;
+    if (worst) {
       const isSymbol = worst.kind === 'symbol';
       insights.push({
         type: 'edge',
         key: `edge:leak:${worst.kind}:${keyLabel(worst.label)}`,
         priority: 32,
-        headline: isSymbol ? `${worst.label} is dragging on results` : `${worst.label} setup is leaking edge`,
-        body: `${worst.n} trades ${span}, ${pct(worst.wins, worst.n).toFixed(0)}% winners, -$${Math.abs(worst.pnl).toFixed(0)} net. Tighten the entry rules or pause this ${isSymbol ? 'symbol' : 'setup'} until you can say what is different.`,
+        headline: isSymbol ? `${worst.label} trails your other trades` : `Your ${worst.label} setup trails your other trades`,
+        body: worded(worst.strength, `${worst.n} trades ${span}, ${pct(worst.wins, worst.n).toFixed(0)}% winners, -$${Math.abs(worst.pnl).toFixed(0)} net, below your other trades. Compare these trades with your better ones before taking the next one.`),
+        evidence: worst.strength,
         source: 'computed',
         action_label: 'Investigate',
         action_url: isSymbol ? `/trades?symbol=${encodeURIComponent(worst.label)}` : '/metrics#strategies'
@@ -3487,11 +3508,13 @@ const analyticsController = {
     // Recent win rate against the full filtered range. Only meaningful when
     // the window is a real subset with enough trades on both sides.
     if (windowDays && baseline && overall.n >= EDGE_MIN_WINDOW_TRADES && baseline.n >= overall.n + 10) {
+      // Recent trades against the earlier ones, not against a total that includes them.
+      const earlier = { n: baseline.n - overall.n, wins: baseline.wins - overall.wins };
       const recentRate = pct(overall.wins, overall.n);
-      const baseRate = pct(baseline.wins, baseline.n);
-      const shift = recentRate - baseRate;
-      if (Math.abs(shift) >= 10) {
-        const down = shift < 0;
+      const earlierRate = pct(earlier.wins, earlier.n);
+      const { strength, direction } = compareRates(overall.wins, overall.n, earlier.wins, earlier.n);
+      if (isGraded(strength)) {
+        const down = direction === 'lower';
         insights.push({
           type: 'edge',
           key: `edge:winrate-shift:${down ? 'down' : 'up'}`,
@@ -3499,9 +3522,10 @@ const analyticsController = {
           headline: down
             ? `Win rate down to ${recentRate.toFixed(0)}% ${span}`
             : `Win rate up to ${recentRate.toFixed(0)}% ${span}`,
-          body: down
-            ? `${overall.wins} of ${overall.n} recent trades won, against ${baseRate.toFixed(0)}% over ${baseline.n} trades overall. Compare your recent losers with your best setups before adding size.`
-            : `${overall.wins} of ${overall.n} recent trades won, against ${baseRate.toFixed(0)}% over ${baseline.n} trades overall. Note what changed so you can keep doing it.`,
+          body: worded(strength, down
+            ? `${overall.wins} of ${overall.n} recent trades won, against ${earlierRate.toFixed(0)}% of your ${earlier.n} earlier trades. Compare your recent losers with your best setups before adding size.`
+            : `${overall.wins} of ${overall.n} recent trades won, against ${earlierRate.toFixed(0)}% of your ${earlier.n} earlier trades. Note what changed so you can check whether it holds.`),
+          evidence: strength,
           source: 'computed',
           action_label: 'Review recent trades',
           action_url: '/trades'
@@ -3510,24 +3534,26 @@ const analyticsController = {
     }
 
     const { avg_win: avgWin, avg_loss: avgLoss } = overall;
-    if (avgWin > 0 && avgLoss > 0 && avgLoss / avgWin > 1.5) {
+    // Averages over a handful of trades say little, so the size balance needs a minimum sample.
+    const enoughForPayoff = overall.n >= MIN_GROUP.weak;
+    if (enoughForPayoff && avgWin > 0 && avgLoss > 0 && avgLoss / avgWin > 1.5) {
       insights.push({
         type: 'edge',
         key: 'edge:payoff:weak',
         priority: 33,
         headline: 'Your losses are bigger than your wins',
-        body: `Avg loss $${avgLoss.toFixed(0)} vs avg win $${avgWin.toFixed(0)} across ${overall.n} trades ${span}. Cap each loss at your average win until the ratio is back above 1.`,
+        body: `Avg loss $${avgLoss.toFixed(0)} vs avg win $${avgWin.toFixed(0)} across ${overall.n} trades ${span}. Max Loss Per Trade in the What-If Simulator shows what capping losses would have changed.`,
         source: 'computed',
         action_label: 'View full analytics',
         action_url: '/analytics'
       });
-    } else if (avgWin > 0 && avgLoss > 0 && avgWin / avgLoss > 1.5) {
+    } else if (enoughForPayoff && avgWin > 0 && avgLoss > 0 && avgWin / avgLoss > 1.5) {
       insights.push({
         type: 'edge',
         key: 'edge:payoff:strong',
         priority: 24,
         headline: `Your wins are ${(avgWin / avgLoss).toFixed(1)}x your losses`,
-        body: `Across ${overall.n} trades ${span} (${pct(overall.wins, overall.n).toFixed(0)}% winners), losses stay controlled. Protect that by keeping stops where they are, not wider.`,
+        body: `Across ${overall.n} trades ${span} (${pct(overall.wins, overall.n).toFixed(0)}% winners), your average loss is the smaller of the two.`,
         source: 'computed',
         action_label: 'View full analytics',
         action_url: '/analytics'
@@ -4030,45 +4056,47 @@ const analyticsController = {
         key: `streak:loss:${streak.length}`,
         priority: 50,
         headline: `${streak.length} losses in a row`,
-        body: `Your last ${streak.length} trades lost ${streak.total_pnl_usd !== null ? money(streak.total_pnl_usd) : 'money'} combined${behavior.revenge ? ', and revenge trading has followed losses like this before' : ''}. Cut size in half until you book two planned wins.`,
+        body: `Your last ${streak.length} trades lost ${streak.total_pnl_usd !== null ? money(streak.total_pnl_usd) : 'money'} combined${behavior.revenge ? `. TradeTally has flagged ${behavior.revenge.events} quick re-entr${behavior.revenge.events === 1 ? 'y' : 'ies'} after losses in the last ${behavior.window_days} days` : ''}. Review these trades against your plan before the next entry.`,
         source: 'computed',
         action_label: 'Review recent trades',
         action_url: '/trades'
       });
-    } else if (streak && streak.type === 'win' && streak.length >= 4 && behavior?.overconfidence) {
+    } else if (streak && streak.type === 'win' && streak.length >= 4 && behavior?.overconfidence?.events >= FEW_EPISODES) {
       insights.push({
         type: 'streak',
         key: `streak:win:${streak.length}`,
         priority: 42,
         headline: `${streak.length} wins in a row, watch your size`,
-        body: `You are ${streak.length} for ${streak.length}${streak.total_pnl_usd !== null ? ` (+${money(streak.total_pnl_usd)})` : ''}. After streaks like this you have sized up about ${Math.round(behavior.overconfidence.avg_size_increase_pct || 0)}%${behavior.overconfidence.ended_in_loss ? ` and ${behavior.overconfidence.ended_in_loss} of ${behavior.overconfidence.events} ended in a loss` : ''}. Keep the next entry at your normal size.`,
+        body: `You are ${streak.length} for ${streak.length}${streak.total_pnl_usd !== null ? ` (+${money(streak.total_pnl_usd)})` : ''}. After ${behavior.overconfidence.events} earlier win streaks, your size went up about ${Math.round(behavior.overconfidence.avg_size_increase_pct || 0)}%${behavior.overconfidence.ended_in_loss ? ` and ${behavior.overconfidence.ended_in_loss} of ${behavior.overconfidence.events} ended in a loss` : ''}. Check the next entry against your normal size.`,
         source: 'computed',
         action_label: 'See behavioral analytics',
         action_url: '/metrics/behavioral'
       });
     }
 
-    // Revenge trading in the behavior window.
-    if (behavior?.revenge) {
+    // Patterns flagged by the behavior detectors. A flag comes from timing and
+    // size, not intent, so the card describes what happened and needs enough
+    // episodes before it calls anything a pattern.
+    if (behavior?.revenge?.events >= FEW_EPISODES) {
       const r = behavior.revenge;
       insights.push({
         type: 'behavior',
         key: 'behavior:revenge',
         priority: 45,
-        headline: `Revenge trading showed up ${r.events} time${r.events === 1 ? '' : 's'}`,
-        body: `In the last ${behavior.window_days} days you re-entered within about ${Math.round(r.avg_window_minutes || 0)} minutes of losses near ${r.avg_trigger_loss_usd !== null ? money(r.avg_trigger_loss_usd) : 'your pain point'}${r.avg_size_increase_pct !== null ? `, sizing up ${Math.round(r.avg_size_increase_pct)}%` : ''}${r.total_additional_loss_usd !== null && r.total_additional_loss_usd < 0 ? `, costing another ${money(r.total_additional_loss_usd)}` : ''}. Set a 30-minute cooldown after any loss over ${r.avg_trigger_loss_usd !== null ? money(r.avg_trigger_loss_usd * 0.5) : 'your daily limit'}.`,
+        headline: `${r.events} quick re-entries after a loss`,
+        body: `TradeTally's revenge-trading detector flagged these in the last ${behavior.window_days} days: you re-entered within about ${Math.round(r.avg_window_minutes || 0)} minutes of losses near ${r.avg_trigger_loss_usd !== null ? money(r.avg_trigger_loss_usd) : 'your pain point'}${r.avg_size_increase_pct !== null ? `, sizing up ${Math.round(r.avg_size_increase_pct)}%` : ''}${r.total_additional_loss_usd !== null && r.total_additional_loss_usd < 0 ? `, costing another ${money(r.total_additional_loss_usd)}` : ''}. Skip Same Ticker After Loss and Daily Loss Lockout in the What-If Simulator show what pausing after a loss would have changed.`,
         source: 'computed',
         action_label: 'See revenge analysis',
         action_url: '/metrics/behavioral'
       });
-    } else if (behavior?.overconfidence && !(streak && streak.type === 'win')) {
+    } else if (behavior?.overconfidence?.events >= FEW_EPISODES && !(streak && streak.type === 'win')) {
       const o = behavior.overconfidence;
       insights.push({
         type: 'behavior',
         key: 'behavior:overconfidence',
         priority: 40,
-        headline: 'You size up after win streaks',
-        body: `${o.events} overconfidence episode${o.events === 1 ? '' : 's'} in the last ${behavior.window_days} days: after about ${Math.round(o.avg_streak_length || 0)} wins you raised size ${Math.round(o.avg_size_increase_pct || 0)}%${o.ended_in_loss ? `, and ${o.ended_in_loss} ended in a loss` : ''}. Fix position size for the day before the first trade.`,
+        headline: `Size went up after ${o.events} win streaks`,
+        body: `TradeTally's overconfidence detector flagged ${o.events} in the last ${behavior.window_days} days: after about ${Math.round(o.avg_streak_length || 0)} wins you raised size ${Math.round(o.avg_size_increase_pct || 0)}%${o.ended_in_loss ? `, and ${o.ended_in_loss} ended in a loss` : ''}. Setting the day's position size before the first trade is one way to test whether it matters.`,
         source: 'computed',
         action_label: 'See behavioral analytics',
         action_url: '/metrics/behavioral'
@@ -4164,29 +4192,34 @@ const analyticsController = {
     if (enrichable.length === 0) return insights;
 
     // The dossier lets the rewrite reference the trader's goals, limits and
-    // known tendencies instead of generic coaching.
+    // flagged patterns instead of generic coaching.
     const dossierText = await AITraderContext.render(userId, {
       sections: ['profile', 'observed', 'behavior', 'personality', 'edge', 'playbooks', 'risk']
     });
 
+    // The caution on a weakly supported insight is added back by code, so the
+    // model never sees it and cannot drop or reword it.
+    const withoutCaution = body => String(body || '').replace(CAUTION, '').trim();
     const numbered = enrichable.map(({ ins }, i) => ({
       n: i + 1,
       type: ins.type,
       tone: ins.tone || null,
       headline: ins.headline,
-      body: ins.body
+      body: withoutCaution(ins.body)
     }));
 
-    const prompt = `You are a senior trading coach. The user already has the following deterministic insights about their open positions, trading performance and tendencies. Your job is to rewrite ONLY the BODY text of each insight to be sharper, more analytical, and more useful — keep the same data points but add concrete reasoning and a clearer action.
-${dossierText ? `\n${dossierText}\n\nUse the dossier to tailor each body: tie actions to the trader's goals, risk limits, playbook rules and known tendencies. Use its numbers only when they support the insight's own facts.\n` : ''}
-Rules — non-negotiable:
+    const prompt = `You are a trading coach. The user already has the following insights, computed by TradeTally from their open positions, trades and flagged patterns. Rewrite ONLY the BODY of each insight so it is clearer and more useful to this trader. Keep the same facts; add context from the dossier where it helps.
+${dossierText ? `\n${dossierText}\n\nUse the dossier to tailor each body to the trader's goals, risk limits and playbook rules.\n` : ''}
+${EVIDENCE_RULES}
+
+Rules for this task:
 - Return ONLY a valid JSON array, no commentary, no markdown fences, no preface.
 - Each item: {"n": <number>, "body": "<rewritten body>"}.
 - Same number of items as input, same "n" values.
-- Keep the original facts (position size, EPS, win rate, headline). Do not invent new numbers.
+- Keep the original facts. Use only numbers that appear in that insight's own headline and body.
 - Each body ≤ 320 characters. Single paragraph, no line breaks, no bullet points.
-- End each body with a concrete action — a specific percentage to trim, a specific stop type, or an explicit "exit" / "hold" call. No "consider" without a what.
-- Match the tone of the data: positive news + winning history = lean in; negative news + losing history = exit faster.
+- End each body with one specific thing to check or test, such as a group of trades to review or a rule to try in the What-If Simulator.
+- Do not tell the trader to buy, sell, hold, exit, trim or resize a position, and do not set new thresholds or percentages. For earnings and news, say what to review in the trader's own plan for that position.
 
 Input insights:
 ${JSON.stringify(numbered, null, 2)}
@@ -4223,11 +4256,15 @@ Respond with the JSON array now.`;
       }
     }
 
+    // A rewrite that adds a number, guesses a motive, claims certainty or
+    // promises a result is dropped, and the computed body stays.
     const out = insights.slice();
     enrichable.forEach(({ idx }, i) => {
-      const newBody = enrichedBodyByN.get(i + 1);
-      if (newBody && newBody.length > 20) {
-        out[idx] = { ...out[idx], body: newBody, ai_enhanced: true };
+      const { headline, body } = numbered[i];
+      const checked = checkedText(enrichedBodyByN.get(i + 1), `${headline} ${body}`);
+      if (checked) {
+        const caution = out[idx].evidence === 'weak' ? ` ${CAUTION}` : '';
+        out[idx] = { ...out[idx], body: checked + caution, ai_enhanced: true };
       }
     });
     return out;
@@ -4249,7 +4286,7 @@ Respond with the JSON array now.`;
         ? `\n\nTrading Profile:\n- Experience: ${tradingProfile.experienceLevel}\n- Risk Tolerance: ${tradingProfile.riskTolerance}\n- Trading Styles: ${tradingProfile.tradingStyles.join(', ')}\n- Strategies: ${tradingProfile.tradingStrategies.join(', ')}\n- Position Size: ${tradingProfile.averagePositionSize}\n- Markets: ${tradingProfile.primaryMarkets.join(', ') || 'Not specified'}\n- Goals: ${tradingProfile.tradingGoals.join(', ') || 'Not specified'}\n- Preferred Sectors: ${tradingProfile.preferredSectors.join(', ') || 'Not specified'}`
         : '');
 
-    return `As a professional trading analyst, provide personalized trading recommendations based on this performance data:
+    return `As a trading analyst, give personalized recommendations based on this performance data. Say how sure each point is, and say so when the data is too thin to judge.
 
 PERFORMANCE METRICS:
 - Total Trades: ${metrics.total_trades}
@@ -4262,60 +4299,46 @@ PERFORMANCE METRICS:
 - Worst Trade: $${parseFloat(metrics.worst_trade).toFixed(2)}
 - Profit Factor: ${metrics.profit_factor}${tradingProfileInfo}${sectorAnalysis}
 
-RECENT TRADES SAMPLE:
+RECENT TRADES (examples only; ten trades cannot show a pattern):
 ${trades.slice(0, 10).map(t =>
   `${t.symbol} - ${t.side} - Entry: $${t.entry_price} - Exit: $${t.exit_price} - P&L: $${t.pnl}`
 ).join('\n')}
 
-IMPORTANT: Format your response using proper markdown with clear headers and paragraphs. Use this exact structure:
+${EVIDENCE_RULES}
+${metrics.total_trades < 30 ? `\nThere are only ${metrics.total_trades} trades. Open the assessment by saying the sample is small and that every pattern below is tentative.\n` : ''}
+IMPORTANT: Format your response using proper markdown with clear headers and paragraphs. Use this structure, and leave a section to one line when the data supports nothing more:
 
 # Performance Assessment
 
-[Analyze strengths and weaknesses in detail]
+[What the metrics show, with the counts behind each point]
 
-## Key Strengths
-- [Specific strength 1]
-- [Specific strength 2]
+## What Is Working
+- [Up to 3 points the data supports, each with its numbers]
 
-## Areas for Improvement
-- [Specific weakness 1]
-- [Specific weakness 2]
+## What To Review
+- [Up to 3 points the data supports, each with its numbers]
 
 # Risk Management
 
-[Recommendations for position sizing and risk control]
+## Position Sizing
+[What the data shows about size and risk, and what to check]
 
-## Position Sizing Strategy
-[Detailed recommendations]
+## Risk Control
+[Risk controls to consider, tied to the data]
 
-## Risk Control Measures
-[Specific risk management techniques]
+# Trading Approach
 
-# Strategy Optimization
-
-[Specific actionable improvements]
-
-## Trading Approach
-[Recommendations for trading methodology]
-
-## Execution Improvements
-[Specific execution tips]
+[Observations on methodology and execution that the data supports]
 
 # Sector Insights
 
-[Analysis of sector performance if data available]
+[Only if sector data is available and the sectors have enough trades to compare]
 
 # Next Steps
 
-[3-5 concrete actions to improve performance]
+[Up to 5 specific things to check or test, numbered]
 
-1. [Action 1]
-2. [Action 2]
-3. [Action 3]
-4. [Action 4]
-5. [Action 5]
-
-Keep recommendations practical, specific, and actionable. Focus on data-driven insights. Use proper markdown formatting with clear headers (#, ##) and proper paragraph breaks.`;
+Keep recommendations practical and specific. Use proper markdown formatting with clear headers (#, ##) and proper paragraph breaks.`;
   }
 };
 

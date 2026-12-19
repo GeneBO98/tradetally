@@ -302,7 +302,7 @@ describe('EdgeReportService', () => {
       edge: { type: 'symbol', name: 'AAPL', trades: 3, win_rate: 66.67, total_pnl: 150 },
       leak: { type: 'symbol', name: 'TSLA', trades: 2, total_pnl: -50, description: 'TSLA cost -$50.00 across 2 trades this week.' },
       playbook: null,
-      action_item: 'Cut size in TSLA or sit it out next week.'
+      action_item: "Review this week's TSLA trades against your plan before trading it again."
     };
 
     it('falls back to the deterministic narrative when the AI provider fails', async () => {
@@ -314,7 +314,7 @@ describe('EdgeReportService', () => {
 
       expect(AIService.generateResponse).toHaveBeenCalled();
       expect(narrative).toContain('You closed 5 trades this week');
-      expect(narrative).toContain('Action for next week: Cut size in TSLA');
+      expect(narrative).toContain("Action for next week: Review this week's TSLA trades");
     });
 
     it('falls back when no AI provider is configured, without calling the provider', async () => {
@@ -323,7 +323,7 @@ describe('EdgeReportService', () => {
       const narrative = await EdgeReportService.generateNarrative('user-1', report);
 
       expect(AIService.generateResponse).not.toHaveBeenCalled();
-      expect(narrative).toContain('Your edge: AAPL (symbol)');
+      expect(narrative).toContain('Best result this week: AAPL (symbol)');
     });
 
     it('uses the AI narrative when generation succeeds', async () => {
@@ -345,6 +345,36 @@ describe('EdgeReportService', () => {
 
       expect(AIService.generateResponse).not.toHaveBeenCalled();
       expect(narrative).toContain('You closed 5 trades this week');
+    });
+  });
+
+  describe('edge and action item wording', () => {
+    const dims = (groups) => ({ strategies: [], symbols: groups, hours: [] });
+
+    it('never names a single-trade group as the best result', () => {
+      expect(EdgeReportService.pickEdge(dims([
+        { type: 'symbol', name: 'NVDA', trades: 1, win_rate: 100, total_pnl: 900 }
+      ]))).toBeNull();
+      expect(EdgeReportService.pickEdge(dims([
+        { type: 'symbol', name: 'NVDA', trades: 1, win_rate: 100, total_pnl: 900 },
+        { type: 'symbol', name: 'AAPL', trades: 3, win_rate: 66.67, total_pnl: 150 }
+      ])).name).toBe('AAPL');
+    });
+
+    it('words every action item as a check, not an order', () => {
+      const week = { total_pnl: -100, avg_win: 50 };
+      const items = [
+        { type: 'symbol', name: 'TSLA', trades: 2, total_pnl: -50 },
+        { type: 'strategy', name: 'Breakout', trades: 3, total_pnl: -80 },
+        { type: 'oversized_losses', trades: 4, total_pnl: -60 },
+        { type: 'loss_streak', trades: 4, total_pnl: -120 },
+        null
+      ].map(leak => EdgeReportService.deriveActionItem(leak, week));
+      for (const item of items) {
+        expect(item).not.toMatch(/cut size|sit it out|pause|paper-trade|tighten|circuit breaker/i);
+      }
+      expect(items[2]).toContain('Max Loss Per Trade');
+      expect(items[3]).toContain('Daily Loss Lockout');
     });
   });
 

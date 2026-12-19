@@ -74,8 +74,9 @@ describe('AITraderContext.format', () => {
     expect(text).toContain('median hold 2 min');
     expect(text).toContain('Most active entry hours (America/New_York): 8am (15), 1pm (7)');
     expect(text).toContain('Setup quality grades: A: 2, B: 21, C: 10, D: 29, F: 1');
-    expect(text).toContain('KNOWN TENDENCIES');
-    expect(text).toContain('Revenge trading: 3 revenge-trading episodes, typically after a loss around $480.00');
+    expect(text).toContain('PATTERNS FLAGGED BY TRADETALLY');
+    expect(text).toContain('a flag does not show intent or emotion');
+    expect(text).toContain('Revenge trading detector: 3 flagged re-entries soon after a loss (too few to call a habit), typically after a loss around $480.00');
     expect(text).toContain('Current streak: 4 losses in a row');
     expect(text).toContain('TRADING PERSONALITY');
     expect(text).toContain('Drift (2026-10-25): high severity, shifted from momentum to scalper');
@@ -100,7 +101,7 @@ describe('AITraderContext.format', () => {
 
     expect(text).toContain('DECLARED PROFILE');
     expect(text).toContain('WATCHLISTS');
-    expect(text).not.toContain('KNOWN TENDENCIES');
+    expect(text).not.toContain('PATTERNS FLAGGED BY TRADETALLY');
     expect(text).not.toContain('INVESTMENT HOLDINGS');
     expect(text).not.toContain('OBSERVED FROM THEIR TRADES');
   });
@@ -121,6 +122,8 @@ describe('AITraderContext.format', () => {
     expect(text).toMatch(/Risk before returns/);
     expect(text).toMatch(/Process over outcome/);
     expect(text).toMatch(/asked you to remember/);
+    expect(text).toMatch(/not as a state of mind/);
+    expect(text).not.toMatch(/known tendency/);
   });
 });
 

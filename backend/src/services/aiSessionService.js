@@ -5,6 +5,7 @@ const Trade = require('../models/Trade');
 const TradeQueries = require('./tradeQueries');
 const { isPositionGroupingEnabled, hasBrokerageOrder } = require('../utils/positionGrouping');
 const AICreditService = require('./aiCreditService');
+const { EVIDENCE_RULES } = require('../utils/aiEvidenceRules');
 const AIProvider = require('../utils/aiProvider');
 const { userAISettings, coalesceSettingsBundle } = require('../utils/aiSettings');
 const TierService = require('./tierService');
@@ -568,13 +569,15 @@ ${sampleTrades.best?.map(formatSampleResult).join('\n') || 'N/A'}
 WORST TRADES:
 ${sampleTrades.worst?.map(formatSampleResult).join('\n') || 'N/A'}
 
-Please provide a comprehensive analysis with:
-1. **STRENGTHS**: What the trader is doing well
-2. **WEAKNESSES**: Areas needing improvement with specific examples
-3. **RISK MANAGEMENT**: Assessment of risk management practices
-4. **ENTRY/EXIT STRATEGY**: Analysis of timing and execution
-5. **TIME PATTERNS**: Best and worst trading times/days
-6. **PERSONALIZED ACTION PLAN**: 5-7 specific, actionable recommendations
+${EVIDENCE_RULES}
+
+Please provide an analysis with these sections. Keep a section to one line when the data supports nothing more:
+1. **WHAT IS WORKING**: Up to 3 points the data supports, each with its counts
+2. **WHAT TO REVIEW**: Up to 3 points the data supports, each with its counts and examples
+3. **RISK MANAGEMENT**: What the data shows about risk management practices
+4. **ENTRY/EXIT STRATEGY**: What the data shows about timing and execution
+5. **TIME PATTERNS**: Times or days that differ from the rest, naming how many trades each rests on. Leave out any with too few trades to compare.
+6. **ACTION PLAN**: Up to 5 specific things to check or test
 
 Keep recommendations specific and data-driven. Use bullet points for clarity.`;
 
@@ -1040,19 +1043,19 @@ The following labeled quality inputs were included in this AI request. Treat aut
 ${this.formatQualityContextForPrompt(qualityContext)}
 
 ${positionGroup ? `Please structure the response with:
-1. **Verdict**: A concise diagnosis of why this strategy succeeded or underperformed — structure, strikes, timing — or the biggest risk if it is still open.
+1. **Verdict**: What most plausibly shaped this strategy's result — structure, strikes, timing — or the biggest risk if it is still open. One position cannot show a habit, so judge this trade, not the trader.
 2. **Structure Analysis**: Strike selection, spread width, net credit/debit versus maximum risk, defined risk-reward of the combined position, and expiration choice.
 3. **Technical & Timing**: Underlying trend/context at entry, exit timing, and how the combined position was managed.
 4. **News & Sector Context**: How the linked news sentiment/events and sector/company data may have affected the setup.
-5. **Process Mistakes**: Sizing, plan adherence, psychology, or timing issues — judged at the strategy level, not per leg.
+5. **Process Issues**: Sizing, plan adherence or timing issues visible in the data, judged at the strategy level, not per leg. Mention emotions only if the trader wrote about them in the notes.
 6. **What To Do Next Time**: 3-5 concrete improvements tied to this exact strategy.` : `Please structure the response with:
-1. **Verdict**: A concise diagnosis of the most likely reason this trade underperformed or the biggest risk if it is still open.
+1. **Verdict**: What most plausibly shaped this trade's result, or the biggest risk if it is still open. One trade cannot show a habit, so judge this trade, not the trader.
 2. **Technical Analysis**: Entry location, trend/context, stop/target placement, risk-reward, timing, MAE/MFE, and execution quality.
 3. **News & Sector Context**: How the linked news sentiment/events and sector/company data may have affected the setup.
-4. **Process Mistakes**: Specific rule, psychology, sizing, timing, or plan-adherence issues visible in the data.
+4. **Process Issues**: Rule, sizing, timing or plan-adherence issues visible in the data. Mention emotions only if the trader wrote about them in the notes.
 5. **What To Do Next Time**: 3-5 concrete improvements tied to this exact trade.`}
 
-Be direct, data-driven, and specific. Do not give generic trading advice.`;
+Be direct, data-driven, and specific. Do not give generic trading advice. Do not guess at the trader's motives or emotions, and do not promise that a change will improve results.`;
   }
 
   /**
@@ -1345,6 +1348,8 @@ GUIDELINES:
 - Be direct and conversational. Use headings or bullet points only when they make the answer clearer, and do not restate data unless it supports a point.
 
 ${AITraderContext.focusGuidelines()}
+
+${EVIDENCE_RULES}
 
 ${this.buildTopicScopeRule()}
 

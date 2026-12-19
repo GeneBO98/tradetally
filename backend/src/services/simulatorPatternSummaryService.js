@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 const AnalyticsCache = require('./analyticsCache');
 const { instructionsForPrompt } = require('../utils/aiAnalysisInstructions');
+const { checkedText } = require('../utils/aiTextChecks');
 
 // An AI-written reading of the simulator's supported patterns. Code decides
 // which patterns are supported and how strongly (simulatorFindings.js); the
@@ -12,16 +13,8 @@ const { instructionsForPrompt } = require('../utils/aiAnalysisInstructions');
 const VERSION = 1;
 const CREDIT_ACTION = 'SIMULATOR_SUMMARY';
 const CACHE_DAYS = 30;
-const CAUTION = 'The evidence for this is limited, so it could be chance.';
+const { CAUTION } = require('./insightEvidence');
 const MAX_SENTENCE = 320;
-
-// Why the trader did something is not in the data, so these never pass.
-const MOTIVE = /\b(revenge|tilt(?:ed|ing)?|emotion\w*|fear\w*|greed\w*|fomo|panic\w*|impuls\w*|frustrat\w*|anxi\w*|reckless\w*|undisciplined|overconfiden\w*|ego|psycholog\w*|desperat\w*|stubborn\w*|hope[ds]?|hoping|chas(?:e|ed|es|ing))\b/i;
-const CERTAIN = /\b(prove[sdn]?|guarantee[sd]?|definitely|certainly|undoubtedly|clearly|obviously|significant\w*|always|never|will (?:make|earn|improve|fix|stop))\b/i;
-// A pattern in past trades does not show that a change will help.
-const PROMISE = /\b(improv\w*|enhanc\w*|boost\w*|optimi[sz]\w*|better (?:outcomes?|results?|performance)|correlat\w*|actionable)\b/i;
-// The grading belongs to the page, not to the prose.
-const META = /\b(strong|weak|findings?|insights?|statistic\w*|evidence)\b/i;
 
 const SYSTEM = `You explain patterns in a trader's own results. Each finding below already passed a statistical check and is marked strong or weak. For each finding write:
 - "reading": one sentence saying what the finding shows, in plain words.
@@ -54,23 +47,9 @@ function findingsKey(findings, instructions = '') {
 }
 const cacheKey = key => `simulator_pattern_summary:${key}`;
 
-const numbersIn = text => (String(text).match(/\d+(?:[.,]\d+)*/g) || []).map(n => n.replace(/,/g, ''));
-// Amounts written as words slip past the digit check, so they must come from the facts too.
-const AMOUNT_WORDS = /\b(twice|double[ds]?|triple[ds]?|half|halves|quarter|thirds?|majority|most|minority)\b/gi;
-const amountWordsIn = text => (String(text).match(AMOUNT_WORDS) || []).map(w => w.toLowerCase());
-
-// Text the model wrote, or null when it breaks a rule: a number that is not
-// in the facts it was given, a guessed motive, or certainty.
-function usable(sentence, facts) {
-  if (typeof sentence !== 'string') return null;
-  const text = sentence.replace(/\s+/g, ' ').trim();
-  if (text.length < 20 || text.length > MAX_SENTENCE) return null;
-  if ([MOTIVE, CERTAIN, PROMISE, META].some(rule => rule.test(text))) return null;
-  const allowed = new Set(numbersIn(facts));
-  if (!numbersIn(text).every(n => allowed.has(n))) return null;
-  const words = new Set(amountWordsIn(facts));
-  return amountWordsIn(text).every(w => words.has(w)) ? text : null;
-}
+// Text the model wrote, or null when it breaks a rule (see aiTextChecks.js).
+// Findings arrive already graded, so talk about the grading is rejected too.
+const usable = (sentence, facts) => checkedText(sentence, facts, { maxLength: MAX_SENTENCE, grading: true });
 
 function readJson(response) {
   const text = String(response || '');

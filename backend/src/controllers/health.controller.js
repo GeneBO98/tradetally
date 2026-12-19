@@ -4,6 +4,21 @@ const { convertForDisplay } = require('../utils/displayCurrency');
 const logger = require('../utils/logger');
 const aiService = require('../utils/aiService');
 const healthDataService = require('../services/healthDataService');
+const { MIN_GROUP, CAUTION, compareMeans, isGraded, worded } = require('../services/insightEvidence');
+const { EVIDENCE_RULES } = require('../utils/aiEvidenceRules');
+const { checkedText } = require('../utils/aiTextChecks');
+
+// The confidence a health insight shows is set by how it was graded, never by
+// the model: a link that clears the strong bar, or one with limited support.
+const CONFIDENCE = { strong: 0.8, weak: 0.5 };
+const NOT_CAUSE = 'This is a link in your data so far, not proof that one causes the other.';
+
+const statsOf = values => values.reduce(
+  (acc, v) => ({ n: acc.n + 1, sum: acc.sum + v, sq: acc.sq + v * v }),
+  { n: 0, sum: 0, sq: 0 }
+);
+const mean = stats => stats.sum / stats.n;
+const usd = value => `${value < 0 ? '-' : ''}$${Math.abs(value).toFixed(2)}`;
 
 class HealthController {
   constructor() {
@@ -380,41 +395,30 @@ class HealthController {
     }
   }
 
-  // Helper method to generate insights
+  // Health insights are comparisons graded in code (see insightEvidence). Only
+  // comparisons that clear the evidence bar are shown; the AI, when set up,
+  // only rewords them and may not add claims of its own.
   async generateInsights(userId, correlations) {
-    const insights = [];
+    let insights = [
+      this.analyzeSleepCorrelation(correlations),
+      this.analyzeHeartRateCorrelation(correlations),
+      await this.analyzeComposure(userId)
+    ].filter(Boolean);
 
-    if (correlations.length < 3) {
-      return [{
+    if (insights.length === 0) {
+      insights = [{
         type: 'insufficient_data',
-        title: 'Need More Data',
-        description: 'Collect at least 3 days of health and trading data to generate meaningful insights.',
-        confidence: 0.0,
+        title: 'No clear link yet',
+        description: `Nothing in your health and trading data differs clearly enough to report yet. A comparison needs at least ${MIN_GROUP.weak} days in each group, for example ${MIN_GROUP.weak} days with 7+ hours of sleep and ${MIN_GROUP.weak} with under 6.`,
+        confidence: 0,
         actionable: false
       }];
-    }
-
-    // Try to use AI for insights if configured
-    try {
-      const aiInsights = await this.generateAIInsights(userId, correlations);
-      if (aiInsights && aiInsights.length > 0) {
-        insights.push(...aiInsights);
+    } else {
+      try {
+        insights = await this.generateAIInsights(userId, insights);
+      } catch (aiError) {
+        logger.warn(`AI wording for health insights failed, keeping computed wording: ${aiError.message}`, 'health');
       }
-    } catch (aiError) {
-      console.log('AI insights generation failed, falling back to rule-based insights:', aiError.message);
-
-      // Fall back to rule-based analysis
-      // Analyze sleep vs trading performance
-      const sleepInsight = this.analyzeSleepCorrelation(correlations);
-      if (sleepInsight) insights.push(sleepInsight);
-
-      // Analyze heart rate vs trading performance
-      const heartRateInsight = this.analyzeHeartRateCorrelation(correlations);
-      if (heartRateInsight) insights.push(heartRateInsight);
-
-      // Analyze composure based on heart rate during individual trades
-      const composureInsight = await this.analyzeComposure(userId);
-      if (composureInsight) insights.push(composureInsight);
     }
 
     // Clear old insights before storing new ones
@@ -424,7 +428,6 @@ class HealthController {
       logger.error(`Error clearing old insights: ${error.message}`, 'health');
     }
 
-    // Store new insights in database
     for (const insight of insights) {
       try {
         await db.query(`
@@ -436,224 +439,113 @@ class HealthController {
       }
     }
 
-    return insights;
+    return insights.map(({ evidence, facts, ...insight }) => insight);
   }
 
-  // Helper methods for specific analysis
-  async generateAIInsights(userId, correlations) {
-    // Prepare data summary for AI
-    const avgSleepHours = correlations.filter(c => c.sleep_hours).reduce((sum, c) => sum + c.sleep_hours, 0) / correlations.filter(c => c.sleep_hours).length || 0;
-    const avgHeartRate = correlations.filter(c => c.avg_heart_rate).reduce((sum, c) => sum + c.avg_heart_rate, 0) / correlations.filter(c => c.avg_heart_rate).length || 0;
-    const avgHRV = correlations.filter(c => c.heart_rate_variability).reduce((sum, c) => sum + c.heart_rate_variability, 0) / correlations.filter(c => c.heart_rate_variability).length || 0;
+  // Rewords the computed descriptions. A rewrite that adds a number, a cause,
+  // an emotion or a promise is dropped and the computed wording stays.
+  async generateAIInsights(userId, insights) {
+    const items = insights.map((insight, i) => `${i + 1}. ${insight.title}: ${insight.facts}`).join('\n');
+    const prompt = `You are helping a trader read comparisons between their health data and their trading results. Each comparison below has already been checked for whether the difference is large enough to report. Rewrite each one as a short plain description (one or two sentences) of what the data shows, followed by one thing they could keep tracking or check.
 
-    // Calculate performance by health conditions
-    const goodSleepDays = correlations.filter(c => c.sleep_hours >= 7);
-    const poorSleepDays = correlations.filter(c => c.sleep_hours < 6);
-    const goodSleepPnL = goodSleepDays.reduce((sum, c) => sum + c.total_pnl, 0) / (goodSleepDays.length || 1);
-    const poorSleepPnL = poorSleepDays.reduce((sum, c) => sum + c.total_pnl, 0) / (poorSleepDays.length || 1);
+COMPARISONS:
+${items}
 
-    const highHRVDays = correlations.filter(c => c.heart_rate_variability > avgHRV);
-    const lowHRVDays = correlations.filter(c => c.heart_rate_variability <= avgHRV);
-    const highHRVWinRate = highHRVDays.reduce((sum, c) => sum + c.win_rate, 0) / (highHRVDays.length || 1);
-    const lowHRVWinRate = lowHRVDays.reduce((sum, c) => sum + c.win_rate, 0) / (lowHRVDays.length || 1);
+${EVIDENCE_RULES}
+- A link between health data and results does not show that one causes the other. Say what was seen together, not that one affects the other.
+- Do not give medical, sleep or exercise advice.
 
-    const prompt = `
-    Analyze the following health and trading performance data to generate actionable insights:
+Return a JSON array of strings, one per comparison, in the same order, and nothing else.`;
 
-    HEALTH METRICS:
-    - Average sleep hours: ${avgSleepHours.toFixed(1)} hours/night
-    - Average heart rate: ${avgHeartRate.toFixed(0)} BPM
-    - Average HRV: ${avgHRV.toFixed(0)} ms
+    const response = await aiService.generateResponse(userId, prompt, { temperature: 0.3, format: 'json' });
+    const text = typeof response === 'string' ? response : JSON.stringify(response);
+    const match = text.match(/\[[\s\S]*\]/);
+    const rewrites = JSON.parse(match ? match[0] : text);
+    if (!Array.isArray(rewrites)) return insights;
 
-    PERFORMANCE CORRELATIONS:
-    - Days with 7+ hours sleep: Avg P&L = $${goodSleepPnL.toFixed(2)} (${goodSleepDays.length} days)
-    - Days with <6 hours sleep: Avg P&L = $${poorSleepPnL.toFixed(2)} (${poorSleepDays.length} days)
-    - Days with high HRV (>${avgHRV.toFixed(0)}ms): Win rate = ${highHRVWinRate.toFixed(1)}% (${highHRVDays.length} days)
-    - Days with low HRV: Win rate = ${lowHRVWinRate.toFixed(1)}% (${lowHRVDays.length} days)
+    return insights.map((insight, i) => {
+      const body = checkedText(rewrites[i], `${insight.title} ${insight.facts}`, { maxLength: 360 });
+      if (!body) return insight;
+      const plain = `${body} ${NOT_CAUSE}`;
+      return { ...insight, description: insight.evidence === 'weak' ? `${plain} ${CAUTION}` : plain };
+    });
+  }
 
-    DETAILED DATA:
-    ${JSON.stringify(correlations.slice(0, 10), null, 2)}
-
-    Based on this data, generate 3-5 specific, actionable insights about how this trader's health metrics correlate with their trading performance. Focus on:
-    1. Sleep patterns and their impact on P&L
-    2. Heart rate variability and stress levels affecting win rates
-    3. Specific recommendations for optimal trading conditions based on health metrics
-    4. Warning signs to watch for (health conditions that correlate with losses)
-
-    Return the insights as a JSON array with the following structure:
-    [
-      {
-        "type": "sleep_quality|heart_rate|stress_level|performance_pattern",
-        "title": "Brief, impactful title",
-        "description": "Detailed explanation with specific numbers from the data",
-        "confidence": 0.0-1.0 (based on data strength),
-        "actionable": true/false
-      }
-    ]
-
-    IMPORTANT: Base insights on the actual data provided. Be specific with numbers and correlations found in the data.
-    `;
-
-    try {
-      const response = await aiService.generateResponse(userId, prompt, {
-        temperature: 0.7,
-        format: 'json'
-      });
-
-      // Parse AI response
-      let aiInsights;
-      if (typeof response === 'string') {
-        // Extract JSON from response if it's wrapped in text
-        const jsonMatch = response.match(/\[[\s\S]*\]/);
-        if (jsonMatch) {
-          aiInsights = JSON.parse(jsonMatch[0]);
-        } else {
-          aiInsights = JSON.parse(response);
-        }
-      } else {
-        aiInsights = response;
-      }
-
-      // Validate and format insights
-      return aiInsights.map(insight => ({
-        type: insight.type || 'general',
-        title: insight.title || 'Health Insight',
-        description: insight.description || '',
-        confidence: Math.min(1, Math.max(0, insight.confidence || 0.5)),
-        actionable: insight.actionable !== false
-      }));
-
-    } catch (error) {
-      console.error('Error generating AI insights:', error);
-      throw error;
-    }
+  // A graded insight: the confidence comes from the grade and the limited
+  // case carries the caution in its description.
+  gradedInsight(type, strength, title, facts, actionable = true) {
+    return {
+      type,
+      title,
+      evidence: strength,
+      facts,
+      description: worded(strength, `${facts} ${NOT_CAUSE}`),
+      confidence: CONFIDENCE[strength],
+      actionable
+    };
   }
 
   analyzeSleepCorrelation(correlations) {
-    const validData = correlations.filter(c => c.sleep_hours > 0);
-    if (validData.length < 3) return null;
+    const days = correlations.filter(c => c.sleep_hours > 0 && Number.isFinite(c.total_pnl));
+    const good = statsOf(days.filter(c => c.sleep_hours >= 7).map(c => c.total_pnl));
+    const poor = statsOf(days.filter(c => c.sleep_hours < 6).map(c => c.total_pnl));
+    if (good.n < MIN_GROUP.weak || poor.n < MIN_GROUP.weak) return null;
 
-    const goodSleepDays = validData.filter(c => c.sleep_hours >= 7);
-    const poorSleepDays = validData.filter(c => c.sleep_hours < 6);
+    const { strength, direction } = compareMeans(good, poor);
+    if (!isGraded(strength)) return null;
 
-    if (goodSleepDays.length === 0 || poorSleepDays.length === 0) return null;
-
-    const goodSleepAvgPnL = goodSleepDays.reduce((sum, c) => sum + c.total_pnl, 0) / goodSleepDays.length;
-    const poorSleepAvgPnL = poorSleepDays.reduce((sum, c) => sum + c.total_pnl, 0) / poorSleepDays.length;
-
-    const improvement = goodSleepAvgPnL - poorSleepAvgPnL;
-
-    if (improvement > 50) { // $50+ difference
-      return {
-        type: 'sleep_quality',
-        title: 'Sleep Affects Trading Profits',
-        description: `You average $${Math.round(improvement)} more profit on days with 7+ hours of sleep. Consider maintaining a consistent sleep schedule.`,
-        confidence: 0.8,
-        actionable: true
-      };
-    }
-
-    return null;
+    const title = direction === 'higher'
+      ? 'Better days after 7+ hours of sleep'
+      : 'Better days after under 6 hours of sleep';
+    const facts = `Your average day was ${usd(mean(good))} across ${good.n} days after 7+ hours of sleep, against ${usd(mean(poor))} across ${poor.n} days after under 6 hours.`;
+    return this.gradedInsight('sleep_quality', strength, title, facts, false);
   }
 
   analyzeHeartRateCorrelation(correlations) {
-    const validData = correlations.filter(c => c.avg_heart_rate > 0 && c.heart_rate_variability > 0);
-    if (validData.length < 3) return null;
+    const days = correlations.filter(c => c.heart_rate_variability > 0 && Number.isFinite(c.win_rate));
+    if (days.length < MIN_GROUP.weak * 2) return null;
 
-    const avgHRV = validData.reduce((sum, c) => sum + c.heart_rate_variability, 0) / validData.length;
+    const avgHRV = days.reduce((sum, c) => sum + c.heart_rate_variability, 0) / days.length;
+    const high = statsOf(days.filter(c => c.heart_rate_variability > avgHRV).map(c => c.win_rate));
+    const low = statsOf(days.filter(c => c.heart_rate_variability < avgHRV).map(c => c.win_rate));
+    if (high.n < MIN_GROUP.weak || low.n < MIN_GROUP.weak) return null;
 
-    const highHRVDays = validData.filter(c => c.heart_rate_variability > avgHRV);
-    const lowHRVDays = validData.filter(c => c.heart_rate_variability < avgHRV);
+    const { strength, direction } = compareMeans(high, low);
+    if (!isGraded(strength)) return null;
 
-    if (highHRVDays.length === 0 || lowHRVDays.length === 0) return null;
-
-    const highHRVWinRate = highHRVDays.reduce((sum, c) => sum + c.win_rate, 0) / highHRVDays.length;
-    const lowHRVWinRate = lowHRVDays.reduce((sum, c) => sum + c.win_rate, 0) / lowHRVDays.length;
-
-    const difference = highHRVWinRate - lowHRVWinRate;
-
-    if (difference > 10) { // 10% better win rate
-      return {
-        type: 'heart_rate',
-        title: 'Heart Rate Variability Affects Performance',
-        description: `Higher HRV correlates with ${Math.round(difference)}% better win rate. Consider stress management techniques.`,
-        confidence: 0.7,
-        actionable: true
-      };
-    }
-
-    return null;
+    const title = direction === 'higher'
+      ? 'Higher win rate on higher-HRV days'
+      : 'Higher win rate on lower-HRV days';
+    const facts = `Your win rate averaged ${mean(high).toFixed(0)}% on ${high.n} days with HRV above your ${avgHRV.toFixed(0)} ms average, against ${mean(low).toFixed(0)}% on ${low.n} days below it.`;
+    return this.gradedInsight('heart_rate', strength, title, facts, false);
   }
 
   async analyzeComposure(userId) {
     try {
-      // Get trades with heart rate data (matched by timestamp)
-      const tradesQuery = `
-        SELECT
-          id,
-          pnl,
-          heart_rate,
-          CASE
-            WHEN pnl > 100 THEN 'big_win'
-            WHEN pnl > 0 THEN 'win'
-            WHEN pnl < -100 THEN 'big_loss'
-            ELSE 'loss'
-          END as trade_outcome
+      const result = await db.query(`
+        SELECT pnl, heart_rate
         FROM trades
         WHERE user_id = $1
-        AND heart_rate IS NOT NULL
-        AND pnl IS NOT NULL
-      `;
-      const result = await db.query(tradesQuery, [userId]);
+          AND heart_rate IS NOT NULL
+          AND pnl IS NOT NULL
+          AND (pnl > 100 OR pnl < -100)
+      `, [userId]);
 
-      if (result.rows.length < 10) return null; // Need at least 10 trades for meaningful analysis
+      const rows = result.rows.map(t => ({ pnl: parseFloat(t.pnl), hr: parseFloat(t.heart_rate) }))
+        .filter(t => Number.isFinite(t.pnl) && Number.isFinite(t.hr));
+      const wins = statsOf(rows.filter(t => t.pnl > 100).map(t => t.hr));
+      const losses = statsOf(rows.filter(t => t.pnl < -100).map(t => t.hr));
+      if (wins.n < MIN_GROUP.weak || losses.n < MIN_GROUP.weak) return null;
 
-      // Group by outcome
-      const bigWins = result.rows.filter(t => t.trade_outcome === 'big_win');
-      const bigLosses = result.rows.filter(t => t.trade_outcome === 'big_loss');
+      const { strength, direction } = compareMeans(losses, wins);
+      if (!isGraded(strength)) return null;
 
-      if (bigWins.length === 0 || bigLosses.length === 0) return null;
-
-      // Calculate average heart rate for each group
-      const avgHRBigWins = bigWins.reduce((sum, t) => sum + parseFloat(t.heart_rate), 0) / bigWins.length;
-      const avgHRBigLosses = bigLosses.reduce((sum, t) => sum + parseFloat(t.heart_rate), 0) / bigLosses.length;
-
-      const hrDifference = avgHRBigLosses - avgHRBigWins;
-
-      // If heart rate is significantly higher during losses, indicates poor composure
-      if (hrDifference > 10) {
-        return {
-          type: 'composure',
-          title: 'Elevated Heart Rate During Losses',
-          description: `Your heart rate averages ${Math.round(avgHRBigLosses)} BPM during big losses vs ${Math.round(avgHRBigWins)} BPM during big wins. This ${Math.round(hrDifference)} BPM difference suggests heightened stress during losing trades. Consider implementing breathing exercises or taking breaks when experiencing losses.`,
-          confidence: 0.85,
-          actionable: true
-        };
-      }
-
-      // If heart rate is significantly higher during wins, might indicate overexcitement
-      if (hrDifference < -10) {
-        return {
-          type: 'composure',
-          title: 'Elevated Heart Rate During Wins',
-          description: `Your heart rate averages ${Math.round(avgHRBigWins)} BPM during big wins vs ${Math.round(avgHRBigLosses)} BPM during losses. This ${Math.round(Math.abs(hrDifference))} BPM difference suggests overexcitement during winning trades. Stay calm and focused to avoid overtrading.`,
-          confidence: 0.85,
-          actionable: true
-        };
-      }
-
-      // Good composure
-      if (Math.abs(hrDifference) < 5) {
-        return {
-          type: 'composure',
-          title: 'Excellent Trading Composure',
-          description: `Your heart rate remains consistent between wins (${Math.round(avgHRBigWins)} BPM) and losses (${Math.round(avgHRBigLosses)} BPM), showing excellent emotional control during trading.`,
-          confidence: 0.9,
-          actionable: false
-        };
-      }
-
-      return null;
+      // Heart rate shows arousal, not which emotion; the wording stays with the numbers.
+      const title = direction === 'higher'
+        ? 'Higher heart rate on big losses'
+        : 'Higher heart rate on big wins';
+      const facts = `Your heart rate averaged ${Math.round(mean(losses))} BPM on ${losses.n} trades that lost more than $100, against ${Math.round(mean(wins))} BPM on ${wins.n} trades that made more than $100.`;
+      return this.gradedInsight('composure', strength, title, facts, false);
     } catch (error) {
       logger.error(`Error analyzing composure: ${error.message}`, 'health');
       return null;

@@ -908,10 +908,10 @@ class EmailService {
 
       <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="margin: 0 0 24px 0;">
         <tr>
-          <td style="${rowStyle}"><strong style="color: #18181b;">Your edge:</strong> ${escapeHtml(edgeLabel)}</td>
+          <td style="${rowStyle}"><strong style="color: #18181b;">Best this week:</strong> ${escapeHtml(edgeLabel)}</td>
         </tr>
         <tr>
-          <td style="${rowStyle}"><strong style="color: #18181b;">Your leak:</strong> ${escapeHtml(leakLabel)}</td>
+          <td style="${rowStyle}"><strong style="color: #18181b;">Biggest drag:</strong> ${escapeHtml(leakLabel)}</td>
         </tr>
         <tr>
           <td style="${rowStyle} border-bottom: none;"><strong style="color: #18181b;">Action item:</strong> ${escapeHtml(report.action_item || '')}</td>
