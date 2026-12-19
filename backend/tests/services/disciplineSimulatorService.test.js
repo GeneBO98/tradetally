@@ -493,7 +493,7 @@ describe('baseline diagnostics', () => {
     });
     // A ten-point gap on five-trade groups was enough before.
     expect(noted(5, 2, 5, 4).note_gap_evidence).toBe('none');
-    expect(noted(15, 6, 15, 11)).toMatchObject({ winners_noted_pct: 40, losers_noted_pct: 73.3, note_gap_evidence: 'weak' });
+    expect(noted(15, 6, 15, 12)).toMatchObject({ winners_noted_pct: 40, losers_noted_pct: 80, note_gap_evidence: 'weak' });
     expect(noted(100, 40, 100, 80).note_gap_evidence).toBe('strong');
     // Large samples with a gap too small to matter.
     expect(noted(400, 300, 400, 324).note_gap_evidence).toBe('none');
@@ -775,7 +775,7 @@ describe('adaptive diagnostics', () => {
 
     const few = run(3);
     expect(few.hold_asymmetry).toMatchObject({ available: true, hold_evidence: 'none', capture_evidence: 'none', runner_evidence: 'none' });
-    expect(few.post_loss_sizing).toMatchObject({ sized_up: { trades: 3 }, sized_up_evidence: 'none' });
+    expect(few.post_loss_sizing).toMatchObject({ sized_up: { trades: 3 }, sized_up_evidence: 'none', sized_up_vs_same: 'same' });
     expect(few.big_win_giveback).toMatchObject({ big_win_evidence: 'none', start_evidence: 'none' });
 
     const many = run(30);
@@ -783,8 +783,26 @@ describe('adaptive diagnostics', () => {
       loss_to_win_ratio: 2.85, median_mfe_capture_pct: 40, ran_2x_after_exit_pct: 100,
       hold_evidence: 'strong', capture_evidence: 'strong', runner_evidence: 'strong'
     });
-    expect(many.post_loss_sizing).toMatchObject({ sized_up: { trades: 30 }, sized_up_evidence: 'strong' });
-    expect(run(12).post_loss_sizing.sized_up_evidence).toBe('weak');
+    // Nothing was entered at the same size, so there is nothing to compare the larger entries with.
+    expect(many.post_loss_sizing).toMatchObject({ sized_up: { trades: 30 }, same_size: { trades: 0 }, sized_up_evidence: 'none' });
+  });
+
+  test('compares sized-up entries with same-size ones on return, not on dollars', () => {
+    // Each session: a loss, then one more entry at the same size (even days) or double size (odd days).
+    const run = largerLoss => computeDiagnostics(Array.from({ length: 60 }, (_, d) => {
+      const doubled = d % 2 === 1;
+      const next = (doubled ? largerLoss : -2) + (d % 3 - 1) * (doubled ? 2 : 1);
+      return rows([-5, next], new Date(Date.UTC(2026, 0, 5 + d)).toISOString().slice(0, 10)).map((row, i) => ({
+        ...row, id: `${d}-${i}`, instrument_type: 'stock', entry_price: 100, quantity: i === 1 && doubled ? 2 : 1
+      }));
+    }).flat()).post_loss_sizing;
+
+    // Twice the size and twice the loss is the same return: no finding.
+    expect(run(-4)).toMatchObject({
+      sized_up: { trades: 30, avg_pnl: -4 }, same_size: { trades: 30, avg_pnl: -2 }, sized_up_evidence: 'none', sized_up_vs_same: 'same'
+    });
+    expect(run(-16)).toMatchObject({ sized_up: { avg_pnl: -16 }, sized_up_evidence: 'strong', sized_up_vs_same: 'lower' });
+    expect(run(8)).toMatchObject({ sized_up_evidence: 'strong', sized_up_vs_same: 'higher' });
   });
 
   test('distinguishes paired spread legs from a seller in a stock-primary account', () => {

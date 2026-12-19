@@ -6,12 +6,14 @@
 
 const MIN_GROUP = { weak: 10, strong: 30 };
 const Z = {
-  // Two groups compared head to head: roughly 10% and 1% two-sided.
-  pair: { weak: 1.64, strong: 2.58 },
+  // Two groups compared head to head: 5% and 1% two-sided. The section shows
+  // about ten such comparisons at once, so a looser weak bar would hand most
+  // accounts a chance finding.
+  pair: { weak: 1.96, strong: 2.58 },
   // The best or worst of several buckets was chosen after looking at all of
   // them, so one will always stand out. These are the pair levels corrected
   // for five picks.
-  picked: { weak: 2.33, strong: 3.09 }
+  picked: { weak: 2.58, strong: 3.09 }
 };
 const MIN_RATE_GAP = 0.10; // ten percentage points
 const MIN_MEAN_GAP = 0.2; // in standard deviations (Cohen's d)

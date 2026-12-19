@@ -361,7 +361,7 @@ describe('DisciplineSimulator', () => {
       'Same-ticker re-entries after a loss averaged +€5.25 across 3 trades, above -€30.00 when you switched tickers (3 trades).'
     )
     const weak = await renderReentry({ same_symbol, different_symbol, evidence: 'weak' })
-    expect(tiltCard(weak).get('section p').text()).toMatch(/below \+€5\.25 when you switched tickers \(3 trades\)\. That is a small sample, so it may be chance\.$/)
+    expect(tiltCard(weak).get('section p').text()).toMatch(/below \+€5\.25 when you switched tickers \(3 trades\)\. The evidence for this is limited, so it could be chance\.$/)
     for (const wrapper of [better, weak]) expect(wrapper.text()).not.toMatch(/revenge|composed/i)
   })
 
@@ -380,7 +380,7 @@ describe('DisciplineSimulator', () => {
   })
 
   it.each([
-    ['weak', '33.3% win rate after 2+ losses (3 trades) vs. 60% after a win. That is a small sample, so it may be chance.'],
+    ['weak', '33.3% win rate after 2+ losses (3 trades) vs. 60% after a win. The evidence for this is limited, so it could be chance.'],
     ['none', '3 trades entered after 2+ losses: no clear difference in win rate from trades after a win.'],
     [undefined, '3 trades entered after 2+ losses: no clear difference in win rate from your first trades of the day.']
   ])('words the losing-streak header by its %s evidence', async (evidence, text) => {
@@ -395,9 +395,9 @@ describe('DisciplineSimulator', () => {
     // 494 of 499 trades have a note: nothing to say about balance.
     [{ noted_trades: 494, unnoted_trades: 5, winning_trades: 290, winners_noted: 290, winners_noted_pct: 100,
       losing_trades: 209, losers_noted: 204, losers_noted_pct: 97.6, note_gap_evidence: 'none' }, null],
-    [{ noted_trades: 17, unnoted_trades: 13, winning_trades: 15, winners_noted: 6, winners_noted_pct: 40,
-      losing_trades: 15, losers_noted: 11, losers_noted_pct: 73.3, note_gap_evidence: 'weak' },
-    'Your losing trades get a note more often than your winning ones (73.3% vs. 40%). Notes on winners show what to repeat. That is a small sample, so it may be chance.'],
+    [{ noted_trades: 18, unnoted_trades: 12, winning_trades: 15, winners_noted: 6, winners_noted_pct: 40,
+      losing_trades: 15, losers_noted: 12, losers_noted_pct: 80, note_gap_evidence: 'weak' },
+    'Your losing trades get a note more often than your winning ones (80% vs. 40%). Notes on winners show what to repeat. The evidence for this is limited, so it could be chance.'],
     [{ noted_trades: 110, unnoted_trades: 90, winning_trades: 100, winners_noted: 80, winners_noted_pct: 80,
       losing_trades: 100, losers_noted: 30, losers_noted_pct: 30, note_gap_evidence: 'strong' },
     'Your winning trades get a note more often than your losing ones (80% vs. 30%). Notes on losers show what to change.']
@@ -676,7 +676,7 @@ const adaptive = {
       big_win_threshold: 120, after_normal_win: up, after_big_win: down, after_green_start: up, after_red_start: down,
       big_win_evidence: 'strong', start_evidence: 'none'
     },
-    post_loss_sizing: { sized_up: down, same_size: up, sized_down: down, sized_up_evidence: 'strong' },
+    post_loss_sizing: { sized_up: down, same_size: up, sized_down: down, sized_up_evidence: 'strong', sized_up_vs_same: 'lower' },
     hold_asymmetry: {
       available: true, median_win_minutes: 12, median_loss_minutes: 204, loss_to_win_ratio: 17, is_option_seller: false,
       mfe_capture_winners: 4, median_mfe_capture_pct: 40, post_exit_winners: 4, ran_2x_after_exit_count: 2, ran_2x_after_exit_pct: 50,
@@ -801,13 +801,13 @@ describe('adaptive discipline simulator', () => {
       'Wins and position sizing', 'After a big win (≥2×)', 'After a normal win',
       'Rest of day after green start', 'Rest of day after red start', 'Entries after wins of €120.00',
       'Sized up ≥1.5×', 'Same size', 'Sized down ≤0.67×',
-      '3 entries sized up 1.5× or more after a loss averaged -€30.00 each, €90.00 lost in total. Check those entries against your sizing plan.',
+      '3 entries sized up 1.5× or more after a loss averaged -€30.00 each, against +€30.00 for 4 same-size entries: a lower return on position size. Check those entries against your sizing plan.',
       'Stop After a Big Win at 2× shows how ending the session there would have changed your result.',
       'Holding time and exits', '12m', '3.4h', 'Your median losing hold was 17× your median winning hold.',
       'Median share of peak profit kept', '40%', 'Ran another +100% after exit', '50%',
       'Most of your 4 measured winners gave back over half of their peak open profit before the exit.'
     ]) expect(wrapper.text()).toContain(text)
-    expect(wrapper.text()).not.toMatch(/small sample|stayed past your planned exit|to recover a loss/)
+    expect(wrapper.text()).not.toMatch(/could be chance|stayed past your planned exit|to recover a loss/)
     expect(wrapper.findAll('article th span').map(span => span.text())).toEqual(['Best', 'Worst', 'Cliff'])
     expect(wrapper.text()).not.toContain('Options breakdown')
     expect(wrapper.text()).not.toContain('exiting winners early')
@@ -870,7 +870,7 @@ describe('adaptive discipline simulator', () => {
       const text = (await render()).text()
       expect(text.includes('gave back over half of their peak open profit before the exit.')).toBe(giveback)
       expect(text.includes('60% of 5 winners kept running well past your exit.')).toBe(runner)
-      expect(text.includes('That is a small sample, so it may be chance.')).toBe(capture_evidence === 'weak')
+      expect(text.includes('The evidence for this is limited, so it could be chance.')).toBe(capture_evidence === 'weak')
       expect(text).not.toMatch(/exiting winners early|Your median losing hold was|Consider scaling out/)
       if (!giveback && !runner) expect(text).toContain('Compare holds within the same setup')
     }
@@ -893,11 +893,11 @@ describe('adaptive discipline simulator', () => {
     for (const text of [
       'No time window or later trade group stands apart from the rest by more than chance.',
       '3 entries after wins of €120.00 or more: no clear difference from entries after a normal win.',
-      '3 entries sized up 1.5× or more after a loss: the average of -€30.00 is not clearly different from break-even.',
+      '3 entries sized up 1.5× or more after a loss: no clear difference in return on position size from same-size entries.',
       'Compare holds within the same setup'
     ]) expect(wrapper.text()).toContain(text)
     expect(wrapper.findAll('article th span')).toHaveLength(0)
-    expect(wrapper.text()).not.toMatch(/weakest window|strongest window|below your earlier trades|Stop After a Big Win at 2× shows|Check those entries|median losing hold was|gave back over half|small sample/)
+    expect(wrapper.text()).not.toMatch(/weakest window|strongest window|below your earlier trades|Stop After a Big Win at 2× shows|Check those entries|median losing hold was|gave back over half|could be chance/)
   })
 
   it('keeps stock hold and exit coaching when short options are a minority of all trades', async () => {

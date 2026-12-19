@@ -3,7 +3,7 @@ const TradeQueries = require('./tradeQueries');
 const { getFuturesPointValue, resolveFuturesRoot } = require('../utils/futuresUtils');
 const { fxUsd } = require('../utils/tradeFx');
 const { getDateInTimezone, getUserTimezone } = require('../utils/timezone');
-const { MIN_GROUP, compareRates, compareMeans, meanVsZero, majority, compareRanks } = require('./insightEvidence');
+const { MIN_GROUP, compareRates, compareMeans, majority, compareRanks } = require('./insightEvidence');
 
 const MIN_TRADES = 5;
 const STOP_SWEEP_MULTIPLIERS = [1.5, 2, 2.5, 3, 4, 5, 6, 8, 10];
@@ -478,6 +478,8 @@ function diagnostics({ days, symbols, median, medianWin, timezone, profile }) {
   const holds = holdStats(profile), options = optionStats(profile, timezone);
   const giveback = { after_big_win: stats(), after_normal_win: stats(), after_green_start: stats(), after_red_start: stats() };
   const sizing = { sized_up: stats(), same_size: stats(), sized_down: stats() };
+  // P&L grows with position size, so sizes are compared on return per dollar of position.
+  const sizingReturn = { sized_up: stats(), same_size: stats() };
   const tilt = { fresh_day: stats(), after_win: stats(), after_one_loss: stats(), after_two_plus_losses: stats() };
   const postLossSameSymbol = stats(), postLossDiffSymbol = stats();
   const core = stats(), oneOff = stats(), noted = stats(), unnoted = stats();
@@ -526,7 +528,9 @@ function diagnostics({ days, symbols, median, medianWin, timezone, profile }) {
       if (streak >= 1) {
         if (lastLoss.instrument === trade.instrument && lastLoss.notional && trade.notional) {
           const size = trade.notional / lastLoss.notional;
-          record(size >= 1.5 ? sizing.sized_up : size <= 0.67 ? sizing.sized_down : sizing.same_size, pnl);
+          const group = size >= 1.5 ? 'sized_up' : size <= 0.67 ? 'sized_down' : 'same_size';
+          record(sizing[group], pnl);
+          if (sizingReturn[group]) record(sizingReturn[group], pnl / trade.notional);
         }
         record(streakSymbols.has(row.symbol) ? postLossSameSymbol : postLossDiffSymbol, pnl);
       }
@@ -555,13 +559,15 @@ function diagnostics({ days, symbols, median, medianWin, timezone, profile }) {
   const unnotedRate = percent(unnoted.wins, unnoted.trades);
   const winners = noted.wins + unnoted.wins, losers = noted.losses + unnoted.losses;
   const tiltReference = tilt.after_win.trades >= MIN_GROUP.weak ? 'after_win' : 'fresh_day';
+  const sizedUp = compareMeans(sample(sizingReturn.sized_up), sample(sizingReturn.same_size));
   return {
     big_win_giveback: {
       big_win_threshold: medianWin ? round(2 * medianWin) : null, ...buckets(giveback),
       big_win_evidence: compareMeans(sample(giveback.after_big_win), sample(giveback.after_normal_win)).strength,
       start_evidence: compareMeans(sample(giveback.after_green_start), sample(giveback.after_red_start)).strength
     },
-    post_loss_sizing: { ...buckets(sizing), sized_up_evidence: meanVsZero(sample(sizing.sized_up)).strength },
+    // Return on position size for sized-up entries against same-size entries.
+    post_loss_sizing: { ...buckets(sizing), sized_up_evidence: sizedUp.strength, sized_up_vs_same: sizedUp.direction },
     session_windows: { ...sessionWindows(timezone, windows.rows()), has_tied_entries: hasTiedEntries },
     trade_fatigue: tradeFatigue(fatigue),
     hold_asymmetry: holds.result(),

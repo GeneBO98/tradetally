@@ -6,8 +6,10 @@ const around = (mean, count, swing = 5) => Array.from({ length: count }, (_, i) 
 describe('insight evidence grades', () => {
   test('rates need enough trades, a gap beyond noise and at least ten points', () => {
     expect(compareRates(4, 5, 2, 5)).toEqual({ strength: 'none', direction: 'same' });
-    expect(compareRates(11, 15, 6, 15)).toEqual({ strength: 'weak', direction: 'higher' });
-    expect(compareRates(6, 15, 11, 15)).toEqual({ strength: 'weak', direction: 'lower' });
+    expect(compareRates(12, 15, 6, 15)).toEqual({ strength: 'weak', direction: 'higher' });
+    expect(compareRates(6, 15, 12, 15)).toEqual({ strength: 'weak', direction: 'lower' });
+    // 73% against 40% on fifteen trades each is inside what chance produces.
+    expect(compareRates(11, 15, 6, 15).strength).toBe('none');
     expect(compareRates(80, 100, 40, 100).strength).toBe('strong');
     // Significant on paper, but an eight-point gap is too small to act on.
     expect(compareRates(1620, 2000, 1460, 2000).strength).toBe('none');
@@ -42,7 +44,8 @@ describe('insight evidence grades', () => {
     expect(meanVsZero(sampleOf(around(-8, 30)))).toEqual({ strength: 'strong', direction: 'lower' });
     expect(meanVsZero(sampleOf(around(-0.5, 30))).strength).toBe('none');
     expect(majority(27, 30)).toEqual({ strength: 'strong', direction: 'higher' });
-    expect(majority(9, 12).strength).toBe('weak');
+    expect(majority(10, 12).strength).toBe('weak');
+    expect(majority(9, 12).strength).toBe('none');
     expect(majority(4, 5).strength).toBe('none');
     expect(majority(520, 1000).strength).toBe('none');
     expect(majority(0, 0).strength).toBe('none');

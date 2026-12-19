@@ -20,7 +20,7 @@ export function profileLabel(profile) {
 // (see insightEvidence.js). No grade: no sentence. Weak: the numbers plus a
 // caution. Strong: the numbers stated plainly. Sentences describe what the
 // trades show; they do not guess at the reason.
-export const CAUTION = 'That is a small sample, so it may be chance.'
+export const CAUTION = 'The evidence for this is limited, so it could be chance.'
 export function worded(strength, plain) {
   if (strength === 'strong') return plain
   return strength === 'weak' ? `${plain} ${CAUTION}` : ''
@@ -90,11 +90,13 @@ function behaviorCard(wins, sizing, money, signed) {
     const up = sizing.sized_up
     let note = 'No comparable entries increased in size by 1.5× or more after a loss.'
     if (up?.trades) {
+      // Graded on return per dollar of position, since a larger position moves P&L by itself.
       const entries = `${count(up.trades, 'entry')} sized up 1.5× or more after a loss`
-      const total = up.total_pnl < 0 ? `, ${money(-up.total_pnl)} lost in total` : ''
-      note = worded(sizing.sized_up_evidence, `${entries} averaged ${signed(up.avg_pnl)} each${total}.`) ||
-        `${entries}: the average of ${signed(up.avg_pnl)} is not clearly different from break-even.`
-      if (sizing.sized_up_evidence === 'strong') note += ' Check those entries against your sizing plan.'
+      const same = sizing.same_size
+      const lower = sizing.sized_up_vs_same === 'lower'
+      note = worded(sizing.sized_up_evidence, `${entries} averaged ${signed(up.avg_pnl)} each, against ${signed(same?.avg_pnl ?? 0)} for ${count(same?.trades ?? 0, 'same-size entry')}: a ${lower ? 'lower' : 'higher'} return on position size.`) ||
+        `${entries}: no clear difference in return on position size from same-size entries.`
+      if (sizing.sized_up_evidence === 'strong' && lower) note += ' Check those entries against your sizing plan.'
     }
     groups.push({
       title: 'Position sizing after a loss', label: 'Entry value', note,
