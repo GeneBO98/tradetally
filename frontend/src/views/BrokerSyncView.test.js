@@ -121,4 +121,24 @@ describe('BrokerSyncView sync outcomes', () => {
     expect(mocks.brokerStore.fetchSyncLogs).toHaveBeenLastCalledWith(null, 20, { group_by: 'day', offset: 4, append: true })
   })
 
+  it('leads with the broker list and keeps the file alternative to one quiet line', async () => {
+    const wrapper = shallowMount(BrokerSyncView, {
+      global: {
+        stubs: {
+          RouterLink: { props: ['to'], template: '<a :href="typeof to === \'string\' ? to : JSON.stringify(to)"><slot /></a>' }
+        }
+      }
+    })
+    await flushPromises()
+
+    const fallback = wrapper.get('[data-testid="broker-sync-file-fallback"]')
+    expect(fallback.text().replace(/\s+/g, ' ')).toBe('Prefer a file? Import a CSV')
+    expect(fallback.get('a').attributes('href')).toBe('/import')
+    // Per-broker export instructions live on the Import page, and the
+    // unrelated checklist link is gone.
+    expect(wrapper.text()).not.toContain('Choose your platform for export instructions')
+    expect(wrapper.text()).not.toContain('Build a checklist')
+    expect(wrapper.text()).not.toContain('Choose a broker below')
+  })
+
 })

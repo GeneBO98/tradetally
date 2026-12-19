@@ -65,6 +65,11 @@
                   <p class="text-xs text-gray-500 dark:text-gray-400">CSV, TXT, Excel (.xlsx), HTML reports, ZIP archives, or Sierra Chart DATA files (up to 50MB)</p>
                 </div>
               </div>
+              <p v-if="isFreeTierImport" class="mt-2 text-xs text-gray-500 dark:text-gray-400" data-testid="free-tier-import-limit">
+                {{ freeTierImportNotice }}
+                <router-link to="/pricing" class="font-medium text-primary-700 hover:text-primary-500 dark:text-primary-400">Pro</router-link>
+                removes the limit.
+              </p>
               <div v-if="selectedFile" class="mt-2 flex items-center justify-between">
                 <p class="text-sm text-gray-900 dark:text-white">
                   Selected: {{ selectedFile.name }} ({{ formatFileSize(selectedFile.size) }})
@@ -1260,7 +1265,7 @@
 </template>
 
 <script setup>
-import { ref, defineAsyncComponent, onMounted, computed, nextTick, watch } from 'vue'
+import { ref, defineAsyncComponent, onMounted, onBeforeUnmount, computed, nextTick, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useTradesStore } from '@/stores/trades'
 import { useAuthStore } from '@/stores/auth'
@@ -1290,15 +1295,17 @@ import { usePriceAlertNotifications } from '@/composables/usePriceAlertNotificat
 import { useStrategyOrder } from '@/composables/useStrategyOrder'
 import { useImportPreferences } from '@/composables/useImportPreferences'
 import { useVisibilityPolling } from '@/composables/useVisibilityPolling'
+import { useProAccess } from '@/composables/useProAccess'
 import { isSierraChartBinaryFile, parseCSVHeaders, parseCSVSampleRows } from '@/utils/csvImportParse'
 import { collectAccountIdentifiersFromSamples, extractFilenameAccount } from '@/utils/importAccountDetection'
+import { detectBrokerFromHeaders } from '@/components/import/importFormatDetection'
 import { TIMEZONE_OPTIONS } from '@/utils/timezone'
 
 const tradesStore = useTradesStore()
 const authStore = useAuthStore()
 const uiPreferencesStore = useUiPreferencesStore()
 const router = useRouter()
-const { showSuccess, showError, showImportantWarning, showSuccessModal, clearModalAlert, askConfirmation } = useNotification()
+const { showSuccess, showError, showImportantWarning, showSuccessModal, clearModalAlert, askConfirmation, notification, clearNotification } = useNotification()
 const { suppressCelebrations } = usePriceAlertNotifications()
 const { track, trackImport } = useAnalytics()
 const { getFeatureValue } = useGrowthBook()
@@ -1329,6 +1336,20 @@ const startingTrial = ref(false)
 // Account selection for imports
 const accounts = ref([])
 const requiresAccountSelection = ref(false)
+
+// Free accounts on a billing-enabled instance import up to this many rows per
+// file (backend tierLimits.maxTradesPerImport). Pro and self-hosted instances
+// without billing have no limit and never see the notice.
+const FREE_TIER_IMPORT_LIMIT = 100
+const { showProLock: isFreeTierImport } = useProAccess()
+// Set only when the server says this account's first import has no size
+// limit (importAllowance from /trades/import/requirements).
+const firstImportUnlimited = ref(false)
+const freeTierImportNotice = computed(() => (
+  firstImportUnlimited.value
+    ? `Free plan: your first file can be any size, then up to ${FREE_TIER_IMPORT_LIMIT} trades per file.`
+    : `Free plan: up to ${FREE_TIER_IMPORT_LIMIT} trades per file.`
+))
 const selectedAccountId = ref('auto')
 const {
   strategy: selectedImportStrategy,
@@ -1759,7 +1780,9 @@ const brokerRecommendation = computed(() => {
   }
 
   if (!fileAnalysis.value.detectedBroker) {
-    return 'If this is a custom export, Generic CSV is the safer choice.'
+    return selectedBroker.value === 'generic'
+      ? 'You can match the columns yourself if the import cannot place them.'
+      : `We could not confirm these headers are a ${selectedBrokerLabel.value} export. If the import finds no trades, try Generic CSV.`
   }
 
   if (selectedBroker.value !== 'generic' && selectedBroker.value !== fileAnalysis.value.detectedBroker) {
@@ -1968,6 +1991,11 @@ function formatBrokerName(broker) {
     questrade: 'Questrade',
     tradestation: 'TradeStation',
     tastytrade: 'Tastytrade',
+    fidelity: 'Fidelity',
+    metatrader5: 'MetaTrader 5',
+    projectx: 'ProjectX',
+    wealthsimple: 'Wealthsimple',
+    generic: 'Generic CSV',
     other: 'Other'
   }
   return brokerLabels[broker] || broker
@@ -2091,191 +2119,43 @@ async function countCSVRows(file) {
   })
 }
 
-function detectBrokerFromHeaders(headers) {
-  if (!headers || headers.length === 0) return false
-
-  const lowerHeaders = headers.map(h => h.toLowerCase())
-  const headersStr = lowerHeaders.join(',')
-
-  if (headersStr.includes('activitytype') && headersStr.includes('datetime') &&
-      headersStr.includes('transdatetime') && headersStr.includes('fillprice') &&
-      headersStr.includes('filledquantity') && headersStr.includes('fillexecutionserviceid') &&
-      headersStr.includes('positionquantity')) {
-    return 'sierrachart'
-  }
-
-  // ThinkorSwim detection
-  if (headersStr.includes('date') && headersStr.includes('time') && headersStr.includes('type') &&
-      headersStr.includes('ref #') && headersStr.includes('description')) {
-    return 'thinkorswim'
-  }
-
-  // AvaTrade detection (German-language order export)
-  if (headersStr.includes('seite') && headersStr.includes('erfüllungsmenge') &&
-      headersStr.includes('order-nummer') && headersStr.includes('platzierungszeit')) {
-    return 'avatrade'
-  }
-
-  // TradingView detection
-  if (headersStr.includes('symbol') && headersStr.includes('side') &&
-      headersStr.includes('fill price') && headersStr.includes('status') &&
-      headersStr.includes('order id') && headersStr.includes('leverage')) {
-    return 'tradingview'
-  }
-
-  // Lightspeed detection
-  if ((headersStr.includes('trade number') || headersStr.includes('sequence number')) &&
-      (headersStr.includes('execution time') || headersStr.includes('raw exec')) &&
-      (headersStr.includes('commission amount') || headersStr.includes('feesec'))) {
-    return 'lightspeed'
-  }
-
-  // PaperMoney detection
-  if (headersStr.includes('exec time') && headersStr.includes('pos effect') &&
-      headersStr.includes('spread')) {
-    return 'papermoney'
-  }
-
-  // Schwab detection (two formats)
-  if ((headersStr.includes('opened date') && headersStr.includes('closed date') && headersStr.includes('gain/loss')) ||
-      (headersStr.includes('symbol') && headersStr.includes('quantity') && headersStr.includes('cost per share') && headersStr.includes('proceeds per share'))) {
-    return 'schwab'
-  }
-  if (headersStr.includes('action') && headersStr.includes('fees & comm') &&
-      (headersStr.includes('date') && headersStr.includes('symbol') && headersStr.includes('description'))) {
-    return 'schwab'
-  }
-
-  // IBKR detection (three formats)
-  if (headersStr.includes('underlyingsymbol') && headersStr.includes('strike') &&
-      headersStr.includes('expiry') && headersStr.includes('put/call') &&
-      headersStr.includes('multiplier') && headersStr.includes('buy/sell')) {
-    return 'ibkr'
-  }
-  if (headersStr.includes('symbol') &&
-      (headersStr.includes('date/time') || headersStr.includes('datetime')) &&
-      headersStr.includes('quantity') && headersStr.includes('price') &&
-      !headersStr.includes('action')) {
-    return 'ibkr'
-  }
-  if (headersStr.includes('clientaccountid') && headersStr.includes('symbol') &&
-      headersStr.includes('buy/sell') && headersStr.includes('quantity') &&
-      headersStr.includes('price') && headersStr.includes('tradedate') &&
-      headersStr.includes('currencyprimary') && headersStr.includes('assetclass')) {
-    return 'ibkr'
-  }
-
-  // E*TRADE detection
-  if (headersStr.includes('transaction date') && headersStr.includes('transaction type') &&
-      (headersStr.includes('buy') || headersStr.includes('sell'))) {
-    return 'etrade'
-  }
-
-  // Firstrade detection
-  if (headersStr.includes('tradedate') && headersStr.includes('settleddate') &&
-      headersStr.includes('recordtype') && headersStr.includes('description') &&
-      headersStr.includes('cusip')) {
-    return 'firstrade'
-  }
-
-  // ProjectX order-history detection (ProjectX-powered platforms)
-  if (headersStr.includes('contractname') && headersStr.includes('status') &&
-      headersStr.includes('size') && headersStr.includes('side') &&
-      headersStr.includes('filledat') && headersStr.includes('executeprice') &&
-      headersStr.includes('positiondisposition')) {
-    return 'projectx'
-  }
-
-  // ProjectX completed-trades detection
-  if (headersStr.includes('contractname') && headersStr.includes('enteredat') &&
-      headersStr.includes('exitedat') && headersStr.includes('pnl') &&
-      headersStr.includes('tradeduration')) {
-    return 'projectx'
-  }
-
-  // Tradervue detection
-  if (headersStr.includes('open datetime') && headersStr.includes('close datetime') &&
-      headersStr.includes('symbol') && headersStr.includes('side') &&
-      headersStr.includes('volume') && headersStr.includes('entry price') &&
-      headersStr.includes('exit price') && headersStr.includes('gross p&l')) {
-    return 'tradervue'
-  }
-
-  // Tradovate detection
-  if (headersStr.includes('b/s') && headersStr.includes('contract') &&
-      headersStr.includes('product') && headersStr.includes('fill time') &&
-      (headersStr.includes('avgprice') || headersStr.includes('avg fill price')) &&
-      (headersStr.includes('filledqty') || headersStr.includes('filled qty'))) {
-    return 'tradovate'
-  }
-
-  // NinjaTrader execution and Trade Performance grid exports
-  const isNinjaTraderExecutionGrid =
-    headersStr.includes('instrument') &&
-    headersStr.includes('action') &&
-    headersStr.includes('quantity') &&
-    headersStr.includes('price') &&
-    (headersStr.includes('e/x') || headersStr.includes('order id'))
-  const isNinjaTraderTradePerformanceGrid =
-    headersStr.includes('trade number') &&
-    headersStr.includes('instrument') &&
-    headersStr.includes('market pos.') &&
-    headersStr.includes('qty') &&
-    headersStr.includes('entry price') &&
-    headersStr.includes('exit price') &&
-    headersStr.includes('entry time') &&
-    headersStr.includes('exit time') &&
-    headersStr.includes('profit')
-
-  if (isNinjaTraderExecutionGrid || isNinjaTraderTradePerformanceGrid) {
-    return 'ninjatrader'
-  }
-
-  // Questrade detection
-  if (headersStr.includes('fill qty') && headersStr.includes('fill price') &&
-      headersStr.includes('exec time') && headersStr.includes('option') &&
-      headersStr.includes('strategy')) {
-    return 'questrade'
-  }
-
-  // TradeStation detection
-  if (headersStr.includes('account') && headersStr.includes('t/d') &&
-      headersStr.includes('s/d') && headersStr.includes('exec time') &&
-      (headersStr.includes('gross proceeds') || headersStr.includes('net proceeds'))) {
-    return 'tradestation'
-  }
-
-  // TradingView Performance detection
-  if (headersStr.includes('buyfillid') && headersStr.includes('sellfillid') &&
-      headersStr.includes('boughttimestamp') && headersStr.includes('soldtimestamp') &&
-      headersStr.includes('pnl')) {
-    return 'tradingview_performance'
-  }
-
-  // Generic CSV detection - check if it has basic required fields
-  // Include common non-English equivalents for broader detection
-  const hasSymbol = lowerHeaders.some(h =>
-    h.includes('symbol') || h.includes('ticker') || h.includes('stock') || h === 'instrument'
-  )
-  const hasSide = lowerHeaders.some(h => h.includes('side') || h.includes('direction') || h.includes('type') || h.includes('action') ||
-    h.includes('seite') || h.includes('côté') || h.includes('lado'))
-  const hasQuantity = lowerHeaders.some(h => h.includes('quantity') || h.includes('qty') || h.includes('shares') || h.includes('size') ||
-    h.includes('anzahl') || h.includes('menge') || h.includes('anz.') || h.includes('quantité') || h.includes('cantidad'))
-  const hasPrice = lowerHeaders.some(h => h.includes('price') || h.includes('fill') ||
-    h.includes('preis') || h.includes('prix') || h.includes('precio'))
-
-  // If it has these basic fields, consider it a generic format
-  if (hasSymbol && hasSide && hasQuantity && hasPrice) {
-    return 'generic'
-  }
-
-  // No known format detected
-  return ''
-}
-
 // Detect if headers match a known format
 function detectKnownFormat(headers) {
   return !!detectBrokerFromHeaders(headers)
+}
+
+// Backend parser keys that share a broker option on this page.
+const SERVER_BROKER_ALIASES = {
+  ibkr_trade_confirmation: 'ibkr',
+  projectx_orders: 'projectx'
+}
+
+// The backend detector is the one the import itself uses. Ask it when the
+// client-side rules cannot place a file, so the pre-import check and the
+// column-mapper gate never disagree with the parser. Returns '' when the
+// server cannot name a broker-specific format or the request fails.
+// Detection only reads the top of a text export (at most a couple of thousand
+// lines), so large CSV/TXT files send just their head. Workbooks, archives and
+// HTML reports are converted server-side and must go whole.
+const SERVER_DETECTION_TEXT_BYTES = 256 * 1024
+const PLAIN_TEXT_IMPORT_EXTENSION = /\.(csv|txt|tsv|plain|text)$/i
+
+async function detectBrokerOnServer(file) {
+  try {
+    const formData = new FormData()
+    const sendHeadOnly = PLAIN_TEXT_IMPORT_EXTENSION.test(file.name || '') && file.size > SERVER_DETECTION_TEXT_BYTES
+    formData.append('file', sendHeadOnly ? file.slice(0, SERVER_DETECTION_TEXT_BYTES, file.type) : file, file.name)
+    formData.append('broker', 'auto')
+    const response = await api.post('/trades/import/validate', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' }
+    })
+    const detected = response?.data?.detectedBroker
+    if (!detected || detected === 'generic') return ''
+    return SERVER_BROKER_ALIASES[detected] || detected
+  } catch (err) {
+    console.warn('[IMPORT] Server format detection failed:', err?.message)
+    return ''
+  }
 }
 
 async function detectFileAccounts(file, headers) {
@@ -2341,8 +2221,12 @@ async function analyzeSelectedFile(file) {
       countCSVRows(file),
       parseCSVHeaders(file)
     ])
-    const detectedBroker = detectBrokerFromHeaders(headers)
-    const accountInfo = await detectFileAccounts(file, headers)
+    const localBroker = detectBrokerFromHeaders(headers)
+    const [serverBroker, accountInfo] = await Promise.all([
+      localBroker ? Promise.resolve('') : detectBrokerOnServer(file),
+      detectFileAccounts(file, headers)
+    ])
+    const detectedBroker = localBroker || serverBroker
 
     if (analysisId !== activeFileAnalysisId) {
       return
@@ -2353,6 +2237,7 @@ async function analyzeSelectedFile(file) {
       headers,
       formatDetected: !!detectedBroker,
       detectedBroker,
+      serverChecked: !localBroker,
       ...accountInfo
     }
 
@@ -2473,9 +2358,8 @@ async function handleImport() {
 
     // Check tier limits for free users
     const userTier = authStore.user?.tier || 'free'
-    const FREE_TIER_IMPORT_LIMIT = 100
 
-    if (userTier === 'free' && rowCount > FREE_TIER_IMPORT_LIMIT) {
+    if (userTier === 'free' && rowCount > FREE_TIER_IMPORT_LIMIT && !firstImportUnlimited.value) {
       console.log(`[IMPORT] Free tier user attempting to import ${rowCount} rows (limit: ${FREE_TIER_IMPORT_LIMIT})`)
       loading.value = false
       importStage.value = ''
@@ -2547,7 +2431,12 @@ async function handleImport() {
       const headers = await parseCSVHeaders(selectedFile.value)
       console.log(`[IMPORT] Parsed headers:`, headers)
 
-      const formatDetected = detectKnownFormat(headers)
+      // Reuse the server's answer from file analysis rather than uploading
+      // the file a second time just to ask again.
+      const formatDetected = detectKnownFormat(headers) ||
+        (fileAnalysis.value.serverChecked
+          ? fileAnalysis.value.formatDetected
+          : !!(await detectBrokerOnServer(selectedFile.value)))
       console.log(`[IMPORT] Format detection result:`, formatDetected)
 
       // If no known format detected, show mapping modal before importing
@@ -2590,7 +2479,7 @@ async function handleImport() {
     )
     console.log('Import result:', result)
     importStage.value = 'Processing trades...'
-    showSuccess('Import Started', `Import has been queued. Import ID: ${result.importId}`)
+    scheduleImportProgressToast()
     track('import_queued', {
       broker,
       mapping_id: mappingId,
@@ -2752,7 +2641,7 @@ async function handleKeepBrokerSelected(selectedBrokerValue) {
     )
     console.log('Import result:', result)
     importStage.value = 'Processing trades...'
-    showSuccess('Import Started', `Import has been queued. Import ID: ${result.importId}`)
+    scheduleImportProgressToast()
     track('import_queued', {
       broker,
       mapping_id: mappingId,
@@ -3494,6 +3383,35 @@ watch(() => router.currentRoute?.value?.query, async (query, _, onCleanup) => {
   }
 }, { immediate: true })
 
+// Most imports finish within a poll or two and the results modal then says
+// everything, so a "started" toast only appears when the import is still
+// running after more than one poll interval (status is polled every 2s), and
+// it is dismissed as soon as the results arrive. It never carries the import ID.
+const IMPORT_PROGRESS_TOAST_DELAY_MS = 3000
+const IMPORT_PROGRESS_TOAST_TITLE = 'Import started'
+let importProgressToastTimer = null
+
+function cancelImportProgressToast() {
+  if (importProgressToastTimer) {
+    clearTimeout(importProgressToastTimer)
+    importProgressToastTimer = null
+  }
+  // Only clear our own toast, never one shown since (e.g. an achievement).
+  if (notification?.value?.title === IMPORT_PROGRESS_TOAST_TITLE) {
+    clearNotification?.()
+  }
+}
+
+function scheduleImportProgressToast() {
+  cancelImportProgressToast()
+  importProgressToastTimer = setTimeout(() => {
+    importProgressToastTimer = null
+    showSuccess(IMPORT_PROGRESS_TOAST_TITLE, "We're processing your file. The results will open here when it's done.")
+  }, IMPORT_PROGRESS_TOAST_DELAY_MS)
+}
+
+onBeforeUnmount(cancelImportProgressToast)
+
 function pollImportStatus(importId) {
   const poll = async () => {
     try {
@@ -3503,6 +3421,7 @@ function pollImportStatus(importId) {
       const status = importLog?.status
 
       if (status === 'completed' || status === 'failed') {
+        cancelImportProgressToast()
         if (status === 'completed' && !document.hidden && router.currentRoute?.value?.path === '/import') {
           api.post(`/notifications/imports/${importId}/seen`).catch(() => {})
         }
@@ -3693,6 +3612,7 @@ async function fetchImportRequirements() {
     const response = await api.get('/trades/import/requirements')
     requiresAccountSelection.value = response.data.requiresAccountSelection
     accounts.value = response.data.accounts || []
+    firstImportUnlimited.value = response.data.importAllowance?.firstImportUnlimited === true
     console.log('[IMPORT] Requirements loaded:', {
       requiresAccountSelection: requiresAccountSelection.value,
       accountCount: accounts.value.length
@@ -3804,7 +3724,7 @@ async function handleMappingSaved(mapping) {
     )
     console.log('Import result:', result)
     importStage.value = 'Processing trades...'
-    showSuccess('Import Started', `Import has been queued. Import ID: ${result.importId}`)
+    scheduleImportProgressToast()
     track('import_queued', {
       broker: 'generic',
       mapping_id: mapping.id,

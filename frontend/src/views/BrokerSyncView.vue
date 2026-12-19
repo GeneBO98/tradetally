@@ -7,20 +7,6 @@
       </p>
     </div>
 
-    <div v-if="!initial_loading && !store.connections.length" class="mb-6 border-l-2 border-primary-500 pl-4 text-sm">
-      <p v-if="canCreate" class="font-medium">Choose a broker below, then select Sync Now to bring in your trades.</p>
-      <p v-else class="font-medium">You can start with a file without linking a brokerage account.</p>
-      <div class="mt-2">
-        <p>Prefer a file? Choose your platform for export instructions.</p>
-        <div class="mt-2 flex flex-wrap gap-3">
-          <router-link v-for="(label, key) in fileGuides" :key="key" class="btn-secondary text-sm"
-            :to="{name:'import',query:{guide:key}}" @click="track('broker_csv_fallback',{guide:key})">{{ label }}</router-link>
-          <router-link class="btn-secondary text-sm" to="/import" @click="track('broker_csv_fallback')">Other file</router-link>
-        </div>
-        <router-link class="btn-link mt-3 inline-block" to="/analysis/playbooks?starter=1" @click="track('broker_template_fallback')">No trades yet? Build a checklist</router-link>
-      </div>
-    </div>
-
     <!-- IBKR Maintenance Notice -->
     <IBKRNoticeBanner />
 
@@ -128,7 +114,7 @@
             <div
               class="p-6 border-2 rounded-lg transition-colors"
               :class="[ store.schwabConnection ? 'border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 opacity-50 cursor-not-allowed' : schwabConnecting ? 'border-primary-300 dark:border-primary-700 bg-primary-50/50 dark:bg-primary-900/10 cursor-wait' : 'border-dashed border-gray-300 dark:border-gray-600 hover:border-primary-500 dark:hover:border-primary-400 cursor-pointer' ]"
-              @click="!store.schwabConnection && !schwabConnecting && handleSchwabConnect()"
+              @click="!store.schwabConnection && !schwabConnecting && requestOAuthConnect('schwab')"
             >
               <div class="flex items-center space-x-4">
                 <div class="flex-shrink-0 w-12 h-12 bg-primary-100 dark:bg-primary-900/30 rounded-lg flex items-center justify-center">
@@ -138,7 +124,7 @@
                 <div>
                   <h4 class="heading-card">Charles Schwab</h4>
                   <p class="text-sm text-gray-500 dark:text-gray-400">
-                    {{ store.schwabConnection ? 'Already connected' : schwabConnecting ? 'Connecting...' : 'Connect via OAuth' }}
+                    {{ store.schwabConnection ? 'Already connected' : schwabConnecting ? 'Connecting...' : 'Sign in with Schwab to connect' }}
                   </p>
                 </div>
               </div>
@@ -193,7 +179,7 @@
               v-if="store.providers?.tradestation?.configured === true"
               class="p-6 border-2 rounded-lg transition-colors"
               :class="brokerCardClass('tradestation')"
-              @click="canConnectBroker('tradestation') && handleBrokerOAuthConnect('tradestation')"
+              @click="canConnectBroker('tradestation') && requestOAuthConnect('tradestation')"
             >
               <div class="flex items-center space-x-4">
                 <div class="flex-shrink-0 w-12 h-12 bg-green-100 dark:bg-green-900/30 rounded-lg flex items-center justify-center">
@@ -203,7 +189,7 @@
                 <div>
                   <h4 class="heading-card">TradeStation</h4>
                   <p class="text-sm text-gray-500 dark:text-gray-400">
-                    {{ brokerConnection('tradestation') ? 'Already connected' : brokerConnecting.tradestation ? 'Connecting...' : 'Connect via OAuth' }}
+                    {{ brokerConnection('tradestation') ? 'Already connected' : brokerConnecting.tradestation ? 'Connecting...' : 'Sign in with TradeStation to connect' }}
                   </p>
                 </div>
               </div>
@@ -214,7 +200,7 @@
               v-if="tradovateAvailable"
               class="p-6 border-2 rounded-lg transition-colors"
               :class="brokerConnecting.tradovate ? 'border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 opacity-50 cursor-not-allowed' : 'border-dashed border-gray-300 dark:border-gray-600 hover:border-primary-500 dark:hover:border-primary-400 cursor-pointer'"
-              @click="!brokerConnecting.tradovate && handleBrokerOAuthConnect('tradovate')"
+              @click="!brokerConnecting.tradovate && requestOAuthConnect('tradovate')"
             >
               <div class="flex items-center space-x-4">
                 <div class="flex-shrink-0 w-12 h-12 bg-primary-100 dark:bg-primary-900/30 rounded-lg flex items-center justify-center">
@@ -224,7 +210,7 @@
                 <div>
                   <h4 class="heading-card">Tradovate</h4>
                   <p class="text-sm text-gray-500 dark:text-gray-400">
-                    {{ brokerConnecting.tradovate ? 'Connecting...' : brokerConnection('tradovate') ? 'Connect another login' : 'Futures & prop firms via OAuth' }}
+                    {{ brokerConnecting.tradovate ? 'Connecting...' : brokerConnection('tradovate') ? 'Connect another login' : 'Sign in with Tradovate to connect (futures & prop firms)' }}
                   </p>
                 </div>
               </div>
@@ -245,7 +231,7 @@
                 <div>
                   <h4 class="heading-card">Alpaca Live</h4>
                   <p class="text-sm text-gray-500 dark:text-gray-400">
-                    {{ brokerConnection('alpaca', 'live') ? 'Already connected' : brokerConnecting.alpacaLive ? 'Connecting...' : 'Connect via OAuth' }}
+                    {{ brokerConnection('alpaca', 'live') ? 'Already connected' : brokerConnecting.alpacaLive ? 'Connecting...' : 'Sign in with Alpaca to connect' }}
                   </p>
                 </div>
               </div>
@@ -266,7 +252,7 @@
                 <div>
                   <h4 class="heading-card">Alpaca Paper</h4>
                   <p class="text-sm text-gray-500 dark:text-gray-400">
-                    {{ brokerConnection('alpaca', 'paper') ? 'Already connected' : brokerConnecting.alpacaPaper ? 'Connecting...' : 'Connect via OAuth' }}
+                    {{ brokerConnection('alpaca', 'paper') ? 'Already connected' : brokerConnecting.alpacaPaper ? 'Connecting...' : 'Sign in with Alpaca to connect' }}
                   </p>
                 </div>
               </div>
@@ -276,7 +262,7 @@
             <div
               class="p-6 border-2 rounded-lg transition-colors"
               :class="brokerCardClass('webull')"
-              @click="canConnectBroker('webull') && handleBrokerOAuthConnect('webull')"
+              @click="canConnectBroker('webull') && requestOAuthConnect('webull')"
             >
               <div class="flex items-center space-x-4">
                 <div class="flex-shrink-0 w-12 h-12 bg-primary-100 dark:bg-primary-900/30 rounded-lg flex items-center justify-center">
@@ -286,7 +272,7 @@
                 <div>
                   <h4 class="heading-card">Webull</h4>
                   <p class="text-sm text-gray-500 dark:text-gray-400">
-                    {{ brokerConnection('webull') ? 'Already connected' : brokerConnecting.webull ? 'Connecting...' : 'Connect via OAuth' }}
+                    {{ brokerConnection('webull') ? 'Already connected' : brokerConnecting.webull ? 'Connecting...' : 'Sign in with Webull to connect' }}
                   </p>
                 </div>
               </div>
@@ -308,6 +294,13 @@
         variant="card"
         description="Broker sync is a Pro feature. Connect Interactive Brokers, Schwab, Trading 212, TradeStation, Alpaca, Tradovate, OANDA, or Webull to import your trades automatically. Free accounts can still import via CSV (up to 100 trades per import)."
       />
+
+      <!-- The file alternative stays one quiet line so the broker list leads.
+           Per-broker export instructions live on the Import page. -->
+      <p class="text-sm text-gray-600 dark:text-gray-400" data-testid="broker-sync-file-fallback">
+        Prefer a file?
+        <router-link to="/import" class="font-medium text-primary-700 hover:text-primary-500 dark:text-primary-400" @click="track('broker_csv_fallback')">Import a CSV</router-link>
+      </p>
 
       <div class="card" v-if="excludedTrades.length">
         <div class="card-body">
@@ -480,6 +473,32 @@
       @submit="handleManualReviewSubmit"
     />
 
+    <!-- Sign-in explainer shown before leaving for a broker's OAuth page from
+         a broker card. Alpaca has its own required disclosure below instead,
+         and Reconnect goes straight to the broker the user already linked.
+         The copy does not say "read-only": Schwab and Webull grants are not
+         read-only scopes, even though TradeTally only reads. -->
+    <BaseModal
+      v-model="showOAuthConfirm"
+      :title="`Connect ${oauthConfirm?.label || ''}`"
+      size="md"
+      @close="cancelOAuthConfirm"
+    >
+      <p class="text-sm text-gray-600 dark:text-gray-300" data-testid="oauth-confirm-text">
+        You'll sign in on {{ oauthConfirm?.label }}'s site, approve access for TradeTally, and come back here.
+        TradeTally only reads your accounts and trades, and never sees your password.
+      </p>
+
+      <template #footer>
+        <button type="button" class="btn-secondary" data-testid="oauth-confirm-cancel" @click="cancelOAuthConfirm">
+          Cancel
+        </button>
+        <button type="button" class="btn-primary" data-testid="oauth-confirm-continue" @click="confirmOAuthConnect">
+          Continue to {{ oauthConfirm?.label }}
+        </button>
+      </template>
+    </BaseModal>
+
     <!-- Alpaca requires this disclosure to be shown before the user is sent
          to Alpaca to authorize the connection. The title and both
          paragraphs are Alpaca's required authorization disclosure; do not
@@ -539,7 +558,6 @@ const { formatDateTime: formatDateTimeTz } = useUserTimezone()
 
 import { useAnalytics } from '@/composables/useAnalytics'
 const { track } = useAnalytics()
-const fileGuides = { webull:'Webull', papermoney:'paperMoney', tradovate:'Tradovate', tradingview:'TradingView', ibkr:'IBKR' }
 const store = useBrokerSyncStore()
 const tradesStore = useTradesStore()
 const excludedTrades = ref([])
@@ -916,8 +934,48 @@ async function handleReconnect(connection) {
   }
 }
 
+// New connections from a broker card stop at a short explainer before the
+// browser leaves for the broker's sign-in page. Cancel never contacts the
+// server or marks the card as connecting.
+const OAUTH_BROKER_LABELS = {
+  schwab: 'Schwab',
+  tradestation: 'TradeStation',
+  tradovate: 'Tradovate',
+  webull: 'Webull'
+}
+const oauthConfirm = ref(null)
+const showOAuthConfirm = computed({
+  get: () => oauthConfirm.value !== null,
+  set: (open) => { if (!open) oauthConfirm.value = null }
+})
+
+function requestOAuthConnect(broker) {
+  oauthConfirm.value = { broker, label: OAUTH_BROKER_LABELS[broker] || broker }
+  track('broker_oauth_confirm', { broker, action: 'shown' })
+}
+
+function cancelOAuthConfirm() {
+  if (oauthConfirm.value) {
+    track('broker_oauth_confirm', { broker: oauthConfirm.value.broker, action: 'cancel' })
+  }
+  oauthConfirm.value = null
+}
+
+async function confirmOAuthConnect() {
+  const broker = oauthConfirm.value?.broker
+  oauthConfirm.value = null
+  if (!broker) return
+  track('broker_oauth_confirm', { broker, action: 'continue' })
+  if (broker === 'schwab') {
+    await handleSchwabConnect()
+  } else {
+    await startBrokerOAuth(broker)
+  }
+}
+
 // Alpaca connections (new and reconnect) stop at a disclosure first; see the
-// modal in the template. Every other broker goes straight to its login.
+// modal in the template. Reconnect sends every other broker straight to its
+// login.
 const showAlpacaDisclosure = ref(false)
 let pendingAlpacaOptions = null
 

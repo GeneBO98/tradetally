@@ -18,7 +18,7 @@ jest.mock('../../src/utils/currencyConverter', () => ({
   userHasProAccess: jest.fn().mockResolvedValue(false)
 }));
 
-const { parseCSV } = require('../../src/utils/csvParser');
+const { parseCSV, detectBrokerFormat } = require('../../src/utils/csvParser');
 const calculationContracts = require('../../../tests/fixtures/trading-calculation-contracts.json');
 
 function buf(str) {
@@ -1262,6 +1262,20 @@ describe('Tradovate parser', () => {
     expect(result.trades[0].pnl).toBe(-12.5);
     expect(result.trades[0].accountIdentifier).toBe('APEX4977960000002');
     expect(result.trades[3].side).toBe('short');
+  });
+
+  // Auto-Detect must reach the same parser as choosing Tradovate by hand
+  // (the Import page showed "Format Not Recognized" for this export).
+  test('auto-detects the paired trades export and parses it like the Tradovate choice', async () => {
+    const fixturePath = path.join(__dirname, '..', 'fixtures', 'tradovate-paired-trades-sample.csv');
+    const fileBuffer = fs.readFileSync(fixturePath);
+
+    expect(detectBrokerFormat(fileBuffer)).toBe('tradovate');
+    const result = await parseCSV(fileBuffer, 'auto', {});
+
+    expectValidResult(result);
+    expect(result.trades).toHaveLength(5);
+    expect(result.trades[0].symbol).toBe('MNQM6');
   });
 });
 

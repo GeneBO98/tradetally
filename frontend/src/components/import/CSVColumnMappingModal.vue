@@ -42,7 +42,7 @@
             data-testid="ai-match-retry"
             @click="runAiMatch()"
           >
-            {{ aiStatus === 'matched' ? 'Match again' : 'Match with AI instead' }}
+            {{ aiStatus === 'matched' ? 'Match again' : 'Fill the rest with AI' }}
           </button>
         </div>
 
@@ -314,7 +314,9 @@ const aiStatusMessage = computed(() => {
       return 'AI is matching your columns…'
     case 'matched': {
       const count = aiMatchedCount.value
-      const base = `AI matched ${count} ${count === 1 ? 'column' : 'columns'}.`
+      const base = count === 0
+        ? 'AI had nothing to add to the columns we pre-filled.'
+        : `AI matched ${count} ${count === 1 ? 'column' : 'columns'}.`
       if (aiMissingRequired.value.length > 0) {
         return `${base} It could not find ${aiMissingRequired.value.join(', ')}; pick ${aiMissingRequired.value.length === 1 ? 'it' : 'them'} below.`
       }
@@ -470,29 +472,24 @@ async function runAiMatch() {
     const suggestion = response.data?.data
     const mapping = suggestion?.mapping || {}
     // Choices the user made while waiting win over the AI's.
-    const matched = COLUMN_FIELD_NAMES.filter(f =>
+    const answered = COLUMN_FIELD_NAMES.filter(f =>
       mapping[f] && headers.includes(mapping[f]) &&
       !userEditedFields.has(f) && !userEditedHeaders.has(mapping[f])
     )
-    if (matched.length === 0) {
+    if (answered.length === 0) {
       aiStatus.value = userEditedFields.size > 0 || userEditedHeaders.size > 0 ? 'idle' : 'failed'
       return
     }
 
-    // The AI's columns win over keyword matches for the same column, but a
-    // keyword match the AI had no answer for is kept.
-    const aiHeaders = new Set(matched.map(f => mapping[f]))
-    for (const fieldName of COLUMN_FIELD_NAMES) {
-      if (userEditedFields.has(fieldName)) continue
-      if (aiHeaders.has(mappingForm.value[fieldName])) mappingForm.value[fieldName] = ''
-    }
-    for (const fieldName of matched) {
-      mappingForm.value[fieldName] = mapping[fieldName]
-    }
-    if (suggestion.date_format) {
+    mergeAiMapping(mapping, answered)
+    const dateColumn = mapping.entry_date_column || mapping.exit_date_column
+    if (suggestion.date_format && dateColumn &&
+        (mappingForm.value.entry_date_column === dateColumn || mappingForm.value.exit_date_column === dateColumn)) {
       mappingForm.value.date_format = suggestion.date_format
     }
-    aiMatchedCount.value = matched.length
+    // Count what the form now shows as the AI's answer: a field the AI filled,
+    // or one where it agreed with the pre-filled column.
+    aiMatchedCount.value = answered.filter(f => mappingForm.value[f] === mapping[f]).length
     aiMissingRequired.value = REQUIRED_FIELD_NAMES
       .filter(f => !mappingForm.value[f])
       .map(f => FIELD_OPTIONS.find(opt => opt.value === f)?.label)
@@ -505,6 +502,22 @@ async function runAiMatch() {
     else if (code === 'PRO_REQUIRED') aiStatus.value = 'pro'
     else if (code === 'NO_SUGGESTION') aiStatus.value = 'failed'
     else aiStatus.value = 'unavailable'
+  }
+}
+
+/**
+ * Fold an AI suggestion into the form without undoing anything already there.
+ * The AI only fills a field that is still empty, and only with a column that
+ * no other field uses yet, so a keyword or user match (e.g. Trade Date as
+ * Entry Date) is never replaced and two fields never land on one column.
+ */
+function mergeAiMapping(mapping, fieldNames) {
+  const usedHeaders = new Set(COLUMN_FIELD_NAMES.map(f => mappingForm.value[f]).filter(Boolean))
+  for (const fieldName of fieldNames) {
+    const header = mapping[fieldName]
+    if (mappingForm.value[fieldName] || usedHeaders.has(header)) continue
+    mappingForm.value[fieldName] = header
+    usedHeaders.add(header)
   }
 }
 
@@ -557,12 +570,16 @@ watch(
 )
 
 function autoDetectMappings(headers) {
-  const lowerHeaders = headers.map(h => ({ original: h, lower: h.toLowerCase() }))
+  // Underscore-prefixed columns are platform internals (Tradovate's
+  // _tickSize, _priceFormat), never trade data, so they are not candidates.
+  const lowerHeaders = headers
+    .map(h => ({ original: h, lower: h.toLowerCase() }))
+    .filter(h => !h.lower.trim().startsWith('_'))
 
   const symbolMatch = lowerHeaders.find(h =>
     h.lower.includes('symbol') || h.lower.includes('ticker') || h.lower.includes('stock') ||
     h.lower === 'instrument'
-  )
+  ) || lowerHeaders.find(h => h.lower === 'contract')
   if (symbolMatch) mappingForm.value.symbol_column = symbolMatch.original
 
   const sideMatch = lowerHeaders.find(h =>
@@ -571,9 +588,12 @@ function autoDetectMappings(headers) {
   )
   if (sideMatch) mappingForm.value.side_column = sideMatch.original
 
+  // Explicit quantity names first; "size" is a weaker signal (and "tick
+  // size" is a contract spec, not a quantity).
   const quantityMatch = lowerHeaders.find(h =>
-    h.lower.includes('quantity') || h.lower.includes('qty') || h.lower.includes('shares') ||
-    h.lower.includes('size') || h.lower === 'units' || h.lower === 'amount'
+    h.lower.includes('quantity') || h.lower.includes('qty') || h.lower.includes('shares')
+  ) || lowerHeaders.find(h =>
+    (h.lower.includes('size') && !h.lower.includes('tick')) || h.lower === 'units' || h.lower === 'amount'
   )
   if (quantityMatch) mappingForm.value.quantity_column = quantityMatch.original
 
@@ -618,7 +638,7 @@ function autoDetectMappings(headers) {
 
   const pnlMatch = lowerHeaders.find(h =>
     h.lower.includes('pnl') || h.lower.includes('p&l') || h.lower.includes('profit') ||
-    h.lower.includes('gain/loss')
+    h.lower.includes('gain/loss') || h.lower === 'p/l'
   )
   if (pnlMatch) mappingForm.value.pnl_column = pnlMatch.original
 

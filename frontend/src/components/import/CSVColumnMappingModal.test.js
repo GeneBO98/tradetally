@@ -219,6 +219,69 @@ describe('CSVColumnMappingModal AI column match', () => {
     expect(selectFor(wrapper, 'Close')).toBe('')
   })
 
+  it('does not let the AI undo a column the keyword matching already placed', async () => {
+    // Keyword matching places Trade Date as Entry Date but finds no symbol,
+    // quantity or price, so the AI runs.
+    const csv = 'Market,Trade Date,Timestamp,Lots,Open\nMNQM6,2026-04-09,04/09/2026 17:14:44,5,25073.25\n'
+    api.post.mockResolvedValue({
+      data: {
+        success: true,
+        data: {
+          mapping: {
+            symbol_column: 'Market',
+            quantity_column: 'Lots',
+            entry_price_column: 'Open',
+            entry_date_column: 'Timestamp',
+            // Two fields on one column would hide one of them.
+            notes_column: 'Market'
+          },
+          date_format: 'MM/DD/YYYY'
+        }
+      }
+    })
+
+    const wrapper = mountModal(csv)
+    await settle()
+
+    expect(selectFor(wrapper, 'Trade Date')).toBe('entry_date_column')
+    expect(selectFor(wrapper, 'Timestamp')).toBe('')
+    expect(selectFor(wrapper, 'Market')).toBe('symbol_column')
+    expect(selectFor(wrapper, 'Lots')).toBe('quantity_column')
+    expect(selectFor(wrapper, 'Open')).toBe('entry_price_column')
+    // The count matches the three AI answers now visible in the form.
+    expect(wrapper.find('[data-testid="ai-match-status"]').text()).toContain('AI matched 3 columns')
+  })
+
+  it('says so when the AI had nothing to add', async () => {
+    const csv = 'Market,Trade Date,Timestamp,Lots,Open\nMNQM6,2026-04-09,04/09/2026 17:14:44,5,25073.25\n'
+    api.post.mockResolvedValue({
+      data: { success: true, data: { mapping: { entry_date_column: 'Timestamp' }, date_format: null } }
+    })
+
+    const wrapper = mountModal(csv)
+    await settle()
+
+    expect(selectFor(wrapper, 'Trade Date')).toBe('entry_date_column')
+    expect(wrapper.find('[data-testid="ai-match-status"]').text()).toContain('AI had nothing to add')
+  })
+
+  it('places a Tradovate paired trades export by name, without AI', async () => {
+    const csv = 'Position ID,Timestamp,Trade Date,Net Pos,Net Price,Bought,Avg. Buy,Sold,Avg. Sell,Account,Contract,Product,Product Description,_priceFormat,_priceFormatType,_tickSize,Pair ID,Buy Fill ID,Sell Fill ID,Paired Qty,Buy Price,Sell Price,P/L,Currency,Bought Timestamp,Sold Timestamp\n' +
+      '465747740010,04/09/2026 17:14:44,2026-04-09,0,,24,25065.97,24,25061.03,APEX4977960000002,MNQM6,MNQ,Micro E-mini NASDAQ-100,-2,0,0.25,465747740223,465747740203,465747740221,5,25073.25,25072.00,-12.50,USD,04/09/2026 17:14:44,04/09/2026 17:14:44\n'
+
+    const wrapper = mountModal(csv)
+    await settle()
+
+    expect(api.post).not.toHaveBeenCalled()
+    expect(selectFor(wrapper, 'Contract')).toBe('symbol_column')
+    expect(selectFor(wrapper, 'Paired Qty')).toBe('quantity_column')
+    expect(selectFor(wrapper, '_tickSize')).toBe('')
+    expect(selectFor(wrapper, 'Buy Price')).toBe('entry_price_column')
+    expect(selectFor(wrapper, 'Sell Price')).toBe('exit_price_column')
+    expect(selectFor(wrapper, 'Trade Date')).toBe('entry_date_column')
+    expect(selectFor(wrapper, 'P/L')).toBe('pnl_column')
+  })
+
   it('aborts the request when the columns are re-parsed so it is not charged', async () => {
     let signal
     api.post.mockImplementation((url, body, config) => {
