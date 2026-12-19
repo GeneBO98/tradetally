@@ -7,6 +7,12 @@
 const db = require('../config/database');
 const finnhub = require('../utils/finnhub');
 
+function financialNumber(value) {
+  if (value == null || String(value).trim() === '') return null;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+}
+
 class FundamentalDataService {
   /**
    * Get financial statements for a symbol, using cache when available
@@ -125,39 +131,27 @@ class FundamentalDataService {
       const ic = report.ic || []; // Income statement
       const cf = report.cf || []; // Cash flow
 
-      // Helper to find value from array of concepts (case-insensitive partial match)
-      const findValue = (data, ...conceptNames) => {
+      // Normalize each statement once. Prefer exact concepts to aliases
+      // that only match the end or part of a longer XBRL concept.
+      const normalizeConcept = value => String(value || '')
+        .replace(/^.*[_:]/, '')
+        .replace(/[^a-zA-Z0-9]/g, '')
+        .toLowerCase();
+      const statements = new Map();
+      const findValue = (data, ...names) => {
         if (!Array.isArray(data)) return null;
-        const normalizeConcept = (value) => String(value || '')
-          .replace(/^.*[_:]/, '')
-          .replace(/[^a-zA-Z0-9]/g, '')
-          .toLowerCase();
-        const normalizedItems = data.map(item => ({
-          item,
-          concept: normalizeConcept(item?.concept)
-        }));
-
-        for (const name of conceptNames) {
-          const target = normalizeConcept(name);
-          const exact = normalizedItems.find(({ concept }) => concept === target);
-          if (exact?.item?.value !== undefined && exact.item.value !== null) {
-            return exact.item.value;
-          }
+        if (!statements.has(data)) {
+          const items = data.map(item => ({
+            concept: normalizeConcept(item?.concept), value: financialNumber(item?.value)
+          })).filter(item => item.value !== null);
+          statements.set(data, items);
         }
-
-        for (const name of conceptNames) {
-          const target = normalizeConcept(name);
-          const suffix = normalizedItems.find(({ concept }) => concept.endsWith(target));
-          if (suffix?.item?.value !== undefined && suffix.item.value !== null) {
-            return suffix.item.value;
-          }
-        }
-
-        for (const name of conceptNames) {
-          const target = normalizeConcept(name);
-          const partial = normalizedItems.find(({ concept }) => concept.includes(target));
-          if (partial?.item?.value !== undefined && partial.item.value !== null) {
-            return partial.item.value;
+        const items = statements.get(data);
+        const targets = names.map(normalizeConcept);
+        for (const matches of [ (a, b) => a === b, (a, b) => a.endsWith(b), (a, b) => a.includes(b) ]) {
+          for (const target of targets) {
+            const found = items.find(item => matches(item.concept, target));
+            if (found) return found.value;
           }
         }
         return null;
@@ -342,13 +336,13 @@ class FundamentalDataService {
         totalEquity,
         longTermDebt,
         shortTermDebt,
-        totalDebt: totalDebt > 0 ? totalDebt : null,
+        totalDebt: longTermDebt == null && shortTermDebt == null ? null : totalDebt,
         cashAndEquivalents,
         accountsPayable,
         // Cash Flow
         freeCashFlow,
         operatingCashFlow,
-        capitalExpenditures: capitalExpenditures ? Math.abs(capitalExpenditures) : null,
+        capitalExpenditures: capitalExpenditures != null ? Math.abs(capitalExpenditures) : null,
         dividendsPaid: findValue(cf, 'paymentsofdividends', 'dividendspaid', 'paymentofdividends'),
         // Shares - round to integer for BIGINT database column
         sharesOutstanding: sharesOutstanding ? Math.round(sharesOutstanding) : null,
@@ -576,7 +570,14 @@ class FundamentalDataService {
     // Normalize year field (handle both 'year' and 'fiscalYear' properties)
     const normalized = financials.map(f => ({
       ...f,
-      fiscalYear: f.fiscalYear || f.year
+      fiscalYear: f.fiscalYear || f.year,
+      netIncome: financialNumber(f.netIncome),
+      freeCashFlow: financialNumber(f.freeCashFlow),
+      revenue: financialNumber(f.revenue),
+      totalDebt: financialNumber(f.totalDebt),
+      totalEquity: financialNumber(f.totalEquity),
+      operatingIncome: financialNumber(f.operatingIncome),
+      eps: financialNumber(f.eps)
     }));
 
     // Sort by year descending (most recent first)
@@ -585,7 +586,7 @@ class FundamentalDataService {
 
     // Current (most recent) and prior (5 years ago or oldest available)
     const current = calculationPeriods[0];
-    const prior = calculationPeriods[calculationPeriods.length - 1];
+    const prior = sorted.find(period => current.fiscalYear - period.fiscalYear === 5) ?? sorted.at(-1);
 
     // Sum up 5 years of data
     const fiveYearTotals = calculationPeriods.reduce((acc, period) => {
@@ -598,7 +599,8 @@ class FundamentalDataService {
     // Average values
     const avgEquity = calculationPeriods.reduce((sum, p) => sum + (p.totalEquity || 0), 0) / calculationPeriods.length;
     const avgDebt = calculationPeriods.reduce((sum, p) => sum + (p.totalDebt || 0), 0) / calculationPeriods.length;
-    const avgFCF = fiveYearTotals.freeCashFlow / calculationPeriods.length;
+    const cash_flow_count = calculationPeriods.filter(period => period.freeCashFlow != null).length;
+    const avgFCF = cash_flow_count ? fiveYearTotals.freeCashFlow / cash_flow_count : null;
     const avgNetIncome = fiveYearTotals.netIncome / calculationPeriods.length;
     const avgOperatingIncome = calculationPeriods.reduce((sum, p) => sum + (p.operatingIncome || 0), 0) / calculationPeriods.length;
     const avgRevenue = fiveYearTotals.revenue / calculationPeriods.length;
@@ -625,7 +627,7 @@ class FundamentalDataService {
       accountsPayable: p.accountsPayable,
       sharesOutstanding: p.sharesOutstanding,
       // Use EPS from financial statements if available, otherwise calculate
-      eps: p.eps || (p.netIncome && p.sharesOutstanding ? p.netIncome / p.sharesOutstanding : null)
+      eps: p.eps ?? (p.netIncome != null && p.sharesOutstanding > 0 ? p.netIncome / p.sharesOutstanding : null)
     }));
 
     return {
@@ -686,16 +688,15 @@ class FundamentalDataService {
 
       // For each fiscal year, find the closing price closest to year end (Dec 31)
       for (const year of years) {
-        // Target date is December 31st of the fiscal year
-        const targetDate = new Date(year, 11, 31); // Month is 0-indexed
-        const targetTimestamp = Math.floor(targetDate.getTime() / 1000);
-
-        // Find the candle closest to year end (within 2 weeks)
+        // Compare against the exclusive UTC boundary so January prices
+        // cannot leak into the preceding year's valuation.
+        const targetTimestamp = Date.UTC(Number(year) + 1, 0, 1) / 1000;
         let closestCandle = null;
         let closestDistance = Infinity;
 
         for (const candle of candles) {
-          const distance = Math.abs(candle.time - targetTimestamp);
+          const distance = targetTimestamp - candle.time;
+          if (distance <= 0 || !Number.isFinite(Number(candle.close)) || !(candle.close > 0)) continue;
           // Only consider candles within 14 days of year end
           if (distance < 14 * 24 * 60 * 60 && distance < closestDistance) {
             closestDistance = distance;
@@ -704,8 +705,8 @@ class FundamentalDataService {
         }
 
         if (closestCandle) {
-          yearEndPrices[year] = closestCandle.close;
-          console.log(`[FUNDAMENTAL] Year-end price for ${symbolUpper} ${year}: $${closestCandle.close.toFixed(2)}`);
+          yearEndPrices[year] = Number(closestCandle.close);
+          console.log(`[FUNDAMENTAL] Year-end price for ${symbolUpper} ${year}: $${yearEndPrices[year].toFixed(2)}`);
         }
       }
     } catch (error) {
@@ -744,29 +745,30 @@ class FundamentalDataService {
       quarter: row.fiscal_quarter || null,
       fiscalQuarter: row.fiscal_quarter || null,
       fiscalPeriod: row.fiscal_period,
-      revenue: parseFloat(row.revenue) || null,
-      netIncome: parseFloat(row.net_income) || null,
-      operatingIncome: parseFloat(row.operating_income) || null,
-      incomeBeforeTax: this.extractValue(rawData, ['incomeBeforeTax', 'pretaxIncome']) || null,
-      incomeTaxExpense: this.extractValue(rawData, ['incomeTaxExpense', 'taxExpense']) || null,
-      grossProfit: parseFloat(row.gross_profit) || null,
-      ebit: parseFloat(row.ebit) || null,
-      ebitda: parseFloat(row.ebitda) || null,
-      totalAssets: parseFloat(row.total_assets) || null,
-      totalLiabilities: parseFloat(row.total_liabilities) || null,
-      totalEquity: parseFloat(row.total_equity) || null,
-      longTermDebt: parseFloat(row.long_term_debt) || null,
-      shortTermDebt: parseFloat(row.short_term_debt) || null,
-      totalDebt: parseFloat(row.total_debt) || null,
-      cashAndEquivalents: parseFloat(row.cash_and_equivalents) || null,
-      accountsPayable: this.extractValue(rawData, ['accountsPayable']) || null,
-      freeCashFlow: parseFloat(row.free_cash_flow) || null,
-      operatingCashFlow: parseFloat(row.operating_cash_flow) || null,
-      capitalExpenditures: parseFloat(row.capital_expenditures) || null,
-      dividendsPaid: parseFloat(row.dividends_paid) || null,
-      sharesOutstanding: parseInt(row.shares_outstanding) || null,
-      sharesBasic: parseInt(row.shares_basic) || null,
-      sharesDiluted: parseInt(row.shares_diluted) || null,
+      eps: financialNumber(rawData.eps),
+      revenue: financialNumber(row.revenue),
+      netIncome: financialNumber(row.net_income),
+      operatingIncome: financialNumber(row.operating_income),
+      incomeBeforeTax: financialNumber(this.extractValue(rawData, ['incomeBeforeTax', 'pretaxIncome'])),
+      incomeTaxExpense: financialNumber(this.extractValue(rawData, ['incomeTaxExpense', 'taxExpense'])),
+      grossProfit: financialNumber(row.gross_profit),
+      ebit: financialNumber(row.ebit),
+      ebitda: financialNumber(row.ebitda),
+      totalAssets: financialNumber(row.total_assets),
+      totalLiabilities: financialNumber(row.total_liabilities),
+      totalEquity: financialNumber(row.total_equity),
+      longTermDebt: financialNumber(row.long_term_debt),
+      shortTermDebt: financialNumber(row.short_term_debt),
+      totalDebt: financialNumber(row.total_debt),
+      cashAndEquivalents: financialNumber(row.cash_and_equivalents),
+      accountsPayable: financialNumber(this.extractValue(rawData, ['accountsPayable'])),
+      freeCashFlow: financialNumber(row.free_cash_flow),
+      operatingCashFlow: financialNumber(row.operating_cash_flow),
+      capitalExpenditures: financialNumber(row.capital_expenditures),
+      dividendsPaid: financialNumber(row.dividends_paid),
+      sharesOutstanding: financialNumber(row.shares_outstanding),
+      sharesBasic: financialNumber(row.shares_basic),
+      sharesDiluted: financialNumber(row.shares_diluted),
       filingDate: row.filing_date,
       currency: row.currency,
       fetchedAt: row.fetched_at
@@ -795,7 +797,7 @@ class FundamentalDataService {
       const ageHours = (Date.now() - lastFetch.getTime()) / (1000 * 60 * 60);
 
       // Refresh if older than 24 hours
-      return ageHours > 24;
+      return !Number.isFinite(ageHours) || ageHours > 24;
     } catch (error) {
       return true;
     }

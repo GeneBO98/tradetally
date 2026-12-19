@@ -115,3 +115,8 @@ test('direct import multiplier repairs require matching diagnostics and preserve
   const log = { ...directImport, error_details: { diagnostics: { ...directImport.error_details.diagnostics, selectedBroker: 'generic' } } };
   expect(planFuturesImportRepair(fixture(), log).skipped).toBe('not_verified_tradovate_generic_fallback');
 });
+
+test('repaired R uses net profit and the corrected point value for every contract', () => {
+  const plan = planFuturesImportRepair(fixture({ stop_loss: '83765' }), importLog);
+  expect(plan.after.rValue).toBeCloseTo(363.3 / 50);
+});

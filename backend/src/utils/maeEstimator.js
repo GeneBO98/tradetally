@@ -1,5 +1,5 @@
 const finnhub = require('./finnhub');
-const { getFuturesPointValue, extractUnderlyingFromFuturesSymbol } = require('./futuresUtils');
+const { resolveFuturesRoot, extractUnderlyingFromFuturesSymbol } = require('./futuresUtils');
 const databento = require('./databento');
 const yahooFinance = require('./yahooFinance');
 
@@ -11,23 +11,9 @@ class MAEEstimator {
    * Stocks: 1.
    */
   static resolveMultiplier(trade) {
-    const instrumentType = trade.instrument_type || 'stock';
-
-    if (instrumentType === 'future') {
-      const stored = parseFloat(trade.point_value);
-      if (isFinite(stored) && stored > 0) return stored;
-      const underlying = trade.underlying_asset || extractUnderlyingFromFuturesSymbol(trade.symbol);
-      const pointValue = getFuturesPointValue(underlying);
-      if (pointValue == null) throw new Error(`Unknown futures point value for ${trade.symbol}`);
-      return pointValue;
-    }
-
-    if (instrumentType === 'option') {
-      const size = parseFloat(trade.contract_size);
-      return isFinite(size) && size > 0 ? size : 100;
-    }
-
-    return 1;
+    const multiplier = require('./excursionMetrics').resolveMultiplier(trade);
+    if (multiplier == null) throw new Error(`Unknown futures point value for ${trade.symbol}`);
+    return multiplier;
   }
   /**
    * Estimate MAE and MFE for multiple trades using historical data
@@ -90,56 +76,9 @@ class MAEEstimator {
    * @returns {Object} - { mae, mfe }
    */
   static async calculateFromCandleData(trade) {
-    const { symbol, entry_time, exit_time, entry_price, exit_price, side, pnl, commission, fees } = trade;
-
-    const multiplier = this.resolveMultiplier(trade);
-
-    // Calculate quantity from P&L since stored quantity may be 0.
-    // P&L = priceMove * quantity * multiplier, so quantity = netPnl / (priceMove * multiplier).
-    const priceMove = side === 'long' ?
-      (parseFloat(exit_price) - parseFloat(entry_price)) :
-      (parseFloat(entry_price) - parseFloat(exit_price));
-
-    const netPnl = parseFloat(pnl) + parseFloat(commission || 0) + parseFloat(fees || 0);
-    const storedQuantity = parseFloat(trade.quantity);
-    const quantity = isFinite(storedQuantity) && storedQuantity > 0
-      ? storedQuantity
-      : Math.abs(netPnl / (priceMove * multiplier));
-
-    console.log(`Calculated quantity for ${symbol}: ${quantity} (P&L: ${pnl}, price move: ${priceMove}, multiplier: ${multiplier})`);
-
-    if (!quantity || quantity <= 0 || !isFinite(quantity)) {
-      throw new Error(`Invalid calculated quantity: ${quantity}`);
-    }
-
-    // Providers return different shapes (Finnhub: {c,h,l} arrays; FMP: array
-    // of bar objects) — normalize before use
-    const candles = this.normalizeCandles(await this.getCandlesForExcursion(trade, entry_time, exit_time));
-
-    if (!candles || candles.c.length === 0) {
-      throw new Error('No candle data returned for MAE/MFE calculation');
-    }
-
-    let worstPrice = parseFloat(entry_price);
-    let bestPrice = parseFloat(entry_price);
-
-    for (let i = 0; i < candles.c.length; i++) {
-      const high = candles.h[i];
-      const low = candles.l[i];
-
-      if (side === 'long') {
-        worstPrice = Math.min(worstPrice, low);
-        bestPrice = Math.max(bestPrice, high);
-      } else { // short
-        worstPrice = Math.max(worstPrice, high);
-        bestPrice = Math.min(bestPrice, low);
-      }
-    }
-
-    const mae = Math.abs((worstPrice - parseFloat(entry_price)) * quantity * multiplier);
-    const mfe = Math.abs((bestPrice - parseFloat(entry_price)) * quantity * multiplier);
-
-    return { mae, mfe };
+    const candles = this.normalizeCandles(await this.getCandlesForExcursion(trade, trade.entry_time, trade.exit_time));
+    if (!candles.c.length) throw new Error('No candle data returned for MAE/MFE calculation');
+    return this.calculateExcursionsFromCandles(trade, candles);
   }
 
   static resolveQuantity(trade) {
@@ -214,55 +153,18 @@ class MAEEstimator {
    * @returns {Object} - { mae, mfe }
    */
   static calculateSimpleEstimation(trade) {
-    const { entry_price, exit_price, side, pnl, commission, fees } = trade;
+    const { quantity, multiplier } = this.resolveQuantity(trade);
+    const entryPrice = Number(trade.entry_price);
+    const exitPrice = Number(trade.exit_price);
+    // Price excursions exclude commissions. A small favorable move can
+    // still be a net losing trade after costs.
+    const grossPnl = (exitPrice - entryPrice) * (trade.side === 'short' ? -1 : 1) * quantity * multiplier;
 
-    const multiplier = this.resolveMultiplier(trade);
-
-    // P&L = priceMove * quantity * multiplier, so quantity = netPnl / (priceMove * multiplier).
-    const priceMove = side === 'long' ?
-      (parseFloat(exit_price) - parseFloat(entry_price)) :
-      (parseFloat(entry_price) - parseFloat(exit_price));
-
-    const netPnl = parseFloat(pnl) + parseFloat(commission || 0) + parseFloat(fees || 0);
-    const storedQuantity = parseFloat(trade.quantity);
-    const quantity = isFinite(storedQuantity) && storedQuantity > 0
-      ? storedQuantity
-      : Math.abs(netPnl / (priceMove * multiplier));
-
-    if (!quantity || quantity <= 0 || !isFinite(quantity)) {
-      throw new Error(`Invalid calculated quantity: ${quantity}`);
-    }
-
-    const entryPrice = parseFloat(entry_price);
-    const exitPrice = parseFloat(exit_price);
-    const grossPnl = parseFloat(pnl);
-
-    // Simple estimation based on price movement and trade outcome.
-    // All "price * quantity" terms are multiplied by `multiplier` so dollar
-    // amounts are correct for futures (point_value) and options (contract_size).
-    let mae, mfe;
-
-    if (side === 'long') {
-      if (grossPnl >= 0) {
-        // Winning long trade - estimate MAE as small retracement
-        mae = Math.abs(entryPrice * 0.02 * quantity * multiplier); // 2% retracement
-        mfe = Math.abs((exitPrice - entryPrice) * quantity * multiplier * 1.1); // 10% overshoot
-      } else {
-        // Losing long trade - exit was likely near the worst
-        mae = Math.abs(grossPnl);
-        mfe = Math.abs(entryPrice * 0.01 * quantity * multiplier); // 1% favorable move
-      }
-    } else {
-      if (grossPnl >= 0) {
-        // Winning short trade
-        mae = Math.abs(entryPrice * 0.02 * quantity * multiplier); // 2% adverse move
-        mfe = Math.abs((entryPrice - exitPrice) * quantity * multiplier * 1.1); // 10% overshoot
-      } else {
-        // Losing short trade
-        mae = Math.abs(grossPnl);
-        mfe = Math.abs(entryPrice * 0.01 * quantity * multiplier); // 1% favorable move
-      }
-    }
+    // Estimate 2% adverse movement and 10% overshoot on winners, or
+    // the observed adverse move and 1% favorable movement on losers.
+    const notional = entryPrice * quantity * multiplier;
+    const mae = grossPnl >= 0 ? notional * 0.02 : -grossPnl;
+    const mfe = grossPnl >= 0 ? grossPnl * 1.1 : notional * 0.01;
 
     return { mae, mfe };
   }
@@ -428,7 +330,7 @@ class MAEEstimator {
     const instrumentType = trade.instrument_type || trade.instrumentType || 'stock';
 
     if (instrumentType === 'future') {
-      const underlying = trade.underlying_asset || trade.underlyingAsset || extractUnderlyingFromFuturesSymbol(trade.symbol);
+      const underlying = trade.underlying_asset || trade.underlyingAsset || resolveFuturesRoot(trade.symbol) || extractUnderlyingFromFuturesSymbol(trade.symbol);
       if (!underlying) {
         throw new Error(`Cannot resolve futures underlying for ${trade.symbol}`);
       }
@@ -480,7 +382,7 @@ class MAEEstimator {
       trade.exit_time &&
       trade.entry_price !== null &&
       trade.exit_price !== null &&
-      trade.side !== null &&
+      ['long', 'short'].includes(trade.side) &&
       trade.pnl !== null &&
       !isNaN(new Date(trade.entry_time)) &&
       !isNaN(new Date(trade.exit_time)) &&
@@ -488,7 +390,8 @@ class MAEEstimator {
       !isNaN(parseFloat(trade.exit_price)) &&
       !isNaN(parseFloat(trade.pnl)) &&
       parseFloat(trade.entry_price) > 0 &&
-      parseFloat(trade.exit_price) > 0
+      parseFloat(trade.exit_price) >= 0 &&
+      new Date(trade.exit_time) >= new Date(trade.entry_time)
     );
   }
 

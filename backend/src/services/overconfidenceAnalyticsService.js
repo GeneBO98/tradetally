@@ -1,3 +1,5 @@
+const tradeMultiplierSql = require('../utils/tradeMultiplierSql');
+const { resolveMultiplier } = require('../utils/excursionMetrics');
 const db = require('../config/database');
 const { fxUsd } = require('../utils/tradeFx');
 const TierService = require('./tierService');
@@ -5,7 +7,6 @@ const aiService = require('../utils/aiService');
 const adminSettingsService = require('./adminSettings');
 const AnalyticsCache = require('./analyticsCache');
 const BehavioralAnalysisPositionService = require('./behavioralAnalysisPositionService');
-const MAEEstimator = require('../utils/maeEstimator');
 const { EVIDENCE_RULES } = require('../utils/aiEvidenceRules');
 const { checkedText } = require('../utils/aiTextChecks');
 
@@ -87,7 +88,7 @@ class OverconfidenceAnalyticsService {
     const entryPrice = parseFloat(trade.entry_price);
     if (!Number.isFinite(quantity) || !Number.isFinite(entryPrice)) return 0;
 
-    return Math.abs(quantity) * entryPrice * MAEEstimator.resolveMultiplier(trade);
+    return Math.abs(quantity) * entryPrice * (resolveMultiplier(trade) ?? 0);
   }
 
   static riskBasisForPosition(position) {
@@ -292,14 +293,15 @@ class OverconfidenceAnalyticsService {
     
     // Calculate position sizes during the streak
     const positionSizes = winStreak.map(trade => this.calculateMonetaryPositionSize(trade));
-    const peakPositionSize = Math.max(...positionSizes);
+    const peakPositionSize = positionSizes.reduce((peak, size) => Math.max(peak, size), 0);
     const peakIndex = positionSizes.indexOf(peakPositionSize);
     const totalStreakProfit = winStreak.reduce((sum, trade) => sum + parseFloat(trade.pnl || 0), 0);
     
     // If no baseline, use average of first 3 trades in streak
-    const effectiveBaseline = baselinePositionSize || 
+    const effectiveBaseline = baselinePositionSize > 0 ? Number(baselinePositionSize) :
       (positionSizes.slice(0, 3).reduce((a, b) => a + b, 0) / 3);
     
+    if (!(effectiveBaseline > 0) || !(peakPositionSize > 0)) return null;
     let positionIncreasePercent = ((peakPositionSize - effectiveBaseline) / effectiveBaseline) * 100;
     
     // Cap the percentage to prevent database overflow (max 9999.99%)
@@ -383,7 +385,8 @@ class OverconfidenceAnalyticsService {
       // Get outcome trade details
       const tradeQuery = `
         SELECT id, symbol, entry_time, exit_time, entry_price, exit_price,
-               quantity, side, pnl, stop_loss, commission, fees
+               quantity, side, pnl, stop_loss, commission, fees,
+               instrument_type, point_value, contract_size, underlying_asset
         FROM trades
         WHERE id = $1 AND user_id = $2
       `;
@@ -408,7 +411,8 @@ class OverconfidenceAnalyticsService {
         new Date(trade.entry_time),
         trade.side,
         parseFloat(trade.exit_price),
-        holdTimeMinutes
+        holdTimeMinutes,
+        trade
       ).catch(err => {
         console.warn(`[OVERCONFIDENCE] Entry analysis failed for ${trade.symbol}: ${err.message}`);
         return null;
@@ -472,7 +476,7 @@ class OverconfidenceAnalyticsService {
     const entryPrice = parseFloat(trade.entry_price);
     const exitPrice = parseFloat(trade.exit_price);
     const side = trade.side;
-    const actualStopLoss = trade.stop_loss ? parseFloat(trade.stop_loss) : null;
+    const actualStopLoss = trade.stop_loss != null ? parseFloat(trade.stop_loss) : null;
 
     // Calculate where stop loss should have been
     let recommendedStopLoss = null;
@@ -489,7 +493,7 @@ class OverconfidenceAnalyticsService {
     let heldPastStopLoss = false;
     let additionalLoss = 0;
 
-    if (recommendedStopLoss) {
+    if (recommendedStopLoss != null) {
       if (side === 'long' || side === 'buy') {
         // For longs, check if exit price went below stop loss
         shouldHaveExited = exitPrice < recommendedStopLoss;
@@ -515,8 +519,9 @@ class OverconfidenceAnalyticsService {
       defaultStopLossPercent,
       heldPastStopLoss,
       shouldHaveExited,
-      additionalLoss: Math.abs(additionalLoss),
-      adherenceRating: heldPastStopLoss ? 'poor' : (actualStopLoss ? 'good' : 'none')
+      additionalLoss: heldPastStopLoss && resolveMultiplier(trade) == null
+        ? null : Math.abs(additionalLoss) * (resolveMultiplier(trade) ?? 0),
+      adherenceRating: heldPastStopLoss ? 'poor' : (actualStopLoss != null ? 'good' : 'none')
     };
   }
 
@@ -540,7 +545,9 @@ class OverconfidenceAnalyticsService {
     // Stop loss adherence
     if (stopLossAnalysis && stopLossAnalysis.heldPastStopLoss) {
       overconfidenceScore += 3;
-      reasons.push(`Held past recommended stop loss: Additional loss of $${stopLossAnalysis.additionalLoss.toFixed(2)}`);
+      reasons.push(stopLossAnalysis.additionalLoss == null
+        ? 'Held past recommended stop loss'
+        : `Held past recommended stop loss: Additional loss of $${stopLossAnalysis.additionalLoss.toFixed(2)}`);
     } else if (stopLossAnalysis && stopLossAnalysis.hadStopLoss) {
       positiveFactors.push('Respected stop loss discipline');
     }
@@ -834,11 +841,7 @@ class OverconfidenceAnalyticsService {
           SELECT 
             id, symbol, entry_time, exit_time, entry_price, exit_price, 
             quantity, side, pnl, commission, fees, instrument_type,
-            CASE
-              WHEN instrument_type = 'option' THEN ABS(quantity) * entry_price * COALESCE(NULLIF(contract_size, 0), 100)
-              WHEN instrument_type = 'future' THEN ABS(quantity) * entry_price * COALESCE(NULLIF(point_value, 0), 1)
-              ELSE ABS(quantity) * entry_price
-            END as position_size
+            ABS(quantity * entry_price) * ${tradeMultiplierSql('trades')} as position_size
           FROM trades 
           WHERE id = $1
         `;
@@ -1051,11 +1054,11 @@ class OverconfidenceAnalyticsService {
     if (updatedStreak.streak_type === 'win' && 
         updatedStreak.current_length >= (userSettings.min_streak_length || 3)) {
       
+      if (!(updatedStreak.baseline_position_size > 0) || !(updatedStreak.max_position_size > 0)) return null;
       const positionIncreasePercent = ((updatedStreak.max_position_size - updatedStreak.baseline_position_size) / updatedStreak.baseline_position_size) * 100;
       
       if (positionIncreasePercent >= (userSettings.position_increase_threshold || 25)) {
         // Calculate additional risk metrics for day trading context
-        const avgPositionSize = updatedStreak.total_pnl / updatedStreak.current_length; // Rough average
         const profitMargin = updatedStreak.total_pnl / (updatedStreak.max_position_size * updatedStreak.current_length);
         
         // Determine severity based on position size increase and profit efficiency
@@ -1323,12 +1326,12 @@ class OverconfidenceAnalyticsService {
       SELECT 
         COUNT(*) as total_trades,
         AVG(${fxUsd('pnl', '')}) as avg_pnl,
-        (COUNT(*) FILTER (WHERE pnl > 0))::float / COUNT(*) as win_rate,
-        AVG(quantity * ${fxUsd('entry_price', '')}) as avg_position_size,
+        COALESCE((COUNT(*) FILTER (WHERE pnl > 0))::float / NULLIF(COUNT(*), 0), 0) as win_rate,
+        AVG(ABS(quantity * ${fxUsd('entry_price', '')}) * ${tradeMultiplierSql('trades')}) as avg_position_size,
         COUNT(DISTINCT symbol) as symbols_traded,
         EXTRACT(DAYS FROM (MAX(entry_time) - MIN(entry_time))) as trading_days
       FROM trades 
-      WHERE user_id = $1 AND exit_price IS NOT NULL
+      WHERE user_id = $1 AND exit_price IS NOT NULL AND pnl IS NOT NULL
     `;
     
     const result = await db.query(contextQuery, [userId]);

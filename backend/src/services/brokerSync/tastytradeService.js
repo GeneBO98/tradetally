@@ -630,7 +630,6 @@ class TastytradeService extends OAuthBrokerBase {
       bySymbol.get(fill.symbol).push(fill);
     }
 
-    const round = value => Math.round(value * 1e10) / 1e10;
     const execution = (fill, quantity, suffix = '') => ({
       action: fill.action,
       quantity,
@@ -642,8 +641,12 @@ class TastytradeService extends OAuthBrokerBase {
       execution_id: fill.executionId ? `${fill.executionId}${suffix}` : null
     });
     const finish = (trade, closed) => {
-      const opens = trade.executions.filter(exec => exec.action === (trade.side === 'long' ? 'buy' : 'sell'));
-      const closes = trade.executions.filter(exec => !opens.includes(exec));
+      const opens = [];
+      const closes = [];
+      const opening_action = trade.side === 'long' ? 'buy' : 'sell';
+      for (const exec of trade.executions) {
+        (exec.action === opening_action ? opens : closes).push(exec);
+      }
       const avg = list => {
         const qty = list.reduce((sum, exec) => addQuantity(sum, exec.quantity), 0);
         return qty ? list.reduce((sum, exec) => sum + exec.quantity * exec.price, 0) / qty : null;

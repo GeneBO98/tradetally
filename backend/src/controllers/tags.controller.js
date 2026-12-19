@@ -16,7 +16,7 @@ const getAllTags = asyncHandler(async (req, res) => {
               COALESCE(tc.count, 0)::int AS count
        FROM tags t
        LEFT JOIN (
-         SELECT tag AS name, COUNT(*) AS count
+         SELECT tag AS name, COUNT(DISTINCT trades.id) AS count
          FROM trades, unnest(trades.tags) AS tag
          WHERE trades.user_id = $1 AND trades.tags IS NOT NULL
          GROUP BY tag

@@ -1,3 +1,5 @@
+const tradeMultiplierSql = require('../utils/tradeMultiplierSql');
+const { resolveMultiplier } = require('../utils/excursionMetrics');
 const db = require('../config/database');
 const TierService = require('./tierService');
 
@@ -67,6 +69,7 @@ class RevengeTradeDetector {
     const query = `
       SELECT 
         id, symbol, entry_time, entry_price, quantity, side, pnl,
+        instrument_type, point_value, contract_size, underlying_asset,
         EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - entry_time))/60 as minutes_ago
       FROM trades 
       WHERE user_id = $1 
@@ -154,13 +157,12 @@ class RevengeTradeDetector {
   // Estimate account size based on recent trading activity
   static async estimateAccountSize(userId) {
     const query = `
-      SELECT 
-        MAX(ABS(quantity * entry_price)) as max_position_size,
-        AVG(ABS(quantity * entry_price)) as avg_position_size,
-        COUNT(*) as trade_count
-      FROM trades 
-      WHERE user_id = $1 
-        AND entry_time >= CURRENT_TIMESTAMP - INTERVAL '30 days'
+      SELECT MAX(size) AS max_position_size, AVG(size) AS avg_position_size, COUNT(size) AS trade_count
+      FROM (
+        SELECT ABS(quantity * entry_price) * ${tradeMultiplierSql('trades')} AS size
+        FROM trades
+        WHERE user_id = $1 AND entry_time >= CURRENT_TIMESTAMP - INTERVAL '30 days'
+      ) positions WHERE size > 0
     `;
     
     const result = await db.query(query, [userId]);
@@ -271,25 +273,27 @@ class RevengeTradeDetector {
       return { detected: false, confidence: 0, sizeChangePercent: 0 };
     }
 
-    // Get trades before the most recent loss to establish baseline position sizing
-    const tradesBeforeLoss = recentActivity.filter(trade => {
-      return !triggerEvents.some(trigger => 
-        new Date(trade.entry_time) > new Date(trigger.exit_time || trigger.entry_time)
-      );
-    });
-
-    if (tradesBeforeLoss.length === 0) {
+    const last_loss = triggerEvents.reduce((latest, trigger) => {
+      const time = new Date(trigger.exit_time || trigger.entry_time).getTime();
+      return time > latest ? time : latest;
+    }, -Infinity);
+    let total = 0;
+    let count = 0;
+    for (const trade of recentActivity) {
+      if (newTrade.id != null && trade.id === newTrade.id) continue;
+      if (!(new Date(trade.entry_time).getTime() < last_loss)) continue;
+      const size = this.calculateMonetaryPositionSize(trade);
+      if (size > 0) {
+        total += size;
+        count++;
+      }
+    }
+    const currentSize = this.calculateMonetaryPositionSize(newTrade);
+    if (!count || currentSize == null) {
       return { detected: false, confidence: 0, sizeChangePercent: 0 };
     }
+    const avgPreviousSize = total / count;
 
-    // Calculate average monetary position size before loss
-    const avgPreviousSize = tradesBeforeLoss.reduce((sum, trade) => {
-      return sum + this.calculateMonetaryPositionSize(trade);
-    }, 0) / tradesBeforeLoss.length;
-
-    // Calculate current trade's monetary position size
-    const currentSize = this.calculateMonetaryPositionSize(newTrade);
-    
     // Calculate percentage change in position sizing
     const sizeChangePercent = ((currentSize - avgPreviousSize) / avgPreviousSize) * 100;
 
@@ -346,7 +350,9 @@ class RevengeTradeDetector {
   // Calculate monetary position size for any trade
   // For both long and short trades, quantity * entry_price represents the monetary value at risk
   static calculateMonetaryPositionSize(trade) {
-    return parseFloat(trade.quantity) * parseFloat(trade.entry_price);
+    const multiplier = resolveMultiplier(trade);
+    const size = Math.abs(Number(trade.quantity) * Number(trade.entry_price ?? trade.entryPrice));
+    return multiplier != null && Number.isFinite(size) && size > 0 ? size * multiplier : null;
   }
 
   // Get sensitivity thresholds based on user settings

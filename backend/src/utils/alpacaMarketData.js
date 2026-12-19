@@ -177,15 +177,15 @@ class AlpacaMarketDataClient {
           const posKeys = occToPositionKey[occ] || [];
 
           if (snapshot) {
-            const bid = snapshot.latestQuote?.bp || snapshot.latestQuote?.bidPrice || 0;
-            const ask = snapshot.latestQuote?.ap || snapshot.latestQuote?.askPrice || 0;
-            const lastTrade = snapshot.latestTrade?.p || snapshot.latestTrade?.price || 0;
+            const bid = Number(snapshot.latestQuote?.bp ?? snapshot.latestQuote?.bidPrice ?? 0);
+            const ask = Number(snapshot.latestQuote?.ap ?? snapshot.latestQuote?.askPrice ?? 0);
+            const lastTrade = Number(snapshot.latestTrade?.p ?? snapshot.latestTrade?.price ?? 0);
 
             // Mid-price if both bid and ask are available, otherwise fall back to last trade
             let price;
-            if (bid > 0 && ask > 0) {
+            if (Number.isFinite(bid) && Number.isFinite(ask) && bid > 0 && ask > 0) {
               price = (bid + ask) / 2;
-            } else if (lastTrade > 0) {
+            } else if (Number.isFinite(lastTrade) && lastTrade > 0) {
               price = lastTrade;
             } else {
               console.log(`[ALPACA] No usable price data for ${occ}`);

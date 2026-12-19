@@ -139,3 +139,19 @@ describe('TradingPersonalityService option strategy classification', () => {
     expect(scores.swing).toBe(0);
   });
 });
+
+test('strategy percentages cannot assign a negative remainder to options', async () => {
+  TierService.getUserTier.mockResolvedValue('free');
+  const trades = ['scalper', 'momentum', 'mean_reversion', 'mean_reversion', 'mean_reversion', 'mean_reversion']
+    .map(strategy => ({ strategy, manual_override: true }));
+  const result = await TradingPersonalityService.calculatePersonalityScores('u', { trades }, {});
+  expect(result.option_strategy).toBe(0);
+  expect(Object.values(result).reduce((sum, n) => sum + n, 0)).toBe(100);
+  expect(Math.min(...Object.values(result))).toBe(0);
+});
+
+test('behavior-only scores sum to 100 even with three equal weights', async () => {
+  const result = await TradingPersonalityService.calculatePersonalityScores('u', { avgHoldTime: 45, avgTradesPerDay: 2 },
+    { indicatorSignals: [], usesMomentumIndicators: true, usesMeanReversionIndicators: true });
+  expect(result).toEqual({ scalper: 34, momentum: 33, mean_reversion: 33, swing: 0, option_strategy: 0 });
+});

@@ -1,4 +1,5 @@
 jest.mock('../../src/models/StockSplit', () => ({
+  create: jest.fn(),
   getSymbolsToCheck: jest.fn(),
   updateCheckLog: jest.fn(),
   findUnprocessed: jest.fn()
@@ -69,4 +70,15 @@ describe('stockSplitService Finnhub scheduling', () => {
 
     expect(StockSplit.updateCheckLog).not.toHaveBeenCalled();
   });
+});
+
+test.each([[1, 4, 4], ['10', '1', 0.1]])('split %s to %s stores a per-share ratio', async (fromFactor, toFactor, ratio) => {
+  await stockSplitService.processSplit('AAPL', { fromFactor, toFactor });
+  expect(StockSplit.create).toHaveBeenCalledWith(expect.objectContaining({ ratio }));
+});
+
+test.each([[0, 1], [2, 0], [-1, -1], [1, Infinity]])('invalid factors %s to %s never reach storage', async (fromFactor, toFactor) => {
+  StockSplit.create.mockClear();
+  await expect(stockSplitService.processSplit('AAPL', { fromFactor, toFactor })).rejects.toThrow('Invalid stock split factors');
+  expect(StockSplit.create).not.toHaveBeenCalled();
 });

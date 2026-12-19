@@ -1,3 +1,4 @@
+const { resolveMultiplier } = require('../utils/excursionMetrics');
 const db = require('../config/database');
 const TierService = require('./tierService');
 const TickDataService = require('./tickDataService');
@@ -45,7 +46,7 @@ class BehavioralAnalyticsServiceV2 {
     const quantity = parseFloat(trade.quantity);
     const entryPrice = parseFloat(trade.entry_price);
     if (!Number.isFinite(quantity) || !Number.isFinite(entryPrice)) return 0;
-    return Math.abs(quantity) * entryPrice;
+    return Math.abs(quantity * entryPrice) * (resolveMultiplier(trade) ?? 0);
   }
 
   static riskBasisForPosition(position) {
@@ -350,7 +351,8 @@ class BehavioralAnalyticsServiceV2 {
 
   // Check if a loss is significant enough to be a trigger
   static async isSignificantLoss(userId, trade, allTrades, configuredSensitivity = null) {
-    const lossAmount = Math.abs(parseFloat(trade.pnl));
+    if (!(Number(trade.pnl) < 0)) return false;
+    const lossAmount = Math.abs(Number(trade.pnl));
     
     // Get user settings for sensitivity
     const sensitivity = configuredSensitivity || (await this.getUserSettings(userId))?.revenge_trading_sensitivity || 'medium';
@@ -436,10 +438,19 @@ class BehavioralAnalyticsServiceV2 {
       return null; // Not enough data
     }
     
-    const positionSizes = trades.map(t => this.calculateMonetaryPositionSize(t));
-    const maxPositionSize = Math.max(...positionSizes);
-    const avgPositionSize = positionSizes.reduce((a, b) => a + b, 0) / positionSizes.length;
-    
+    let maxPositionSize = 0;
+    let total = 0;
+    let count = 0;
+    for (const trade of trades) {
+      const size = this.calculateMonetaryPositionSize(trade);
+      if (!(size > 0)) continue;
+      maxPositionSize = Math.max(maxPositionSize, size);
+      total += size;
+      count++;
+    }
+    if (count < 5) return null;
+    const avgPositionSize = total / count;
+
     // Conservative estimate: assume max position is 10% of account
     const estimatedFromMaxPosition = maxPositionSize * 10;
     
@@ -459,14 +470,12 @@ class BehavioralAnalyticsServiceV2 {
     let newsInfluencedCount = 0;
     const metrics = [];
     
-    // Calculate baseline position size for comparison
-    const baselinePositionSize = allTrades.length > 5 ? 
-      allTrades.slice(0, 5).reduce((sum, trade) => sum + this.calculateMonetaryPositionSize(trade), 0) / 5 :
-      revengeTrades.length > 0 ? this.calculateMonetaryPositionSize(allTrades.find(t => t.id === revengeTrades[0].id)) : 1000;
+    const byId = new Map(allTrades.map(trade => [trade.id, trade]));
+    const sizes = allTrades.slice(0, 5).map(trade => this.calculateMonetaryPositionSize(trade)).filter(size => size > 0);
+    const baselinePositionSize = sizes.length ? sizes.reduce((sum, size) => sum + size, 0) / sizes.length : 0;
 
     for (const revengeTradeInfo of revengeTrades) {
-      // Find the full trade details
-      const fullTrade = allTrades.find(t => t.id === revengeTradeInfo.id);
+      const fullTrade = byId.get(revengeTradeInfo.id);
       if (!fullTrade) continue;
 
       try {
@@ -475,23 +484,10 @@ class BehavioralAnalyticsServiceV2 {
         
         totalQualityScore += analysisResult.qualityScore;
         
-        // Count poor quality indicators
-        if (analysisResult.wasChasingMomentum) {
-          momentumChasingCount++;
-          poorQualityCount++;
-        }
-        
-        if (analysisResult.wasFightingTrend) {
-          trendFightingCount++;
-          poorQualityCount++;
-        }
-        
-        if (analysisResult.hasRelevantNews) {
-          newsInfluencedCount++;
-        }
-        
-        // Low quality score indicates poor trade quality
-        if (analysisResult.qualityScore < 0.4) {
+        if (analysisResult.wasChasingMomentum) momentumChasingCount++;
+        if (analysisResult.wasFightingTrend) trendFightingCount++;
+        if (analysisResult.hasRelevantNews) newsInfluencedCount++;
+        if (analysisResult.wasChasingMomentum || analysisResult.wasFightingTrend || analysisResult.qualityScore < 0.4) {
           poorQualityCount++;
         }
 
@@ -541,9 +537,9 @@ class BehavioralAnalyticsServiceV2 {
       }
     }
 
-    const averageQualityScore = revengeTrades.length > 0 ? totalQualityScore / revengeTrades.length : 0.5;
-    const poorQualityRatio = revengeTrades.length > 0 ? poorQualityCount / revengeTrades.length : 0;
-    const newsInfluencedRatio = revengeTrades.length > 0 ? newsInfluencedCount / revengeTrades.length : 0;
+    const averageQualityScore = metrics.length > 0 ? totalQualityScore / metrics.length : 0.5;
+    const poorQualityRatio = metrics.length > 0 ? poorQualityCount / metrics.length : 0;
+    const newsInfluencedRatio = metrics.length > 0 ? newsInfluencedCount / metrics.length : 0;
 
     // Determine if this is revenge trading based on trade quality
     // For day trading with news analysis, consider:
@@ -551,10 +547,10 @@ class BehavioralAnalyticsServiceV2 {
     // 2. Some trades (> 30%) show poor quality indicators
     // 3. Momentum chasing without news basis
     // 4. Low news influence suggests emotional rather than fundamental trading
-    const isRevengeTrading = (
+    const isRevengeTrading = metrics.length > 0 && (
       averageQualityScore < 0.4 || 
       poorQualityRatio > 0.3 || 
-      (momentumChasingCount >= Math.ceil(revengeTrades.length * 0.4) && newsInfluencedRatio < 0.3)
+      (momentumChasingCount >= Math.ceil(metrics.length * 0.4) && newsInfluencedRatio < 0.3)
     );
 
     // Calculate confidence based on data quality and indicators
@@ -589,7 +585,7 @@ class BehavioralAnalyticsServiceV2 {
       momentumChasingCount,
       trendFightingCount,
       newsInfluencedCount,
-      totalTrades: revengeTrades.length,
+      totalTrades: metrics.length,
       metrics
     };
   }
@@ -828,7 +824,7 @@ class BehavioralAnalyticsServiceV2 {
       const trendBefore = this.calculatePriceTrend(beforePrices);
       
       // Check if chasing momentum
-      const recentMove = beforePrices.length > 3 ? 
+      const recentMove = beforePrices.length > 3 && beforePrices.at(-4) > 0 ?
         (beforePrices[beforePrices.length - 1] - beforePrices[beforePrices.length - 4]) / beforePrices[beforePrices.length - 4] : 0;
       
       const wasChasingMomentum = (
@@ -881,7 +877,7 @@ class BehavioralAnalyticsServiceV2 {
     const firstPrice = prices[0];
     const lastPrice = prices[prices.length - 1];
     
-    return (lastPrice - firstPrice) / firstPrice;
+    return firstPrice > 0 && Number.isFinite(Number(lastPrice)) ? (lastPrice - firstPrice) / firstPrice : 0;
   }
 
   // Clear existing historical data

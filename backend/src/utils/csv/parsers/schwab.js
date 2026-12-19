@@ -137,7 +137,7 @@ async function parseSchwabTransactions(records, existingPositions = {}, context 
       const amount = Math.abs(parseFloat(amountStr));
       const fees = parseFloat(feesStr) || 0;
 
-      if (quantity === 0 || price === 0) {
+      if (!(quantity > 0) || !Number.isFinite(price) || price <= 0) {
         console.log(`Skipping transaction with zero values:`, { symbol, quantity, price });
         continue;
       }
@@ -359,6 +359,7 @@ async function parseSchwabTransactions(records, existingPositions = {}, context 
           }
         } else {
           console.log(`  → Skipping duplicate execution: ${newExecution.action} ${newExecution.quantity} @ $${newExecution.price} at ${newExecution.datetime}`);
+          continue;
         }
       }
 
@@ -370,22 +371,16 @@ async function parseSchwabTransactions(records, existingPositions = {}, context 
         if (currentTrade && currentTrade.side === 'long') {
           const beforeEntry = currentTrade.entryValue;
           const beforeQty = currentTrade.totalQuantity;
-          currentTrade.entryValue += qty * transaction.price;
+          currentTrade.entryValue += qty * transaction.price * valueMultiplier;
           currentTrade.totalQuantity = addQuantity(currentTrade.totalQuantity, qty);
           console.log(`  → [LONG BUY] Added to entry: ${beforeEntry} + ${qty * transaction.price} = ${currentTrade.entryValue}, Qty: ${beforeQty} + ${qty} = ${currentTrade.totalQuantity}`);
         } else if (currentTrade && currentTrade.side === 'short') {
-          currentTrade.exitValue += qty * transaction.price;
+          currentTrade.exitValue += qty * transaction.price * valueMultiplier;
           console.log(`  → [SHORT BUY] Added to exit: ${currentTrade.exitValue}`);
 
           // Check if this is a partial close (position will still be negative after this buy)
           if (currentPosition < 0 && currentTrade.totalQuantity > 0) {
-            // Calculate P&L for this partial close using weighted average entry price
             const avgEntryPrice = currentTrade.entryValue / (currentTrade.totalQuantity * valueMultiplier);
-            const partialPnl = (avgEntryPrice - transaction.price) * qty * valueMultiplier;
-            // Prorate commission for partial close
-            const partialCommission = (currentTrade.totalFees / currentTrade.totalQuantity) * qty;
-            const netPartialPnl = partialPnl - partialCommission;
-
             // Update the last execution with exit info and P&L
             const lastExec = currentTrade.executions[currentTrade.executions.length - 1];
             if (lastExec && lastExec.action === 'buy') {
@@ -393,8 +388,6 @@ async function parseSchwabTransactions(records, existingPositions = {}, context 
               lastExec.exitTime = transaction.datetime;
               lastExec.exitPrice = transaction.price;
               lastExec.entryPrice = avgEntryPrice;
-              lastExec.pnl = netPartialPnl;
-              console.log(`  → [PARTIAL COVER] Covered ${qty} @ $${transaction.price.toFixed(2)}, Entry avg: $${avgEntryPrice.toFixed(2)}, P&L: $${netPartialPnl.toFixed(2)}, Remaining: ${Math.abs(currentPosition)} shares short`);
             }
           }
         }
@@ -412,23 +405,17 @@ async function parseSchwabTransactions(records, existingPositions = {}, context 
 
         // Add to entry or exit value based on trade direction
         if (currentTrade && currentTrade.side === 'short') {
-          currentTrade.entryValue += qty * transaction.price;
+          currentTrade.entryValue += qty * transaction.price * valueMultiplier;
           currentTrade.totalQuantity = addQuantity(currentTrade.totalQuantity, qty);
           console.log(`  → [SHORT SELL] Added to entry: ${currentTrade.entryValue}, Qty: ${currentTrade.totalQuantity}`);
         } else if (currentTrade && currentTrade.side === 'long') {
           const beforeExit = currentTrade.exitValue;
-          currentTrade.exitValue += qty * transaction.price;
+          currentTrade.exitValue += qty * transaction.price * valueMultiplier;
           console.log(`  → [LONG SELL] Added to exit: ${beforeExit} + ${qty * transaction.price} = ${currentTrade.exitValue}`);
 
           // Check if this is a partial close (position will still be positive after this sell)
           if (currentPosition > 0 && currentTrade.totalQuantity > 0) {
-            // Calculate P&L for this partial close using weighted average entry price
             const avgEntryPrice = currentTrade.entryValue / (currentTrade.totalQuantity * valueMultiplier);
-            const partialPnl = (transaction.price - avgEntryPrice) * qty * valueMultiplier;
-            // Prorate commission for partial close
-            const partialCommission = (currentTrade.totalFees / currentTrade.totalQuantity) * qty;
-            const netPartialPnl = partialPnl - partialCommission;
-
             // Update the last execution with exit info and P&L
             const lastExec = currentTrade.executions[currentTrade.executions.length - 1];
             if (lastExec && lastExec.action === 'sell') {
@@ -436,8 +423,6 @@ async function parseSchwabTransactions(records, existingPositions = {}, context 
               lastExec.exitTime = transaction.datetime;
               lastExec.exitPrice = transaction.price;
               lastExec.entryPrice = avgEntryPrice;
-              lastExec.pnl = netPartialPnl;
-              console.log(`  → [PARTIAL CLOSE] Sold ${qty} @ $${transaction.price.toFixed(2)}, Entry avg: $${avgEntryPrice.toFixed(2)}, P&L: $${netPartialPnl.toFixed(2)}, Remaining: ${currentPosition} shares`);
             }
           }
         }

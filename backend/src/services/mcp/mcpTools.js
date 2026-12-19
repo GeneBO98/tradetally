@@ -229,7 +229,7 @@ function summarizeTrade(trade, ctx, { notesChars = LIST_NOTES_CHARS } = {}) {
     underlying_symbol: trade.underlying_symbol || null,
     instrument_type: trade.instrument_type || 'stock',
     side: trade.side,
-    quantity: round(trade.quantity, 6),
+    quantity: round(trade.quantity, 8),
     entry_time: localDateTime(trade.entry_time, ctx.timezone),
     exit_time: localDateTime(trade.exit_time, ctx.timezone),
     trade_date: isoDate(trade.trade_date),
@@ -253,7 +253,7 @@ function summarizeExecution(execution, ctx) {
   const rawTime = execution.datetime || execution.entryTime || execution.entry_time || execution.timestamp || null;
   return {
     action: execution.action || execution.side || null,
-    quantity: round(execution.quantity, 6),
+    quantity: round(execution.quantity, 8),
     price: round(execution.price ?? execution.entryPrice ?? execution.entry_price, 6),
     time: rawTime ? localDateTime(rawTime, ctx.timezone) || String(rawTime) : null,
     fees: round(execution.fees ?? execution.commission, 2),
@@ -589,7 +589,7 @@ async function getOpenPositions(args, ctx) {
       : { unrealizedPnl: null, unrealizedPnlPercent: null };
     return {
       ...summary,
-      quantity: round(openQuantity, 6),
+      quantity: round(openQuantity, 8),
       // The converted copy carries current_price in display currency.
       last_price: lastPrice !== null ? round(converted.current_price, 6) : null,
       last_price_time: lastPrice !== null ? localDateTime(row.current_price_updated_at, ctx.timezone) : null,

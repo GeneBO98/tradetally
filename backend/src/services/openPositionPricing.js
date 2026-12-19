@@ -1,3 +1,4 @@
+const { resolveMultiplier } = require('../utils/excursionMetrics');
 const db = require('../config/database');
 const finnhub = require('../utils/finnhub');
 
@@ -46,23 +47,15 @@ async function fetchCurrentPriceForSymbol(symbol, userId) {
   }
 }
 
-function getMultiplier(trade) {
-  if (trade.instrument_type === 'option') return Number(trade.contract_size) || 100;
-  if (trade.instrument_type === 'future' || trade.instrument_type === 'futures') {
-    return Number(trade.point_value ?? trade.pointValue) || 1;
-  }
-  return 1;
-}
-
 // Unrealized P&L for an open position given a live current price. Returns nulls
 // when the inputs aren't sufficient to compute a meaningful number.
 function computeUnrealized(trade, currentPrice) {
   const entry = Number(trade.entry_price);
   const qty = Number(trade.quantity);
-  if (!Number.isFinite(currentPrice) || !Number.isFinite(entry) || entry <= 0 || !Number.isFinite(qty) || qty <= 0) {
+  const multiplier = resolveMultiplier(trade);
+  if (!(multiplier > 0) || !Number.isFinite(currentPrice) || !Number.isFinite(entry) || entry <= 0 || !Number.isFinite(qty) || qty <= 0) {
     return { unrealizedPnl: null, unrealizedPnlPercent: null };
   }
-  const multiplier = getMultiplier(trade);
   const direction = String(trade.side || '').toLowerCase() === 'short' ? -1 : 1;
   const unrealizedPnl = (currentPrice - entry) * qty * multiplier * direction;
   const costBasis = entry * qty * multiplier;

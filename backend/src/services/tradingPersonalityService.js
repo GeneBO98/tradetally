@@ -3,6 +3,33 @@ const TierService = require('./tierService');
 const finnhub = require('../utils/finnhub');
 const BehavioralAnalysisPositionService = require('./behavioralAnalysisPositionService');
 
+// Largest-remainder rounding keeps whole percentages nonnegative and avoids
+// assigning every rounding error to the final (options) category.
+function scorePercentages(weights) {
+  const total = Object.values(weights).reduce((sum, weight) => sum + weight, 0);
+  if (!total) return { scalper: 20, momentum: 20, mean_reversion: 20, swing: 20, option_strategy: 20 };
+  const result = {};
+  let remaining = 100;
+  const fractions = Object.entries(weights).map(([key, weight]) => {
+    const exact = weight * 100 / total;
+    result[key] = Math.floor(exact);
+    remaining -= result[key];
+    return { key, fraction: exact - result[key] };
+  });
+  fractions.sort((a, b) => b.fraction - a.fraction);
+  for (let i = 0; i < remaining; i++) result[fractions[i].key]++;
+  return result;
+}
+
+function relativeChange(current, previous) {
+  if (current == null || previous == null) return 0;
+  const baseline = Number(previous);
+  const change = Number(current) - baseline;
+  if (!Number.isFinite(change)) return 0;
+  // A transition away from zero contributes one full component to drift.
+  return baseline === 0 ? Math.sign(change) : change / Math.abs(baseline);
+}
+
 class TradingPersonalityService {
   static DIRECT_STRATEGY_MAPPINGS = {
     scalper: 'scalper',
@@ -199,15 +226,14 @@ class TradingPersonalityService {
     const positionSizes = trades.map(t => {
       const positionSize = parseFloat(t.position_size);
       if (Number.isFinite(positionSize) && positionSize > 0) return positionSize;
-      return parseFloat(t.quantity) * parseFloat(t.entry_price);
-    });
-    const avgPosition = positionSizes.reduce((a, b) => a + b, 0) / positionSizes.length;
+      return BehavioralAnalysisPositionService.tradePositionSize(t);
+    }).filter(size => size > 0);
+    const avgPosition = positionSizes.reduce((a, b) => a + b, 0) / Math.max(1, positionSizes.length);
     const positionStdDev = this.calculateStandardDeviation(positionSizes);
-    const positionConsistency = 1 - (positionStdDev / avgPosition); // Higher = more consistent
+    const positionConsistency = avgPosition > 0 ? 1 - (positionStdDev / avgPosition) : 0; // Higher = more consistent
 
     // Win/loss patterns
     const winners = trades.filter(t => parseFloat(t.pnl) > 0);
-    const losers = trades.filter(t => parseFloat(t.pnl) < 0);
     const winRate = winners.length / trades.length;
 
     // Quick scalping indicators
@@ -449,49 +475,13 @@ class TradingPersonalityService {
         });
       }
 
-      const totalTrades = behaviorMetrics.trades.length;
-      
-      console.log('Strategy classification counts:', strategies);
-      console.log('Total trades analyzed:', totalTrades);
-      
-      // Convert counts to percentages - MUST add to 100%
-      const totalCount = strategies.scalper + strategies.momentum + strategies.mean_reversion + strategies.swing + strategies.day_trading + strategies.position + strategies.option_strategy;
-      
-      if (totalCount === 0) {
-        return { scalper: 20, momentum: 20, mean_reversion: 20, swing: 20, option_strategy: 20 };
-      }
-      
-      // Combine similar strategies for the main personalities
-      const combinedCounts = {
+      return scorePercentages({
         scalper: strategies.scalper,
-        momentum: strategies.momentum + Math.round(strategies.day_trading * 0.7), // Most day trading is momentum-like
-        mean_reversion: strategies.mean_reversion + Math.round(strategies.day_trading * 0.3), // Some day trading is mean reversion
-        swing: strategies.swing + strategies.position, // Combine swing and position
+        momentum: strategies.momentum + strategies.day_trading * 0.7,
+        mean_reversion: strategies.mean_reversion + strategies.day_trading * 0.3,
+        swing: strategies.swing + strategies.position,
         option_strategy: strategies.option_strategy
-      };
-      
-      const combinedTotal = Object.values(combinedCounts).reduce((sum, val) => sum + val, 0);
-      
-      // Calculate exact percentages that MUST add to 100%
-      const percentages = {};
-      let runningTotal = 0;
-      const keys = Object.keys(combinedCounts);
-      
-      // Calculate percentages for first 3, ensuring no rounding errors
-      for (let i = 0; i < keys.length - 1; i++) {
-        const key = keys[i];
-        percentages[key] = Math.round((combinedCounts[key] / combinedTotal) * 100);
-        runningTotal += percentages[key];
-      }
-      
-      // Last percentage gets the remainder to ensure total = 100%
-      const lastKey = keys[keys.length - 1];
-      percentages[lastKey] = 100 - runningTotal;
-      
-      console.log('Final strategy percentages:', percentages);
-      console.log('Total percentage:', Object.values(percentages).reduce((a, b) => a + b, 0));
-      
-      return percentages;
+      });
     }
 
     // Fallback to behavior-based scoring if no trades data
@@ -527,19 +517,13 @@ class TradingPersonalityService {
     if (behaviorMetrics.avgTradesPerDay < 2) swingScore += 20;
     if (technicalAnalysis.usesPatternRecognition) swingScore += 10;
 
-    // Normalize scores to percentages that add to 100%
-    const totalScore = scalperScore + momentumScore + meanReversionScore + swingScore;
-    if (totalScore === 0) {
-      return { scalper: 20, momentum: 20, mean_reversion: 20, swing: 20, option_strategy: 20 }; // Equal distribution if no clear signals
-    }
-
-    return {
-      scalper: Math.round((scalperScore / totalScore) * 100),
-      momentum: Math.round((momentumScore / totalScore) * 100),
-      mean_reversion: Math.round((meanReversionScore / totalScore) * 100),
-      swing: Math.round((swingScore / totalScore) * 100),
+    return scorePercentages({
+      scalper: scalperScore,
+      momentum: momentumScore,
+      mean_reversion: meanReversionScore,
+      swing: swingScore,
       option_strategy: 0
-    };
+    });
   }
 
   // Determine primary personality type
@@ -560,14 +544,15 @@ class TradingPersonalityService {
 
   // Calculate how well performance aligns with personality
   static calculatePerformanceAlignment(trades, personality) {
+    if (!trades.length) return 0.5;
     const winners = trades.filter(t => parseFloat(t.pnl) > 0);
-    const losers = trades.filter(t => parseFloat(t.pnl) < 0);
     
     let alignmentScore = 0.5; // Start neutral
     
     // Personality-specific performance expectations
     switch (personality.type) {
       case 'scalper':
+        if (!winners.length) break;
         // Scalpers should have high win rate, small profits
         const avgWin = winners.reduce((sum, t) => sum + parseFloat(t.pnl), 0) / winners.length;
         const winRate = winners.length / trades.length;
@@ -576,6 +561,7 @@ class TradingPersonalityService {
         break;
         
       case 'momentum':
+        if (!winners.length) break;
         // Momentum traders should have good trend-following performance
         const avgMomentumWin = winners.reduce((sum, t) => sum + parseFloat(t.pnl), 0) / winners.length;
         if (avgMomentumWin > 100) alignmentScore += 0.2; // Larger wins expected
@@ -755,8 +741,8 @@ class TradingPersonalityService {
     const driftScore = this.calculateDriftScore(current, previous);
     
     // Calculate specific drift metrics (cap at 999.99 to avoid database overflow)
-    const rawHoldTimeDriftPercent = ((current.avg_hold_time_minutes - previous.avg_hold_time_minutes) / previous.avg_hold_time_minutes) * 100;
-    const rawFrequencyDriftPercent = ((current.avg_trade_frequency_per_day - previous.avg_trade_frequency_per_day) / previous.avg_trade_frequency_per_day) * 100;
+    const rawHoldTimeDriftPercent = relativeChange(current.avg_hold_time_minutes, previous.avg_hold_time_minutes) * 100;
+    const rawFrequencyDriftPercent = relativeChange(current.avg_trade_frequency_per_day, previous.avg_trade_frequency_per_day) * 100;
     
     const holdTimeDriftPercent = Math.max(-999.99, Math.min(999.99, rawHoldTimeDriftPercent || 0));
     const frequencyDriftPercent = Math.max(-999.99, Math.min(999.99, rawFrequencyDriftPercent || 0));
@@ -839,9 +825,9 @@ class TradingPersonalityService {
       });
     }
     
-    const holdTimeDrift = Math.abs((current.avg_hold_time_minutes - previous.avg_hold_time_minutes) / previous.avg_hold_time_minutes);
+    const holdTimeDrift = Math.abs(relativeChange(current.avg_hold_time_minutes, previous.avg_hold_time_minutes));
     if (holdTimeDrift > 0.5) {
-      const direction = current.avg_hold_time_minutes > previous.avg_hold_time_minutes ? 'increased' : 'decreased';
+      const direction = Number(current.avg_hold_time_minutes) > Number(previous.avg_hold_time_minutes) ? 'increased' : 'decreased';
       recommendations.push({
         type: 'hold_time_drift',
         priority: 'medium',
@@ -850,9 +836,9 @@ class TradingPersonalityService {
       });
     }
     
-    const frequencyDrift = Math.abs((current.avg_trade_frequency_per_day - previous.avg_trade_frequency_per_day) / previous.avg_trade_frequency_per_day);
+    const frequencyDrift = Math.abs(relativeChange(current.avg_trade_frequency_per_day, previous.avg_trade_frequency_per_day));
     if (frequencyDrift > 0.3) {
-      const direction = current.avg_trade_frequency_per_day > previous.avg_trade_frequency_per_day ? 'increased' : 'decreased';
+      const direction = Number(current.avg_trade_frequency_per_day) > Number(previous.avg_trade_frequency_per_day) ? 'increased' : 'decreased';
       recommendations.push({
         type: 'frequency_drift',
         priority: 'medium',
@@ -939,24 +925,36 @@ class TradingPersonalityService {
         return { error: 'No user personality profile found' };
       }
 
-      // Get aggregated stats for the same personality type from other users
+      // Compare each trader once, using their latest profile. Compute all
+      // thresholds and the user's rank against the same database snapshot.
       const peerStatsQuery = `
-        SELECT 
-          COUNT(*) as peer_count,
-          AVG(personality_performance_score) as avg_performance_score,
-          AVG(avg_hold_time_minutes) as avg_hold_time,
-          AVG(avg_trade_frequency_per_day) as avg_frequency,
-          AVG(position_sizing_consistency) as avg_consistency,
-          PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY personality_performance_score) as median_performance,
-          PERCENTILE_CONT(0.75) WITHIN GROUP (ORDER BY personality_performance_score) as p75_performance,
-          PERCENTILE_CONT(0.90) WITHIN GROUP (ORDER BY personality_performance_score) as p90_performance
-        FROM trading_personality_profiles 
-        WHERE primary_personality = $1 
-          AND user_id != $2
-          AND analysis_end_date >= NOW() - INTERVAL '30 days'
+        WITH latest AS (
+          SELECT DISTINCT ON (user_id) *
+          FROM trading_personality_profiles
+          WHERE user_id <> $2 AND analysis_end_date >= CURRENT_DATE - 30
+          ORDER BY user_id, analysis_end_date DESC
+        ), peers AS (
+          SELECT * FROM latest WHERE primary_personality = $1 AND personality_performance_score IS NOT NULL
+        ), stats AS (
+          SELECT COUNT(*) AS peer_count,
+            COUNT(*) FILTER (WHERE personality_performance_score < $3) AS users_below,
+            AVG(personality_performance_score) AS avg_performance_score,
+            AVG(avg_hold_time_minutes) AS avg_hold_time,
+            AVG(avg_trade_frequency_per_day) AS avg_frequency,
+            AVG(position_sizing_consistency) AS avg_consistency,
+            PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY personality_performance_score) AS median_performance,
+            PERCENTILE_CONT(0.75) WITHIN GROUP (ORDER BY personality_performance_score) AS p75_performance,
+            PERCENTILE_CONT(0.90) WITHIN GROUP (ORDER BY personality_performance_score) AS p90_performance
+          FROM peers
+        )
+        SELECT stats.*, top_group.* FROM stats CROSS JOIN LATERAL (
+          SELECT AVG(avg_hold_time_minutes) AS optimal_hold_time,
+            AVG(avg_trade_frequency_per_day) AS optimal_frequency,
+            AVG(position_sizing_consistency) AS optimal_consistency
+          FROM peers WHERE personality_performance_score >= stats.p75_performance
+        ) AS top_group
       `;
-
-      const peerStatsResult = await db.query(peerStatsQuery, [personalityType, userId]);
+      const peerStatsResult = await db.query(peerStatsQuery, [personalityType, userId, userProfile.personality_performance_score]);
       const peerStats = peerStatsResult.rows[0];
 
       if (!peerStats || parseInt(peerStats.peer_count) < 5) {
@@ -968,49 +966,8 @@ class TradingPersonalityService {
         };
       }
 
-      // Calculate user's percentile ranking
-      const percentileQuery = `
-        SELECT 
-          COUNT(*) as users_below,
-          (SELECT COUNT(*) FROM trading_personality_profiles 
-           WHERE primary_personality = $1 AND user_id != $2 AND analysis_end_date >= NOW() - INTERVAL '30 days') as total_users
-        FROM trading_personality_profiles 
-        WHERE primary_personality = $1 
-          AND user_id != $2 
-          AND personality_performance_score < $3
-          AND analysis_end_date >= NOW() - INTERVAL '30 days'
-      `;
-
-      const percentileResult = await db.query(percentileQuery, [
-        personalityType, 
-        userId, 
-        userProfile.personality_performance_score
-      ]);
-      
-      const userPercentile = Math.round(
-        (parseFloat(percentileResult.rows[0].users_below) / parseFloat(percentileResult.rows[0].total_users)) * 100
-      );
-
-      // Get top performer characteristics
-      const topPerformersQuery = `
-        SELECT 
-          AVG(avg_hold_time_minutes) as optimal_hold_time,
-          AVG(avg_trade_frequency_per_day) as optimal_frequency,
-          AVG(position_sizing_consistency) as optimal_consistency
-        FROM trading_personality_profiles 
-        WHERE primary_personality = $1 
-          AND user_id != $2
-          AND personality_performance_score >= $3
-          AND analysis_end_date >= NOW() - INTERVAL '30 days'
-      `;
-
-      const topPerformersResult = await db.query(topPerformersQuery, [
-        personalityType, 
-        userId, 
-        parseFloat(peerStats.p75_performance)
-      ]);
-      
-      const topPerformer = topPerformersResult.rows[0];
+      const userPercentile = Math.round(100 * Number(peerStats.users_below) / Number(peerStats.peer_count));
+      const topPerformer = peerStats;
 
       // Generate personalized recommendations based on peer comparison
       const recommendations = this.generatePeerComparisonRecommendations(
@@ -1099,7 +1056,7 @@ class TradingPersonalityService {
     // Hold time recommendations
     const userHoldTime = userProfile.avg_hold_time_minutes;
     const optimalHoldTime = parseFloat(topPerformer.optimal_hold_time);
-    const holdTimeDiff = Math.abs(userHoldTime - optimalHoldTime) / optimalHoldTime;
+    const holdTimeDiff = optimalHoldTime > 0 ? Math.abs(userHoldTime - optimalHoldTime) / optimalHoldTime : 0;
 
     if (holdTimeDiff > 0.3) {
       if (userHoldTime > optimalHoldTime) {
@@ -1118,9 +1075,9 @@ class TradingPersonalityService {
     }
 
     // Frequency recommendations
-    const userFreq = userProfile.avg_trade_frequency_per_day;
+    const userFreq = Number(userProfile.avg_trade_frequency_per_day);
     const optimalFreq = parseFloat(topPerformer.optimal_frequency);
-    const freqDiff = Math.abs(userFreq - optimalFreq) / optimalFreq;
+    const freqDiff = optimalFreq > 0 ? Math.abs(userFreq - optimalFreq) / optimalFreq : 0;
 
     if (freqDiff > 0.3) {
       if (userFreq > optimalFreq) {
@@ -1139,10 +1096,10 @@ class TradingPersonalityService {
     }
 
     // Consistency recommendations
-    const userConsistency = userProfile.position_sizing_consistency;
+    const userConsistency = parseFloat(userProfile.position_sizing_consistency);
     const optimalConsistency = parseFloat(topPerformer.optimal_consistency);
 
-    if (userConsistency < optimalConsistency - 0.1) {
+    if (Number.isFinite(userConsistency) && Number.isFinite(optimalConsistency) && userConsistency < optimalConsistency - 0.1) {
       recommendations.push({
         type: 'consistency',
         priority: 'high',
@@ -1155,45 +1112,29 @@ class TradingPersonalityService {
 
   // Store peer comparison data
   static async storePeerComparison(userId, comparisonData) {
-    const query = `
+    // A personality score is not a return, win rate or Sharpe ratio.
+    // Leave those fields unknown until measured values are available.
+    const result = await db.query(`
       INSERT INTO personality_peer_comparison (
         user_id, personality_type, peer_group_size, return_percentile,
         user_avg_return, peer_avg_return, user_sharpe_ratio, peer_avg_sharpe_ratio,
         user_win_rate, peer_avg_win_rate, comparison_date, peer_data_quality
       )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, CURRENT_DATE, $11)
-      ON CONFLICT (user_id, personality_type, comparison_date) 
+      VALUES ($1, $2, $3, $4, NULL, NULL, NULL, NULL, NULL, NULL, CURRENT_DATE, $5)
+      ON CONFLICT (user_id, personality_type, comparison_date)
       DO UPDATE SET
         peer_group_size = EXCLUDED.peer_group_size,
         return_percentile = EXCLUDED.return_percentile,
-        user_avg_return = EXCLUDED.user_avg_return,
-        peer_avg_return = EXCLUDED.peer_avg_return,
-        updated_at = CURRENT_TIMESTAMP
+        peer_data_quality = EXCLUDED.peer_data_quality
       RETURNING *
-    `;
-
-    // Calculate data quality score based on peer group size
-    const dataQuality = Math.min(1.0, comparisonData.peerGroupSize / 50); // Max quality at 50+ peers
-
-    const result = await db.query(query, [
-      userId,
-      comparisonData.personalityType,
-      comparisonData.peerGroupSize,
-      comparisonData.userPercentile,
-      comparisonData.userPerformanceScore,
-      comparisonData.peerAvgPerformanceScore,
-      0.5, // placeholder sharpe ratio
-      0.45, // placeholder peer sharpe ratio
-      0.6, // placeholder win rate
-      0.58, // placeholder peer win rate
-      dataQuality
-    ]);
-
+    `, [userId, comparisonData.personalityType, comparisonData.peerGroupSize,
+      comparisonData.userPercentile, Math.min(1, comparisonData.peerGroupSize / 50)]);
     return result.rows[0];
   }
 
   // Helper methods
   static calculateStandardDeviation(values) {
+    if (!values.length) return 0;
     const avg = values.reduce((a, b) => a + b, 0) / values.length;
     const squareDiffs = values.map(value => Math.pow(value - avg, 2));
     const avgSquareDiff = squareDiffs.reduce((a, b) => a + b, 0) / squareDiffs.length;
@@ -1214,6 +1155,7 @@ class TradingPersonalityService {
   }
 
   static calculateMomentumScore(trades) {
+    if (!trades.length) return 0;
     // Simplified momentum calculation based on trade timing and results
     let momentumTrades = 0;
     for (const trade of trades) {
@@ -1229,6 +1171,7 @@ class TradingPersonalityService {
   }
 
   static calculateMeanReversionScore(trades) {
+    if (!trades.length) return 0;
     // Simplified mean reversion calculation
     const winners = trades.filter(t => parseFloat(t.pnl) > 0);
     const winRate = winners.length / trades.length;
@@ -1239,9 +1182,9 @@ class TradingPersonalityService {
 
   static calculateDriftScore(current, previous) {
     const personalityDrift = current.primary_personality !== previous.primary_personality ? 0.5 : 0;
-    const holdTimeDrift = Math.abs(current.avg_hold_time_minutes - previous.avg_hold_time_minutes) / previous.avg_hold_time_minutes;
-    const frequencyDrift = Math.abs(current.avg_trade_frequency_per_day - previous.avg_trade_frequency_per_day) / previous.avg_trade_frequency_per_day;
-    
+    const holdTimeDrift = Math.abs(relativeChange(current.avg_hold_time_minutes, previous.avg_hold_time_minutes));
+    const frequencyDrift = Math.abs(relativeChange(current.avg_trade_frequency_per_day, previous.avg_trade_frequency_per_day));
+
     return Math.min(1, personalityDrift + holdTimeDrift * 0.3 + frequencyDrift * 0.2);
   }
 

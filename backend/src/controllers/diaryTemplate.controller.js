@@ -1,3 +1,4 @@
+const pagination = require('../utils/pagination');
 const DiaryTemplate = require('../models/DiaryTemplate');
 const { validate, schemas } = require('../middleware/validation');
 const logger = require('../utils/logger');
@@ -8,12 +9,12 @@ const logger = require('../utils/logger');
 const getTemplates = async (req, res) => {
   try {
     const userId = req.user.id;
-    const { entryType, page = 1, limit = 50 } = req.query;
+    const { entryType } = req.query;
 
-    const offset = (parseInt(page) - 1) * parseInt(limit);
+    const { page, limit, offset } = pagination(req.query, 50);
     const filters = {
       entryType,
-      limit: parseInt(limit),
+      limit,
       offset
     };
 
@@ -22,10 +23,10 @@ const getTemplates = async (req, res) => {
     res.json({
       templates: result.templates,
       pagination: {
-        page: parseInt(page),
-        limit: parseInt(limit),
+        page,
+        limit,
         total: result.total,
-        pages: Math.ceil(result.total / parseInt(limit))
+        pages: Math.ceil(result.total / limit)
       }
     });
   } catch (error) {

@@ -1304,7 +1304,7 @@ Please provide just the ticker symbol (like "AAPL" for Apple). If you don't know
     const targetDate = targetTime.toISOString().split('T')[0];
     
     // Create cache key
-    const cacheKey = `${symbolUpper}_${targetDate}_${targetTime.getTime()}_${windowMinutes}`;
+    const cacheKey = `ms_v2_${symbolUpper}_${targetDate}_${targetTime.getTime()}_${windowMinutes}`;
     
     // Check cache first
     const cached = await cache.get('ticks_around_time', cacheKey);
@@ -1313,48 +1313,76 @@ Please provide just the ticker symbol (like "AAPL" for Apple). If you don't know
     }
 
     try {
-      // Get all ticks for the day
-      const allTicks = await this.getTicks(symbol, targetDate, 10000, 0);
-      
-      if (!allTicks || !allTicks.t || allTicks.t.length === 0) {
-        throw new Error(`No tick data available for ${symbol} on ${targetDate}`);
-      }
+      const page_limit = 10000;
+      const first = await this.getTicks(symbol, targetDate, page_limit, 0);
+      if (!first?.t?.length) throw new Error(`No tick data available for ${symbol} on ${targetDate}`);
 
-      // Filter ticks within the time window
       const targetTimestamp = targetTime.getTime();
       const windowMs = windowMinutes * 60 * 1000;
       const startTime = targetTimestamp - windowMs;
       const endTime = targetTimestamp + windowMs;
-      
-      const filteredTicks = {
-        t: [],
-        p: [],
-        v: [],
-        c: [],
-        x: []
-      };
-      
-      for (let i = 0; i < allTicks.t.length; i++) {
-        const tickTime = allTicks.t[i] * 1000; // Convert to milliseconds
-        
-        if (tickTime >= startTime && tickTime <= endTime) {
-          filteredTicks.t.push(allTicks.t[i]);
-          filteredTicks.p.push(allTicks.p[i]);
-          filteredTicks.v.push(allTicks.v[i]);
-          if (allTicks.c && allTicks.c[i]) filteredTicks.c.push(allTicks.c[i]);
-          if (allTicks.x && allTicks.x[i]) filteredTicks.x.push(allTicks.x[i]);
+      const selected = [];
+      const size = first.t.length;
+      const total = Number(first.total);
+      const known = first.total != null && Number.isSafeInteger(total) && total >= size;
+      let partial = !known && size >= page_limit;
+
+      // Search timestamp-ordered pages in either direction. A late trade
+      // should not require downloading every earlier tick of a busy day.
+      // Keep both sides of an equal timestamp at a page boundary.
+      const direction = Math.sign(first.t[size - 1] - first.t[0]);
+      const collect = (page, offset) => {
+        for (let i = 0; i < page.t.length; i++) {
+          const time = Number(page.t[i]);
+          if (time >= startTime && time <= endTime) {
+            selected.push({ time, index: offset + i, price: page.p[i], volume: page.v?.[i] ?? 0,
+              conditions: page.c?.[i] ?? null, exchange: page.x?.[i] ?? null });
+          }
         }
+      };
+      const visit = async (low, high) => {
+        if (low > high) return;
+        const mid = Math.floor((low + high) / 2);
+        const offset = mid * size;
+        const page = await this.getTicks(symbol, targetDate, size, offset);
+        if (!page?.t?.length || page.t.length !== Math.min(size, total - offset)
+          || (page.skip != null && Number(page.skip) !== offset)) {
+          partial = true;
+          return;
+        }
+        const first_time = Number(page.t[0]);
+        const last_time = Number(page.t.at(-1));
+        const earlier = direction > 0 ? startTime <= first_time : endTime >= first_time;
+        const later = direction > 0 ? endTime >= last_time : startTime <= last_time;
+        if (!direction || earlier) await visit(low, mid - 1);
+        collect(page, offset);
+        if (!direction || later) await visit(mid + 1, high);
+      };
+      collect(first, 0);
+      const last_time = Number(first.t.at(-1));
+      if (known && total > size && (!direction || (direction > 0 ? endTime >= last_time : startTime <= last_time))) {
+        await visit(1, Math.ceil(total / size) - 1);
       }
-      
-      // Add metadata
-      filteredTicks.count = filteredTicks.t.length;
-      filteredTicks.symbol = symbolUpper;
-      filteredTicks.date = targetDate;
-      filteredTicks.targetTime = targetTimestamp;
-      filteredTicks.windowMinutes = windowMinutes;
-      
+
+      // The provider uses milliseconds. Preserve fractions of a second
+      // and the original order of distinct fills at the same millisecond.
+      selected.sort((a, b) => a.time - b.time || a.index - b.index);
+      const filteredTicks = {
+        t: selected.map(row => row.time / 1000),
+        p: selected.map(row => row.price),
+        v: selected.map(row => row.volume),
+        c: selected.map(row => row.conditions),
+        x: selected.map(row => row.exchange),
+        count: selected.length,
+        symbol: symbolUpper,
+        date: targetDate,
+        targetTime: targetTimestamp,
+        windowMinutes,
+        partial
+      };
+
       // Cache the result
-      await cache.set('ticks_around_time', cacheKey, filteredTicks);
+      if (!partial) await cache.set('ticks_around_time', cacheKey, filteredTicks);
 
       return filteredTicks;
     } catch (error) {

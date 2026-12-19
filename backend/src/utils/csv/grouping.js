@@ -127,10 +127,10 @@ function applyTradeGrouping(trades, settings) {
           // Calculate weighted average exit price if both have exit prices (do this before P&L calculation)
           if (trade.exitTime) {
             currentGroup.exitTime = trade.exitTime;
-            if (currentGroup.exitPrice && trade.exitPrice) {
+            if (currentGroup.exitPrice != null && trade.exitPrice != null) {
               const prevQuantity = addQuantity(currentGroup.quantity, -trade.quantity);
               currentGroup.exitPrice = ((currentGroup.exitPrice * prevQuantity) + (trade.exitPrice * trade.quantity)) / totalQuantity;
-            } else if (trade.exitPrice) {
+            } else if (trade.exitPrice != null) {
               currentGroup.exitPrice = trade.exitPrice;
             }
           }
@@ -149,7 +149,7 @@ function applyTradeGrouping(trades, settings) {
           // Recalculate P&L from combined entry/exit prices and total fees
           // This ensures consistency with the weighted average prices
           // Use the same calculation method as Trade.calculatePnL to ensure exact match
-          if (currentGroup.exitPrice && currentGroup.side && currentGroup.entryPrice && currentGroup.quantity > 0) {
+          if (currentGroup.exitPrice != null && currentGroup.side && currentGroup.entryPrice && currentGroup.quantity > 0) {
             // Determine multiplier using same logic as Trade.calculatePnL
             let multiplier;
             if (currentGroup.instrumentType === 'future') {
@@ -187,30 +187,9 @@ function applyTradeGrouping(trades, settings) {
             currentGroup.pnl = totalPnl;
             currentGroup.profitLoss = totalPnl;
 
-            // Recalculate PL% for open positions by summing entry values
-            // Calculate entry value from the grouped trade
-            let multiplier;
-            if (currentGroup.instrumentType === 'future') {
-              multiplier = currentGroup.pointValue || 1;
-            } else if (currentGroup.instrumentType === 'option') {
-              multiplier = currentGroup.contractSize || 100;
-            } else {
-              multiplier = 1;
-            }
-            const groupEntryValue = currentGroup.entryPrice * currentGroup.quantity * multiplier;
+            // The weighted entry above already includes the added trade.
+            const totalEntryValue = currentGroup.entryPrice * totalQuantity * getTradeValueMultiplier(currentGroup);
 
-            // Calculate entry value for the trade being added
-            let tradeMultiplier;
-            if (trade.instrumentType === 'future') {
-              tradeMultiplier = trade.pointValue || 1;
-            } else if (trade.instrumentType === 'option') {
-              tradeMultiplier = trade.contractSize || 100;
-            } else {
-              tradeMultiplier = 1;
-            }
-            const tradeEntryValue = trade.entryPrice * trade.quantity * tradeMultiplier;
-
-            const totalEntryValue = groupEntryValue + tradeEntryValue;
             if (totalEntryValue > 0) {
               currentGroup.pnlPercent = (totalPnl / totalEntryValue) * 100;
             } else {
@@ -516,6 +495,23 @@ function cloneTradeMetadata(trade) {
   };
 }
 
+// Parser previews must match the FIFO fees assigned when these fills are
+// saved. A partial exit pays its own costs plus the matched opening costs.
+function pricePartialExits(trade) {
+  const fills = trade.executions;
+  if (!fills.some(fill => fill?.action && executionHasExit(fill))) return;
+  const { annotatedExecutions } = computeTradePnl({
+    executions: fills, side: trade.side,
+    instrumentType: trade.instrument_type ?? trade.instrumentType,
+    pointValue: trade.point_value ?? trade.pointValue,
+    contractSize: trade.contract_size ?? trade.contractSize,
+    fallbackCommission: trade.commission, fallbackFees: trade.fees
+  });
+  for (const [i, fill] of annotatedExecutions.entries()) {
+    if (fill.realized_pnl != null) fills[i].pnl = fill.realized_pnl;
+  }
+}
+
 function finalizeRepairedTrade(trade, valueMultiplier) {
   if (!trade) return null;
 
@@ -551,6 +547,7 @@ function finalizeRepairedTrade(trade, valueMultiplier) {
       ? trade.exitValue - trade.entryValue - trade.totalFees
       : trade.entryValue - trade.exitValue - trade.totalFees;
     trade.pnlPercent = trade.entryValue > 0 ? (trade.pnl / trade.entryValue) * 100 : 0;
+    pricePartialExits(trade);
     trade.notes = trade.notes || `Round trip: ${trade.executions.length} executions`;
   } else {
     trade.exitPrice = null;
@@ -569,6 +566,9 @@ function finalizeRepairedTrade(trade, valueMultiplier) {
       fallbackFees: 0,
       timezone: 'UTC'
     });
+    for (const fill of engineResult.annotatedExecutions) {
+      if (fill.realized_pnl != null) fill.pnl = fill.realized_pnl;
+    }
     trade.executions = engineResult.annotatedExecutions;
     trade.executionData = engineResult.annotatedExecutions;
     trade.pnl = engineResult.aggregate.pnl ?? 0;
@@ -721,6 +721,7 @@ function repairTradeReversals(trades, diagnostics) {
       (position !== 0 && !isStoredOpen);
 
     if (!sawFlip && !sideMismatch && !quantityMismatch && !statusMismatch) {
+      pricePartialExits(trade);
       repairedTrades.push(trade);
       continue;
     }

@@ -1116,22 +1116,6 @@
               </div>
             </template>
 
-            <!-- Upcoming Earnings Section (Pro Only) -->
-            <template v-if="element.id === 'upcoming-earnings'">
-              <UpcomingEarningsSection
-                v-if="openTradeSymbols.length > 0 && isProUser"
-                :symbols="openTradeSymbols"
-              />
-            </template>
-
-            <!-- Trade News Section (Pro Only) -->
-            <template v-if="element.id === 'trade-news'">
-              <TradeNewsSection
-                v-if="openTradeSymbols.length > 0 && isProUser"
-                :symbols="openTradeSymbols"
-              />
-            </template>
-
             <!-- Key Metrics Cards -->
             <template v-if="element.id === 'key-metrics'">
               <!-- Skeleton while analytics loads -->
@@ -1587,13 +1571,7 @@
       </draggable>
         </div>
 
-        <!-- Right rail: News + Upcoming Earnings. Pro-gated and only shown
-             when the user has open positions to query. Sticky to the top of
-             the viewport on desktop with its own internal scroll so it stays
-             visible while the main dashboard scrolls. On mobile it collapses
-             to a regular block below the main column. Visibility is wired to
-             the `news-rail` section in the dashboardLayout so the user can
-             hide it from Customize. -->
+        <!-- Pro sidebar stacks below the dashboard on small screens. -->
         <aside
           v-if="showNewsRail"
           class="lg:w-80 xl:w-96 shrink-0"
@@ -2139,9 +2117,7 @@ const sectionDefinitions = [
   { id: 'win-rate-chart', title: 'Daily Win Rate & P/L Ratio Chart', category: 'charts', defaultVisible: false },
   { id: 'performance-tables', title: 'Performance by Symbol & Top Trades', category: 'tables', defaultVisible: false },
   { id: 'additional-stats', title: 'Additional Statistics', category: 'stats', defaultVisible: false },
-  { id: 'recent-trades', title: 'Recent Trades (standalone)', category: 'tables', defaultVisible: false },
-  { id: 'upcoming-earnings', title: 'Upcoming Earnings (standalone)', category: 'content', defaultVisible: false },
-  { id: 'trade-news', title: 'Trade News (standalone)', category: 'content', defaultVisible: false }
+  { id: 'recent-trades', title: 'Recent Trades (standalone)', category: 'tables', defaultVisible: false }
 ]
 
 const defaultDashboardLayout = sectionDefinitions.map(section => ({
@@ -2255,22 +2231,13 @@ async function fetchRecentTrades() {
 // Range label shown in HeroMetricsRibbon
 const heroRangeLabel = computed(() => getSelectedTimeRangeText())
 
-// News + Earnings live in a sticky right rail outside the draggable dashboard
-// flow. Shown when:
-//   1) The user toggled it visible in Customize (default: visible).
-//   2) They're Pro and have at least one open position to query.
-// In customize mode itself we keep rendering the rail wrapper even when
-// "hidden" so the user has a header to re-enable it.
 const newsRailSection = computed(
   () => dashboardLayout.value.find(s => s.id === 'news-rail')
 )
 const newsRailUserVisible = computed(() => newsRailSection.value?.visible !== false)
-const showNewsRail = computed(() => {
-  if (openTradeSymbols.value.length === 0) return false
-  if (!isProUser.value) return false
-  // While customizing, keep the rail mounted so the toggle/header is visible.
-  return newsRailUserVisible.value || isCustomizing.value
-})
+const showNewsRail = computed(() =>
+  isProUser.value && (newsRailUserVisible.value || isCustomizing.value)
+)
 // Customize mode is inline on the dashboard surface: users see a drag
 // handle + visibility toggle on each section, hidden sections render as
 // ghosted placeholders so they can be re-enabled in place.
@@ -2475,11 +2442,6 @@ function legacyReplacementHint(sectionId) {
   return null
 }
 
-// Legacy sections that have moved OUT of the draggable dashboard entirely.
-// News + Earnings now render in a sticky right rail. These sections should
-// always be hidden so users don't see duplicate Pro news/earnings blocks.
-const ALWAYS_HIDE_SECTIONS = ['upcoming-earnings', 'trade-news']
-
 function loadDashboardLayout() {
   if (userSettings.value?.dashboardLayout && Array.isArray(userSettings.value.dashboardLayout)) {
     const savedLayout = userSettings.value.dashboardLayout
@@ -2523,7 +2485,7 @@ function loadDashboardLayout() {
       const def = normalizedById.get(id)
       return !!def && def.visible !== false
     }
-    const legacyToHide = new Set(ALWAYS_HIDE_SECTIONS)
+    const legacyToHide = new Set()
     for (const newId of Object.keys(SECTION_REPLACES)) {
       if (newSectionVisible(newId)) {
         for (const legacyId of SECTION_REPLACES[newId]) {

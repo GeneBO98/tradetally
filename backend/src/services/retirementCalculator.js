@@ -139,36 +139,19 @@ function solveRequiredMonthlyContribution(params, targetBalance) {
   const withNoContribution = projectBalance({ ...params, monthly_contribution: 0 }).balance;
   if (withNoContribution >= target) return 0;
 
+  // Search whole cents. Rounding a continuous solution down can leave
+  // the projected balance below the goal, especially over many months.
   let low = 0;
-  let high = Math.max(100, toNumber(params.monthly_contribution));
-
-  while (
-    high < MAX_REQUIRED_MONTHLY_CONTRIBUTION
-    && projectBalance({ ...params, monthly_contribution: high }).balance < target
-  ) {
-    high *= 2;
+  let high = MAX_REQUIRED_MONTHLY_CONTRIBUTION * 100;
+  const reaches_target = cents =>
+    projectBalance({ ...params, monthly_contribution: cents / 100 }).balance >= target;
+  if (!reaches_target(high)) return null;
+  while (high - low > 1) {
+    const midpoint = Math.floor((low + high) / 2);
+    if (reaches_target(midpoint)) high = midpoint;
+    else low = midpoint;
   }
-
-  if (high >= MAX_REQUIRED_MONTHLY_CONTRIBUTION) {
-    const upperProjection = projectBalance({
-      ...params,
-      monthly_contribution: MAX_REQUIRED_MONTHLY_CONTRIBUTION
-    });
-    if (upperProjection.balance < target) return null;
-    high = MAX_REQUIRED_MONTHLY_CONTRIBUTION;
-  }
-
-  for (let iteration = 0; iteration < 70; iteration += 1) {
-    const midpoint = (low + high) / 2;
-    const result = projectBalance({ ...params, monthly_contribution: midpoint });
-    if (result.balance >= target) {
-      high = midpoint;
-    } else {
-      low = midpoint;
-    }
-  }
-
-  return round(high);
+  return high / 100;
 }
 
 function estimateGoalAge({
@@ -404,6 +387,9 @@ function calculateTimeWeightedReturn({
     dividendMap.set(date, (dividendMap.get(date) || 0) + Math.max(0, toNumber(dividend.total_amount ?? dividend.totalAmount)));
   }
 
+  const payments = [...dividendMap].sort(([a], [b]) => a.localeCompare(b));
+  let next_payment = 0;
+  const priced_components = new Set();
   const seriesCursors = new Map();
   const lastCloseBySymbol = new Map();
   let previousDate = null;
@@ -431,13 +417,18 @@ function calculateTimeWeightedReturn({
       if (!Number.isFinite(close)) continue;
       const value = component.shares * component.value_multiplier * close;
       currentValue += value;
-      if (
-        component.effective_date
-        && component.effective_date <= date
-        && (!previousDate || component.effective_date > previousDate)
-      ) {
+      // A holding enters the measured portfolio on the first date it
+      // can be valued, even if its price history starts after purchase.
+      if (!priced_components.has(component)) {
+        priced_components.add(component);
         externalFlow += value;
       }
+    }
+
+    // Consume each payment once, including those between trading days.
+    let dividend = 0;
+    while (next_payment < payments.length && payments[next_payment][0] <= date) {
+      dividend += payments[next_payment++][1];
     }
 
     if (currentValue <= 0) {
@@ -447,11 +438,6 @@ function calculateTimeWeightedReturn({
     }
 
     if (previousValue > 0) {
-      const dividend = [...dividendMap.entries()].reduce((sum, [paymentDate, amount]) => (
-        paymentDate <= date && (!previousDate || paymentDate > previousDate)
-          ? sum + amount
-          : sum
-      ), 0);
       const dailyReturn = ((currentValue + dividend - externalFlow) / previousValue) - 1;
       if (Number.isFinite(dailyReturn) && dailyReturn > -1) {
         chainedGrowth *= (1 + dailyReturn);

@@ -1,7 +1,39 @@
+const { resolveMultiplier, signedPriceMove } = require('../utils/excursionMetrics');
 const db = require('../config/database');
 const TierService = require('./tierService');
 const finnhub = require('../utils/finnhub');
 const AnalyticsCache = require('./analyticsCache');
+
+// Gross change in dollars for the actual position. A missing derivative
+// multiplier is unpriceable, not a one-share trade.
+function positionUnits(trade) {
+  const multiplier = resolveMultiplier(trade);
+  const quantity = Math.abs(Number(trade?.quantity));
+  return multiplier != null && Number.isFinite(quantity) && quantity > 0 ? quantity * multiplier : null;
+}
+
+function missedProfit(trade, analysis) {
+  if (!analysis || analysis.error) return null;
+  const units = positionUnits(trade);
+  const price = ['long', 'buy'].includes(trade.side)
+    ? analysis.maxPriceWithin24Hours : analysis.minPriceWithin24Hours;
+  const move = signedPriceMove(trade.exit_price, price, trade.side);
+  return units == null || move == null ? null : Math.max(0, move * units);
+}
+
+// Convert estimated additional dollars back into a move in quoted price.
+// The percentage of realized profit is not a percentage of the exit price.
+function estimatedMovement(trade, additionalProfit) {
+  const units = positionUnits(trade);
+  const price = Number(trade.exit_price);
+  const delta = units && Number.isFinite(price) ? additionalProfit / units : null;
+  return {
+    maxPriceWithin24Hours: delta == null ? null : price + delta,
+    minPriceWithin24Hours: delta == null ? null : price - delta,
+    priceDirection: 'estimated',
+    volatility: null
+  };
+}
 
 /**
  * Loss Aversion Analytics Service
@@ -149,11 +181,7 @@ class LossAversionAnalyticsService {
 
     // Calculate financial impact
     const financialImpact = await this.calculateFinancialImpact(
-      winners, 
-      losers, 
-      avgWinnerHoldTime, 
-      avgLoserHoldTime,
-      tradePatterns
+      winners, losers, tradePatterns, start, end
     );
 
     // Find worst performing symbol
@@ -228,6 +256,7 @@ class LossAversionAnalyticsService {
 
     for (const trade of trades) {
       const isWinner = parseFloat(trade.pnl) > 0;
+      const is_loser = parseFloat(trade.pnl) < 0;
       const holdTime = parseFloat(trade.hold_time_minutes);
       
       // Determine if trade was held appropriately
@@ -238,7 +267,7 @@ class LossAversionAnalyticsService {
         // Winner closed way too early
         isPremature = true;
         prematureExits++;
-      } else if (!isWinner && holdTime > avgLoserHoldTime * 1.5) {
+      } else if (is_loser && holdTime > avgLoserHoldTime * 1.5) {
         // Loser held way too long
         isExtended = true;
         extendedHolds++;
@@ -246,10 +275,10 @@ class LossAversionAnalyticsService {
 
       // Calculate exit quality score (0-1)
       let exitQualityScore = 0.5;
-      if (isWinner) {
+      if (isWinner && avgWinnerHoldTime > 0) {
         // For winners, longer hold = better (up to a point)
         exitQualityScore = Math.min(holdTime / (avgWinnerHoldTime * 1.2), 1.0);
-      } else {
+      } else if (is_loser && avgLoserHoldTime > 0) {
         // For losers, shorter hold = better
         exitQualityScore = Math.max(1.0 - (holdTime / (avgLoserHoldTime * 2)), 0.1);
       }
@@ -274,7 +303,7 @@ class LossAversionAnalyticsService {
   }
 
   // Calculate financial impact of loss aversion
-  static async calculateFinancialImpact(winners, losers, avgWinnerHoldTime, avgLoserHoldTime, tradePatterns) {
+  static async calculateFinancialImpact(winners, losers, tradePatterns, start, end) {
     // Calculate missed profits from early exits
     let missedProfitPotential = 0;
     const prematureWinners = tradePatterns.patterns.filter(p => p.isWinner && p.prematureExit);
@@ -299,17 +328,15 @@ class LossAversionAnalyticsService {
     const totalImpact = missedProfitPotential + unnecessaryLossExtension;
     
     // Estimate monthly cost (scale to 30 days)
-    const analysisDays = tradePatterns.patterns.length > 0 ? 
-      Math.max(1, Math.ceil((new Date(losers[losers.length - 1].exit_time) - new Date(winners[0].entry_time)) / (1000 * 60 * 60 * 24))) : 30;
+    const analysisDays = Math.max(1, Math.ceil((end - start) / 86_400_000));
     const estimatedMonthlyCost = (totalImpact / analysisDays) * 30;
 
-    // Calculate risk/reward ratios
-    const avgPlannedRiskReward = 2.0; // Assume standard 2:1 target
-    const actualRiskRewards = winners.map(w => {
-      const avgLoss = losers.reduce((sum, l) => sum + Math.abs(parseFloat(l.pnl)), 0) / losers.length;
-      return parseFloat(w.pnl) / avgLoss;
-    });
-    const avgActualRiskReward = actualRiskRewards.reduce((a, b) => a + b, 0) / actualRiskRewards.length;
+    // Both sets are nonempty at the call site. Their averages are
+    // independent of the order of wins and losses within the period.
+    const avgPlannedRiskReward = 2.0;
+    const avg_win = winners.reduce((sum, trade) => sum + Number(trade.pnl), 0) / winners.length;
+    const avg_loss = losers.reduce((sum, trade) => sum + Math.abs(Number(trade.pnl)), 0) / losers.length;
+    const avgActualRiskReward = avg_win / avg_loss;
 
     return {
       missedProfitPotential: Math.round(missedProfitPotential * 100) / 100,
@@ -335,7 +362,7 @@ class LossAversionAnalyticsService {
       
       if (parseFloat(trade.pnl) > 0) {
         symbolStats[trade.symbol].winners.push(parseFloat(trade.hold_time_minutes));
-      } else {
+      } else if (parseFloat(trade.pnl) < 0) {
         symbolStats[trade.symbol].losers.push(parseFloat(trade.hold_time_minutes));
       }
     }
@@ -349,6 +376,7 @@ class LossAversionAnalyticsService {
       if (stats.winners.length > 0 && stats.losers.length > 0) {
         const avgWinnerTime = stats.winners.reduce((a, b) => a + b, 0) / stats.winners.length;
         const avgLoserTime = stats.losers.reduce((a, b) => a + b, 0) / stats.losers.length;
+        if (!(avgWinnerTime > 0)) continue;
         const ratio = avgLoserTime / avgWinnerTime;
         
         symbolRatios[symbol] = ratio;
@@ -369,32 +397,24 @@ class LossAversionAnalyticsService {
 
   // Store individual trade patterns
   static async storeTradePatterns(userId, patterns) {
-    for (const pattern of patterns) {
-      const query = `
-        INSERT INTO trade_hold_patterns (
-          user_id, trade_id, is_winner, pnl,
-          hold_time_minutes, exit_quality_score,
-          premature_exit, extended_hold
-        )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-        ON CONFLICT (trade_id) DO UPDATE SET
-          exit_quality_score = EXCLUDED.exit_quality_score,
-          premature_exit = EXCLUDED.premature_exit,
-          extended_hold = EXCLUDED.extended_hold,
-          hold_time_minutes = EXCLUDED.hold_time_minutes
-      `;
-
-      await db.query(query, [
-        userId,
-        pattern.tradeId,
-        pattern.isWinner,
-        pattern.pnl,
-        pattern.holdTimeMinutes,
-        pattern.exitQualityScore,
-        pattern.prematureExit,
-        pattern.extendedHold
-      ]);
-    }
+    if (!patterns.length) return;
+    const rows = patterns.map(pattern => ({
+      trade_id: pattern.tradeId, is_winner: pattern.isWinner, pnl: pattern.pnl,
+      hold_time_minutes: pattern.holdTimeMinutes, exit_quality_score: pattern.exitQualityScore,
+      premature_exit: pattern.prematureExit, extended_hold: pattern.extendedHold
+    }));
+    await db.query(`
+      INSERT INTO trade_hold_patterns (user_id, trade_id, is_winner, pnl, hold_time_minutes,
+        exit_quality_score, premature_exit, extended_hold)
+      SELECT $1, trade_id, is_winner, pnl, hold_time_minutes, exit_quality_score, premature_exit, extended_hold
+      FROM jsonb_to_recordset($2::jsonb) AS p(trade_id uuid, is_winner boolean, pnl numeric,
+        hold_time_minutes integer, exit_quality_score numeric, premature_exit boolean, extended_hold boolean)
+      ORDER BY trade_id
+      ON CONFLICT (trade_id) DO UPDATE SET
+        is_winner = EXCLUDED.is_winner, pnl = EXCLUDED.pnl,
+        exit_quality_score = EXCLUDED.exit_quality_score, premature_exit = EXCLUDED.premature_exit,
+        extended_hold = EXCLUDED.extended_hold, hold_time_minutes = EXCLUDED.hold_time_minutes
+    `, [userId, JSON.stringify(rows)]);
   }
 
   // Analyze price history for trades that were closed too early
@@ -446,14 +466,14 @@ class LossAversionAnalyticsService {
         // Get the full trade details from database
         const tradeQuery = `
           SELECT id, symbol, entry_time, exit_time, entry_price, exit_price, 
-                 quantity, side, pnl, commission, fees
+                 quantity, side, pnl, commission, fees, instrument_type, point_value, contract_size, underlying_asset
           FROM trades 
           WHERE id = $1
         `;
         const tradeResult = await db.query(tradeQuery, [tradePattern.tradeId]);
         const trade = tradeResult.rows[0];
         
-        if (!trade) continue;
+        if (!trade || !(Number(trade.pnl) > 0) || positionUnits(trade) == null) continue;
         
         const exitTime = new Date(trade.exit_time);
         const entryTime = new Date(trade.entry_time);
@@ -482,30 +502,16 @@ class LossAversionAnalyticsService {
         const quantity = parseFloat(trade.quantity);
         const exitPrice = parseFloat(trade.exit_price);
         
-        // Dynamic profit calculation based on available price intervals
-        let potentialAdditionalProfit = {
-          optimal: 0
-        };
-        
-        // Calculate profit for each available time interval
-        Object.keys(priceAnalysis).forEach(key => {
-          if (key.startsWith('priceAfter') && priceAnalysis[key] !== undefined) {
-            const price = priceAnalysis[key];
-            if (trade.side === 'long') {
-              potentialAdditionalProfit[key] = (price - exitPrice) * quantity;
-            } else {
-              potentialAdditionalProfit[key] = (exitPrice - price) * quantity;
-            }
-          }
-        });
-        
-        // Calculate optimal profit based on max/min reached
-        if (trade.side === 'long') {
-          potentialAdditionalProfit.optimal = (priceAnalysis.maxPriceWithin24Hours - exitPrice) * quantity;
-        } else {
-          potentialAdditionalProfit.optimal = (exitPrice - priceAnalysis.minPriceWithin24Hours) * quantity;
+        const optimal = missedProfit(trade, priceAnalysis);
+        if (optimal == null) continue;
+        const potentialAdditionalProfit = { optimal };
+        const units = positionUnits(trade);
+        for (const [key, price] of Object.entries(priceAnalysis)) {
+          if (!key.startsWith('priceAfter')) continue;
+          const move = signedPriceMove(exitPrice, price, trade.side);
+          if (move != null) potentialAdditionalProfit[key] = move * units;
         }
-        
+
         // Add backward compatibility fields if they exist
         if (priceAnalysis.priceAfter1Hour !== undefined) {
           potentialAdditionalProfit.oneHour = potentialAdditionalProfit.priceAfter1Hour;
@@ -669,15 +675,15 @@ class LossAversionAnalyticsService {
       // Define checkpoints at strategic intervals
       if (lookforwardSeconds >= 3600) { // If looking ahead at least 1 hour
         const oneHourTime = startTime + 3600;
-        priceResults.priceAfter1Hour = this.findPriceAtTime(effectiveTimes, effectivePrices, oneHourTime) || exitPrice;
+        priceResults.priceAfter1Hour = this.findPriceAtTime(effectiveTimes, effectivePrices, oneHourTime) ?? exitPrice;
       }
       if (lookforwardSeconds >= 14400) { // If looking ahead at least 4 hours
         const fourHourTime = startTime + 14400;
-        priceResults.priceAfter4Hours = this.findPriceAtTime(effectiveTimes, effectivePrices, fourHourTime) || exitPrice;
+        priceResults.priceAfter4Hours = this.findPriceAtTime(effectiveTimes, effectivePrices, fourHourTime) ?? exitPrice;
       }
       if (lookforwardSeconds >= 86400) { // If looking ahead at least 1 day
         const oneDayTime = startTime + 86400;
-        priceResults.priceAfter1Day = this.findPriceAtTime(effectiveTimes, effectivePrices, oneDayTime) || exitPrice;
+        priceResults.priceAfter1Day = this.findPriceAtTime(effectiveTimes, effectivePrices, oneDayTime) ?? exitPrice;
       }
 
       // Use max/min only until the pullback point
@@ -690,10 +696,10 @@ class LossAversionAnalyticsService {
         ...priceResults,
         maxPriceWithin24Hours: maxPrice, // This is now relative to hold time
         minPriceWithin24Hours: minPrice,
-        maxPriceTime: effectiveTimes[maxPriceIndex],
-        minPriceTime: effectiveTimes[minPriceIndex],
+        maxPriceTime: effectiveTimes[maxPriceIndex] ?? startTime,
+        minPriceTime: effectiveTimes[minPriceIndex] ?? startTime,
         priceDirection: maxPrice > exitPrice ? 'up' : 'down',
-        volatility: ((maxPrice - minPrice) / exitPrice) * 100,
+        volatility: Number(exitPrice) === 0 ? null : ((maxPrice - minPrice) / Math.abs(exitPrice)) * 100,
         pullbackOccurred: pullbackTime !== null,
         pullbackTime: pullbackTime,
         analysisHorizon: analysisDescription,
@@ -721,7 +727,7 @@ class LossAversionAnalyticsService {
 
   // Analyze price movement BEFORE entry to find better entry opportunities
   // This looks back proportionally to hold time to see if waiting would have improved entry
-  static async analyzeBetterEntryPrice(symbol, entryPrice, entryTime, side, exitPrice = null, holdTimeMinutes = null) {
+  static async analyzeBetterEntryPrice(symbol, entryPrice, entryTime, side, exitPrice = null, holdTimeMinutes = null, trade = null) {
     try {
       // Determine lookback window based on hold time
       // Look back similar duration to what they held for
@@ -768,54 +774,26 @@ class LossAversionAnalyticsService {
         throw new Error(`No price data available for ${symbol}`);
       }
 
-      const prices = candles.c;
-      const times = candles.t;
-      const lows = candles.l;
-      const highs = candles.h;
-
-      // Find the best entry price in the lookback window
-      let bestEntryPrice;
-      let bestEntryTime;
-      let improvementPercent = 0;
-      let improvementDollar = 0;
-
-      if (side === 'long' || side === 'buy') {
-        // For long positions, best entry is the lowest price
-        const minPrice = Math.min(...lows);
-        const minIndex = lows.indexOf(minPrice);
-        bestEntryPrice = minPrice;
-        bestEntryTime = times[minIndex];
-
-        // Calculate improvement
-        improvementDollar = entryPrice - bestEntryPrice;
-        improvementPercent = (improvementDollar / entryPrice) * 100;
-      } else {
-        // For short positions, best entry is the highest price
-        const maxPrice = Math.max(...highs);
-        const maxIndex = highs.indexOf(maxPrice);
-        bestEntryPrice = maxPrice;
-        bestEntryTime = times[maxIndex];
-
-        // Calculate improvement
-        improvementDollar = bestEntryPrice - entryPrice;
-        improvementPercent = (improvementDollar / entryPrice) * 100;
-      }
-
-      // Calculate how much better the P&L would have been with better entry
-      let improvedPnL = null;
-      if (exitPrice) {
-        const quantity = 100; // Assume 100 shares for calculation
-        let actualPnL;
-        let betterPnL;
-
-        if (side === 'long' || side === 'buy') {
-          actualPnL = (exitPrice - entryPrice) * quantity;
-          betterPnL = (exitPrice - bestEntryPrice) * quantity;
-        } else {
-          actualPnL = (entryPrice - exitPrice) * quantity;
-          betterPnL = (bestEntryPrice - exitPrice) * quantity;
+      const long = side === 'long' || side === 'buy';
+      const prices = (long ? candles.l : candles.h) || candles.c;
+      let bestEntryPrice = entryPrice;
+      let bestEntryTime = entryTimestamp;
+      for (let i = 0; i < prices.length; i++) {
+        const price = Number(prices[i]);
+        const time = Number(candles.t[i]);
+        if (!(time >= startTime && time < entryTimestamp) || prices[i] == null || !Number.isFinite(price)) continue;
+        if (long ? price < bestEntryPrice : price > bestEntryPrice) {
+          bestEntryPrice = price;
+          bestEntryTime = time;
         }
-
+      }
+      const improvementDollar = Math.abs(entryPrice - bestEntryPrice);
+      const improvementPercent = entryPrice ? (improvementDollar / Math.abs(entryPrice)) * 100 : 0;
+      const units = trade ? positionUnits(trade) : null;
+      let improvedPnL = null;
+      if (Number.isFinite(exitPrice) && units != null) {
+        const actualPnL = signedPriceMove(entryPrice, exitPrice, side) * units;
+        const betterPnL = signedPriceMove(bestEntryPrice, exitPrice, side) * units;
         improvedPnL = {
           actual: actualPnL,
           withBetterEntry: betterPnL,
@@ -975,13 +953,13 @@ class LossAversionAnalyticsService {
 
   // Find prices until first major pullback (dynamic threshold)
   static findPricesUntilPullback(prices, times, exitPrice, side, pullbackThreshold = 0.10) {
-    let maxPrice = exitPrice;
-    let minPrice = exitPrice;
+    let maxPrice = Number(exitPrice);
+    let minPrice = Number(exitPrice);
     let pullbackTime = null;
     let effectiveEndIndex = prices.length - 1;
     
     for (let i = 0; i < prices.length; i++) {
-      const currentPrice = prices[i];
+      const currentPrice = Number(prices[i]);
       
       // Track running max/min
       if (currentPrice > maxPrice) maxPrice = currentPrice;
@@ -990,7 +968,7 @@ class LossAversionAnalyticsService {
       // Check for pullback based on trade direction and dynamic threshold
       let pullbackOccurred = false;
       
-      if (side === 'long') {
+      if (side === 'long' || side === 'buy') {
         // For long trades, check if price pulled back from the high
         if (maxPrice > exitPrice && currentPrice <= maxPrice * (1 - pullbackThreshold)) {
           pullbackOccurred = true;
@@ -1010,12 +988,13 @@ class LossAversionAnalyticsService {
     }
     
     // Return data only up to the pullback point
-    const effectivePrices = prices.slice(0, effectiveEndIndex + 1);
+    const effectivePrices = prices.slice(0, effectiveEndIndex + 1).map(Number);
     const effectiveTimes = times.slice(0, effectiveEndIndex + 1);
     
-    // Recalculate max/min for the effective period
-    const maxBeforePullback = Math.max(...effectivePrices);
-    const minBeforePullback = Math.min(...effectivePrices);
+    // The original exit is always available. A move entirely against
+    // the position cannot imply negative missed profit.
+    const maxBeforePullback = maxPrice;
+    const minBeforePullback = minPrice;
     
     return {
       effectivePrices,
@@ -1075,7 +1054,7 @@ class LossAversionAnalyticsService {
       
       const prices = candles.c;
       const volumes = candles.v;
-      const exitPrice = prices[prices.length - 1];
+      const exitPrice = Number(prices[prices.length - 1]);
       
       // Analyze technical indicators
       const signals = [];
@@ -1156,9 +1135,10 @@ class LossAversionAnalyticsService {
       }
       
       // Support/Resistance Analysis
-      if (supportResistance && supportResistance.levels) {
-        const nearestSupport = this.findNearestLevel(exitPrice, supportResistance.levels.filter(l => l < exitPrice));
-        const nearestResistance = this.findNearestLevel(exitPrice, supportResistance.levels.filter(l => l > exitPrice));
+      if (exitPrice > 0 && Array.isArray(supportResistance?.levels)) {
+        const levels = supportResistance.levels.map(Number).filter(level => Number.isFinite(level) && level > 0);
+        const nearestSupport = this.findNearestLevel(exitPrice, levels.filter(l => l < exitPrice));
+        const nearestResistance = this.findNearestLevel(exitPrice, levels.filter(l => l > exitPrice));
         
         if (side === 'long' && nearestResistance) {
           const distanceToResistance = ((nearestResistance - exitPrice) / exitPrice) * 100;
@@ -1176,6 +1156,7 @@ class LossAversionAnalyticsService {
       }
       
       // Generate overall recommendation
+      confidence = Math.min(1, Math.round(confidence * 100) / 100);
       let recommendation = 'neutral';
       if (confidence > 0.7) {
         recommendation = 'strong_hold_signal';
@@ -1191,7 +1172,7 @@ class LossAversionAnalyticsService {
       return {
         trend: overallSignal,
         signals,
-        confidence: Math.round(confidence * 100) / 100,
+        confidence,
         recommendation,
         technicalSummary: this.generateTechnicalSummary(signals, side)
       };
@@ -1280,7 +1261,8 @@ class LossAversionAnalyticsService {
 
   // Calculate Simple Moving Average
   static calculateSMA(prices) {
-    return prices.reduce((a, b) => a + b, 0) / prices.length;
+    if (!prices.length) return null;
+    return prices.reduce((sum, price) => sum + Number(price), 0) / prices.length;
   }
 
   // Generate exit recommendation based on indicators
@@ -1316,7 +1298,8 @@ class LossAversionAnalyticsService {
     } else if (indicators.recommendation === 'correct_exit') {
       return 'Exit timing was appropriate given market conditions';
     } else {
-      return `Price moved ${(priceMovement.volatility).toFixed(1)}% - consider using wider stops or trailing stops`;
+      if (!Number.isFinite(priceMovement.volatility)) return 'Price volatility unavailable';
+      return `Price moved ${priceMovement.volatility.toFixed(1)}% - consider using wider stops or trailing stops`;
     }
   }
 
@@ -1379,7 +1362,7 @@ class LossAversionAnalyticsService {
         t.exit_time,
         t.entry_price,
         t.exit_price,
-        t.quantity,
+        t.quantity, t.instrument_type, t.point_value, t.contract_size, t.underlying_asset,
         t.side,
         t.pnl,
         thp.hold_time_minutes,
@@ -1410,12 +1393,7 @@ class LossAversionAnalyticsService {
       // Note: Price movement data not persisted - using stored metrics for estimates
       missedOpportunityPercent: this.estimateMissedOpportunityPercent(row, latestMetrics),
       potentialAdditionalProfit: { optimal: this.estimatePotentialProfit(row, latestMetrics) },
-      priceMovement: {
-        maxPriceWithin24Hours: parseFloat(row.exit_price) * 1.05, // Estimate 5% higher than exit
-        minPriceWithin24Hours: parseFloat(row.exit_price) * 0.95, // Estimate 5% lower than exit
-        priceDirection: 'estimated',
-        volatility: 5.0
-      },
+      priceMovement: estimatedMovement(row, this.estimatePotentialProfit(row, latestMetrics)),
       recommendation: 'Estimates based on stored analysis - rerun for live price data'
     }));
 
@@ -1453,7 +1431,8 @@ class LossAversionAnalyticsService {
         priceHistoryAnalysis: {
           totalAnalyzed: exampleTrades.length,
           totalMissedProfit: parseFloat(latestMetrics.missed_profit_potential) || 0,
-          avgMissedProfitPercent: parseFloat(latestMetrics.avg_missed_profit_percent) || this.calculateAvgMissedProfitPercent(exampleTrades, latestMetrics),
+          avgMissedProfitPercent: latestMetrics.avg_missed_profit_percent != null
+            ? Number(latestMetrics.avg_missed_profit_percent) : this.calculateAvgMissedProfitPercent(exampleTrades),
           exampleTrades: exampleTrades
         }
       }
@@ -1461,75 +1440,31 @@ class LossAversionAnalyticsService {
   }
 
   // Calculate average missed profit percentage from stored data
-  static calculateAvgMissedProfitPercent(exampleTrades, latestMetrics) {
-    // If we have actual example trades with price data, calculate from them
-    if (exampleTrades && exampleTrades.length > 0) {
-      const validTrades = exampleTrades.filter(trade => 
-        trade.actualProfit && trade.potentialAdditionalProfit?.optimal
-      );
-      
-      if (validTrades.length > 0) {
-        const totalPercent = validTrades.reduce((sum, trade) => {
-          const actualProfit = parseFloat(trade.actualProfit);
-          const additionalProfit = parseFloat(trade.potentialAdditionalProfit.optimal);
-          return sum + ((additionalProfit / Math.abs(actualProfit)) * 100);
-        }, 0);
-        
-        return Math.round((totalPercent / validTrades.length) * 10) / 10;
-      }
+  static calculateAvgMissedProfitPercent(exampleTrades) {
+    let sum = 0;
+    let count = 0;
+    for (const trade of exampleTrades || []) {
+      const profit = Number(trade.actualProfit);
+      const additional = trade.potentialAdditionalProfit?.optimal;
+      if (!Number.isFinite(profit) || profit <= 0 || additional == null ||
+          !Number.isFinite(Number(additional)) || additional < 0) continue;
+      sum += Number(additional) / profit;
+      count++;
     }
-    
-    // Fallback: estimate from stored metrics
-    const missedProfitPotential = parseFloat(latestMetrics.missed_profit_potential) || 0;
-    const totalWinningTrades = parseInt(latestMetrics.total_winning_trades) || 0;
-    const prematureExits = parseInt(latestMetrics.premature_profit_exits) || 0;
-    
-    if (prematureExits > 0 && missedProfitPotential > 0) {
-      // Rough estimate: assume average missed percentage based on total missed profit
-      // This is less accurate but provides a reasonable estimate
-      const avgMissedProfitPerTrade = missedProfitPotential / prematureExits;
-      // Assume average actual profit per premature exit trade was around $50-100
-      const estimatedAvgActualProfit = Math.max(50, avgMissedProfitPerTrade * 2);
-      return Math.round((avgMissedProfitPerTrade / estimatedAvgActualProfit) * 100 * 10) / 10;
-    }
-    
-    return 0;
+    return count ? Math.round(1000 * sum / count) / 10 : 0;
   }
 
-  // Estimate missed opportunity percentage for a trade based on stored metrics
   static estimateMissedOpportunityPercent(tradeRow, latestMetrics) {
-    const missedProfitPotential = parseFloat(latestMetrics.missed_profit_potential) || 0;
-    const prematureExits = parseInt(latestMetrics.premature_profit_exits) || 1;
-    const actualProfit = parseFloat(tradeRow.pnl);
-    
-    if (prematureExits > 0 && missedProfitPotential > 0 && actualProfit > 0) {
-      // Calculate the estimated individual additional profit for this trade
-      const estimatedAdditionalProfit = this.estimatePotentialProfit(tradeRow, latestMetrics);
-      
-      // Calculate percentage based on individual estimated profit
-      return Math.round((estimatedAdditionalProfit / actualProfit) * 100 * 10) / 10;
-    }
-    
-    // Fallback: individualized default estimates
-    const exitQualityScore = parseFloat(tradeRow.exit_quality_score) || 0.5;
-    let basePercentage = 20; // Default 20%
-    
-    // Adjust based on exit quality
-    if (exitQualityScore < 0.3) basePercentage = 35; // Very premature
-    else if (exitQualityScore < 0.5) basePercentage = 25; // Moderately premature
-    else basePercentage = 15; // Less premature
-    
-    // Add trade ID-based variance to avoid identical values
-    const tradeIdVariance = (parseInt(tradeRow.trade_id) % 13) / 2; // 0-6.5 variance
-    basePercentage += tradeIdVariance;
-    
-    return Math.round(basePercentage * 10) / 10;
+    const actual = Number(tradeRow.pnl);
+    if (!(actual > 0)) return 0;
+    const additional = this.estimatePotentialProfit(tradeRow, latestMetrics);
+    return Math.round((additional / actual) * 1000) / 10;
   }
 
   // Estimate potential additional profit for a trade
   static estimatePotentialProfit(tradeRow, latestMetrics) {
     const missedProfitPotential = parseFloat(latestMetrics.missed_profit_potential) || 0;
-    const prematureExits = parseInt(latestMetrics.premature_profit_exits) || 1;
+    const prematureExits = parseInt(latestMetrics.premature_profit_exits) || 0;
     const actualProfit = parseFloat(tradeRow.pnl);
     
     if (prematureExits > 0 && missedProfitPotential > 0 && actualProfit > 0) {
@@ -1545,13 +1480,9 @@ class LossAversionAnalyticsService {
       else if (tradeValue < 20) multiplier -= 0.2; // Smaller trades
       
       // Factor 2: Exit quality score if available
-      const exitQualityScore = parseFloat(tradeRow.exit_quality_score) || 0.5;
+      const exitQualityScore = Number(tradeRow.exit_quality_score ?? 0.5);
       if (exitQualityScore < 0.3) multiplier += 0.4; // Very premature exits
       else if (exitQualityScore < 0.5) multiplier += 0.2; // Moderately premature exits
-      
-      // Factor 3: Add some variance based on trade ID to avoid identical values
-      const tradeIdVariance = (parseInt(tradeRow.trade_id) % 7) / 20; // 0-0.3 variance
-      multiplier += tradeIdVariance;
       
       // Ensure multiplier stays within reasonable bounds
       multiplier = Math.max(0.5, Math.min(2.0, multiplier));
@@ -1559,7 +1490,7 @@ class LossAversionAnalyticsService {
       return Math.round((baseMissedProfitPerTrade * multiplier) * 100) / 100;
     }
     
-    // Fallback: estimate based on trade size with variance
+    // Fallback: estimate based on trade size
     if (actualProfit > 0) {
       // Base percentage between 15-25% based on trade characteristics
       let percentage = 0.2; // Base 20%
@@ -1568,14 +1499,10 @@ class LossAversionAnalyticsService {
       if (actualProfit > 100) percentage = 0.25;
       else if (actualProfit < 20) percentage = 0.15;
       
-      // Add ID-based variance to avoid identical values
-      const tradeIdVariance = (parseInt(tradeRow.trade_id) % 11) / 100; // 0-0.1 variance
-      percentage += tradeIdVariance;
-      
       return Math.round(actualProfit * percentage * 100) / 100;
     }
     
-    return 10; // Minimal fallback
+    return 0;
   }
 
   // Get top missed trades by percentage of missed opportunity
@@ -1642,7 +1569,7 @@ class LossAversionAnalyticsService {
           t.exit_time,
           t.entry_price,
           t.exit_price,
-          t.quantity,
+          t.quantity, t.instrument_type, t.point_value, t.contract_size, t.underlying_asset,
           t.side,
           t.pnl,
           t.commission,
@@ -1659,6 +1586,7 @@ class LossAversionAnalyticsService {
           ${dateFilter}
           AND UPPER(t.symbol) NOT IN ('TEST', 'DEMO', 'EXAMPLE', 'XXX', 'UNKNOWN')
         ORDER BY t.exit_time DESC
+        LIMIT 50
       `;
 
       const tradesResult = await db.query(tradesQuery, queryParams);
@@ -1717,26 +1645,17 @@ class LossAversionAnalyticsService {
                 parseFloat(trade.hold_time_minutes)
               );
 
-              if (priceAnalysis && priceAnalysis.maxPriceWithin24Hours) {
-                const exitPrice = parseFloat(trade.exit_price);
-                const quantity = parseFloat(trade.quantity);
-                
-                if (trade.side === 'long') {
-                  actualMissedProfit = (priceAnalysis.maxPriceWithin24Hours - exitPrice) * quantity;
-                } else {
-                  actualMissedProfit = (exitPrice - priceAnalysis.minPriceWithin24Hours) * quantity;
-                }
-
-                if (actualMissedProfit > 0) {
-                  missedOpportunityPercent = (actualMissedProfit / parseFloat(trade.pnl)) * 100;
+              const measured = missedProfit(trade, priceAnalysis);
+              if (measured != null) {
+                // A measured zero must not be replaced with a positive estimate.
+                if (measured === 0) {
                   tradesWithPriceAnalysis++;
-                  
-                  missedOpportunityData = {
-                    priceAnalysis: priceAnalysis,
-                    actualMissedProfit: actualMissedProfit,
-                    hasRealPriceData: true
-                  };
+                  continue;
                 }
+                actualMissedProfit = measured;
+                missedOpportunityPercent = (measured / parseFloat(trade.pnl)) * 100;
+                tradesWithPriceAnalysis++;
+                missedOpportunityData = { priceAnalysis, actualMissedProfit, hasRealPriceData: true };
               }
 
               // Also analyze entry timing (with longer delay to respect rate limits)
@@ -1750,7 +1669,8 @@ class LossAversionAnalyticsService {
                   new Date(trade.entry_time),
                   trade.side,
                   parseFloat(trade.exit_price),
-                  parseFloat(trade.hold_time_minutes)
+                  parseFloat(trade.hold_time_minutes),
+                  trade
                 );
 
                 console.log(`[ENTRY TIMING] ${trade.symbol}: Entry analysis - ${entryAnalysis.improvementPercent}% improvement possible`);
@@ -1781,9 +1701,9 @@ class LossAversionAnalyticsService {
             } else {
               // Basic fallback calculation
               const actualProfit = parseFloat(trade.pnl);
-              const exitQuality = parseFloat(trade.exit_quality_score) || 0.5;
+              const exitQuality = Number(trade.exit_quality_score ?? 0.5);
               const basePercent = exitQuality < 0.5 ? 25 : 15;
-              missedOpportunityPercent = basePercent + (parseInt(trade.id) % 10);
+              missedOpportunityPercent = basePercent;
               actualMissedProfit = actualProfit * (missedOpportunityPercent / 100);
             }
 
@@ -1815,18 +1735,13 @@ class LossAversionAnalyticsService {
               side: trade.side,
               actualProfit: parseFloat(trade.pnl),
               holdTimeMinutes: holdTimeMinutes,
-              exitQualityScore: parseFloat(trade.exit_quality_score) || null,
-              prematureExit: trade.premature_exit || null,
+              exitQualityScore: trade.exit_quality_score == null ? null : Number(trade.exit_quality_score),
+              prematureExit: trade.premature_exit ?? null,
               missedOpportunityPercent: Math.round(missedOpportunityPercent * 10) / 10,
               potentialAdditionalProfit: {
                 optimal: Math.round(actualMissedProfit * 100) / 100
               },
-              priceMovement: missedOpportunityData.priceAnalysis || {
-                maxPriceWithin24Hours: parseFloat(trade.exit_price) * (1 + missedOpportunityPercent/100),
-                minPriceWithin24Hours: parseFloat(trade.exit_price) * (1 - missedOpportunityPercent/100),
-                priceDirection: 'estimated',
-                volatility: missedOpportunityPercent
-              },
+              priceMovement: missedOpportunityData.priceAnalysis || estimatedMovement(trade, actualMissedProfit),
               hasRealPriceData: missedOpportunityData.hasRealPriceData,
               entryAnalysis: missedOpportunityData.entryAnalysis || null,
               recommendation: this.generateMissedOpportunityRecommendation(missedOpportunityPercent, actualMissedProfit, parseFloat(trade.pnl))
@@ -1850,16 +1765,16 @@ class LossAversionAnalyticsService {
       // Return top trades up to the limit
       const topMissedTrades = analyzedTrades.slice(0, limit);
 
-      console.log(`Analyzed ${trades.length} trades, found ${analyzedTrades.length} with significant missed opportunities (${tradesWithPriceAnalysis} with real price data)`);
+      console.log(`Analyzed ${tradesToAnalyzeForPrice.length} trades, found ${analyzedTrades.length} with significant missed opportunities (${tradesWithPriceAnalysis} with real price data)`);
 
       const result = {
         topMissedTrades: topMissedTrades,
-        totalAnalyzed: trades.length,
+        totalAnalyzed: tradesToAnalyzeForPrice.length,
         totalEligibleTrades: analyzedTrades.length,
         totalMissedProfit: Math.round(totalMissedProfit * 100) / 100,
         avgMissedOpportunityPercent: Math.round(avgMissedOpportunityPercent * 10) / 10,
         tradesWithRealPriceData: tradesWithPriceAnalysis,
-        message: `Found ${topMissedTrades.length} trades with significant missed opportunities out of ${trades.length} analyzed`
+        message: `Found ${topMissedTrades.length} trades with significant missed opportunities out of ${tradesToAnalyzeForPrice.length} analyzed`
       };
 
       // Cache the result for 4 hours (since this is expensive to compute)

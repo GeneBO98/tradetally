@@ -13,6 +13,14 @@ const RATE_LIMITS = {
   }
 };
 
+// The daily key and reset instant must use the same clock and UTC boundary.
+function usageWindow() {
+  const tomorrow = new Date();
+  const today = tomorrow.toISOString().slice(0, 10);
+  tomorrow.setUTCHours(24, 0, 0, 0);
+  return { today, tomorrow };
+}
+
 class ApiUsageService {
   /**
    * Check if user can make API call based on their tier and current usage
@@ -107,17 +115,14 @@ class ApiUsageService {
    */
   static async trackApiCall(userId, endpointType) {
     try {
-      const today = new Date().toISOString().split('T')[0]; // YYYY-MM-DD
-      const tomorrow = new Date();
-      tomorrow.setDate(tomorrow.getDate() + 1);
-      tomorrow.setHours(0, 0, 0, 0);
-
+      const { today, tomorrow } = usageWindow();
       const query = `
         INSERT INTO api_usage_tracking (user_id, endpoint_type, call_count, usage_date, reset_at)
         VALUES ($1, $2, 1, $3, $4)
         ON CONFLICT (user_id, endpoint_type, usage_date)
         DO UPDATE SET
           call_count = api_usage_tracking.call_count + 1,
+          reset_at = EXCLUDED.reset_at,
           updated_at = CURRENT_TIMESTAMP
         RETURNING call_count, reset_at
       `;
@@ -168,7 +173,7 @@ class ApiUsageService {
    */
   static async getUserUsage(userId, endpointType) {
     try {
-      const today = new Date().toISOString().split('T')[0];
+      const { today, tomorrow } = usageWindow();
 
       const query = `
         SELECT call_count, reset_at
@@ -179,11 +184,6 @@ class ApiUsageService {
       const result = await db.query(query, [userId, endpointType, today]);
 
       if (result.rows.length === 0) {
-        // No usage yet today
-        const tomorrow = new Date();
-        tomorrow.setDate(tomorrow.getDate() + 1);
-        tomorrow.setHours(0, 0, 0, 0);
-
         return {
           callCount: 0,
           resetAt: tomorrow
@@ -226,7 +226,7 @@ class ApiUsageService {
       }
 
       // Free tier user - get actual usage
-      const today = new Date().toISOString().split('T')[0];
+      const { today, tomorrow } = usageWindow();
       const query = `
         SELECT endpoint_type, call_count, reset_at
         FROM api_usage_tracking
@@ -234,10 +234,6 @@ class ApiUsageService {
       `;
 
       const result = await db.query(query, [userId, today]);
-
-      const tomorrow = new Date();
-      tomorrow.setDate(tomorrow.getDate() + 1);
-      tomorrow.setHours(0, 0, 0, 0);
 
       const usage = {
         tier: userTier,
@@ -264,7 +260,7 @@ class ApiUsageService {
 
       // Fill in actual usage from database
       // Validate endpoint_type against known keys to prevent prototype pollution
-      const validEndpoints = new Set(Object.keys(usage.endpoints));
+      const validEndpoints = new Set(Object.keys(RATE_LIMITS.free));
       result.rows.forEach(row => {
         const endpointType = String(row.endpoint_type);
         if (validEndpoints.has(endpointType)) {
@@ -293,7 +289,7 @@ class ApiUsageService {
     try {
       // Delete records older than 7 days (for historical tracking if needed later)
       const sevenDaysAgo = new Date();
-      sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
+      sevenDaysAgo.setUTCDate(sevenDaysAgo.getUTCDate() - 7);
 
       const query = `
         DELETE FROM api_usage_tracking

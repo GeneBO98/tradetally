@@ -1,3 +1,4 @@
+const pagination = require('../utils/pagination');
 const { sendAIUnavailable } = require('../utils/aiErrorResponse');
 const Diary = require('../models/Diary');
 const { validate, schemas } = require('../middleware/validation');
@@ -22,8 +23,6 @@ const getEntries = async (req, res) => {
   try {
     const userId = req.user.id;
     const {
-      page = 1,
-      limit = 50,
       entryType,
       startDate,
       endDate,
@@ -32,9 +31,9 @@ const getEntries = async (req, res) => {
       search
     } = req.query;
 
-    const offset = (parseInt(page) - 1) * parseInt(limit);
+    const { page, limit, offset } = pagination(req.query, 50);
     const filters = {
-      limit: parseInt(limit),
+      limit,
       offset,
       entryType,
       startDate,
@@ -53,10 +52,10 @@ const getEntries = async (req, res) => {
     res.json({
       entries: result.entries,
       pagination: {
-        page: parseInt(page),
-        limit: parseInt(limit),
+        page,
+        limit,
         total: result.total,
-        pages: Math.ceil(result.total / parseInt(limit))
+        pages: Math.ceil(result.total / limit)
       }
     });
   } catch (error) {
@@ -561,8 +560,6 @@ const searchEntries = async (req, res) => {
     const userId = req.user.id;
     const {
       q: search,
-      page = 1,
-      limit = 20,
       entryType,
       marketBias,
       tags
@@ -573,10 +570,10 @@ const searchEntries = async (req, res) => {
       return res.status(400).json({ error: 'Search query must be at least 2 characters' });
     }
 
-    const offset = (parseInt(page) - 1) * parseInt(limit);
+    const { page, limit, offset } = pagination(req.query, 20);
     const filters = {
       search: searchStr.trim(),
-      limit: parseInt(limit),
+      limit,
       offset,
       entryType,
       marketBias
@@ -592,10 +589,10 @@ const searchEntries = async (req, res) => {
     res.json({
       entries: result.entries,
       pagination: {
-        page: parseInt(page),
-        limit: parseInt(limit),
+        page,
+        limit,
         total: result.total,
-        pages: Math.ceil(result.total / parseInt(limit))
+        pages: Math.ceil(result.total / limit)
       }
     });
   } catch (error) {

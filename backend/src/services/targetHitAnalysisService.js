@@ -3,10 +3,12 @@
  * Analyzes OHLCV data to determine which target (stop loss or take profit) was crossed first
  */
 
+const { addQuantity, quantitiesMatch } = require('../utils/tradeQuantity');
+const { closingFills } = require('./pnlEngine');
 const ChartService = require('./chartService');
 const logger = require('../utils/logger');
 
-const { getFuturesPointValue, extractUnderlyingFromFuturesSymbol } = require('../utils/futuresUtils');
+const { getFuturesPointValue, extractUnderlyingFromFuturesSymbol, resolveFuturesRoot } = require('../utils/futuresUtils');
 
 function serviceTradeMultiplier(trade) {
   const { symbol, instrument_type, point_value, contract_size } = trade;
@@ -14,7 +16,7 @@ function serviceTradeMultiplier(trade) {
   if (instrument_type === 'future' || (instrument_type !== 'option' && root)) {
     const stored = Number(point_value);
     return Number.isFinite(stored) && stored > 0
-      ? stored : getFuturesPointValue(root || trade.underlying_asset);
+      ? stored : getFuturesPointValue(trade.underlying_asset || resolveFuturesRoot(symbol));
   }
   return instrument_type === 'option' ? (parseFloat(contract_size) || 100) : 1;
 }
@@ -256,17 +258,16 @@ class TargetHitAnalysisService {
       take_profits: {}
     };
 
-    // Sort candles by time
-    const sortedCandles = [...candles].sort((a, b) => {
-      const timeA = typeof a.time === 'number' ? a.time : new Date(a.time).getTime() / 1000;
-      const timeB = typeof b.time === 'number' ? b.time : new Date(b.time).getTime() / 1000;
-      return timeA - timeB;
-    });
+    // Parse once per candle. Providers can return ISO, seconds or milliseconds.
+    const sortedCandles = candles.map(candle => {
+      const numeric = Number(candle.time);
+      const time = Number.isFinite(numeric)
+        ? (numeric < 1e12 ? numeric * 1000 : numeric) : Date.parse(candle.time);
+      return { candle, time };
+    }).filter(row => Number.isFinite(row.time)).sort((a, b) => a.time - b.time);
 
-    for (const candle of sortedCandles) {
-      const candleTime = typeof candle.time === 'number'
-        ? new Date(candle.time * 1000)
-        : new Date(candle.time);
+    for (const { candle, time } of sortedCandles) {
+      const candleTime = new Date(time);
 
       // Skip candles before entry
       if (candleTime < entryTime) continue;
@@ -642,42 +643,26 @@ class TargetHitAnalysisService {
 
   /**
    * Calculate management R for a trade
-   * Management R = Actual R - Planned R + SL Move Impact
+   * Management R = Actual R - Planned R
    *
    * The "Planned R" depends on which target was hit first (manual_target_hit_first):
    * - If SL Hit First: Planned R = -1 (the trade was supposed to stop out)
    * - If TP Hit First: Planned R = Target R (the trade was supposed to hit take profit)
    *
-   * SL Move Impact accounts for R saved by moving stop loss while remaining contracts are open.
+   * The actual outcome already includes the effect of stop moves.
    *
    * Examples:
    * - SL Hit First, Actual R = -2: Management R = -2 - (-1) = -1 (bad: lost more than planned)
    * - SL Hit First, Actual R = -0.5: Management R = -0.5 - (-1) = +0.5 (good: lost less than planned)
    * - TP Hit First, Actual R = 1.5, Target R = 2: Management R = 1.5 - 2 = -0.5 (bad: made less than planned)
    * - TP Hit First, Actual R = 3, Target R = 2: Management R = 3 - 2 = +1 (good: made more than planned)
-   * - SL moved after partial exit: Adds R saved on remaining position to management R
    *
    * @param {Object} trade - Trade with entry, exit, stop loss, take profit, and manual_target_hit_first
    * @returns {number|null} Management R value
    */
   static calculateManagementR(trade, options = {}) {
-    const {
-      entry_price,
-      exit_price,
-      stop_loss,
-      take_profit,
-      take_profit_targets,
-      risk_level_history,
-      manual_target_hit_first,
-      side,
-      quantity,
-      executions,
-      commission,
-      fees,
-      instrument_type,
-      point_value,
-      contract_size
-    } = trade;
+    const { entry_price, exit_price, stop_loss, manual_target_hit_first,
+      side, quantity, executions, commission, fees } = trade;
 
     // The configured dollar risk is a default. A valid current stop remains the
     // trade-specific source of truth for Management R.
@@ -710,261 +695,41 @@ class TargetHitAnalysisService {
     const risk = dollarRiskUnit ?? priceBasedRisk;
     if (risk <= 0) return null;
 
-    // Check if we have partial exits (multiple targets with shares)
-    const hasTargetsArray = take_profit_targets && Array.isArray(take_profit_targets) && take_profit_targets.length > 0;
-    const hasExecutions = executions && Array.isArray(executions) && executions.length > 0;
+    // Stored net P&L already includes all fills, partial exits and costs.
+    // Reconstruct the outcome only for older trades without a net result.
+    const net_pnl = parseFloat(trade.pnl);
+    const costs = (parseFloat(commission) || 0) + (parseFloat(fees) || 0);
+    if (Number.isFinite(net_pnl)) {
+      const risk_amount = risk * totalQty * serviceTradeMultiplier(trade);
+      if (!(risk_amount > 0)) return null;
+      const planned_r = this.calculatePlannedR(trade, risk, costs / risk_amount);
+      if (planned_r == null) return null;
+      return Math.round((net_pnl / risk_amount - planned_r) * 100) / 100;
+    }
 
-    // Determine which targets were ACTUALLY hit by checking executions
-    // A target is "hit" if there's an exit execution at or near that price
-    let hitTargetsContribution = 0;
-    let hitTargetsShares = 0;
-    let remainingExitContribution = 0; // R contribution from non-target exits
-    let remainingExitShares = 0;
-    let remainingRatio = 1;
-    let hasPartialExits = false;
-
-    if (hasTargetsArray && hasExecutions) {
-      // Get exit executions (opposite action from trade side)
-      const exitAction = isLong ? 'sell' : 'buy';
-      const exitExecs = executions.filter(e =>
-        (e.action === exitAction || e.type === exitAction) &&
-        parseFloat(e.price) > 0
-      );
-
-      logger.debug('[MANAGEMENT-R] Checking executions against targets:', {
-        exitAction,
-        exitExecCount: exitExecs.length,
-        targetCount: take_profit_targets.length
-      });
-
-      // Track which executions matched targets
-      const matchedExecIndices = new Set();
-
-      // Check each target to see if it was hit
-      for (const target of take_profit_targets) {
-        const tPrice = parseFloat(target.price);
-        const tShares = parseFloat(target.shares || target.quantity) || 0;
-
-        // Find execution that matches this target price (within $1 tolerance)
-        const matchingExecIdx = exitExecs.findIndex(e => Math.abs(parseFloat(e.price) - tPrice) < 1);
-
-        if (matchingExecIdx !== -1) {
-          matchedExecIndices.add(matchingExecIdx);
-          const tR = isLong ? (tPrice - entryPrice) / risk : (entryPrice - tPrice) / risk;
-          const contrib = tR * (tShares / totalQty);
-          hitTargetsContribution += contrib;
-          hitTargetsShares += tShares;
-
-          logger.debug('[MANAGEMENT-R] Target HIT:', {
-            price: tPrice,
-            shares: tShares,
-            R: tR.toFixed(4),
-            contribution: contrib.toFixed(4),
-            matchedExecPrice: exitExecs[matchingExecIdx].price
-          });
-        } else {
-          logger.debug('[MANAGEMENT-R] Target NOT HIT:', { price: tPrice, shares: tShares });
-        }
+    // A complete closing history gives the actual weighted price. If only
+    // part of the history is present, use the aggregate exit once. Planned
+    // target sizes are never evidence that those quantities actually filled.
+    let closed = 0;
+    let proceeds = 0;
+    if (Array.isArray(executions)) {
+      for (const fill of closingFills(executions, side)) {
+        closed = addQuantity(closed, fill.quantity);
+        proceeds += fill.price * fill.quantity;
       }
-
-      // Calculate R contribution from non-target exits (remaining position exits)
-      exitExecs.forEach((exec, idx) => {
-        if (!matchedExecIndices.has(idx)) {
-          const execPrice = parseFloat(exec.price);
-          const execQty = parseFloat(exec.quantity) || 0;
-          const execR = isLong ? (execPrice - entryPrice) / risk : (entryPrice - execPrice) / risk;
-          const contrib = execR * (execQty / totalQty);
-          remainingExitContribution += contrib;
-          remainingExitShares += execQty;
-
-          logger.debug('[MANAGEMENT-R] Non-target exit:', {
-            price: execPrice,
-            quantity: execQty,
-            R: execR.toFixed(4),
-            contribution: contrib.toFixed(4)
-          });
-        }
-      });
-
-      // Calculate remaining based on what wasn't hit
-      const remainingShares = totalQty - hitTargetsShares;
-      remainingRatio = remainingShares / totalQty;
-      hasPartialExits = hitTargetsShares > 0 && hitTargetsShares < totalQty;
-
-      logger.debug('[MANAGEMENT-R] Hit targets summary:', {
-        hitTargetsContribution: hitTargetsContribution.toFixed(4),
-        hitTargetsShares,
-        remainingExitContribution: remainingExitContribution.toFixed(4),
-        remainingExitShares,
-        remainingShares,
-        remainingRatio: remainingRatio.toFixed(4),
-        hasPartialExits
-      });
-    } else if (hasTargetsArray) {
-      // No executions - fall back to checking exit price against targets
-      // This is less accurate but better than nothing
-      for (const target of take_profit_targets) {
-        const tPrice = parseFloat(target.price);
-        const tShares = parseFloat(target.shares || target.quantity) || 0;
-
-        // Check if exit price passed this target
-        const wasHit = isLong ? exitPrice >= tPrice : exitPrice <= tPrice;
-
-        if (wasHit) {
-          const tR = isLong ? (tPrice - entryPrice) / risk : (entryPrice - tPrice) / risk;
-          const contrib = tR * (tShares / totalQty);
-          hitTargetsContribution += contrib;
-          hitTargetsShares += tShares;
-
-          logger.debug('[MANAGEMENT-R] Target HIT (by exit price):', {
-            price: tPrice,
-            shares: tShares,
-            R: tR.toFixed(4),
-            contribution: contrib.toFixed(4)
-          });
-        }
-      }
-
-      const remainingShares = totalQty - hitTargetsShares;
-      remainingRatio = remainingShares / totalQty;
-      hasPartialExits = hitTargetsShares > 0 && hitTargetsShares < totalQty;
-
-      logger.debug('[MANAGEMENT-R] Hit targets summary (from exit price):', {
-        hitTargetsContribution: hitTargetsContribution.toFixed(4),
-        hitTargetsShares,
-        remainingRatio: remainingRatio.toFixed(4),
-        hasPartialExits
-      });
     }
+    const actual_exit = closed > 0 && quantitiesMatch(closed, totalQty) ? proceeds / closed : exitPrice;
+    const actualR = (isLong ? actual_exit - entryPrice : entryPrice - actual_exit) / risk;
 
-    // Calculate actual R
-    // For partial exits, actual R = hit targets contribution + non-target exits contribution
-    // We use the actual execution prices, not the weighted average exit_price
-    let actualR;
-    if (hasPartialExits && remainingExitShares > 0) {
-      // Weighted actual R = all hit targets + actual non-target exit contributions
-      actualR = hitTargetsContribution + remainingExitContribution;
-      logger.debug('[MANAGEMENT-R] Weighted Actual R for partial exits:', {
-        hitTargetsContribution: hitTargetsContribution.toFixed(4),
-        remainingExitContribution: remainingExitContribution.toFixed(4),
-        actualR: actualR.toFixed(4)
-      });
-    } else if (hasPartialExits) {
-      // Partial exits but no remaining exit data - fall back to exit_price
-      const remainingExitR = isLong
-        ? (exitPrice - entryPrice) / risk
-        : (entryPrice - exitPrice) / risk;
-      actualR = hitTargetsContribution + (remainingExitR * remainingRatio);
-      logger.debug('[MANAGEMENT-R] Weighted Actual R (fallback to exit_price):', {
-        hitTargetsContribution: hitTargetsContribution.toFixed(4),
-        remainingExitR: remainingExitR.toFixed(4),
-        remainingRatio: remainingRatio.toFixed(4),
-        actualR: actualR.toFixed(4)
-      });
-    } else {
-      // No partial exits - use exit_price for entire position
-      const remainingExitR = isLong
-        ? (exitPrice - entryPrice) / risk
-        : (entryPrice - exitPrice) / risk;
-      actualR = remainingExitR;
-    }
-
-    // Adjust actual R for commission and fees
-    // Commission reduces your actual profit, so it reduces actual R
-    const totalCommission = Math.abs(parseFloat(commission || 0)) + Math.abs(parseFloat(fees || 0));
-    if (totalCommission > 0 && risk > 0 && totalQty > 0) {
-      const { symbol } = trade;
-      const isFutures = instrument_type === 'future' || Boolean(extractUnderlyingFromFuturesSymbol(symbol));
-      const multiplier = serviceTradeMultiplier(trade);
-      if (!(multiplier > 0)) return null;
-
-      const riskAmount = risk * totalQty * multiplier;
-      const commissionR = totalCommission / riskAmount;
-      actualR = actualR - commissionR;
-
-      logger.debug('[MANAGEMENT-R] Commission adjustment:', {
-        symbol,
-        isFutures,
-        totalCommission,
-        multiplier,
-        riskAmount,
-        commissionR: commissionR.toFixed(4),
-        actualRAfterCommission: actualR.toFixed(4)
-      });
-    }
-
-    let plannedR = null;
-
-    let managementR = null;
-
-    // Calculate commissionR for applying to both actual and planned scenarios
-    // This ensures apples-to-apples comparison (both net of commissions)
-    let commissionR = 0;
-    if (totalCommission > 0 && risk > 0 && totalQty > 0) {
-      const multiplier = serviceTradeMultiplier(trade);
-      if (!(multiplier > 0)) return null;
-
-      const riskAmount = risk * totalQty * multiplier;
-      commissionR = totalCommission / riskAmount;
-    }
-
-    if (manual_target_hit_first === 'stop_loss') {
-      // SL Hit First: Management R = Actual R (net) - Planned R (net)
-      //
-      // Both sides include commissions for apples-to-apples comparison.
-      // The ghost scenario (hitting SL) would also incur the same commissions.
-      //
-      // Planned R depends on whether there were partial exits:
-      // - No partial exits: Planned R = -1R - commissionR (full position would have stopped out)
-      // - With partial exits: Planned R = hit targets contribution + (remaining × -1R) - commissionR
-      //
-      // This measures how much better/worse you did compared to the planned stop out.
-      // Examples:
-      // - Entry 100, SL 90, Exit 102 (no partials): Actual R = +0.2, Planned R = -1, Management R = +1.2R
-      // - Entry 100, SL 90, Exit 90 (stopped exactly): Actual R = -1, Planned R = -1, Management R = 0R
-      // - Entry 100, SL 90, Exit 85 (slipped): Actual R = -1.5, Planned R = -1, Management R = -0.5R
-
-      plannedR = this.calculatePlannedR(trade, risk, commissionR);
-      if (plannedR === null) {
-        return null;
-      }
-
-      managementR = actualR - plannedR;
-
-      logger.debug('[MANAGEMENT-R] SL Hit First result:', {
-        actualR: actualR.toFixed(4),
-        plannedR: plannedR.toFixed(4),
-        managementR: managementR.toFixed(4)
-      });
-
-    } else if (manual_target_hit_first === 'take_profit') {
-      // TP Hit First: Management R = Actual R (net) - Weighted Target R (net)
-      // Both sides include commissions for apples-to-apples comparison.
-      // This measures how much better/worse you did vs your potential (all targets hit perfectly)
-      plannedR = this.calculatePlannedR(trade, risk, commissionR);
-      if (plannedR === null) return null;
-
-      // Use the already commission-adjusted actualR calculated earlier
-      managementR = actualR - plannedR;
-
-      logger.debug('[MANAGEMENT-R] TP Hit First:', {
-        actualR: actualR.toFixed(4),
-        plannedR: plannedR.toFixed(4),
-        commissionR: commissionR.toFixed(4),
-        managementR: managementR.toFixed(4)
-      });
-    }
-
-    logger.debug('[MANAGEMENT-R] Final calculation:', {
-      managementR: managementR !== null ? managementR.toFixed(4) : 'null'
-    });
-
-    return managementR !== null ? Math.round(managementR * 100) / 100 : null;
+    // The same costs apply to both outcomes, so they cancel when
+    // comparing the reconstructed gross result to the gross plan.
+    const planned_r = this.calculatePlannedR(trade, risk);
+    return planned_r == null ? null : Math.round((actualR - planned_r) * 100) / 100;
   }
 
   /**
    * Build normalized take profit targets with effective share allocation.
-   * Uses take_profit_targets as the source of truth when present.
+   * Older trades can store TP1 separately from the additional targets.
    */
   static getNormalizedTakeProfitTargets(trade) {
     const {
@@ -1009,11 +774,17 @@ class TargetHitAnalysisService {
       return [];
     }
 
-    const specifiedShares = targets.reduce((sum, target) => sum + (target.shares || 0), 0);
+    const specifiedShares = targets.reduce((sum, target) => addQuantity(sum, target.shares || 0), 0);
+    const primary = parseFloat(take_profit);
+    // If the array starts with TP1 or allocates the whole trade, it is
+    // complete. Otherwise the separate TP1 shares the unallocated size.
+    if (Number.isFinite(primary) && targets[0].price !== primary && specifiedShares < totalQty) {
+      targets.unshift({ id: 'primary', label: 'TP1', price: primary, shares: null, order: 0, status: 'pending' });
+    }
     const unspecifiedTargets = targets.filter(target => target.shares === null || target.shares === undefined);
-    const remainingShares = Math.max(0, totalQty - specifiedShares);
+    const remainingShares = Math.max(0, addQuantity(totalQty, -specifiedShares));
     const fallbackShare = unspecifiedTargets.length > 0
-      ? (remainingShares > 0 ? remainingShares / unspecifiedTargets.length : totalQty / targets.length)
+      ? remainingShares / unspecifiedTargets.length
       : 0;
 
     return targets.map(target => ({
@@ -1074,18 +845,30 @@ class TargetHitAnalysisService {
     }
 
     if (Array.isArray(executions) && executions.length > 0) {
-      const exitAction = isLong ? 'sell' : 'buy';
-      const exitExecs = executions.filter(execution =>
-        (execution.action === exitAction || execution.type === exitAction) &&
-        parseFloat(execution.price) > 0
-      );
+      // Allow price rounding up to half a tick. Consume only the actual
+      // quantity at the closest level, once per fill, capped by the plan.
+      const tolerance = (parseFloat(trade.tick_size) || 0.01) / 2;
       const matchedTargets = [];
-
-      for (const target of normalizedTargets) {
-        const matchingExec = exitExecs.find(execution => Math.abs(parseFloat(execution.price) - target.price) < 1);
-        if (matchingExec) {
-          matchedTargets.push(target);
+      const allocated = new Map();
+      let remaining = totalQty;
+      for (const fill of closingFills(executions, side)) {
+        if (remaining <= 0) break;
+        let closest = null;
+        let distance = Infinity;
+        for (const target of normalizedTargets) {
+          const difference = Math.abs(target.price - fill.price);
+          if (difference <= tolerance && difference < distance) {
+            distance = difference;
+            closest = target;
+          }
         }
+        if (!closest) continue;
+        const used = allocated.get(closest) || 0;
+        const shares = Math.min(remaining, fill.quantity, addQuantity(closest.shares, -used));
+        if (shares <= 0) continue;
+        allocated.set(closest, addQuantity(used, shares));
+        remaining = addQuantity(remaining, -shares);
+        matchedTargets.push({ ...closest, shares });
       }
 
       if (matchedTargets.length > 0) {
@@ -1128,7 +911,7 @@ class TargetHitAnalysisService {
    * @param {number} risk - Risk per share (entry - stop loss for long, or stop loss - entry for short)
    * @returns {number|null} Weighted average target R, or null if no targets set
    */
-  static calculateWeightedTargetR(trade, risk) {
+  static calculateWeightedTargetR(trade, risk, normalizedTargets = this.getNormalizedTakeProfitTargets(trade)) {
     const {
       entry_price,
       side
@@ -1136,8 +919,6 @@ class TargetHitAnalysisService {
 
     const entryPrice = parseFloat(entry_price);
     const isLong = side === 'long';
-    const normalizedTargets = this.getNormalizedTakeProfitTargets(trade);
-
     if (normalizedTargets.length === 0) {
       return null;
     }

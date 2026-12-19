@@ -2,7 +2,9 @@ const db = require('../config/database');
 const { fxUsd } = require('../utils/tradeFx');
 const { getUserTimezone } = require('../utils/timezone');
 
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
+// Incomplete imports may have an exit price without a realized result.
+const closedTradeSql = 'exit_price IS NOT NULL AND pnl IS NOT NULL';
 
 // DATE columns arrive from pg as 'YYYY-MM-DD' strings (see config/database.js).
 // new Date('YYYY-MM-DD') would anchor to UTC midnight, which the local-time
@@ -130,59 +132,28 @@ class YearWrappedService {
         return;
       }
 
-      const loginDates = result.rows.map(r => parseDateOnly(r.login_date));
-      const today = parseDateOnly(todayStr);
-      today.setHours(0, 0, 0, 0);
-
-      // Calculate current streak (consecutive days including today or yesterday)
+      // Compare calendar days. Local midnights can be 23 or 25 hours apart.
+      // The query already returns newest first, so both streaks need one pass.
+      const dayNumber = value => {
+        const date = parseDateOnly(value);
+        return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86400000;
+      };
+      const today = dayNumber(todayStr);
+      let previous = null;
+      let run = 0;
       let currentStreak = 0;
-      let checkDate = new Date(today);
-
-      // Check if user logged in today or yesterday to start counting
-      const mostRecentLogin = loginDates[0];
-      mostRecentLogin.setHours(0, 0, 0, 0);
-
-      const daysSinceLastLogin = Math.floor((today - mostRecentLogin) / (1000 * 60 * 60 * 24));
-
-      if (daysSinceLastLogin <= 1) {
-        checkDate = new Date(mostRecentLogin);
-
-        for (const loginDate of loginDates) {
-          loginDate.setHours(0, 0, 0, 0);
-
-          if (loginDate.getTime() === checkDate.getTime()) {
-            currentStreak++;
-            checkDate.setDate(checkDate.getDate() - 1);
-          } else if (loginDate.getTime() < checkDate.getTime()) {
-            break;
-          }
-        }
-      }
-
-      // Calculate longest streak ever
       let longestStreak = 0;
-      let tempStreak = 0;
-      let prevDate = null;
-
-      const sortedDates = [...loginDates].sort((a, b) => a - b);
-
-      for (const loginDate of sortedDates) {
-        loginDate.setHours(0, 0, 0, 0);
-
-        if (prevDate === null) {
-          tempStreak = 1;
-        } else {
-          const diffDays = Math.floor((loginDate - prevDate) / (1000 * 60 * 60 * 24));
-          if (diffDays === 1) {
-            tempStreak++;
-          } else {
-            longestStreak = Math.max(longestStreak, tempStreak);
-            tempStreak = 1;
-          }
-        }
-        prevDate = loginDate;
+      let current = true;
+      for (const row of result.rows) {
+        const day = dayNumber(row.login_date);
+        if (!Number.isFinite(day) || day > today || day === previous) continue;
+        const consecutive = previous == null ? today - day <= 1 : previous - day === 1;
+        current = current && consecutive;
+        run = consecutive ? run + 1 : 1;
+        if (current) currentStreak = run;
+        longestStreak = Math.max(longestStreak, run);
+        previous = day;
       }
-      longestStreak = Math.max(longestStreak, tempStreak);
 
       // Update gamification stats
       await db.query(`
@@ -222,7 +193,7 @@ class YearWrappedService {
         FROM trades
         WHERE user_id = $1
           AND EXTRACT(YEAR FROM trade_date) = $2
-          AND exit_price IS NOT NULL
+          AND ${closedTradeSql}
       `, [userId, wrappedYear]);
 
       if (parseInt(tradesCheck.rows[0].count, 10) === 0) {
@@ -281,7 +252,7 @@ class YearWrappedService {
       SELECT DISTINCT EXTRACT(YEAR FROM trade_date)::int AS year
       FROM trades
       WHERE user_id = $1
-        AND exit_price IS NOT NULL
+        AND ${closedTradeSql}
       ORDER BY year DESC
     `, [userId]);
 
@@ -479,15 +450,15 @@ class YearWrappedService {
         FROM trades
         WHERE user_id = $1
           AND EXTRACT(YEAR FROM trade_date) = $2
-          AND exit_price IS NOT NULL
+          AND ${closedTradeSql}
       `, [userId, year]),
       db.query(`
         SELECT ${usdPnl} as usd_pnl
         FROM trades
         WHERE user_id = $1
           AND EXTRACT(YEAR FROM trade_date) = $2
-          AND exit_price IS NOT NULL
-        ORDER BY trade_date ASC, exit_time ASC NULLS LAST, id ASC
+          AND ${closedTradeSql}
+        ORDER BY COALESCE(exit_time, trade_date::timestamp) ASC, id ASC
       `, [userId, year])
     ]);
 
@@ -562,7 +533,7 @@ class YearWrappedService {
         FROM trades
         WHERE user_id = $1
           AND EXTRACT(YEAR FROM trade_date) = $2
-          AND exit_price IS NOT NULL
+          AND ${closedTradeSql}
       )
       SELECT * FROM ranked_trades
       WHERE best_rank = 1 OR worst_rank = 1 OR (best_r_rank = 1 AND r_value IS NOT NULL)
@@ -622,7 +593,7 @@ class YearWrappedService {
       FROM trades
       WHERE user_id = $1
         AND EXTRACT(YEAR FROM trade_date) = $2
-        AND exit_price IS NOT NULL
+        AND ${closedTradeSql}
       GROUP BY symbol
       ORDER BY total_pnl DESC
       LIMIT 1
@@ -668,7 +639,7 @@ class YearWrappedService {
         FROM trades
         WHERE user_id = $1
           AND EXTRACT(YEAR FROM trade_date) = $2
-          AND exit_price IS NOT NULL
+          AND ${closedTradeSql}
         GROUP BY LOWER(COALESCE(side, 'long'))
       `, [userId, year]),
       db.query(`
@@ -684,7 +655,7 @@ class YearWrappedService {
         FROM trades
         WHERE user_id = $1
           AND EXTRACT(YEAR FROM trade_date) = $2
-          AND exit_price IS NOT NULL
+          AND ${closedTradeSql}
         GROUP BY LOWER(COALESCE(instrument_type, 'stock'))
         ORDER BY trade_count DESC
       `, [userId, year])
@@ -748,7 +719,7 @@ class YearWrappedService {
         FROM trades
         WHERE user_id = $1
           AND EXTRACT(YEAR FROM trade_date) = $2
-          AND exit_price IS NOT NULL
+          AND ${closedTradeSql}
           AND quality_grade IS NOT NULL
           AND quality_grade != ''
         GROUP BY UPPER(quality_grade)
@@ -814,7 +785,7 @@ class YearWrappedService {
         FROM trades
         WHERE user_id = $1
           AND EXTRACT(YEAR FROM trade_date) = $2
-          AND exit_price IS NOT NULL
+          AND ${closedTradeSql}
         GROUP BY day_of_week
         ORDER BY trade_count DESC
         LIMIT 1
@@ -828,7 +799,7 @@ class YearWrappedService {
         FROM trades
         WHERE user_id = $1
           AND EXTRACT(YEAR FROM trade_date) = $2
-          AND exit_price IS NOT NULL
+          AND ${closedTradeSql}
         GROUP BY day_of_week
         ORDER BY total_pnl DESC
         LIMIT 1
@@ -841,7 +812,7 @@ class YearWrappedService {
         FROM trades
         WHERE user_id = $1
           AND EXTRACT(YEAR FROM trade_date) = $2
-          AND exit_price IS NOT NULL
+          AND ${closedTradeSql}
           AND entry_time IS NOT NULL
         GROUP BY hour
         ORDER BY trade_count DESC
@@ -856,7 +827,7 @@ class YearWrappedService {
         FROM trades
         WHERE user_id = $1
           AND EXTRACT(YEAR FROM trade_date) = $2
-          AND exit_price IS NOT NULL
+          AND ${closedTradeSql}
           AND strategy IS NOT NULL
           AND strategy != ''
         GROUP BY strategy
@@ -872,7 +843,7 @@ class YearWrappedService {
         FROM trades
         WHERE user_id = $1
           AND EXTRACT(YEAR FROM trade_date) = $2
-          AND exit_price IS NOT NULL
+          AND ${closedTradeSql}
           AND setup IS NOT NULL
           AND setup != ''
         GROUP BY setup
@@ -886,7 +857,7 @@ class YearWrappedService {
         FROM trades
         WHERE user_id = $1
           AND EXTRACT(YEAR FROM trade_date) = $2
-          AND exit_price IS NOT NULL
+          AND ${closedTradeSql}
           AND entry_time IS NOT NULL
           AND exit_time IS NOT NULL
           AND exit_time >= entry_time
@@ -977,7 +948,7 @@ class YearWrappedService {
       FROM trades
       WHERE user_id = $1
         AND EXTRACT(YEAR FROM trade_date) = $2
-        AND exit_price IS NOT NULL
+        AND ${closedTradeSql}
       ORDER BY trade_date
     `, [userId, year]);
 
@@ -998,8 +969,8 @@ class YearWrappedService {
       FROM trades
       WHERE user_id = $1
         AND EXTRACT(YEAR FROM trade_date) = $2
-        AND exit_price IS NOT NULL
-      ORDER BY trade_date ASC, exit_time ASC NULLS LAST, id ASC
+        AND ${closedTradeSql}
+      ORDER BY COALESCE(exit_time, trade_date::timestamp) ASC, id ASC
     `, [userId, year]);
 
     const { longestWinStreak, longestLossStreak } = this.calculateTradeStreaks(tradeStreaksResult.rows);
@@ -1218,7 +1189,7 @@ class YearWrappedService {
       FROM trades
       WHERE user_id = $1
         AND EXTRACT(YEAR FROM trade_date) IN ($2, $3)
-        AND exit_price IS NOT NULL
+        AND ${closedTradeSql}
       GROUP BY year
       ORDER BY year
     `, [userId, prevYear, year]);
@@ -1295,7 +1266,7 @@ class YearWrappedService {
       FROM trades
       WHERE user_id = $1
         AND EXTRACT(YEAR FROM trade_date) = $2
-        AND exit_price IS NOT NULL
+        AND ${closedTradeSql}
       GROUP BY month
       ORDER BY month
     `, [userId, year]);

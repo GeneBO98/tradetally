@@ -3,6 +3,7 @@ const db = require('../config/database');
 // Leaderboards rank users against each other, so every amount has to be in
 // one currency before it is summed or compared.
 const { fxUsd } = require('../utils/tradeFx');
+const tradeMultiplierSql = require('../utils/tradeMultiplierSql');
 const TierService = require('./tierService');
 
 class LeaderboardService {
@@ -112,83 +113,49 @@ class LeaderboardService {
       ORDER BY score DESC
     `;
     
-    const result = await db.query(query);
+    const result = await db.query(query, leaderboard.period_type === 'custom'
+      ? [leaderboard.period_start, leaderboard.period_end] : []);
     return result.rows;
   }
   
   // Calculate best single trades
   static async calculateBestTrades(leaderboard) {
-    const participantFilter = await this.getParticipantFilter('u');
-    const query = `
-      SELECT 
-        t.user_id,
-        MAX(${fxUsd('pnl', 't')}) as score,
-        json_build_object(
-          'best_trade_pnl', MAX(${fxUsd('pnl', 't')}),
-          'best_trade_symbol', (
-            SELECT symbol FROM trades t2 
-            WHERE ${realTradeSql('t2')} AND t2.user_id = t.user_id AND ${fxUsd('pnl', 't2')} = MAX(${fxUsd('pnl', 't')})
-            LIMIT 1
-          ),
-          'best_trade_date', (
-            SELECT exit_time FROM trades t2 
-            WHERE ${realTradeSql('t2')} AND t2.user_id = t.user_id AND ${fxUsd('pnl', 't2')} = MAX(${fxUsd('pnl', 't')})
-            LIMIT 1
-          )
-        ) as metadata
-      FROM trades t
-      JOIN users u ON u.id = t.user_id
-      LEFT JOIN gamification_privacy gp ON gp.user_id = t.user_id
-      WHERE ${realTradeSql('t')} AND COALESCE(gp.show_on_leaderboards, true) = true
-        AND ${participantFilter}
-        AND t.exit_time IS NOT NULL
-        AND t.pnl IS NOT NULL
-        AND t.pnl > 0
-      GROUP BY t.user_id
-      ORDER BY score DESC
-    `;
-    
-    const result = await db.query(query);
-    return result.rows;
+    return this.calculateExtremeTrades(leaderboard, true);
   }
-  
-  // Calculate worst single trades
+
   static async calculateWorstTrades(leaderboard) {
+    return this.calculateExtremeTrades(leaderboard, false);
+  }
+
+  static async calculateExtremeTrades(leaderboard, best) {
     const participantFilter = await this.getParticipantFilter('u');
+    const dateFilter = this.getDateFilter(leaderboard);
+    const direction = best ? 'DESC' : 'ASC';
+    const prefix = best ? 'best_trade' : 'worst_trade';
+    // Keep the score, symbol and close time from one eligible row, even on ties.
     const query = `
-      SELECT 
-        t.user_id,
-        MIN(${fxUsd('pnl', 't')}) as score,
-        json_build_object(
-          'worst_trade_pnl', MIN(${fxUsd('pnl', 't')}),
-          'worst_trade_symbol', (
-            SELECT symbol FROM trades t2 
-            WHERE ${realTradeSql('t2')} AND t2.user_id = t.user_id AND ${fxUsd('pnl', 't2')} = MIN(${fxUsd('pnl', 't')})
-            LIMIT 1
-          ),
-          'worst_trade_date', (
-            SELECT exit_time FROM trades t2 
-            WHERE ${realTradeSql('t2')} AND t2.user_id = t.user_id AND ${fxUsd('pnl', 't2')} = MIN(${fxUsd('pnl', 't')})
-            LIMIT 1
-          )
-        ) as metadata
-      FROM trades t
-      JOIN users u ON u.id = t.user_id
-      LEFT JOIN gamification_privacy gp ON gp.user_id = t.user_id
-      WHERE ${realTradeSql('t')} AND COALESCE(gp.show_on_leaderboards, true) = true
-        AND ${participantFilter}
-        AND t.exit_time IS NOT NULL
-        AND t.pnl IS NOT NULL
-        AND t.pnl < 0
-      GROUP BY t.user_id
-      ORDER BY score ASC
+      SELECT user_id, score, json_build_object(
+        '${prefix}_pnl', score, '${prefix}_symbol', symbol, '${prefix}_date', exit_time
+      ) AS metadata
+      FROM (
+        SELECT DISTINCT ON (t.user_id) t.user_id, t.symbol, t.exit_time, ${fxUsd('pnl', 't')} AS score
+        FROM trades t
+        JOIN users u ON u.id = t.user_id
+        LEFT JOIN gamification_privacy gp ON gp.user_id = t.user_id
+        WHERE ${realTradeSql('t')} AND COALESCE(gp.show_on_leaderboards, true)
+          AND ${participantFilter} AND t.exit_time IS NOT NULL
+          AND t.pnl ${best ? '>' : '<'} 0
+          ${dateFilter}
+        ORDER BY t.user_id, score ${direction} NULLS LAST, t.exit_time, t.id
+      ) AS extremes
+      WHERE score IS NOT NULL
+      ORDER BY score ${direction}, user_id
     `;
-    
-    const result = await db.query(query);
+    const result = await db.query(query, leaderboard.period_type === 'custom'
+      ? [leaderboard.period_start, leaderboard.period_end] : []);
     return result.rows;
   }
-  
-  // Calculate revenge-free streaks
+
   static async calculateRevengeFreeStreaks(leaderboard) {
     const participantFilter = await this.getParticipantFilter('u');
     const query = `
@@ -243,7 +210,7 @@ class LeaderboardService {
         LEFT JOIN gamification_privacy gp ON gp.user_id = t.user_id
         WHERE ${realTradeSql('t')} AND COALESCE(gp.show_on_leaderboards, true) = true
           AND ${participantFilter}
-          AND t.exit_time IS NOT NULL
+          AND t.exit_time IS NOT NULL AND t.pnl IS NOT NULL
           ${dateFilter}
         GROUP BY t.user_id, DATE(t.exit_time)
       ),
@@ -279,7 +246,8 @@ class LeaderboardService {
       ORDER BY score DESC
     `;
     
-    const result = await db.query(query);
+    const result = await db.query(query, leaderboard.period_type === 'custom'
+      ? [leaderboard.period_start, leaderboard.period_end] : []);
     return result.rows;
   }
   
@@ -292,7 +260,7 @@ class LeaderboardService {
       WITH user_avg_position AS (
         SELECT 
           t.user_id,
-          AVG(ABS(t.quantity * t.entry_price)) as avg_position_size
+          AVG(ABS(t.quantity * ${fxUsd('entry_price', 't')} * ${tradeMultiplierSql('t')})) as avg_position_size
         FROM trades t
         JOIN users u ON u.id = t.user_id
         JOIN user_settings us ON us.user_id = t.user_id
@@ -300,6 +268,7 @@ class LeaderboardService {
         WHERE ${realTradeSql('t')} AND gp.show_on_leaderboards = true
           AND ${participantFilter}
           AND t.exit_time IS NOT NULL
+          AND t.pnl IS NOT NULL
           AND t.quantity IS NOT NULL
           AND t.entry_price IS NOT NULL
           ${dateFilter}
@@ -313,7 +282,7 @@ class LeaderboardService {
           -- Calculate risk adherence based on position sizing consistency
           -- Use 2% of average position size as risk threshold
           COUNT(CASE 
-            WHEN ABS(t.pnl) <= (uap.avg_position_size * 0.02) 
+            WHEN ABS(${fxUsd('pnl', 't')}) <= (uap.avg_position_size * 0.02)
             THEN 1 
           END) as within_risk_trades
         FROM trades t
@@ -324,6 +293,7 @@ class LeaderboardService {
         WHERE ${realTradeSql('t')} AND gp.show_on_leaderboards = true
           AND ${participantFilter}
           AND t.exit_time IS NOT NULL
+          AND t.pnl IS NOT NULL
           AND t.quantity IS NOT NULL
           AND t.entry_price IS NOT NULL
           ${dateFilter}
@@ -343,15 +313,14 @@ class LeaderboardService {
       ORDER BY score DESC
     `;
     
-    const result = await db.query(query);
+    const result = await db.query(query, leaderboard.period_type === 'custom'
+      ? [leaderboard.period_start, leaderboard.period_end] : []);
     return result.rows;
   }
   
   // Calculate achievement points
   static async calculateAchievementPoints(leaderboard) {
     const participantFilter = await this.getParticipantFilter('u');
-    const dateFilter = this.getDateFilter(leaderboard);
-    
     const query = `
       SELECT 
         gs.user_id,
@@ -388,7 +357,7 @@ class LeaderboardService {
         return "AND t.exit_time >= date_trunc('month', CURRENT_DATE)";
         
       case 'custom':
-        return `AND t.exit_time >= '${leaderboard.period_start}' AND t.exit_time <= '${leaderboard.period_end}'`;
+        return 'AND t.exit_time >= $1 AND t.exit_time <= $2';
         
       default:
         return ""; // all time
@@ -625,13 +594,13 @@ class LeaderboardService {
       
       // Volume filters go in HAVING clause (after grouping)
       if (minVolume !== undefined && minVolume !== null) {
-        havingConditions.push(`AVG(ABS(t.quantity * ${fxUsd('entry_price', 't')})) >= $${paramIndex}`);
+        havingConditions.push(`AVG(ABS(t.quantity * ${fxUsd('entry_price', 't')} * ${tradeMultiplierSql('t')})) >= $${paramIndex}`);
         queryParams.push(parseFloat(minVolume));
         paramIndex++;
       }
       
       if (maxVolume !== undefined && maxVolume !== null) {
-        havingConditions.push(`AVG(ABS(t.quantity * ${fxUsd('entry_price', 't')})) <= $${paramIndex}`);
+        havingConditions.push(`AVG(ABS(t.quantity * ${fxUsd('entry_price', 't')} * ${tradeMultiplierSql('t')})) <= $${paramIndex}`);
         queryParams.push(parseFloat(maxVolume));
         paramIndex++;
       }
@@ -689,90 +658,7 @@ class LeaderboardService {
         }
       }
 
-      const participantFilter = await this.getParticipantFilter('u');
-      const { strategy, minVolume, maxVolume, minPnl, maxPnl } = filters;
-      
-      console.log('Getting filtered rankings with filters:', filters);
-      
-      // Build dynamic WHERE and HAVING conditions for filtering users
-      let whereConditions = [];
-      let havingConditions = [];
-      let queryParams = [];
-      let paramIndex = 1;
-      
-      // Strategy filter goes in WHERE clause (before grouping)
-      if (strategy && strategy !== 'all') {
-        whereConditions.push(`t.strategy = $${paramIndex}`);
-        queryParams.push(strategy);
-        paramIndex++;
-      }
-      
-      // Volume filters go in HAVING clause (after grouping)
-      if (minVolume !== undefined && minVolume !== null) {
-        havingConditions.push(`AVG(ABS(t.quantity * ${fxUsd('entry_price', 't')})) >= $${paramIndex}`);
-        queryParams.push(parseFloat(minVolume));
-        paramIndex++;
-      }
-      
-      if (maxVolume !== undefined && maxVolume !== null) {
-        havingConditions.push(`AVG(ABS(t.quantity * ${fxUsd('entry_price', 't')})) <= $${paramIndex}`);
-        queryParams.push(parseFloat(maxVolume));
-        paramIndex++;
-      }
-      
-      // P&L filters go in HAVING clause (after grouping)
-      if (minPnl !== undefined && minPnl !== null) {
-        havingConditions.push(`AVG(${fxUsd('pnl', 't')}) >= $${paramIndex}`);
-        queryParams.push(parseFloat(minPnl));
-        paramIndex++;
-      }
-      
-      if (maxPnl !== undefined && maxPnl !== null) {
-        havingConditions.push(`AVG(${fxUsd('pnl', 't')}) <= $${paramIndex}`);
-        queryParams.push(parseFloat(maxPnl));
-        paramIndex++;
-      }
-      
-      // If no valid filters, return empty results
-      if (whereConditions.length === 0 && havingConditions.length === 0) {
-        return [];
-      }
-      
-      // Build the WHERE clause
-      let whereClause = `t.user_id IN (
-        SELECT DISTINCT user_id 
-        FROM leaderboard_entries le
-        JOIN users u ON u.id = le.user_id
-        WHERE DATE(recorded_at) = CURRENT_DATE
-          AND ${participantFilter}
-      )`;
-      
-      if (whereConditions.length > 0) {
-        whereClause += ` AND ${whereConditions.join(' AND ')}`;
-      }
-      
-      // Build the HAVING clause
-      let havingClause = 'COUNT(*) >= 1'; // Minimum trade requirement
-      if (havingConditions.length > 0) {
-        havingClause = `${havingClause} AND ${havingConditions.join(' AND ')}`;
-      }
-      
-      // Get list of users that match the filter criteria
-      const userFilterQuery = `
-        SELECT DISTINCT t.user_id
-        FROM trades t
-        JOIN users u ON u.id = t.user_id
-        WHERE ${realTradeSql('t')} AND ${whereClause}
-          AND ${participantFilter}
-        GROUP BY t.user_id
-        HAVING ${havingClause}
-      `;
-      
-      const filteredUsersResult = await db.query(userFilterQuery, queryParams);
-      const filteredUserIds = filteredUsersResult.rows.map(row => row.user_id);
-      
-      console.log(`Found ${filteredUserIds.length} users matching filter criteria`);
-      
+      const filteredUserIds = await this.getFilteredUserIds(filters);
       if (filteredUserIds.length === 0) {
         return [];
       }
@@ -786,10 +672,10 @@ class LeaderboardService {
             l.name,
             l.period_type,
             le.user_id,
-            le.rank as original_rank,
+            COUNT(*) OVER (PARTITION BY l.id) AS total_participants,
             le.score,
             le.metadata,
-            ROW_NUMBER() OVER (PARTITION BY l.id ORDER BY le.score DESC) as filtered_rank
+            ROW_NUMBER() OVER (PARTITION BY l.id ORDER BY le.rank, le.user_id) as filtered_rank
           FROM leaderboard_entries le
           JOIN leaderboards l ON l.id = le.leaderboard_id
           WHERE le.user_id = ANY($1::uuid[])
@@ -800,13 +686,10 @@ class LeaderboardService {
           fr.key,
           fr.name,
           fr.period_type,
-          CASE 
-            WHEN fr.user_id = $2 THEN fr.filtered_rank
-            ELSE fr.original_rank
-          END as rank,
+          fr.filtered_rank AS rank,
           fr.score,
           fr.metadata,
-          COUNT(*) OVER (PARTITION BY fr.key) as total_participants
+          fr.total_participants
         FROM filtered_rankings fr
         WHERE fr.user_id = $2
         UNION ALL
@@ -884,7 +767,7 @@ class LeaderboardService {
         FROM (
           SELECT 
             t.user_id,
-            AVG(ABS(t.quantity * t.entry_price)) as avg_volume
+            AVG(ABS(t.quantity * ${fxUsd('entry_price', 't')} * ${tradeMultiplierSql('t')})) as avg_volume
           FROM trades t
           JOIN users u ON u.id = t.user_id
           WHERE ${realTradeSql('t')} AND t.user_id IN (
@@ -1119,7 +1002,8 @@ class LeaderboardService {
       ORDER BY score DESC
     `;
     
-    const result = await db.query(query);
+    const result = await db.query(query, leaderboard.period_type === 'custom'
+      ? [leaderboard.period_start, leaderboard.period_end] : []);
     return result.rows;
   }
 }

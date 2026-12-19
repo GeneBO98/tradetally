@@ -1,3 +1,4 @@
+const tradeMultiplierSql = require('../utils/tradeMultiplierSql');
 /**
  * Account Model
  * Handles brokerage account management and cashflow calculations
@@ -23,7 +24,7 @@ END`;
 const futuresGrossPnlSql = `COALESCE(
   pnl + COALESCE(commission, 0) + COALESCE(fees, 0),
   (CASE WHEN side IN ('long', 'buy') THEN exit_price - entry_price
-        ELSE entry_price - exit_price END) * quantity * COALESCE(point_value, 1)
+        ELSE entry_price - exit_price END) * quantity * ${tradeMultiplierSql('trades')}
 )`;
 
 class Account {

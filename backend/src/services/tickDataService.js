@@ -3,46 +3,42 @@ const finnhub = require('../utils/finnhub');
 
 class TickDataService {
   
-  // Store tick data in database
-  async storeTicks(symbol, date, ticks) {
-    try {
-      // Insert tick data
-      for (let i = 0; i < ticks.t.length; i++) {
-        const timestamp = ticks.t[i];
-        const price = ticks.p[i];
-        const volume = ticks.v[i] || null;
-        const conditions = ticks.c && ticks.c[i] ? ticks.c[i] : null;
-        const exchange = ticks.x && ticks.x[i] ? ticks.x[i] : null;
-        
-        await db.query(`
-          INSERT INTO tick_data (symbol, date, timestamp, price, volume, conditions, exchange)
-          VALUES ($1, $2, $3, $4, $5, $6, $7)
-          ON CONFLICT (symbol, timestamp) DO UPDATE SET
-            price = EXCLUDED.price,
-            volume = EXCLUDED.volume,
-            conditions = EXCLUDED.conditions,
-            exchange = EXCLUDED.exchange,
-            updated_at = CURRENT_TIMESTAMP
-        `, [symbol, date, timestamp, price, volume, conditions, exchange]);
-      }
-      
-      // Update cache record
-      await db.query(`
-        INSERT INTO tick_data_cache (symbol, date, start_timestamp, end_timestamp, tick_count)
-        VALUES ($1, $2, $3, $4, $5)
-        ON CONFLICT (symbol, date, start_timestamp, end_timestamp) DO UPDATE SET
-          tick_count = EXCLUDED.tick_count,
-          fetched_at = CURRENT_TIMESTAMP,
-          expires_at = CURRENT_TIMESTAMP + INTERVAL '24 hours'
-      `, [symbol, date, ticks.t[0], ticks.t[ticks.t.length - 1], ticks.t.length]);
-      
-      return true;
-    } catch (error) {
-      console.error('Error storing tick data:', error);
-      throw error;
-    }
+  // Cache keys use integer milliseconds so adjacent ticks in the same
+  // second survive a round trip. Legacy second-based keys expire normally.
+  async storeTicks(symbol, date, ticks, start_ms, end_ms) {
+    if (!ticks.t.length || ticks.partial) return false;
+    const rows = ticks.t.map((time, i) => ({
+      timestamp: Math.round(time * 1000),
+      price: Number(ticks.p[i]),
+      volume: Number(ticks.v?.[i] ?? 0),
+      conditions: ticks.c?.[i] == null ? null : [ticks.c[i]].flat(),
+      exchange: ticks.x?.[i] ?? null
+    }));
+    // The cache schema permits one price per timestamp and integer volume.
+    // Keep the provider's complete in-memory window if that would lose data.
+    if (new Set(rows.map(row => row.timestamp)).size !== rows.length ||
+        rows.some(row => !Number.isInteger(row.volume) || row.price !== Number(row.price.toFixed(4)))) return false;
+
+    await db.query(`
+      WITH stored AS (
+        INSERT INTO tick_data (symbol, date, timestamp, price, volume, conditions, exchange)
+        SELECT $1, $2, timestamp, price, volume, conditions, exchange
+        FROM jsonb_to_recordset($3::jsonb) AS input(
+          timestamp bigint, price numeric, volume integer, conditions text[], exchange text)
+        ON CONFLICT (symbol, timestamp) DO UPDATE SET
+          price = EXCLUDED.price, volume = EXCLUDED.volume, conditions = EXCLUDED.conditions,
+          exchange = EXCLUDED.exchange, updated_at = CURRENT_TIMESTAMP
+        RETURNING 1
+      )
+      INSERT INTO tick_data_cache (symbol, date, start_timestamp, end_timestamp, tick_count)
+      SELECT $1, $2, $4, $5, COUNT(*) FROM stored
+      ON CONFLICT (symbol, date, start_timestamp, end_timestamp) DO UPDATE SET
+        tick_count = EXCLUDED.tick_count, fetched_at = CURRENT_TIMESTAMP,
+        expires_at = CURRENT_TIMESTAMP + INTERVAL '24 hours'
+    `, [symbol, date, JSON.stringify(rows), start_ms ?? rows[0].timestamp, end_ms ?? rows.at(-1).timestamp]);
+    return true;
   }
-  
+
   // Get tick data from database
   async getStoredTicks(symbol, date, startTime, endTime) {
     const result = await db.query(`
@@ -62,7 +58,7 @@ class TickDataService {
     };
     
     result.rows.forEach(row => {
-      ticks.t.push(row.timestamp);
+      ticks.t.push(Number(row.timestamp) / 1000);
       ticks.p.push(parseFloat(row.price));
       ticks.v.push(row.volume);
       ticks.c.push(row.conditions);
@@ -88,10 +84,9 @@ class TickDataService {
   async getTicksAroundTime(symbol, datetime, windowMinutes = 30) {
     const targetTime = new Date(datetime);
     const targetDate = targetTime.toISOString().split('T')[0];
-    const targetTimestamp = Math.floor(targetTime.getTime() / 1000);
-    const windowSeconds = windowMinutes * 60;
-    const startTime = targetTimestamp - windowSeconds;
-    const endTime = targetTimestamp + windowSeconds;
+    const window_ms = windowMinutes * 60000;
+    const startTime = targetTime.getTime() - window_ms;
+    const endTime = targetTime.getTime() + window_ms;
     
     // Check if we have cached data
     const isCached = await this.isTickDataCached(symbol, targetDate, startTime, endTime);
@@ -108,7 +103,11 @@ class TickDataService {
       
       // Store in database for future use
       if (ticks && ticks.t && ticks.t.length > 0) {
-        await this.storeTicks(symbol, targetDate, ticks);
+        try {
+          await this.storeTicks(symbol, targetDate, ticks, startTime, endTime);
+        } catch (error) {
+          console.warn('[TICKS] Could not cache tick window:', error.message);
+        }
       }
       
       return ticks;
@@ -136,7 +135,9 @@ class TickDataService {
       // Analyze the tick data
       const analysis = await this.performTickAnalysis(entryTicks, exitTicks, tradeEntryTime, tradeExitTime);
       
-      // Store analysis results
+      // A truncated provider page can leave prices or volume missing.
+      // Return a marked preview but allow a later complete analysis to replace it.
+      if (entryTicks?.partial || exitTicks?.partial) return { ...analysis, partial: true };
       await this.storeTickAnalysis(userId, revengeTradeId, triggerTradeId, symbol, tradeEntryTime, tradeExitTime, windowMinutes, analysis);
       
       return analysis;
@@ -148,101 +149,63 @@ class TickDataService {
   
   // Perform statistical analysis on tick data
   async performTickAnalysis(entryTicks, exitTicks, tradeEntryTime, tradeExitTime) {
-    const analysis = {};
-    
-    if (!entryTicks || entryTicks.t.length === 0) {
-      return {
-        pre_trade_ticks: 0,
-        post_trade_ticks: 0,
-        price_trend_before: 'unknown',
-        price_trend_after: 'unknown',
-        volatility_before: 0,
-        volatility_after: 0,
-        volume_before_avg: 0,
-        volume_after_avg: 0,
-        was_chasing_momentum: false,
-        was_fighting_trend: false,
-        entry_timing_score: 0
-      };
-    }
-    
-    const entryTimestamp = Math.floor(new Date(tradeEntryTime).getTime() / 1000);
-    const exitTimestamp = tradeExitTime ? Math.floor(new Date(tradeExitTime).getTime() / 1000) : null;
-    
-    // Separate ticks before and after entry
-    const beforeEntryTicks = [];
-    const afterEntryTicks = [];
-    
-    for (let i = 0; i < entryTicks.t.length; i++) {
-      if (entryTicks.t[i] < entryTimestamp) {
-        beforeEntryTicks.push({
-          timestamp: entryTicks.t[i],
-          price: entryTicks.p[i],
-          volume: entryTicks.v[i] || 0
-        });
+    // Normalized windows use Unix seconds. Preserve sub-second event times
+    // and never attribute a later observation to an earlier trade.
+    const entry = new Date(tradeEntryTime).getTime() / 1000;
+    const exit = tradeExitTime == null ? null : new Date(tradeExitTime).getTime() / 1000;
+    const before = [];
+    const after = [];
+    let before_volume = 0;
+    let after_volume = 0;
+    let entry_price = null;
+    for (let i = 0; i < (entryTicks?.t?.length || 0); i++) {
+      const time = Number(entryTicks.t[i]);
+      const price = Number(entryTicks.p?.[i]);
+      if (!Number.isFinite(time) || !Number.isFinite(price) || price <= 0) continue;
+      const volume = Number(entryTicks.v?.[i]) || 0;
+      if (time <= entry) entry_price = price;
+      if (time < entry) {
+        before.push(price);
+        before_volume += volume;
       } else {
-        afterEntryTicks.push({
-          timestamp: entryTicks.t[i],
-          price: entryTicks.p[i],
-          volume: entryTicks.v[i] || 0
-        });
+        after.push(price);
+        after_volume += volume;
       }
     }
-    
-    // Calculate basic metrics
-    analysis.pre_trade_ticks = beforeEntryTicks.length;
-    analysis.post_trade_ticks = afterEntryTicks.length;
-    
-    // Price analysis
-    if (beforeEntryTicks.length > 0) {
-      const beforePrices = beforeEntryTicks.map(t => t.price);
-      const afterPrices = afterEntryTicks.map(t => t.price);
-      
-      analysis.price_before_entry = beforePrices.length > 0 ? beforePrices[beforePrices.length - 1] : null;
-      analysis.price_at_entry = entryTicks.p[entryTicks.p.length - 1];
-      
-      // Calculate price trends
-      analysis.price_trend_before = this.calculatePriceTrend(beforePrices);
-      analysis.price_trend_after = this.calculatePriceTrend(afterPrices);
-      
-      // Calculate volatility (standard deviation)
-      analysis.volatility_before = this.calculateVolatility(beforePrices);
-      analysis.volatility_after = this.calculateVolatility(afterPrices);
-      
-      // Calculate average volume
-      analysis.volume_before_avg = beforeEntryTicks.length > 0 ? 
-        Math.round(beforeEntryTicks.reduce((sum, t) => sum + t.volume, 0) / beforeEntryTicks.length) : 0;
-      analysis.volume_after_avg = afterEntryTicks.length > 0 ? 
-        Math.round(afterEntryTicks.reduce((sum, t) => sum + t.volume, 0) / afterEntryTicks.length) : 0;
-      
-      // Behavioral analysis
-      analysis.was_chasing_momentum = this.detectMomentumChasing(beforePrices, analysis.price_at_entry);
-      analysis.was_fighting_trend = this.detectTrendFighting(beforePrices, analysis.price_at_entry);
-      analysis.entry_timing_score = this.calculateEntryTimingScore(beforePrices, analysis.price_at_entry);
-    }
-    
-    // Exit analysis if available
-    if (exitTicks && exitTicks.t.length > 0 && exitTimestamp) {
-      const exitPrices = exitTicks.p;
-      analysis.price_at_exit = exitPrices[exitPrices.length - 1];
-      
-      // Find prices after exit
-      const afterExitPrices = [];
+
+    const analysis = {
+      pre_trade_ticks: before.length,
+      post_trade_ticks: after.length,
+      price_before_entry: before.at(-1) ?? null,
+      price_at_entry: entry_price,
+      price_trend_before: this.calculatePriceTrend(before),
+      price_trend_after: this.calculatePriceTrend(after),
+      volatility_before: this.calculateVolatility(before),
+      volatility_after: this.calculateVolatility(after),
+      volume_before_avg: before.length ? Math.round(before_volume / before.length) : 0,
+      volume_after_avg: after.length ? Math.round(after_volume / after.length) : 0,
+      was_chasing_momentum: this.detectMomentumChasing(before, entry_price),
+      was_fighting_trend: this.detectTrendFighting(before, entry_price),
+      entry_timing_score: before.length ? this.calculateEntryTimingScore(before, entry_price) : 0
+    };
+
+    if (exit !== null && exitTicks?.t?.length) {
+      analysis.price_at_exit = null;
+      analysis.price_after_exit = null;
       for (let i = 0; i < exitTicks.t.length; i++) {
-        if (exitTicks.t[i] > exitTimestamp) {
-          afterExitPrices.push(exitTicks.p[i]);
-        }
+        const time = Number(exitTicks.t[i]);
+        const price = Number(exitTicks.p?.[i]);
+        if (!Number.isFinite(time) || !Number.isFinite(price) || price <= 0) continue;
+        if (time <= exit) analysis.price_at_exit = price;
+        else analysis.price_after_exit = price;
       }
-      
-      analysis.price_after_exit = afterExitPrices.length > 0 ? afterExitPrices[afterExitPrices.length - 1] : null;
     }
-    
     return analysis;
   }
-  
+
   // Calculate price trend direction
   calculatePriceTrend(prices) {
-    if (prices.length < 2) return 'unknown';
+    if (prices.length < 2 || !prices[0]) return 'unknown';
     
     const first = prices[0];
     const last = prices[prices.length - 1];

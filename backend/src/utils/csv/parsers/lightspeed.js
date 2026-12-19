@@ -451,13 +451,7 @@ async function parseLightspeedTransactions(records, existingPositions = {}, user
 
           // Check if this is a partial close (position will still be negative after this buy)
           if (currentPosition < 0 && currentTrade.totalQuantity > 0) {
-            // Calculate P&L for this partial close using weighted average entry price
             const avgEntryPrice = currentTrade.entryValue / (currentTrade.totalQuantity * valueMultiplier);
-            const partialPnl = (avgEntryPrice - transaction.entryPrice) * qty * valueMultiplier;
-            // Prorate commission for partial close
-            const partialCommission = (currentTrade.totalFees / currentTrade.totalQuantity) * qty;
-            const netPartialPnl = partialPnl - partialCommission;
-
             // Update the last execution with exit info and P&L
             const lastExec = currentTrade.executions[currentTrade.executions.length - 1];
             if (lastExec && lastExec.action === 'buy') {
@@ -465,8 +459,6 @@ async function parseLightspeedTransactions(records, existingPositions = {}, user
               lastExec.exitTime = transaction.entryTime;
               lastExec.exitPrice = transaction.entryPrice;
               lastExec.entryPrice = avgEntryPrice;
-              lastExec.pnl = netPartialPnl;
-              console.log(`  → [PARTIAL COVER] Covered ${qty} @ $${transaction.entryPrice.toFixed(2)}, Entry avg: $${avgEntryPrice.toFixed(2)}, P&L: $${netPartialPnl.toFixed(2)}, Remaining: ${Math.abs(currentPosition)} shares short`);
             }
           }
 
@@ -486,7 +478,6 @@ async function parseLightspeedTransactions(records, existingPositions = {}, user
               closingExec.exitTime = transaction.entryTime;
               closingExec.exitPrice = transaction.entryPrice;
               closingExec.entryPrice = avgEntryPrice;
-              closingExec.pnl = ((avgEntryPrice - transaction.entryPrice) * closeQty * valueMultiplier) - closeFees;
             }
 
             currentTrade.totalFees -= openFees;
@@ -533,13 +524,7 @@ async function parseLightspeedTransactions(records, existingPositions = {}, user
 
           // Check if this is a partial close (position will still be positive after this sell)
           if (currentPosition > 0 && currentTrade.totalQuantity > 0) {
-            // Calculate P&L for this partial close using weighted average entry price
             const avgEntryPrice = currentTrade.entryValue / (currentTrade.totalQuantity * valueMultiplier);
-            const partialPnl = (transaction.entryPrice - avgEntryPrice) * qty * valueMultiplier;
-            // Prorate commission for partial close
-            const partialCommission = (currentTrade.totalFees / currentTrade.totalQuantity) * qty;
-            const netPartialPnl = partialPnl - partialCommission;
-
             // Update the last execution with exit info and P&L
             const lastExec = currentTrade.executions[currentTrade.executions.length - 1];
             if (lastExec && lastExec.action === 'sell') {
@@ -547,8 +532,6 @@ async function parseLightspeedTransactions(records, existingPositions = {}, user
               lastExec.exitTime = transaction.entryTime;
               lastExec.exitPrice = transaction.entryPrice;
               lastExec.entryPrice = avgEntryPrice;
-              lastExec.pnl = netPartialPnl;
-              console.log(`  → [PARTIAL CLOSE] Sold ${qty} @ $${transaction.entryPrice.toFixed(2)}, Entry avg: $${avgEntryPrice.toFixed(2)}, P&L: $${netPartialPnl.toFixed(2)}, Remaining: ${currentPosition} shares`);
             }
           }
 
@@ -568,7 +551,6 @@ async function parseLightspeedTransactions(records, existingPositions = {}, user
               closingExec.exitTime = transaction.entryTime;
               closingExec.exitPrice = transaction.entryPrice;
               closingExec.entryPrice = avgEntryPrice;
-              closingExec.pnl = ((transaction.entryPrice - avgEntryPrice) * closeQty * valueMultiplier) - closeFees;
             }
 
             currentTrade.totalFees -= openFees;

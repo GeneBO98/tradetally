@@ -1,3 +1,6 @@
+const tradeMultiplierSql = require('../utils/tradeMultiplierSql');
+const { resolveMultiplier } = require('../utils/excursionMetrics');
+const Positions = require('./behavioralAnalysisPositionService');
 const db = require('../config/database');
 const TierService = require('./tierService');
 
@@ -238,9 +241,7 @@ class BehavioralAnalyticsService {
             tpg.leg_count as group_leg_count,
             CASE
               WHEN t.position_group_id IS NOT NULL THEN COALESCE(grouped.total_cost, 0)
-              WHEN t.instrument_type = 'option' THEN ABS(t.quantity) * t.entry_price * COALESCE(NULLIF(t.contract_size, 0), 100)
-              WHEN t.instrument_type = 'future' THEN ABS(t.quantity) * t.entry_price * COALESCE(NULLIF(t.point_value, 0), 1)
-              ELSE ABS(t.quantity) * t.entry_price
+              ELSE ABS(t.quantity * t.entry_price) * ${tradeMultiplierSql('t')}
             END as total_cost
           FROM trades t
           LEFT JOIN trade_position_groups tpg ON tpg.id = t.position_group_id
@@ -249,13 +250,7 @@ class BehavioralAnalyticsService {
               SUM(COALESCE(tg.pnl, 0)) as total_pnl,
               SUM(COALESCE(tg.commission, 0)) as total_commission,
               SUM(COALESCE(tg.fees, 0)) as total_fees,
-              SUM(
-                CASE
-                  WHEN tg.instrument_type = 'option' THEN ABS(tg.quantity) * tg.entry_price * COALESCE(NULLIF(tg.contract_size, 0), 100)
-                  WHEN tg.instrument_type = 'future' THEN ABS(tg.quantity) * tg.entry_price * COALESCE(NULLIF(tg.point_value, 0), 1)
-                  ELSE ABS(tg.quantity) * tg.entry_price
-                END
-              ) as total_cost
+              SUM(ABS(tg.quantity * tg.entry_price) * ${tradeMultiplierSql('tg')}) as total_cost
             FROM trades tg
             WHERE tg.position_group_id = t.position_group_id
               AND tg.user_id = t.user_id
@@ -522,9 +517,9 @@ class BehavioralAnalyticsService {
     const recentTrades = trades.slice(-30); // Last 30 trades
     if (recentTrades.length === 0) return null;
 
-    const avgPositionSize = recentTrades.reduce((sum, trade) => 
-      sum + (parseFloat(trade.quantity) * parseFloat(trade.entry_price)), 0
-    ) / recentTrades.length;
+    const sizes = recentTrades.map(trade => Positions.tradePositionSize(trade)).filter(size => size > 0);
+    if (!sizes.length) return null;
+    const avgPositionSize = sizes.reduce((sum, size) => sum + size, 0) / sizes.length;
 
     // Assume average position is 2-5% of account (conservative trading)
     // Use 3% as middle ground
@@ -576,7 +571,7 @@ class BehavioralAnalyticsService {
       const hoursSinceLoss = (currentTradeTime - lossTime) / (1000 * 60 * 60);
       
       // Check if within time window
-      if (hoursSinceLoss > thresholds.maxHoursAfterLoss) continue;
+      if (!Number.isFinite(hoursSinceLoss) || hoursSinceLoss < 0 || hoursSinceLoss > thresholds.maxHoursAfterLoss) continue;
 
       const triggerLossAmount = Math.abs(parseFloat(triggerLoss.pnl));
       const triggerLossPercent = (triggerLossAmount / accountSize) * 100;
@@ -586,13 +581,13 @@ class BehavioralAnalyticsService {
 
       // Revenge trading is about the BEHAVIOR (trading same symbol after loss),
       // not necessarily the outcome. Calculate position size to assess emotional scaling.
-      const currentPositionSize = parseFloat(currentTrade.quantity) * parseFloat(currentTrade.entry_price);
+      const currentPositionSize = Positions.tradePositionSize(currentTrade);
+      if (!(currentPositionSize > 0)) continue;
       const currentPositionPercent = (currentPositionSize / accountSize) * 100;
 
       // Calculate outcome if trade is complete
-      const currentPnl = currentTrade.exit_price ? 
-        this.calculateTradePnL(currentTrade) : null;
-      
+      const currentPnl = this.calculateTradePnL(currentTrade);
+
       // Store the actual P&L (positive for profit, negative for loss)
       const revengeTradeResult = currentPnl || 0;
       const currentLossAmount = currentPnl && currentPnl < 0 ? Math.abs(currentPnl) : 0;
@@ -625,7 +620,8 @@ class BehavioralAnalyticsService {
       confidence += Math.min(triggerLossPercent / 10, 0.2);
 
       // Calculate position size comparison
-      const triggerPositionSize = parseFloat(triggerLoss.quantity) * parseFloat(triggerLoss.entry_price);
+      const triggerPositionSize = Positions.tradePositionSize(triggerLoss);
+      if (!(triggerPositionSize > 0)) continue;
       const positionIncrease = ((currentPositionSize - triggerPositionSize) / triggerPositionSize) * 100;
       
       // Increase severity if position size increased significantly after loss
@@ -657,8 +653,8 @@ class BehavioralAnalyticsService {
           hoursSinceLoss: Number(hoursSinceLoss.toFixed(1)),
           accountSize: accountSize,
           triggerTradeId: triggerLoss.id,
-          isComplete: !!currentTrade.exit_price,
-          outcome: currentPnl ? (currentPnl > 0 ? 'profit' : 'loss') : 'incomplete'
+          isComplete: currentPnl != null,
+          outcome: currentPnl == null ? 'incomplete' : currentPnl === 0 ? 'breakeven' : currentPnl > 0 ? 'profit' : 'loss'
         }
       });
     }
@@ -669,49 +665,17 @@ class BehavioralAnalyticsService {
   // Calculate trade P&L
   // Note: This should match Trade.calculatePnL logic exactly, including multipliers for options/futures
   static calculateTradePnL(trade) {
-    if (!trade.exit_price) return null;
-    
-    const entryPrice = parseFloat(trade.entry_price);
-    const exitPrice = parseFloat(trade.exit_price);
-    const quantity = parseFloat(trade.quantity);
-    const commission = parseFloat(trade.commission || 0);
-    const fees = parseFloat(trade.fees || 0);
-    
-    // Get instrument type and multipliers (defaults for stocks)
-    const instrumentType = trade.instrument_type || trade.instrumentType || 'stock';
-    const contractSize = trade.contract_size || trade.contractSize || (instrumentType === 'option' ? 100 : 1);
-    const pointValue = trade.point_value || trade.pointValue || null;
-
-    // Determine the multiplier based on instrument type (same logic as Trade.calculatePnL)
-    let multiplier;
-    if (instrumentType === 'future') {
-      // For futures, use point value (e.g., $5 per point for ES, $2 for MNQ)
-      multiplier = pointValue || 1;
-    } else if (instrumentType === 'option') {
-      // For options, use contract size (typically 100 shares per contract)
-      multiplier = contractSize || 100;
-    } else {
-      // For stocks, no multiplier needed (1 share = 1 share)
-      multiplier = 1;
-    }
-
-    let pnl;
-    if (trade.side === 'long') {
-      pnl = (exitPrice - entryPrice) * quantity * multiplier;
-    } else if (trade.side === 'short') {
-      pnl = (entryPrice - exitPrice) * quantity * multiplier;
-    } else {
-      return null; // Invalid side
-    }
-
-    const totalPnL = pnl - commission - fees;
-
-    // Guard against NaN, Infinity, or invalid values
-    if (!isFinite(totalPnL) || Math.abs(totalPnL) > 99999999) {
-      return null;
-    }
-
-    return totalPnL;
+    const exit_price = trade.exit_price ?? trade.exitPrice;
+    if (exit_price == null || exit_price === '') return null;
+    if (trade.pnl != null && trade.pnl !== '' && Number.isFinite(Number(trade.pnl))) return Number(trade.pnl);
+    if (!['long', 'short', 'buy', 'sell'].includes(trade.side)) return null;
+    const multiplier = resolveMultiplier(trade);
+    if (multiplier == null) return null;
+    const Trade = require('../models/Trade');
+    const instrument = trade.instrument_type || trade.instrumentType || 'stock';
+    return Trade.calculatePnL(trade.entry_price ?? trade.entryPrice, exit_price, Math.abs(trade.quantity),
+      ['long', 'buy'].includes(trade.side) ? 'long' : 'short', trade.commission ?? 0, trade.fees ?? 0,
+      instrument === 'futures' ? 'future' : instrument, multiplier, multiplier);
   }
 
   // Calculate revenge trading severity based on total loss percentage

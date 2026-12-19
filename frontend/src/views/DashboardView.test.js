@@ -172,6 +172,31 @@ describe('DashboardView loading and advanced filter wiring', () => {
     return mounted
   }
 
+  it('shows both feeds in the Pro sidebar without positions and lets users hide and restore it', async () => {
+    useAuthStore().user = { id: 1, tier: 'pro' }
+    wrapper = await mountDashboard()
+    await flushPromises()
+    for (const name of ['TradeNewsSection', 'UpcomingEarningsSection']) {
+      expect(wrapper.findAll(`aside [data-stub="${name}"]`)).toHaveLength(1)
+    }
+    await wrapper.get('[aria-label="Customize dashboard"]').trigger('click')
+    await wrapper.get('[title="Hide news rail"]').trigger('click')
+    expect(wrapper.vm.dashboardLayout.find(section => section.id === 'news-rail').visible).toBe(false)
+    await wrapper.get('[aria-label="Exit customize mode"]').trigger('click')
+    expect(wrapper.find('aside').exists()).toBe(false)
+    await wrapper.get('[aria-label="Customize dashboard"]').trigger('click')
+    await wrapper.get('[title="Show news rail"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('aside [data-stub="TradeNewsSection"]').exists()).toBe(true)
+  })
+
+  it('keeps the sidebar hidden for free accounts even during customization', async () => {
+    useAuthStore().user = { id: 1, tier: 'free', billingEnabled: true }
+    wrapper = await mountDashboard()
+    await wrapper.get('[aria-label="Customize dashboard"]').trigger('click')
+    expect(wrapper.find('aside').exists()).toBe(false)
+  })
+
   it('shows the active trial for a new account only after guided onboarding ends', async () => {
     const auth = useAuthStore()
     auth.user = { id: 'trial', onboarding_completed: false, onboarding_step: 1 }

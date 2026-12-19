@@ -83,3 +83,35 @@ describe('account-aware import duplicate detection', () => {
     expect(result.update_target).toBeNull();
   });
 });
+
+test('snake_case uploads scope matching by account and keep partial exits as updates', () => {
+  const entry_time = '2026-09-08T14:02:58.000Z';
+  const row = existingRow({ account_identifier: 'A', executions: [{ entry_time, quantity: 1 }] });
+  const index = buildExistingTradeIndex([row]);
+  const trade = { symbol: 'MES', instrument_type: 'future', entry_time, account_identifier: 'A',
+    executions: [{ entry_time, quantity: 1 }] };
+  expect(classifyImportTrade(trade, index).is_duplicate).toBe(true);
+  expect(classifyImportTrade({ ...trade, account_identifier: 'B' }, index).is_duplicate).toBe(false);
+  expect(classifyImportTrade({ ...trade, execution_data: [...trade.executions,
+    { exit_time: '2026-09-08T14:04:00.000Z', quantity: 0.25 }] }, index).update_target.id).toBe(row.id);
+});
+
+test('a zero-price exit is closed, including across a one-second bucket boundary', () => {
+  const index = buildExistingTradeIndex([existingRow({ executions: [], exit_price: 0, pnl: -15 })]);
+  const trade = newTrade({ entryTime: '2026-09-08T14:02:57.999Z', exitPrice: 0, pnl: -15 });
+  expect(classifyImportTrade(trade, index).is_duplicate).toBe(true);
+  expect(classifyImportTrade({ ...trade, exitPrice: null }, index).is_duplicate).toBe(false);
+  expect(classifyImportTrade({ ...trade, pnl: -16 }, index).is_duplicate).toBe(false);
+});
+
+test('a same-symbol history only compares records near the entry or a matching fill', () => {
+  const { getCandidates } = require('../../src/utils/importDuplicateDetection');
+  const rows = Array.from({ length: 5000 }, (_, i) => {
+    const time = new Date(Date.UTC(2026, 1, 1) + i * 5000).toISOString();
+    return existingRow({ id: i + 1, entry_time: time, executions: [{ datetime: time }] });
+  });
+  const index = buildExistingTradeIndex(rows);
+  const trade = newTrade({ entryTime: rows[2500].entry_time, executionData: rows[2500].executions });
+  expect(getCandidates(index, trade)).toHaveLength(1);
+  expect(classifyImportTrade(trade, index).is_duplicate).toBe(true);
+});

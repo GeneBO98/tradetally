@@ -6,6 +6,20 @@ function nearly(actual, expected, tol = 0.001) {
 }
 
 describe('pnlEngine.computeTradePnl', () => {
+  test('retains the original execution order and switches journal timezones between imports', () => {
+    const executions = [
+      { action: 'sell', price: 15, quantity: 2, datetime: '2026-01-02T01:00:00Z' },
+      { action: 'buy', price: 12, quantity: 1, datetime: '2026-01-02T01:00:00Z' },
+      { action: 'buy', price: 10, quantity: 1, datetime: '2026-01-01T23:00:00Z' }
+    ];
+    for (const [timezone, date] of [['America/Chicago', '2026-01-01'], ['UTC', '2026-01-02'],
+      ['invalid', '2026-01-02'], ['America/Chicago', '2026-01-01']]) {
+      const result = computeTradePnl({ side: 'long', executions, timezone });
+      expect(result.annotatedExecutions[0]).toMatchObject({ action: 'sell', realized_pnl: 8, exit_date: date });
+      expect(result.aggregate.is_fully_closed).toBe(true);
+    }
+  });
+
   describe('fill-based shape', () => {
     test('long single round trip', () => {
       const { annotatedExecutions, aggregate } = computeTradePnl({
@@ -748,5 +762,25 @@ describe('pnlEngine.computeTradePnl closing fill that carries its entry', () => 
     // 50 x (10 - 8) + 50 x (10 - 9)
     nearly(aggregate.pnl, 150);
     expect(aggregate.exit_time).toBe('2025-12-03T10:00:00Z');
+  });
+});
+
+describe('closed fill partitions', () => {
+  const { partitionClosedFills } = require('../../src/services/pnlEngine');
+  const { split_closed_fills } = require('../../../tests/fixtures/trading-calculation-contracts.json');
+
+  test('rejects unmatched or overclosed fills before splitting', () => {
+    const trade = { side: 'long' };
+    expect(partitionClosedFills(trade, split_closed_fills.slice(0, 3))).toBeNull();
+    expect(partitionClosedFills(trade, split_closed_fills.slice(1))).toBeNull();
+  });
+
+  test('a worthless close and trade-level fee allocate once across fractional entries', () => {
+    const trade = { side: 'short', fees: 4 };
+    const fills = [{ action: 'sell', quantity: 0.25, price: 20 }, { action: 'sell', quantity: 0.75, price: 12 },
+      { action: 'buy', quantity: 1, price: 0 }];
+    const parts = partitionClosedFills(trade, fills);
+    const totals = parts.map(part => computeTradePnl({ side: trade.side, executions: part.fills }).aggregate);
+    expect(totals.map(t => [t.exit_price, t.fees, t.pnl])).toEqual([[0, 1, 4], [0, 3, 6]]);
   });
 });

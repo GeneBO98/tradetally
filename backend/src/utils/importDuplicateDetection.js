@@ -7,12 +7,10 @@ const { quantitiesMatch } = require('./tradeQuantity');
  * 2. Existing trades are pre-processed ONCE into an index (executions parsed
  *    a single time per row) instead of per (new, existing) comparison pair.
  *
- * Matching semantics are intentionally IDENTICAL to the original predicate:
+ * Candidate selection preserves the original matching order:
  * - A (new, existing) pair is only ever considered when
  *   (symbols match strictly AND instrument types match) OR conids match.
- *   The index keys on exactly those discriminators, so pairs that the old
- *   code short-circuited with `tradeTypesMatch === false` are simply never
- *   visited here.
+ *   Time buckets narrow the search before these conditions are checked.
  * - Candidates are evaluated in the original row order of the existing-trades
  *   query result, preserving `.some()` first-match/last-mutation behavior.
  */
@@ -21,16 +19,16 @@ function parseExecutions(raw) {
   if (!raw) return [];
   if (typeof raw === 'string') {
     try {
-      return JSON.parse(raw);
+      raw = JSON.parse(raw);
     } catch (e) {
       return [];
     }
   }
-  return raw;
+  return Array.isArray(raw) ? raw : [];
 }
 
 function execTimestampMs(exec) {
-  const timestamp = exec.datetime || exec.entryTime;
+  const timestamp = exec?.datetime || exec?.entry_time || exec?.entryTime;
   if (!timestamp) return null;
   const time = new Date(timestamp).getTime();
   return isNaN(time) ? null : time;
@@ -56,13 +54,7 @@ function normalizeAccount(value) {
  * @returns {object} index for classifyImportTrade
  */
 function buildExistingTradeIndex(rows) {
-  // by_symbol: Map(symbol -> Map(instrument_type -> [entries in row order]))
-  // Nested Maps keyed on RAW values preserve the strict === comparison the
-  // original predicate used (including undefined === undefined).
-  const bySymbol = new Map();
-  // by_conid: Map(conid -> [entries in row order]) for truthy conids only.
-  const byConid = new Map();
-
+  const by_second = new Map();
   rows.forEach((row, rowIndex) => {
     const executions = parseExecutions(row.executions);
     const execTimes = [];
@@ -79,61 +71,41 @@ function buildExistingTradeIndex(rows) {
       account: normalizeAccount(row.account_identifier ?? row.accountIdentifier)
     };
 
-    const instrumentType = row.instrument_type || 'stock';
-    let typeMap = bySymbol.get(row.symbol);
-    if (!typeMap) {
-      typeMap = new Map();
-      bySymbol.set(row.symbol, typeMap);
-    }
-    let list = typeMap.get(instrumentType);
-    if (!list) {
-      list = [];
-      typeMap.set(instrumentType, list);
-    }
-    list.push(entry);
-
-    if (row.conid) {
-      let conidList = byConid.get(row.conid);
-      if (!conidList) {
-        conidList = [];
-        byConid.set(row.conid, conidList);
-      }
-      conidList.push(entry);
+    // All matches require either a shared execution timestamp or entry
+    // times less than a second apart. Index each row once per second.
+    const seconds = new Set(execTimes.map(time => Math.floor(time / 1000)));
+    const entry_time = new Date(row.entry_time).getTime();
+    if (Number.isFinite(entry_time)) seconds.add(Math.floor(entry_time / 1000));
+    for (const second of seconds) {
+      if (!by_second.has(second)) by_second.set(second, []);
+      by_second.get(second).push(entry);
     }
   });
 
-  return { by_symbol: bySymbol, by_conid: byConid, size: rows.length };
+  return { by_second, size: rows.length };
 }
 
-/**
- * Collect the candidate existing entries a new trade must be compared against:
- * exactly the rows where (symbolsMatch && instrumentTypesMatch) || conidMatch,
- * merged back into original row order.
- */
-function getCandidates(index, tradeData) {
-  const instrumentType = newTradeInstrumentType(tradeData);
-  const typeMap = index.by_symbol.get(tradeData.symbol);
-  let symbolCandidates = (typeMap && typeMap.get(instrumentType)) || [];
-
-  const conid = tradeData.conid;
-  let conidCandidates = conid ? (index.by_conid.get(conid) || []) : [];
-
-  // When the imported trade carries an account identifier, duplicates must be
-  // scoped to the same account so identical executions in different accounts
-  // are never collapsed. Trades without an account keep the legacy
-  // cross-account behavior.
-  const requiredAccount = normalizeAccount(tradeData.accountIdentifier);
-  if (requiredAccount !== null) {
-    symbolCandidates = symbolCandidates.filter(entry => entry.account === requiredAccount);
-    conidCandidates = conidCandidates.filter(entry => entry.account === requiredAccount);
+function getCandidates(index, tradeData, ctx = buildNewTradeContext(tradeData)) {
+  const type = newTradeInstrumentType(tradeData);
+  const account = normalizeAccount(tradeData.account_identifier ?? tradeData.accountIdentifier);
+  const seconds = new Set();
+  for (const timestamp of ctx.timestamps) seconds.add(Math.floor(timestamp / 1000));
+  const start = Math.floor(new Date(tradeData.entry_time ?? tradeData.entryTime).getTime() / 1000);
+  if (Number.isFinite(start)) {
+    seconds.add(start - 1);
+    seconds.add(start);
+    seconds.add(start + 1);
   }
-
-  if (conidCandidates.length === 0) return symbolCandidates;
-
-  const seen = new Set(symbolCandidates.map(entry => entry.row_index));
-  const merged = symbolCandidates.concat(conidCandidates.filter(entry => !seen.has(entry.row_index)));
-  merged.sort((a, b) => a.row_index - b.row_index);
-  return merged;
+  const candidates = new Set();
+  for (const second of seconds) {
+    for (const entry of index.by_second.get(second) || []) {
+      if (account !== null && account !== entry.account) continue;
+      const { row } = entry;
+      if ((row.symbol === tradeData.symbol && (row.instrument_type || 'stock') === type) ||
+          (tradeData.conid && tradeData.conid === row.conid)) candidates.add(entry);
+    }
+  }
+  return [...candidates].sort((a, b) => a.row_index - b.row_index);
 }
 
 /**
@@ -143,11 +115,11 @@ function getCandidates(index, tradeData) {
 function buildNewTradeContext(tradeData) {
   // For trades without an executionData array (e.g. non-grouped single
   // trades), create a temporary execution from the trade's entry/exit fields.
-  let executionsToCheck = tradeData.executionData;
+  let executionsToCheck = parseExecutions(tradeData.execution_data ?? tradeData.executionData ?? tradeData.executions);
   if (!executionsToCheck || executionsToCheck.length === 0) {
     executionsToCheck = [{
       datetime: tradeData.datetime,
-      entryTime: tradeData.entryTime,
+      entry_time: tradeData.entry_time ?? tradeData.entryTime,
       exitTime: tradeData.exitTime,
       entryPrice: tradeData.entryPrice,
       quantity: tradeData.quantity,
@@ -204,22 +176,27 @@ function evaluateCandidate(tradeData, ctx, candidate, logger) {
 
   // Fallback logic for trades without matching execution data.
   // For closed trades, check entry, exit, and P/L (with entry time within 1s).
-  if (tradeData.exitPrice && existing.exit_price) {
-    const entryMatch = Math.abs(parseFloat(existing.entry_price) - parseFloat(tradeData.entryPrice)) < 0.01;
-    const exitMatch = Math.abs(parseFloat(existing.exit_price) - parseFloat(tradeData.exitPrice)) < 0.01;
+  const exit_price = tradeData.exit_price ?? tradeData.exitPrice;
+  const entry_price = tradeData.entry_price ?? tradeData.entryPrice;
+  const entry_time = tradeData.entry_time ?? tradeData.entryTime;
+  const closed = exit_price != null && exit_price !== '';
+  const existing_closed = existing.exit_price != null && existing.exit_price !== '';
+  if (closed && existing_closed) {
+    const entryMatch = Math.abs(parseFloat(existing.entry_price) - parseFloat(entry_price)) < 0.01;
+    const exitMatch = Math.abs(parseFloat(existing.exit_price) - parseFloat(exit_price)) < 0.01;
     const pnlMatch = Math.abs(parseFloat(existing.pnl || 0) - parseFloat(tradeData.pnl || 0)) < 0.01;
-    const entryTimeMatch = Math.abs(new Date(existing.entry_time) - new Date(tradeData.entryTime)) < 1000;
+    const entryTimeMatch = Math.abs(new Date(existing.entry_time) - new Date(entry_time)) < 1000;
 
     return (entryMatch && exitMatch && pnlMatch && entryTimeMatch) ? 'duplicate' : 'none';
   }
 
   // For open trades, check entry price, quantity, side, and exact entry time.
-  if (!tradeData.exitPrice && !existing.exit_price) {
+  if (!closed && !existing_closed) {
     const isMatch = (
-      Math.abs(parseFloat(existing.entry_price) - parseFloat(tradeData.entryPrice)) < 0.01 &&
+      Math.abs(parseFloat(existing.entry_price) - parseFloat(entry_price)) < 0.01 &&
       quantitiesMatch(existing.quantity, tradeData.quantity) &&
       existing.side === tradeData.side &&
-      Math.abs(new Date(existing.entry_time) - new Date(tradeData.entryTime)) < 1000
+      Math.abs(new Date(existing.entry_time) - new Date(entry_time)) < 1000
     );
     return isMatch ? 'duplicate' : 'none';
   }
@@ -244,7 +221,7 @@ function evaluateCandidate(tradeData, ctx, candidate, logger) {
  */
 function classifyImportTrade(tradeData, index, logger) {
   const ctx = buildNewTradeContext(tradeData);
-  const candidates = getCandidates(index, tradeData);
+  const candidates = getCandidates(index, tradeData, ctx);
 
   let updateTarget = null;
   for (const candidate of candidates) {
