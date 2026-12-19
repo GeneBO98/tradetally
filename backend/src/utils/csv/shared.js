@@ -384,19 +384,25 @@ function parseTimeOnly(timeStr) {
   // "04:47:39,GMT-04" (Tiger Brokers), "09:30:00 EST", or "13:05 GMT+0530".
   // The lookahead requires end-of-string or a non-time character after the time,
   // so this never grabs a partial time out of a full datetime (which starts with a date).
-  const timeOnlyMatch = cleanTimeStr.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?(?=$|[^\d:])/);
+  // A 12-hour suffix ("1:45:30 PM", "12:05 a.m.") is applied to the hour.
+  const timeOnlyMatch = cleanTimeStr.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s*([AP])\.?M\.?(?![A-Z]))?(?=$|[^\d:])/i);
   if (!timeOnlyMatch) return null;
 
-  const [, hour, minute, second = '00'] = timeOnlyMatch;
-  const hourNum = parseInt(hour, 10);
+  const [, hour, minute, second = '00', meridiem] = timeOnlyMatch;
+  let hourNum = parseInt(hour, 10);
   const minuteNum = parseInt(minute, 10);
   const secondNum = parseInt(second, 10);
+
+  if (meridiem) {
+    if (hourNum < 1 || hourNum > 12) return null;
+    hourNum = (hourNum % 12) + (meridiem.toUpperCase() === 'P' ? 12 : 0);
+  }
 
   if (hourNum < 0 || hourNum > 23 || minuteNum < 0 || minuteNum > 59 || secondNum < 0 || secondNum > 59) {
     return null;
   }
 
-  return `${hour.padStart(2, '0')}:${minute}:${second.padStart(2, '0')}`;
+  return `${String(hourNum).padStart(2, '0')}:${minute}:${second.padStart(2, '0')}`;
 }
 
 function extractDateFromFilename(fileName) {
