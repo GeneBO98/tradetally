@@ -18,11 +18,13 @@
             v-for="row in freeStatRows"
             :key="row.label"
             class="flex items-center justify-between gap-3 py-2.5 border-b border-gray-100 dark:border-gray-800"
+            :data-stat="row.label"
           >
             <span class="text-sm text-gray-500 dark:text-gray-400">{{ row.label }}</span>
             <span
               class="text-sm font-semibold whitespace-nowrap"
               :class="row.class || 'text-gray-900 dark:text-white'"
+              :title="row.tip"
             >{{ row.display }}</span>
           </div>
         </div>
@@ -42,10 +44,11 @@
                 Unlock advanced trading metrics including SQN, Kelly Criterion, K-Ratio, MAE/MFE, and more with Pro.
               </p>
               <router-link
-                to="/pricing"
+                :to="advancedPricingLink"
                 class="btn-primary py-3"
+                @click="trackAdvancedClick"
               >
-                Upgrade to Pro - {{ monthlyPricePerMonthLabel }}
+                {{ advancedCtaLabel }}
               </router-link>
             </div>
           </div>
@@ -79,6 +82,7 @@
         <ProUpgradePrompt
           v-if="isLocked && showProLock"
           variant="compact"
+          feature="advanced_analytics"
           description="See your best and worst performing symbols with Pro."
         />
         <div v-else-if="isLocked || symbolStats.length === 0" class="text-center py-4 text-gray-500 dark:text-gray-400">
@@ -141,14 +145,15 @@
 </template>
 
 <script setup>
-import { pnlClass } from '@/utils/metricTone'
+import { pnlClass, FLAT } from '@/utils/metricTone'
 import { computed } from 'vue'
 import StockLogo from '@/components/common/StockLogo.vue'
 import ProUpgradePrompt from '@/components/ProUpgradePrompt.vue'
 import { useProAccess } from '@/composables/useProAccess'
+import { useProUpgradeCta } from '@/composables/useProUpgradeCta'
 import { useCurrencyFormatter } from '@/composables/useCurrencyFormatter'
 import { winRateExclBERounded } from '@/utils/analyticsFormatters'
-import { formatPercent } from '@/utils/formatters'
+import { formatPercent, formatProfitFactor, profitFactorTitle } from '@/utils/formatters'
 
 const props = defineProps({
   overview: { type: Object, default: () => ({}) },
@@ -167,11 +172,38 @@ const { isProUser, showProLock } = useProAccess()
 // Pro yet. Locked rows render placeholders, never the real values, so SQN /
 // Kelly / K-Ratio cannot be read from the DOM by removing the blur.
 const isLocked = computed(() => props.isFreeTier || !isProUser.value)
+
+// Shared upgrade CTA: trial-aware label, /pricing?feature=&redirect= link and
+// upgrade_prompt_* analytics for the advanced-metrics overlay.
+const {
+  ctaLabel: advancedCtaLabel,
+  pricingLink: advancedPricingLink,
+  trackClick: trackAdvancedClick
+} = useProUpgradeCta({
+  feature: 'advanced_analytics',
+  placement: 'locked_section',
+  variant: 'blur_overlay',
+  visible: computed(() => isLocked.value && showProLock.value)
+})
 const LOCKED_PLACEHOLDER = '--'
 
 const POSITIVE_CLASS = 'text-green-700 dark:text-green-400'
 const NEGATIVE_CLASS = 'text-red-600 dark:text-red-400'
 const NEUTRAL_CLASS = 'text-gray-900 dark:text-white'
+
+// Shown instead of a number when the stat has no trades behind it (e.g. a
+// "Largest Loss" for an account with no losing trades).
+const EMPTY_DISPLAY = '—'
+
+// A win/loss extreme or average is only real when there is at least one trade
+// on that side with the matching sign. Otherwise the payload carries a fallback
+// (0, or MIN(pnl) of an all-winning account) that must not read as a loss.
+function sidedStat(value, count, side) {
+  const n = Number(value)
+  const has = (Number(count) || 0) > 0 && Number.isFinite(n) && (side === 'win' ? n > 0 : n < 0)
+  if (!has) return { display: EMPTY_DISPLAY, class: FLAT, tip: side === 'win' ? 'No winning trades' : 'No losing trades' }
+  return { display: formatCurrency(n), class: side === 'win' ? POSITIVE_CLASS : NEGATIVE_CLASS }
+}
 
 function signClass(value) {
   return (Number(value) || 0) >= 0 ? POSITIVE_CLASS : NEGATIVE_CLASS
@@ -210,16 +242,16 @@ const freeStatRows = computed(() => {
   const lossPct = formatPercent(total > 0 ? (Number(o.losing_trades) / total) * 100 : 0)
   return [
     { label: 'Total Gain/Loss', display: formatCurrency(o.total_pnl ?? 0), class: signClass(o.total_pnl) },
-    { label: 'Largest Gain', display: formatCurrency(o.best_trade ?? 0), class: POSITIVE_CLASS },
-    { label: 'Largest Loss', display: formatCurrency(o.worst_trade ?? 0), class: NEGATIVE_CLASS },
+    { label: 'Largest Gain', ...sidedStat(o.best_trade, o.winning_trades, 'win') },
+    { label: 'Largest Loss', ...sidedStat(o.worst_trade, o.losing_trades, 'loss') },
 
     { label: 'Average Daily Gain/Loss', display: formatCurrency(o.avg_daily_pnl ?? 0), class: signClass(o.avg_daily_pnl) },
     { label: 'Average Daily Volume', display: formatCount(Math.round(o.avg_daily_volume ?? 0)) },
     { label: `${m} Per-share Gain/Loss`, display: formatCurrency(o.avg_per_share_pnl ?? 0), class: signClass(o.avg_per_share_pnl) },
 
     { label: `${m} Trade Gain/Loss`, display: formatCurrency(o.avg_pnl ?? 0), class: signClass(o.avg_pnl) },
-    { label: `${m} Winning Trade`, display: formatCurrency(o.avg_win ?? 0), class: POSITIVE_CLASS },
-    { label: `${m} Losing Trade`, display: formatCurrency(o.avg_loss ?? 0), class: NEGATIVE_CLASS },
+    { label: `${m} Winning Trade`, ...sidedStat(o.avg_win, o.winning_trades, 'win') },
+    { label: `${m} Losing Trade`, ...sidedStat(o.avg_loss, o.losing_trades, 'loss') },
 
     { label: 'Total Number of Trades', display: formatCount(o.total_trades ?? 0) },
     { label: 'Number of Winning Trades', display: `${formatCount(o.winning_trades ?? 0)} (${winPct})`, class: POSITIVE_CLASS },
@@ -233,7 +265,7 @@ const freeStatRows = computed(() => {
     { label: 'Max Consecutive Wins', display: formatCount(o.max_consecutive_wins ?? 0), class: POSITIVE_CLASS },
     { label: 'Max Consecutive Losses', display: formatCount(o.max_consecutive_losses ?? 0), class: NEGATIVE_CLASS },
 
-    { label: 'Profit Factor', display: o.profit_factor ?? '0.00' }
+    { label: 'Profit Factor', display: formatProfitFactor(o.profit_factor ?? 0), tip: profitFactorTitle(o.profit_factor) }
   ]
 })
 

@@ -143,11 +143,10 @@
               </div>
             </div>
 
-            <!-- Calendar Grid. Weekend columns appear only when the month has
-                 weekend-dated activity (forex/crypto), so totals always match
-                 the visible days. -->
-            <div class="grid gap-1 mb-2" :class="expandedMonthShowsWeekends ? 'grid-cols-8' : 'grid-cols-6'">
-              <div v-for="day in expandedMonthDayLabels" :key="day"
+            <!-- Calendar Grid: Sunday-first like the year view, always seven
+                 day columns plus the week total. -->
+            <div class="grid grid-cols-8 gap-1 mb-2" data-testid="calendar-month-header">
+              <div v-for="day in WEEKDAY_LABELS" :key="day"
                 class="text-center text-xs font-medium text-gray-500 dark:text-gray-400 py-2">
                 {{ day }}
               </div>
@@ -155,7 +154,7 @@
                 {{ showRValue ? 'Week R' : `Week ${pnl_type === 'net' ? 'Net' : 'Gross'} P/L` }}
               </div>
             </div>
-            <div v-for="(week, weekIndex) in expandedMonthWeekdays" :key="weekIndex" class="grid gap-1 mb-1" :class="expandedMonthShowsWeekends ? 'grid-cols-8' : 'grid-cols-6'">
+            <div v-for="(week, weekIndex) in expandedMonthWeeks" :key="weekIndex" class="grid grid-cols-8 gap-1 mb-1" data-testid="calendar-week-row">
               <div v-for="(day, dayIndex) in week.days" :key="dayIndex"
                 class="border border-gray-200 dark:border-gray-700 rounded-lg p-2 sm:p-3 min-h-[70px] sm:min-h-[80px] cursor-pointer hover:brightness-95 transition-all"
                 :class="getDayClass(day)"
@@ -201,7 +200,7 @@
 
             <!-- Mini Calendar -->
             <div class="grid grid-cols-7 gap-0.5 text-xs">
-              <div v-for="day in ['S', 'M', 'T', 'W', 'T', 'F', 'S']" :key="day"
+              <div v-for="(day, index) in MINI_WEEKDAY_LABELS" :key="index"
                 class="text-center text-gray-400 dark:text-gray-500 pb-1">
                 {{ day }}
               </div>
@@ -327,6 +326,12 @@ const { selectedAccount } = useGlobalAccountFilter()
 const router = useRouter()
 const route = useRoute()
 
+// No user week-start setting exists, so every calendar (this page and the
+// dashboard mini calendar) starts on Sunday.
+const WEEK_STARTS_ON = 0
+const WEEKDAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+const MINI_WEEKDAY_LABELS = WEEKDAY_LABELS.map(label => label[0])
+
 const loading = ref(true)
 const initialLoading = ref(true) // Track initial load separately to preserve scroll on refresh
 const calendarData = ref(new Map()) // Map of date string -> daily net/gross P&L, R, and risk metrics
@@ -429,135 +434,29 @@ const expandedMonthDays = computed(() => {
   return generateMonthDays(monthStart, monthEnd)
 })
 
+// Detail view weeks: the same Sunday-first days as the mini calendars, cut
+// into rows of seven. Every month shows all seven columns so the grid never
+// changes shape while paging, and weekend (forex/crypto) days always count
+// toward the visible week total.
 const expandedMonthWeeks = computed(() => {
   if (!expandedMonth.value) return []
-  const days = expandedMonthDays.value
+  const days = [...expandedMonthDays.value]
+  while (days.length % 7 !== 0) days.push({ date: null })
+
   const weeks = []
-  
   for (let i = 0; i < days.length; i += 7) {
     const weekDays = days.slice(i, i + 7)
-    const weekPnl = weekDays.reduce((sum, day) => {
-      if (day.pnl !== undefined) {
-        return sum + day.pnl
-      }
-      return sum
-    }, 0)
-    const week_gross_pnl = weekDays.reduce((sum, day) => {
-      if (day.gross_pnl !== undefined) {
-        return sum + day.gross_pnl
-      }
-      return sum
-    }, 0)
-    
-    weeks.push({
-      days: weekDays,
-      weekPnl,
-      week_gross_pnl
-    })
+    const week = { days: weekDays, weekPnl: 0, week_gross_pnl: 0, weekRValue: 0 }
+    for (const day of weekDays) {
+      if (!day.date || !(day.trades > 0)) continue
+      week.weekPnl += parseFloat(day.pnl) || 0
+      week.week_gross_pnl += parseFloat(day.gross_pnl) || 0
+      week.weekRValue += parseFloat(day.rValue) || 0
+    }
+    weeks.push(week)
   }
-  
   return weeks
 })
-
-const expandedMonthWeekdays = computed(() => {
-  if (!expandedMonth.value) return []
-  const monthStart = startOfMonth(expandedMonth.value)
-  const monthEnd = endOfMonth(expandedMonth.value)
-  const allDays = eachDayOfInterval({ start: monthStart, end: monthEnd })
-
-  const weeks = []
-  let currentWeek = { days: [], weekPnl: 0, week_gross_pnl: 0, weekRValue: 0 }
-
-  for (const date of allDays) {
-    const dayOfWeek = getDay(date) // 0 = Sunday, 1 = Monday, ..., 6 = Saturday
-    const weekLength = expandedMonthShowsWeekends.value ? 7 : 5
-
-    // Skip weekends unless this month has weekend-dated trades
-    if (!expandedMonthShowsWeekends.value && (dayOfWeek === 0 || dayOfWeek === 6)) {
-      // If we hit Sunday and have accumulated weekdays, finish the week
-      if (dayOfWeek === 0 && currentWeek.days.length > 0) {
-        // Pad to 5 days if needed (for partial weeks)
-        while (currentWeek.days.length < 5) {
-          currentWeek.days.push({ date: null })
-        }
-        weeks.push(currentWeek)
-        currentWeek = { days: [], weekPnl: 0, week_gross_pnl: 0, weekRValue: 0 }
-      }
-      continue
-    }
-
-    // Weekend-inclusive weeks run Mon..Sun; Sunday closes the week after it is added.
-
-    // If it's Monday and we already have days, start a new week
-    if (dayOfWeek === 1 && currentWeek.days.length > 0) {
-      // Pad to the week length if needed (for partial weeks)
-      while (currentWeek.days.length < weekLength) {
-        currentWeek.days.push({ date: null })
-      }
-      weeks.push(currentWeek)
-      currentWeek = { days: [], weekPnl: 0, week_gross_pnl: 0, weekRValue: 0 }
-    }
-
-    // Add padding for the first week if it doesn't start on Monday
-    if (weeks.length === 0 && currentWeek.days.length === 0 && dayOfWeek !== 1) {
-      const offset = dayOfWeek === 0 ? 6 : dayOfWeek - 1
-      for (let i = 0; i < offset; i++) {
-        currentWeek.days.push({ date: null })
-      }
-    }
-
-    // Get calendar data using optimized lookup
-    const dayData = getCalendarDataForDate(date)
-
-    currentWeek.days.push({
-      date,
-      trades: dayData.trades,
-      pnl: dayData.trades > 0 ? dayData.pnl : undefined,
-      gross_pnl: dayData.trades > 0 ? dayData.gross_pnl : undefined,
-      rValue: dayData.trades > 0 ? dayData.rValue : undefined
-    })
-
-    if (dayData.trades > 0) {
-      currentWeek.weekPnl += dayData.pnl
-      currentWeek.week_gross_pnl += dayData.gross_pnl
-      currentWeek.weekRValue += dayData.rValue || 0
-    }
-
-    if (expandedMonthShowsWeekends.value && dayOfWeek === 0) {
-      weeks.push(currentWeek)
-      currentWeek = { days: [], weekPnl: 0, week_gross_pnl: 0, weekRValue: 0 }
-    }
-  }
-
-  // Add any remaining days as the last week
-  if (currentWeek.days.length > 0) {
-    const weekLength = expandedMonthShowsWeekends.value ? 7 : 5
-    while (currentWeek.days.length < weekLength) {
-      currentWeek.days.push({ date: null })
-    }
-    weeks.push(currentWeek)
-  }
-
-  return weeks
-})
-
-// Forex and crypto close on Saturdays/Sundays. Hiding those days would make the
-// month total disagree with the visible cells, so show them when they have trades.
-const expandedMonthShowsWeekends = computed(() => {
-  if (!expandedMonth.value) return false
-  const monthStart = startOfMonth(expandedMonth.value)
-  const monthEnd = endOfMonth(expandedMonth.value)
-  return eachDayOfInterval({ start: monthStart, end: monthEnd }).some(date => {
-    const dow = getDay(date)
-    return (dow === 0 || dow === 6) && getCalendarDataForDate(date).trades > 0
-  })
-})
-
-const expandedMonthDayLabels = computed(() =>
-  expandedMonthShowsWeekends.value
-    ? ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
-    : ['Mon', 'Tue', 'Wed', 'Thu', 'Fri']
-)
 
 const selectedDayContributions = computed(() => dayContributions.value)
 
@@ -687,7 +586,7 @@ const selectedDayTotal = computed(() => {
 
 function generateMonthDays(monthStart, monthEnd) {
   const days = []
-  const startPadding = getDay(monthStart)
+  const startPadding = (getDay(monthStart) - WEEK_STARTS_ON + 7) % 7
 
   // Add padding for days before month starts
   for (let i = 0; i < startPadding; i++) {
