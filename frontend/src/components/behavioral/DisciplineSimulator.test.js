@@ -76,16 +76,20 @@ const upgraded = {
   exit_comparison: {
     available: true, mfe_covered_trades: 9, total_trades: 12, unit_r_amount: 90,
     models: [
-      ['fixed_target', 1.5, 'Fixed Target (1.5R)'], ['fixed_target', 2, 'Fixed Target (2R)'],
-      ['breakeven_stop', 1, 'Breakeven Stop (+1R → breakeven)', true],
-      ['partial_scale', 1.5, 'Partial Scale-Out (50% at 1.5R)'],
-      ['trailing_stop', 35, 'Trailing Floor (35% max giveback)', true]
-    ].map(([strategy, param, label, path_caveat = false]) => ({
-      strategy, param, label, path_caveat, trades_modified: 3, gains_added: 110, upside_capped: 35, exit_delta_pnl: -25, delta_pnl: 75
-    }))
+      ['fixed_target', [1, 1.5, 2, 2.5, 3, 4], 2, n => `Fixed Target (${n}R)`],
+      ['breakeven_stop', [0.5, 1, 1.5, 2], 1, n => `Breakeven Stop (+${n}R → breakeven)`, true],
+      ['partial_scale', [1, 1.5, 2, 3], 1.5, n => `Partial Scale-Out (50% at ${n}R)`],
+      ['trailing_stop', [25, 35, 50], 35, n => `Trailing Floor (${n}% max giveback)`, true]
+    ].flatMap(([strategy, values, initial, label, path_caveat = false]) => values.map(param => ({
+      strategy, param, label: label(param), default: param === initial, path_caveat, trades_modified: 3,
+      gains_added: 110, upside_capped: 35, exit_delta_pnl: param === initial ? -25 : -10 * param, delta_pnl: 75
+    })))
   }
 }
 const current = () => api.get.mock.calls.at(-1)[1].params
+const exitTable = wrapper => wrapper.get('table[aria-labelledby="exit-comparison-heading"]')
+const exitRow = (wrapper, label) => exitTable(wrapper).findAll('tbody tr').find(row => row.get('th').text().startsWith(label))
+const applyExit = (wrapper, label) => exitRow(wrapper, label).get('button').trigger('click')
 const maeLabel = 'Count intraday stop-outs'
 const maeCheckbox = wrapper => wrapper.get(`[aria-label="${maeLabel}"]`)
 const verdict = wrapper => wrapper.get('[data-testid="simulator-verdict"]')
@@ -125,7 +129,7 @@ describe('DisciplineSimulator', () => {
       'Skip same ticker after loss', 'Stop after a 3× median win'
     ].join(' · '))
     await maeCheckbox(wrapper).setValue(false)
-    await wrapper.get('[aria-label="Profit-taking exit strategy"]').setValue('partial_scale')
+    await applyExit(wrapper, 'Partial scale-out')
     await flushPromises()
     track.mockClear()
     api.get.mockClear()
@@ -172,66 +176,107 @@ describe('DisciplineSimulator', () => {
     expect(wrapper.text()).toContain('No tested plan beat your actual P&L.')
     expect(wrapper.text()).toContain('fewer than 20% of your winners')
     expect(wrapper.text()).not.toContain('Apply plan')
-    expect(wrapper.get('[aria-label="Profit-taking exit strategy"]').element.disabled).toBe(true)
+    expect(wrapper.find('select[aria-label$="threshold"]').exists()).toBe(false)
     expect(wrapper.text()).toContain('No recorded peak profits for stocks or futures.')
     expect(wrapper.find('table[aria-labelledby="exit-comparison-heading"]').exists()).toBe(false)
   })
 
-  it.each(['breakeven_stop', 'trailing_stop'])('flags %s alongside the stop limitation in one warning', async strategy => {
+  it.each(['Breakeven stop', 'Trailing profit floor'])('flags %s alongside the stop limitation in one warning', async label => {
     api.get.mockResolvedValue(response(upgraded))
     const wrapper = await render()
     await maeCheckbox(wrapper).setValue(false)
-    const select = wrapper.get('[aria-label="Profit-taking exit strategy"]')
-    await select.setValue(strategy)
+    await applyExit(wrapper, label)
     await flushPromises()
     expect(verdict(wrapper).text().match(/Best case\./g)).toHaveLength(1)
     expect(verdict(wrapper).text()).toContain('Intraday stop-outs are off.')
     expect(verdict(wrapper).text()).toContain('We can’t verify whether the exit triggered')
-    await select.setValue('fixed_target')
+    await applyExit(wrapper, 'Fixed target')
+    await flushPromises()
     expect(verdict(wrapper).text()).not.toContain('whether the exit triggered')
     await wrapper.get('[aria-label="Max Loss Per Trade"]').setValue(false)
     expect(wrapper.text()).toContain('1R = your €30.00 median loss (yardstick only — no stop-loss is simulated)')
   })
 
-  it('keeps exit controls available but omits a comparison with no changed trades', async () => {
+  it('keeps the exit table as the control when no tested exit changed a trade', async () => {
     const models = upgraded.exit_comparison.models.map(model => ({ ...model, trades_modified: 0 }))
     api.get.mockResolvedValue(response({
       ...upgraded, exit_comparison: { ...upgraded.exit_comparison, models }
     }))
     const wrapper = await render()
     expect(wrapper.text()).toContain('None of the tested exits changed a trade.')
-    expect(wrapper.find('table[aria-labelledby="exit-comparison-heading"]').exists()).toBe(false)
-    await wrapper.get('[aria-label="Profit-taking exit strategy"]').setValue('fixed_target')
-    expect(current().exitStrategy).toBe('fixed_target')
+    await applyExit(wrapper, 'Fixed target')
+    expect(current()).toMatchObject({ exitStrategy: 'fixed_target', exitParam: 2 })
   })
 
-  it('switches models and parameters once per action and keeps the comparison mounted during replays', async () => {
+  it('flags thin peak-profit coverage and offers recorded exits when no rows can be shown', async () => {
+    api.get.mockResolvedValue(response({ ...upgraded, exit_comparison: { ...upgraded.exit_comparison, available: false, mfe_covered_trades: 3 } }))
+    const wrapper = await render()
+    expect(wrapper.text()).toContain('3/12 trades have peak profit data, too few for a reliable comparison.')
+    await applyExit(wrapper, 'Fixed target')
+    await flushPromises()
+    api.get.mockResolvedValue(response({ ...upgraded, exit_comparison: { ...upgraded.exit_comparison, models: [] } }))
+    await wrapper.get('[aria-label="Max Loss Per Trade"]').setValue(false)
+    await flushPromises()
+    expect(wrapper.find('table[aria-labelledby="exit-comparison-heading"]').exists()).toBe(false)
+    await wrapper.findAll('button').find(b => b.text() === 'Use recorded exits').trigger('click')
+    expect(current().exitStrategy).toBe('none')
+  })
+
+  it('keeps an active exit visible and removable when the new range has no peak-profit data', async () => {
     api.get.mockResolvedValue(response(upgraded))
     const wrapper = await render()
-    const table = wrapper.get('table[aria-labelledby="exit-comparison-heading"]')
+    await applyExit(wrapper, 'Fixed target')
+    await flushPromises()
+    api.get.mockResolvedValue(response({ ...upgraded, exit_comparison: { available: false, mfe_covered_trades: 0, total_trades: 12, models: [] } }))
+    await wrapper.get('[aria-label="Max Loss Per Trade"]').setValue(false)
+    await flushPromises()
+    expect(wrapper.text()).toContain('Fixed target at 2R')
+    expect(wrapper.text()).not.toContain('No recorded peak profits')
+    await wrapper.findAll('button').find(b => b.text() === 'Use recorded exits').trigger('click')
+    await flushPromises()
+    expect(current().exitStrategy).toBe('none')
+    expect(wrapper.text()).toContain('No recorded peak profits for stocks or futures.')
+    expect(wrapper.findAll('button').some(b => b.text() === 'Use recorded exits')).toBe(false)
+  })
+
+  it('previews thresholds per row, applies once per action and keeps the comparison mounted during replays', async () => {
+    api.get.mockResolvedValue(response(upgraded))
+    const wrapper = await render()
+    expect(wrapper.find('[aria-label="Profit-taking exit strategy"]').exists()).toBe(false)
+    const table = exitTable(wrapper)
     const rows = table.findAll('tbody tr')
-    expect(rows).toHaveLength(5)
+    const strategyLabel = row => row.get('th').text().replace(row.find('select').exists() ? row.get('select').text() : '', '').trim()
+    expect(rows.map(strategyLabel)).toEqual([
+      'Your recorded exits', 'Fixed target', 'Breakeven stop*', 'Partial scale-out (50%)', 'Trailing profit floor*'
+    ])
     expect(table.findAll('thead th').slice(4, 6).map(cell => cell.text())).toEqual(['Exit Impact', 'Apply exit'])
-    expect(rows[0].findAll('td').slice(3, 5).map(cell => cell.text())).toEqual(['-€25.00', 'Apply'])
-    expect(rows.map(row => row.get('th').text().endsWith('*'))).toEqual([false, false, true, false, true])
+    expect(rows[0].get('button').text()).toBe('Active')
+    expect(rows[1].findAll('td').slice(3, 5).map(cell => cell.text())).toEqual(['-€25.00', 'Apply'])
     expect(wrapper.text()).toContain('*Best case.')
     expect(wrapper.text()).toContain('1R = your €90.00 stop cap')
-    const select = wrapper.get('[aria-label="Profit-taking exit strategy"]')
+    const fixed = rows[1].get('select')
+    expect(fixed.findAll('option').map(o => o.text())).toEqual(['at 1R', 'at 1.5R', 'at 2R', 'at 2.5R', 'at 3R', 'at 4R'])
+    expect(fixed.element.value).toBe('2')
     track.mockClear()
-    await select.setValue('fixed_target')
+    api.get.mockClear()
+    await fixed.setValue('3')
+    expect(rows[1].findAll('td')[3].text()).toBe('-€30.00')
+    expect(api.get).not.toHaveBeenCalled()
+    await rows[1].get('button').trigger('click')
     await flushPromises()
-    expect(current()).toMatchObject({ exitStrategy: 'fixed_target', exitParam: 2 })
-    expect(wrapper.text()).toContain('+€110.00 locked in')
-    expect(wrapper.text()).toContain('-€35.00 upside given up')
+    expect(current()).toMatchObject({ exitStrategy: 'fixed_target', exitParam: 3 })
     expect(rows[1].get('button').text()).toBe('Active')
     expect(rows[1].get('button').element.disabled).toBe(true)
-    const parameter = wrapper.get('[aria-label="Exit parameter"]')
-    expect(parameter.findAll('option').map(o => o.text())).toEqual(['1R', '1.5R', '2R', '2.5R', '3R', '4R'])
-    await parameter.setValue('2.5')
-    await parameter.setValue('2.5')
-    await select.setValue('breakeven_stop')
+    expect(rows[0].get('button').text()).toBe('Apply')
+    expect(wrapper.text()).toContain('Fixed target at 3R')
+    expect(wrapper.text()).not.toContain('upside given up')
+    await fixed.setValue('2.5')
+    await fixed.setValue('2.5')
+    expect(current()).toMatchObject({ exitStrategy: 'fixed_target', exitParam: 2.5 })
+    await rows[2].get('button').trigger('click')
     expect(wrapper.text()).toContain('Winners that returned to breakeven stay unchanged')
-    await select.setValue('partial_scale')
+    expect(fixed.element.value).toBe('2.5')
+    await rows[3].get('button').trigger('click')
     expect(wrapper.text()).toContain('Exit half at +1.5R')
     let finish
     api.get.mockImplementationOnce(() => new Promise(done => { finish = done }))
@@ -239,21 +284,24 @@ describe('DisciplineSimulator', () => {
     expect(current()).toMatchObject({ exitStrategy: 'trailing_stop', exitParam: 35, lockoutLosses: 2, stopCapMultiplier: 3 })
     expect(wrapper.text()).toContain('keeping at least 65%')
     expect(wrapper.text()).toContain('Updating…')
-    expect(wrapper.get('table[aria-labelledby="exit-comparison-heading"]').element).toBe(table.element)
+    expect(exitTable(wrapper).element).toBe(table.element)
     expect(wrapper.find('canvas').exists()).toBe(true)
     finish(response(upgraded))
     await flushPromises()
     expect(rows[4].get('button').text()).toBe('Active')
+    await rows[0].get('button').trigger('click')
+    expect(current().exitStrategy).toBe('none')
     expect(track.mock.calls).toEqual([
-      ['discipline_simulator_exit_changed', { strategy: 'fixed_target', param: 2 }],
+      ['discipline_simulator_exit_changed', { strategy: 'fixed_target', param: 3 }],
       ['discipline_simulator_exit_changed', { strategy: 'fixed_target', param: 2.5 }],
       ['discipline_simulator_exit_changed', { strategy: 'breakeven_stop', param: 1 }],
       ['discipline_simulator_exit_changed', { strategy: 'partial_scale', param: 1.5 }],
-      ['discipline_simulator_exit_changed', { strategy: 'trailing_stop', param: 35 }]
+      ['discipline_simulator_exit_changed', { strategy: 'trailing_stop', param: 35 }],
+      ['discipline_simulator_exit_changed', { strategy: 'none', param: null }]
     ])
+    await rows[1].get('button').trigger('click')
     await wrapper.findAll('button').find(b => b.text() === 'All off').trigger('click')
     expect(current().exitStrategy).toBe('none')
-    expect(wrapper.find('[aria-label="Exit parameter"]').exists()).toBe(false)
   })
 
   it('puts a single replay result before controls and keeps comparisons closed by default', async () => {

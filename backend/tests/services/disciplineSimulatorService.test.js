@@ -133,7 +133,7 @@ describe('profit-taking exits', () => {
       simulated_pnl: -10, mae_covered_winners: 1, total_winners: 2, winners_stopped_out: 1,
       losses_capped: 0, exit_trades_modified: 0, trades_affected: 1
     });
-    expect(result.exit_comparison.models.map(m => m.exit_delta_pnl)).toEqual([0, 0, 0, 0, 0]);
+    expect(result.exit_comparison.models.every(m => m.exit_delta_pnl === 0)).toBe(true);
     expect(simulateTrades(breached, { ...options, includeMaeStopouts: false }).summary.exit_gains_added).toBeGreaterThan(0);
   });
 
@@ -146,7 +146,8 @@ describe('profit-taking exits', () => {
     });
     expect(result.exit_comparison.models.every(m => m.trades_modified === 0)).toBe(true);
     const hindsight = simulateTrades(stopped, { ...options, includeMaeStopouts: false });
-    expect(hindsight.exit_comparison.models[1]).toMatchObject({ trades_modified: 1, upside_capped: 10 });
+    expect(hindsight.exit_comparison.models.find(m => m.strategy === 'fixed_target' && m.param === 2))
+      .toMatchObject({ trades_modified: 1, upside_capped: 10 });
   });
   test('only validated positive stock and futures MFE counts toward comparison coverage', () => {
     const mixed = [
@@ -155,18 +156,22 @@ describe('profit-taking exits', () => {
     ];
     const result = simulateTrades(mixed, { ...off, exitStrategy: 'fixed_target' });
     expect(result.exit_comparison).toMatchObject({ available: false, mfe_covered_trades: 1, total_trades: 5 });
+    expect(result.exit_comparison.models).toHaveLength(17);
     expect(result.summary).toMatchObject({ exit_gains_added: 30, exit_trades_modified: 2, exit_upside_capped: 30 });
     expect(result.diagnostics.green_to_red.losing_trades_analyzed).toBe(0);
   });
-  test('compares all five models against actual using the same active rules as an applied model', () => {
+  test('compares every offered threshold against actual using the same active rules as an applied model', () => {
     const options = { lockoutLosses: 1, stopCapMultiplier: 1.5 };
     const guardrailsNet = simulateTrades(trades, options).summary.simulated_pnl;
     const { exit_comparison: comparison } = simulateTrades(trades, { ...options, exitStrategy: 'fixed_target' });
-    expect(comparison.models[2].label).toBe('Breakeven Stop (+1R → breakeven)');
     expect(comparison).toMatchObject({ available: true, mfe_covered_trades: 5, total_trades: 5, unit_r_amount: 15 });
-    expect(comparison.models.map(m => [m.strategy, m.param, m.path_caveat])).toEqual([
-      ['fixed_target', 1.5, false], ['fixed_target', 2, false], ['breakeven_stop', 1, true],
-      ['partial_scale', 1.5, false], ['trailing_stop', 35, true]
+    expect(comparison.models.map(m => [m.strategy, m.param])).toEqual([
+      ...[1, 1.5, 2, 2.5, 3, 4].map(n => ['fixed_target', n]), ...[0.5, 1, 1.5, 2].map(n => ['breakeven_stop', n]),
+      ...[1, 1.5, 2, 3].map(n => ['partial_scale', n]), ...[25, 35, 50].map(n => ['trailing_stop', n])
+    ]);
+    expect(comparison.models.filter(m => m.default).map(m => [m.strategy, m.param, m.label, m.path_caveat])).toEqual([
+      ['fixed_target', 2, 'Fixed Target (2R)', false], ['breakeven_stop', 1, 'Breakeven Stop (+1R → breakeven)', true],
+      ['partial_scale', 1.5, 'Partial Scale-Out (50% at 1.5R)', false], ['trailing_stop', 35, 'Trailing Floor (35% max giveback)', true]
     ]);
     for (const m of comparison.models) {
       const { summary } = simulateTrades(trades, { ...options, exitStrategy: m.strategy, exitParam: m.param });

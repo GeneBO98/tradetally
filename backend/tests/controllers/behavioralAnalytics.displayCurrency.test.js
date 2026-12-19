@@ -181,13 +181,14 @@ test('GET discipline-simulator requires Pro and converts only monetary fields at
     expect(body.data.best_plan).toMatchObject({ available: true, delta_pnl: 75, simulated_pnl: 30 });
     expect(body.data.exit_comparison.unit_r_amount).toBe(10);
     expect(body.data.rules.exit_param).toBe(1.5);
-    expect(body.data.exit_comparison.models[0]).toMatchObject({ param: 1.5, trades_modified: 3, gains_added: 60 });
+    const fixedAt = (models, n) => models.find(m => m.strategy === 'fixed_target' && m.param === n);
+    expect(fixedAt(body.data.exit_comparison.models, 1.5)).toMatchObject({ param: 1.5, trades_modified: 3, gains_added: 60 });
 
     const exitOnly = { exitStrategy: 'fixed_target', exitParam: '2', lockoutLosses: '0', stopCapMultiplier: '0' };
     run.mockResolvedValueOnce(service.simulateTrades(trades, exitOnly));
     const exits = await request(app).get(path).set('tier', 'pro').query(exitOnly).expect(200);
     expect(exits.body.data.summary).toMatchObject({ exit_trades_modified: 6, exit_gains_added: 155, exit_upside_capped: 50 });
-    expect(exits.body.data.exit_comparison.models[1]).toMatchObject({ param: 2, trades_modified: 6, gains_added: 155, upside_capped: 50, exit_delta_pnl: 105 });
+    expect(fixedAt(exits.body.data.exit_comparison.models, 2)).toMatchObject({ param: 2, trades_modified: 6, gains_added: 155, upside_capped: 50, exit_delta_pnl: 105 });
 
     const percentOptions = { ...options, stopCapMode: 'percent', stopCapPercent: '3' };
     const percentSource = service.simulateTrades(trades, percentOptions);
