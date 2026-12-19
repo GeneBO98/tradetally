@@ -64,7 +64,8 @@ describe('buildExecutionDailyPnlRows', () => {
         cumulative_pnl: 200,
         r_value: 0.8,
         cumulative_r_value: 0.8,
-        trade_count: 1
+        trade_count: 1,
+        r_trade_count: 1
       },
       {
         trade_date: '2026-07-23',
@@ -73,9 +74,37 @@ describe('buildExecutionDailyPnlRows', () => {
         cumulative_pnl: 400,
         r_value: 0.7,
         cumulative_r_value: 1.5,
-        trade_count: 2
+        trade_count: 2,
+        r_trade_count: 2
       }
     ]);
+  });
+
+  test('rolls exits up by period and counts each trade once per period', () => {
+    const { weekStartOf } = require('../../src/utils/tradeDay');
+    const trade = {
+      trade_id: 'two-exits-one-week',
+      symbol: 'AAPL',
+      side: 'long',
+      pnl: 500,
+      instrument_type: 'stock',
+      executions: [
+        { action: 'buy', quantity: 100, price: 100, datetime: '2026-07-16T14:30:00Z' },
+        { action: 'sell', quantity: 40, price: 105, datetime: '2026-07-20T15:00:00Z', realized_pnl: 200, exit_date: '2026-07-20' },
+        { action: 'sell', quantity: 60, price: 105, datetime: '2026-07-23T15:00:00Z', realized_pnl: 300, exit_date: '2026-07-23' }
+      ]
+    };
+
+    const rows = buildExecutionDailyPnlRows([trade], 'America/Chicago', { bucket: weekStartOf });
+
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      trade_date: '2026-07-20',
+      daily_pnl: 500,
+      cumulative_pnl: 500,
+      trade_count: 1,
+      r_trade_count: 0
+    });
   });
 
   test('includes an open position partial close reconstructed by the P&L engine', () => {

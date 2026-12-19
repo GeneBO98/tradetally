@@ -12,11 +12,7 @@ class WeeklyDigestScheduler {
   static async sendWeeklyDigests() {
     try {
       console.log('[EMAIL] Sending weekly digests...');
-      const endDate = new Date();
-      const startDate = new Date();
-      startDate.setDate(startDate.getDate() - 7);
-      const startStr = startDate.toISOString().split('T')[0];
-      const endStr = endDate.toISOString().split('T')[0];
+      const { startStr, endStr } = this.getWindow();
 
       const aggregates = await weeklyInsights.fetchWeeklyAggregates(startStr, endStr);
       if (aggregates.length === 0) {
@@ -66,6 +62,20 @@ class WeeklyDigestScheduler {
     } catch (error) {
       console.error('Error sending weekly digests:', error);
     }
+  }
+
+  // The completed Monday-Sunday week before the Monday run: seven dates
+  // ending yesterday, so consecutive digests tile without a gap or overlap.
+  // Each trader's trades are matched to these dates by their exit day in the
+  // trader's own timezone (weeklyDigest/insights.weekWindowSql).
+  static getWindow(now = new Date()) {
+    const end = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 1));
+    const start = new Date(end);
+    start.setUTCDate(start.getUTCDate() - 6);
+    return {
+      startStr: start.toISOString().slice(0, 10),
+      endStr: end.toISOString().slice(0, 10)
+    };
   }
 
   static startScheduler() {

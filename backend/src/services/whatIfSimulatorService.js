@@ -2,6 +2,8 @@ const db = require('../config/database');
 const TradeQueries = require('./tradeQueries');
 const { getUserTimezone } = require('../utils/timezone');
 const { fxUsd } = require('../utils/tradeFx');
+const { tradeDaySql, getReportTimezone } = require('../utils/tradeDay');
+const { reportingAccountSql } = require('../utils/reportingAccounts');
 
 const REVENGE_WINDOW_MS = 30 * 60 * 1000;
 const OVERSIZED_LOSS_MULTIPLIER = 1.5;
@@ -335,18 +337,25 @@ function analyzeTrades(rows, timezone = 'UTC') {
 }
 
 class WhatIfSimulatorService {
+  // Closed trades in exit order. Date ranges match the trade's final exit day
+  // in the user's timezone (the Dashboard rule), and each row carries that
+  // day as `trade_day` for callers that group by day (Monte Carlo, prop
+  // challenge simulator).
   static async fetchRealClosedTrades(userId, filters = {}) {
+    const timezone = await getReportTimezone(userId);
+
     if (filters.tradeDateOnly) {
-      const values = [userId];
+      const values = [userId, timezone];
+      const tradeDay = tradeDaySql('t', '$2');
       let whereClause = `WHERE t.user_id = $1`;
-      let paramIdx = 2;
+      let paramIdx = 3;
       if (filters.startDate) {
-        whereClause += ` AND t.trade_date >= $${paramIdx}::date`;
+        whereClause += ` AND ${tradeDay} >= $${paramIdx}::date`;
         values.push(filters.startDate);
         paramIdx += 1;
       }
       if (filters.endDate) {
-        whereClause += ` AND t.trade_date <= $${paramIdx}::date`;
+        whereClause += ` AND ${tradeDay} <= $${paramIdx}::date`;
         values.push(filters.endDate);
         paramIdx += 1;
       }
@@ -355,6 +364,7 @@ class WhatIfSimulatorService {
           t.id,
           t.symbol,
           t.trade_date,
+          ${tradeDay}::text AS trade_day,
           t.entry_time,
           t.exit_time,
           ${fxUsd('pnl', 't')} AS pnl
@@ -363,22 +373,25 @@ class WhatIfSimulatorService {
           AND t.exit_price IS NOT NULL
           AND t.pnl IS NOT NULL
           AND NOT COALESCE('sample' = ANY(t.tags), false)
+          AND ${reportingAccountSql('t')}
         ORDER BY COALESCE(t.exit_time, t.entry_time, t.trade_date::timestamptz) ASC, t.id ASC
       `;
       const result = await db.query(query, values);
       return result.rows;
     }
 
-    const { whereClause, values, needsSectorOuterJoin } = await TradeQueries._buildWhereClause(userId, filters);
+    const { whereClause, values, needsSectorOuterJoin } = await TradeQueries._buildWhereClause(userId, filters, timezone);
     const joinClause = needsSectorOuterJoin
       ? ' LEFT JOIN symbol_categories sc ON t.symbol = sc.symbol'
       : '';
+    const queryValues = [...values, timezone];
 
     const query = `
       SELECT
         t.id,
         t.symbol,
         t.trade_date,
+        ${tradeDaySql('t', `$${queryValues.length}`)}::text AS trade_day,
         t.entry_time,
         t.exit_time,
         ${fxUsd('pnl', 't')} AS pnl
@@ -391,7 +404,7 @@ class WhatIfSimulatorService {
       ORDER BY COALESCE(t.exit_time, t.entry_time, t.trade_date::timestamptz) ASC, t.id ASC
     `;
 
-    const result = await db.query(query, values);
+    const result = await db.query(query, queryValues);
     return result.rows;
   }
 

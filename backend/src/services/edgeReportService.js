@@ -17,7 +17,8 @@ const AIService = require('../utils/aiService');
 const EmailService = require('./emailService');
 const User = require('../models/User');
 const TierService = require('./tierService');
-const { getUserTimezone } = require('../utils/timezone');
+const { tradeDaySql, getReportTimezone } = require('../utils/tradeDay');
+const { reportingAccountSql } = require('../utils/reportingAccounts');
 
 const MIN_GROUP_TRADES = 2;
 const LOSS_STREAK_THRESHOLD = 3;
@@ -66,7 +67,9 @@ function formatHourLabel(hour) {
 
 class EdgeReportService {
   // Most recently completed Monday-Sunday week relative to `now`.
-  // Run on Monday pre-market this covers the prior Mon-Sun.
+  // Run on Monday pre-market this covers the prior Mon-Sun. Trades are
+  // matched to the week's dates by their exit day in the user's timezone
+  // (TradeQueries.getAnalytics and getDimensionStats).
   static getDefaultPeriod(now = new Date()) {
     const day = now.getUTCDay(); // 0 = Sunday
     const daysSinceSunday = day === 0 ? 7 : day;
@@ -75,7 +78,7 @@ class EdgeReportService {
     return { periodStart, periodEnd };
   }
 
-  // Monday-Sunday UTC bounds containing the given YYYY-MM-DD trade date.
+  // Monday-Sunday bounds containing the given YYYY-MM-DD trade day.
   static getWeekBoundsForDate(dateStr) {
     const normalized = formatPgDate(dateStr);
     const date = new Date(`${normalized}T00:00:00Z`);
@@ -87,16 +90,19 @@ class EdgeReportService {
     return { periodStart, periodEnd };
   }
 
-  // Latest Monday-Sunday week containing at least one real (non-sample) closed trade.
+  // Latest Monday-Sunday week containing at least one real (non-sample)
+  // closed trade, by local exit day.
   static async findMostRecentActiveWeek(userId) {
+    const timezone = await getReportTimezone(userId);
     const result = await db.query(
-      `SELECT MAX(trade_date) AS latest_trade_date
-       FROM trades
-       WHERE user_id = $1
-         AND exit_price IS NOT NULL
-         AND pnl IS NOT NULL
-         AND NOT COALESCE('sample' = ANY(tags), false)`,
-      [userId]
+      `SELECT MAX(${tradeDaySql('t', '$2')}) AS latest_trade_date
+       FROM trades t
+       WHERE t.user_id = $1
+         AND t.exit_price IS NOT NULL
+         AND t.pnl IS NOT NULL
+         AND NOT COALESCE('sample' = ANY(t.tags), false)
+         AND ${reportingAccountSql('t')}`,
+      [userId, timezone]
     );
     const latest = result.rows[0]?.latest_trade_date;
     if (!latest) return null;
@@ -120,17 +126,22 @@ class EdgeReportService {
   // Per-strategy / per-symbol / per-entry-hour aggregates for the week.
   // Kept to three tiny grouped queries; everything else reuses
   // TradeQueries.getAnalytics.
+  // Same population as the week summary from TradeQueries.getAnalytics:
+  // trades whose local exit day falls in the week, excluding accounts left
+  // out of reports.
   static async getDimensionStats(userId, periodStart, periodEnd, { excludeSample = false } = {}) {
     const sampleClause = excludeSample ? `\n        AND NOT COALESCE('sample' = ANY(t.tags), false)` : '';
+    const tradeDay = tradeDaySql('t', '$4');
     const baseWhere = `
       WHERE t.user_id = $1
-        AND t.trade_date >= $2::date
-        AND t.trade_date <= $3::date
+        AND ${tradeDay} >= $2::date
+        AND ${tradeDay} <= $3::date
         AND t.exit_price IS NOT NULL
         AND t.pnl IS NOT NULL${sampleClause}
+        AND ${reportingAccountSql('t')}
     `;
-    const params = [userId, periodStart, periodEnd];
-    const userTz = (await getUserTimezone(userId).catch(() => 'UTC')) || 'UTC';
+    const userTz = await getReportTimezone(userId);
+    const params = [userId, periodStart, periodEnd, userTz];
 
     const [strategyResult, symbolResult, hourResult] = await Promise.all([
       db.query(`
@@ -160,7 +171,7 @@ class EdgeReportService {
         ${baseWhere}
           AND t.entry_time IS NOT NULL
         GROUP BY 1
-      `, [...params, userTz])
+      `, params)
     ]);
 
     const normalize = (rows, type) => (rows || []).map(row => {

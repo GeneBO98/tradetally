@@ -14,7 +14,8 @@
 // All fields use snake_case (project standard for stored/API data).
 
 const db = require('../config/database');
-const { fxUsd } = require('../utils/tradeFx');
+const { getDateInTimezone } = require('../utils/timezone');
+const { getReportTimezone } = require('../utils/tradeDay');
 
 const PROFILE_COLUMNS = `
   id, user_id, account_identifier, label, account_size,
@@ -190,8 +191,9 @@ class PropFirmService {
   // ordered by trade_date ascending (pg's DATE parser returns plain
   // 'YYYY-MM-DD' strings). Computation is at daily-close granularity: each
   // day's closing equity is checked against the rules; intraday excursions
-  // are not available from journal data.
-  static computeStatus(profile, dailyRows, now = new Date()) {
+  // are not available from journal data. `timezone` decides which day is
+  // "today" (the user's, not the server's).
+  static computeStatus(profile, dailyRows, now = new Date(), timezone = null) {
     const accountSize = toNumber(profile.account_size);
     const maxDailyLoss = toNullableNumber(profile.max_daily_loss);
     const maxDrawdown = toNullableNumber(profile.max_drawdown);
@@ -202,7 +204,7 @@ class PropFirmService {
     const isTrailing = profile.drawdown_mode === 'trailing';
 
     const rows = dailyRows || [];
-    const todayStr = localDateString(now);
+    const todayStr = (timezone && getDateInTimezone(now, timezone, false)) || localDateString(now);
 
     let totalPnl = 0;
     let todayPnl = 0;
@@ -298,21 +300,22 @@ class PropFirmService {
     };
   }
 
-  // Live status for one profile: a single grouped query over the user's
-  // trades for the profile's account since its start date.
+  // Live status for one profile: the account's realized P&L per day since
+  // the start date, from the same series as the Dashboard and Calendar. Each
+  // exit (partial exits on open positions included) counts on its exit day in
+  // the user's timezone, so an overnight close lands on the day it closed.
+  // Accounts excluded from reports still get a status.
   static async getStatusForProfile(userId, profile) {
-    const result = await db.query(
-      `SELECT trade_date, SUM(${fxUsd('pnl', '')}) AS daily_pnl
-       FROM trades
-       WHERE user_id = $1
-         AND account_identifier = $2
-         AND trade_date >= $3
-         AND pnl IS NOT NULL
-       GROUP BY trade_date
-       ORDER BY trade_date`,
-      [userId, profile.account_identifier, profile.start_date]
-    );
-    return PropFirmService.computeStatus(profile, result.rows);
+    const TradeQueries = require('./tradeQueries');
+    const [rows, timezone] = await Promise.all([
+      TradeQueries.getRealizedPnlSeries(userId, {
+        accounts: [profile.account_identifier],
+        startDate: profile.start_date,
+        includeArchived: true
+      }),
+      getReportTimezone(userId)
+    ]);
+    return PropFirmService.computeStatus(profile, rows, new Date(), timezone);
   }
 
   static async listProfilesWithStatus(userId) {

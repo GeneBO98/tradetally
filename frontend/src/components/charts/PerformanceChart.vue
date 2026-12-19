@@ -8,6 +8,7 @@
 import { ref, onMounted, watch } from 'vue'
 import { Chart } from '@/lib/chartSetup'
 import { format } from 'date-fns'
+import { parseTradeDate } from '@/utils/date'
 import { useDarkMode } from '@/composables/useDarkMode'
 
 const { isDark: darkMode } = useDarkMode()
@@ -69,7 +70,9 @@ function createChart() {
   const ctx = chartCanvas.value.getContext('2d')
 
   // Show the year once the series crosses a year boundary.
-  const periods = props.data.map(d => new Date(d.period))
+  // Periods are local YYYY-MM-DD days; parse them as local dates so a
+  // negative UTC offset does not shift every label back one day.
+  const periods = props.data.map(d => parseTradeDate(d.period))
   const spansYears = periods.length > 1 && periods[0].getFullYear() !== periods[periods.length - 1].getFullYear()
   const labels = periods.map(d => format(d, spansYears ? "MMM dd ''yy" : 'MMM dd'))
 

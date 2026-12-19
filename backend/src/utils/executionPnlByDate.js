@@ -215,10 +215,16 @@ function buildCalendarOverviewRows(trades, startDateStr, endDateStr, timezone) {
 // Build the Dashboard's daily series from the same exit-execution events as the
 // full Calendar. A multi-day position therefore contributes only the P&L
 // realized on each day instead of assigning the entire position to trade_date.
+//
+// `bucket` maps each local exit date to the period it is reported under
+// (identity for daily; Monday / first-of-month for weekly / monthly), so
+// Reports > Performance can roll the same events up without re-deriving them.
+// trade_count and r_trade_count count each trade (or position) once per
+// period even when it has several exits inside it.
 function buildExecutionDailyPnlRows(
   trades,
   timezone,
-  { startDate, endDate, groupByPosition = false } = {}
+  { startDate, endDate, groupByPosition = false, bucket = null } = {}
 ) {
   const byDate = new Map();
 
@@ -237,15 +243,17 @@ function buildExecutionDailyPnlRows(
       if (startDate && event.date < startDate) continue;
       if (endDate && event.date > endDate) continue;
 
-      let day = byDate.get(event.date);
+      const key = bucket ? bucket(event.date) : event.date;
+      let day = byDate.get(key);
       if (!day) {
         day = {
           dailyPnl: 0,
           daily_gross_pnl: 0,
           dailyRValue: 0,
-          countKeys: new Set()
+          countKeys: new Set(),
+          rCountKeys: new Set()
         };
-        byDate.set(event.date, day);
+        byDate.set(key, day);
       }
 
       day.dailyPnl += event.pnl;
@@ -256,8 +264,10 @@ function buildExecutionDailyPnlRows(
       // Legacy callers may only have the previously derived R ratio.
       if (risk_amount > 0) {
         day.dailyRValue += event.pnl / risk_amount;
+        day.rCountKeys.add(countKey);
       } else if (derivedRValue != null && eventTotalPnl !== 0) {
         day.dailyRValue += derivedRValue * (event.pnl / eventTotalPnl);
+        day.rCountKeys.add(countKey);
       }
     }
   }
@@ -276,7 +286,8 @@ function buildExecutionDailyPnlRows(
         cumulative_pnl: cumulativePnl,
         r_value: day.dailyRValue,
         cumulative_r_value: cumulativeRValue,
-        trade_count: day.countKeys.size
+        trade_count: day.countKeys.size,
+        r_trade_count: day.rCountKeys.size
       };
     });
 }
