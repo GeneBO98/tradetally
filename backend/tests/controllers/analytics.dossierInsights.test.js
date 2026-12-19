@@ -24,12 +24,12 @@ describe('analyticsController.buildDossierInsights', () => {
     expect(analyticsController.buildDossierInsights(null)).toEqual([]);
   });
 
-  test('flags an active losing streak first, then the flagged re-entries', () => {
+  test('flags an active losing streak first, then the revenge trades', () => {
     const insights = analyticsController.buildDossierInsights(baseDossier({
       behavior: {
         window_days: 90,
         patterns: [],
-        revenge: { events: 6, avg_trigger_loss_usd: -400, total_additional_loss_usd: -250, avg_size_increase_pct: 60, avg_window_minutes: 35, last_event: '2026-10-20' },
+        revenge: { events: 6, trades: 8, avg_trigger_loss_usd: -400, total_additional_loss_usd: -250, avg_size_increase_pct: 60, avg_window_minutes: 35, last_event: '2026-10-20' },
         overconfidence: null,
         active_streak: { type: 'loss', length: 4, total_pnl_usd: -900, last_trade_date: '2026-10-28' }
       }
@@ -37,8 +37,8 @@ describe('analyticsController.buildDossierInsights', () => {
 
     expect(insights.map(i => i.type)).toEqual(['streak', 'behavior']);
     expect(insights[0]).toMatchObject({ priority: 50, headline: '4 losses in a row', action_url: '/trades' });
-    expect(insights[0].body).toContain('lost $900 combined. TradeTally has flagged 6 quick re-entries after losses in the last 90 days');
-    expect(insights[1]).toMatchObject({ priority: 45, headline: '6 quick re-entries after a loss', action_url: '/metrics/behavioral' });
+    expect(insights[0].body).toContain('lost $900 combined. TradeTally has flagged 8 revenge trades in the last 90 days');
+    expect(insights[1]).toMatchObject({ priority: 45, headline: '8 revenge trades after 6 losses', action_url: '/metrics/behavioral' });
     expect(insights[1].body).toContain("revenge-trading detector flagged these");
     expect(insights[1].body).toContain('sizing up 60%');
     expect(insights[1].body).toContain('costing another $250');

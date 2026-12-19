@@ -7,7 +7,12 @@ jest.mock('../../src/utils/timezone', () => ({
   getDateInTimezone: jest.fn().mockReturnValue('2026-04-10')
 }));
 
+jest.mock('../../src/services/revengeDetectionService', () => ({
+  revengeTradesFor: jest.fn()
+}));
+
 const db = require('../../src/config/database');
+const RevengeDetectionService = require('../../src/services/revengeDetectionService');
 const Diary = require('../../src/models/Diary');
 const { getSessionSummary } = require('../../src/controllers/diary.controller');
 
@@ -22,9 +27,15 @@ describe('diary.controller getSessionSummary', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     Diary.findByDate.mockResolvedValue(null);
+    RevengeDetectionService.revengeTradesFor.mockResolvedValue({
+      count: 1,
+      positions: [],
+      tradeIds: new Set(['33333333-3333-3333-3333-333333333333']),
+      description: { short: 'Entries within 2 hours in the same symbol' }
+    });
   });
 
-  it('summarizes real closed trades, excludes sample trades & sample diary entries, uses valid fxUsd SQL, and detects overlapping post-loss re-entries', async () => {
+  it('summarizes real closed trades, excludes sample trades & sample diary entries, uses valid fxUsd SQL, and counts revenge trades with the shared rule', async () => {
     db.query
       .mockResolvedValueOnce({
         rows: [
@@ -84,9 +95,17 @@ describe('diary.controller getSessionSummary', () => {
       bestTrade: { id: '11111111-1111-1111-1111-111111111111', symbol: 'NVDA', pnl: 320 },
       worstTrade: { id: '22222222-2222-2222-2222-222222222222', symbol: 'TSLA', pnl: -180 },
       symbols: ['NVDA', 'TSLA', 'META'],
-      postLossReentries: 1,
+      revengeTrades: 1,
+      revengeRule: 'Entries within 2 hours in the same symbol',
       existingEntry: null
     }));
+    // The shared rule sees the whole history and is asked about this session's trades
+    expect(RevengeDetectionService.revengeTradesFor).toHaveBeenCalledWith('user-1', [
+      '11111111-1111-1111-1111-111111111111',
+      '22222222-2222-2222-2222-222222222222',
+      '44444444-4444-4444-4444-444444444444',
+      '33333333-3333-3333-3333-333333333333'
+    ]);
   });
 
   it('rejects malformed or impossible calendar date query parameters', async () => {

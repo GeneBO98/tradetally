@@ -134,25 +134,25 @@ function parseDateFilter(query) {
   return dateFilter;
 }
 
-// One entry can follow several losses. Timing alone does not establish intent.
-async function countPostLossEntries(userWhere, values) {
-  const revenge = await db.query(`
-    WITH closed AS (
-      SELECT t.id, t.entry_time, t.exit_time, t.pnl
-      FROM trades t
-      ${userWhere}
-        AND t.exit_price IS NOT NULL
-        AND t.pnl IS NOT NULL
-        AND t.trade_date >= CURRENT_DATE - INTERVAL '60 days'
-    )
-    SELECT COUNT(DISTINCT t2.id)::integer AS hits
-    FROM closed t1
-    JOIN closed t2
-      ON t2.entry_time > t1.exit_time
-     AND t2.entry_time <= t1.exit_time + INTERVAL '30 minutes'
-    WHERE t1.pnl < 0
-  `, values);
-  return parseInt(revenge.rows[0]?.hits) || 0;
+const REVENGE_PATTERN_TYPES = ['same_symbol_revenge', 'emotional_reactive_trading', 'revenge_trading'];
+const DATE_ONLY_FILTER_KEYS = new Set(['startDate', 'endDate', 'symbolExact']);
+
+function hasTradeLevelFilters(filters = {}) {
+  return Object.entries(filters).some(([key, value]) => {
+    if (DATE_ONLY_FILTER_KEYS.has(key)) return false;
+    if (value === undefined || value === null || value === '') return false;
+    return !(Array.isArray(value) && value.length === 0);
+  });
+}
+
+// Revenge trades (shared rule, revengeRule.js) among the trades a WHERE
+// clause selects. Detection runs over the full history; the clause only
+// picks which revenge trades to count.
+async function countRevengeTrades(userId, whereClause, values, extraSql = '') {
+  const RevengeDetectionService = require('../services/revengeDetectionService');
+  const scoped = await db.query(`SELECT t.id FROM trades t ${whereClause} ${extraSql}`, values);
+  const tradeIds = scoped.rows.map(row => row.id);
+  return RevengeDetectionService.revengeTradesFor(userId, tradeIds);
 }
 
 const behavioralAnalyticsController = {
@@ -164,18 +164,24 @@ const behavioralAnalyticsController = {
       const dateFilter = parseDateFilter(req.query);
 
       const overview = await BehavioralAnalyticsService.getBehavioralOverview(userId, dateFilter);
-      let postLossEntries = null;
+      let revengeTrades = null;
       try {
         const TradeQueries = require('../services/tradeQueries');
         const { whereClause, values } = await TradeQueries._buildWhereClause(userId, dateFilter);
-        postLossEntries = await countPostLossEntries(whereClause, values);
+        const revenge = await countRevengeTrades(userId, whereClause, values);
+        revengeTrades = {
+          count: revenge.count,
+          sensitivity: revenge.sensitivity,
+          rule: revenge.description.short,
+          rule_full: revenge.description.full
+        };
       } catch (error) {
-        console.warn('[BEHAVIORAL] Post-loss entry count unavailable:', error.message);
+        console.warn('[BEHAVIORAL] Revenge trade count unavailable:', error.message);
       }
-      
+
       await sendInDisplayCurrency(req, res, {
         success: true,
-        data: { ...overview, post_loss_entries_60d: postLossEntries }
+        data: { ...overview, revenge_trades: revengeTrades }
       });
     } catch (error) {
       return handleAnalyticsError(error, res, next);
@@ -291,10 +297,15 @@ const behavioralAnalyticsController = {
     try {
       const userId = req.user.id;
       const settings = await BehavioralAnalyticsService.getBehavioralSettings(userId);
-      
+      const { describeRevengeRule, REVENGE_RULES } = require('../services/revengeRule');
+      // Plain-language revenge rule per sensitivity, for the settings picker
+      const revengeRules = Object.fromEntries(
+        Object.keys(REVENGE_RULES).map(level => [level, describeRevengeRule(level).short])
+      );
+
       res.json({
         success: true,
-        data: settings
+        data: { ...settings, revengeRules }
       });
     } catch (error) {
       next(error);
@@ -381,7 +392,9 @@ const behavioralAnalyticsController = {
         });
       }
 
-      const analysis = await RevengeTradeDetector.analyzeNewTrade(userId, trade);
+      // record: the form sets it on submit only, so editing the entry time
+      // never stores an alert
+      const analysis = await RevengeTradeDetector.analyzeNewTrade(userId, trade, { record: req.body.record === true });
       
       await sendInDisplayCurrency(req, res, {
         success: true,
@@ -469,7 +482,7 @@ const behavioralAnalyticsController = {
   // Dashboard BehavioralAlertsCard summary. Two layers of data:
   //   1) Lightweight `derived` signals computed on the fly from the user's
   //      trades — works for everyone (free and Pro), no behavioral pipeline
-  //      required. Surfaces revenge proxy, hot/cold streak, position-size
+  //      required. Surfaces revenge trades, hot/cold streak, position-size
   //      drift, big-loss recency.
   //   2) `pro` block: full behavioral pipeline data (patterns + alerts).
   //      Populated only when the user is on Pro and the service responds.
@@ -539,13 +552,15 @@ const behavioralAnalyticsController = {
             return { available: false, upgrade_required: true };
           }
 
-          const [overview, alerts] = await Promise.all([
-            BehavioralAnalyticsService.getBehavioralOverview(userId, {}).catch(() => null),
-            BehavioralAnalyticsService.getActiveAlerts(userId).catch(() => [])
+          // Same trades as the derived signals: dashboard filters plus the
+          // 180-day default window. Revenge patterns are left out because the
+          // derived "Revenge trades" row already reports them.
+          const [patterns, alerts] = await Promise.all([
+            behavioralAnalyticsController.getFilteredPatternSummary(userId, filters).catch(() => []),
+            behavioralAnalyticsController.getFilteredActiveAlerts(userId, filters).catch(() => [])
           ]);
 
           const topAlert = (alerts && alerts.length > 0) ? alerts[0] : null;
-          const patterns = (overview && overview.patterns) ? overview.patterns : [];
           const signals = patterns.map(p => ({
             pattern_type: p.pattern_type,
             total_occurrences: parseInt(p.total_occurrences) || 0,
@@ -598,6 +613,79 @@ const behavioralAnalyticsController = {
     } catch (error) {
       return handleAnalyticsError(error, res, next);
     }
+  },
+
+  // Rows linked to a trade count when that trade passes the dashboard
+  // filters (180-day default window, like the derived signals). Unlinked rows
+  // fall back to their own timestamp and drop out under trade-level filters
+  // such as tags or symbols, which they cannot be matched against.
+  async buildPatternScope(userId, filters = {}, timestampColumn) {
+    const TradeQueries = require('../services/tradeQueries');
+    const { whereClause, values } = await TradeQueries._buildWhereClause(userId, filters);
+    const params = [...values];
+    const windowClause = !filters.startDate ? `AND t.trade_date >= CURRENT_DATE - INTERVAL '180 days'` : '';
+    const tradeScopeSql = `SELECT t.id::text FROM trades t ${whereClause} ${windowClause}`;
+    if (hasTradeLevelFilters(filters)) {
+      return { params, tradeScopeSql, unlinkedSql: 'FALSE' };
+    }
+
+    // Bind the dates only when the SQL uses them
+    let lowerBound = `CURRENT_DATE - INTERVAL '180 days'`;
+    if (filters.startDate) {
+      params.push(filters.startDate);
+      lowerBound = `$${params.length}::date`;
+    }
+    let upperBound = '';
+    if (filters.endDate) {
+      params.push(filters.endDate);
+      upperBound = `AND ${timestampColumn} < $${params.length}::date + 1`;
+    }
+    return {
+      params,
+      tradeScopeSql,
+      unlinkedSql: `(${timestampColumn} >= ${lowerBound} ${upperBound})`
+    };
+  },
+
+  async getFilteredPatternSummary(userId, filters = {}) {
+    const scope = await behavioralAnalyticsController.buildPatternScope(userId, filters, 'bp.detected_at');
+    const params = [...scope.params, REVENGE_PATTERN_TYPES];
+    const result = await db.query(`
+      SELECT
+        bp.pattern_type,
+        COUNT(*)::int AS total_occurrences,
+        COUNT(*) FILTER (WHERE bp.severity = 'high')::int AS high_severity_count,
+        MAX(bp.detected_at) AS last_occurrence
+      FROM behavioral_patterns bp
+      WHERE bp.user_id = $1
+        AND bp.pattern_type <> ALL($${params.length}::text[])
+        AND CASE
+          WHEN bp.trigger_trade_id IS NOT NULL THEN bp.trigger_trade_id::text IN (${scope.tradeScopeSql})
+          ELSE ${scope.unlinkedSql}
+        END
+      GROUP BY bp.pattern_type
+      ORDER BY total_occurrences DESC
+    `, params);
+    return result.rows;
+  },
+
+  async getFilteredActiveAlerts(userId, filters = {}) {
+    const scope = await behavioralAnalyticsController.buildPatternScope(userId, filters, 'ba.created_at');
+    const linkedTrade = `COALESCE(bp.trigger_trade_id::text, ba.alert_data->>'triggerTradeId')`;
+    const result = await db.query(`
+      SELECT ba.*, bp.pattern_type, bp.severity AS pattern_severity
+      FROM behavioral_alerts ba
+      LEFT JOIN behavioral_patterns bp ON ba.pattern_id = bp.id
+      WHERE ba.user_id = $1
+        AND ba.status = 'active'
+        AND (ba.expires_at IS NULL OR ba.expires_at > CURRENT_TIMESTAMP)
+        AND CASE
+          WHEN ${linkedTrade} IS NOT NULL THEN ${linkedTrade} IN (${scope.tradeScopeSql})
+          ELSE ${scope.unlinkedSql}
+        END
+      ORDER BY ba.created_at DESC
+    `, scope.params);
+    return result.rows;
   },
 
   // Compute lightweight risk signals from the user's trades. No external
@@ -697,21 +785,27 @@ const behavioralAnalyticsController = {
     const r30Pnl = parseFloat(row.r30_pnl) || 0;
     const r30WinRate = r30Count > 0 ? (r30Wins / r30Count) * 100 : null;
 
-    // --- 1. Revenge-trade proxy: trade opened within 30 min of a losing exit.
+    // --- 1. Revenge trades under the shared rule (revengeRule.js).
     try {
-      const hits = await countPostLossEntries(userWhere, values);
-      if (hits >= 2) {
+      const revenge = await countRevengeTrades(
+        userId,
+        userWhere,
+        values,
+        `AND t.exit_price IS NOT NULL AND t.pnl IS NOT NULL ${defaultWindowClause}`
+      );
+      const hits = revenge.count;
+      if (hits >= 1) {
         signals.push({
-          key: 'revenge_proxy',
-          label: 'Post-loss entries',
+          key: 'revenge_trades',
+          label: 'Revenge trades',
           severity: hits >= 8 ? 'high' : hits >= 4 ? 'medium' : 'low',
           value: hits,
-          unit: 'within 30m of a loss · 60 days',
-          message: `You've opened ${hits} trade${hits === 1 ? '' : 's'} within 30 minutes of a loss in the last 60 days. Timing alone does not establish revenge trading.`
+          unit: revenge.description.short,
+          message: `${hits} trade${hits === 1 ? '' : 's'} in this period match${hits === 1 ? 'es' : ''} your revenge rule at ${revenge.sensitivity} sensitivity.`
         });
       }
     } catch (err) {
-      console.warn('[BEHAVIORAL] revenge proxy failed:', err.message);
+      console.warn('[BEHAVIORAL] revenge trade count failed:', err.message);
     }
 
     // --- 2. Win/loss day streak.
@@ -962,8 +1056,8 @@ const behavioralAnalyticsController = {
       if (parseFloat(stats.loss_rate) > 70) {
         insights.push({
           type: 'warning',
-          title: 'Most flagged re-entries lost',
-          message: `${stats.loss_rate}% of the ${stats.total_events} re-entries TradeTally flagged soon after a loss also lost.`,
+          title: 'Revenge trades mostly lost',
+          message: `After ${stats.total_events} losses you took revenge trades, and in ${stats.loss_rate}% of those cases the revenge trades lost money overall.`,
           recommendation: 'Skip Same Ticker After Loss in the What-If Simulator shows what skipping them would have changed.',
           severity: 'high'
         });
@@ -973,7 +1067,7 @@ const behavioralAnalyticsController = {
         insights.push({
           type: 'risk',
           title: 'Position Size Escalation',
-          message: `On the ${stats.total_events} flagged re-entries after a loss, position size was up ${parseFloat(stats.avg_size_increase).toFixed(0)}% on average.`,
+          message: `Your revenge trades after ${stats.total_events} losses were sized ${parseFloat(stats.avg_size_increase).toFixed(0)}% differently from the losing position on average.`,
           recommendation: 'Check your size on the next entry after a loss against your normal size.',
           severity: 'medium'
         });
@@ -1002,18 +1096,6 @@ const behavioralAnalyticsController = {
       }
     }
 
-    // Pattern frequency insights
-    const revengePattern = overview.patterns?.find(p => p.pattern_type === 'revenge_trading');
-    if (revengePattern && revengePattern.total_occurrences > 5) {
-      insights.push({
-        type: 'pattern',
-        title: 'Frequent re-entries after a loss',
-        message: `TradeTally's revenge-trading detector flagged ${revengePattern.total_occurrences} quick re-entries after a loss recently.`,
-        recommendation: 'Daily Loss Lockout in the What-If Simulator shows what stopping after losses would have changed.',
-        severity: revengePattern.high_severity_count > 3 ? 'high' : 'medium'
-      });
-    }
-    
     return {
       insights,
       overallRisk: behavioralAnalyticsController.calculateOverallRisk(overview, revengeAnalysis),

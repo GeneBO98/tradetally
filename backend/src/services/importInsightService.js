@@ -1,6 +1,8 @@
 const { realTrades, queryRealTrades } = require('../utils/realTradeQuery');
 const { fxUsd } = require('../utils/tradeFx');
 const { getUserTimezone } = require('../utils/timezone');
+const RevengeDetectionService = require('./revengeDetectionService');
+const RevengeRule = require('./revengeRule');
 
 function round2(value) {
   const num = parseFloat(value);
@@ -25,6 +27,27 @@ function formatHourLabel(hour) {
   const suffix = h >= 12 ? 'PM' : 'AM';
   const display = h % 12 === 0 ? 12 : h % 12;
   return `${display}:00 ${suffix}`;
+}
+
+// Revenge trades among the scoped trades, with their net USD result.
+async function revengeSummary(userId, scopedRows) {
+  try {
+    const pnlById = new Map(scopedRows.map(row => [String(row.id), Number(row.pnl) || 0]));
+    const scoped = await RevengeDetectionService.revengeTradesFor(userId, [...pnlById.keys()]);
+    let netPnl = 0;
+    let losing = 0;
+    for (const position of scoped.positions) {
+      const positionPnl = RevengeRule.positionTradeIds(position.position || position)
+        .filter(id => pnlById.has(id))
+        .reduce((sum, id) => sum + pnlById.get(id), 0);
+      netPnl += positionPnl;
+      if (positionPnl < 0) losing += 1;
+    }
+    return { count: scoped.count, losing, netPnl, rule: scoped.description.short };
+  } catch (error) {
+    console.warn('[IMPORT-INSIGHT] Revenge trade summary unavailable:', error.message);
+    return null;
+  }
 }
 
 /**
@@ -111,53 +134,9 @@ class ImportInsightService {
         FROM closed CROSS JOIN thresholds
       `, hourParams),
       queryRealTrades(`
-        WITH closed AS (
-          SELECT t.id, t.entry_time, t.exit_time, ${fxUsd('pnl', 't')} AS pnl
-          FROM trades t
-          ${scopeWhere}
-            AND t.entry_time IS NOT NULL
-            AND t.exit_time IS NOT NULL
-        ),
-        events AS (
-          SELECT id, exit_time AS ev_time, 0 AS ev_kind, NULL::numeric AS pnl, 0 AS self_overlap
-          FROM closed
-          WHERE pnl < 0
-          UNION ALL
-          SELECT
-            id,
-            entry_time AS ev_time,
-            1 AS ev_kind,
-            pnl,
-            CASE
-              WHEN pnl < 0 AND exit_time <= entry_time AND exit_time >= entry_time - INTERVAL '30 minutes'
-              THEN 1 ELSE 0
-            END AS self_overlap
-          FROM closed
-        ),
-        swept AS (
-          SELECT
-            id,
-            ev_kind,
-            pnl,
-            self_overlap,
-            COUNT(*) FILTER (WHERE ev_kind = 0) OVER (
-              ORDER BY ev_time ASC
-              RANGE BETWEEN INTERVAL '30 minutes' PRECEDING AND CURRENT ROW
-            ) AS losses_in_window
-          FROM events
-        ),
-        post_loss AS (
-          SELECT id, pnl
-          FROM swept
-          WHERE ev_kind = 1
-            AND losses_in_window > self_overlap
-        )
-        SELECT
-          COUNT(*) FILTER (WHERE pnl < 0)::int AS losing_hits,
-          COUNT(*)::int AS total_hits,
-          COALESCE(SUM(pnl), 0)::numeric AS net_pnl,
-          COALESCE(SUM(ABS(pnl)) FILTER (WHERE pnl < 0), 0)::numeric AS loss_cost
-        FROM post_loss
+        SELECT t.id, ${fxUsd('pnl', 't')} AS pnl
+        FROM trades t
+        ${scopeWhere}
       `, params),
       queryRealTrades(`
         SELECT
@@ -237,24 +216,17 @@ class ImportInsightService {
       });
     }
 
-    // 1. Post-loss chasing / revenge re-entries (net effect across wins & losses)
-    const revenge = revengeRes.rows[0] || {};
-    const revengeLosingHits = parseInt(revenge.losing_hits, 10) || 0;
-    const revengeTotalHits = parseInt(revenge.total_hits, 10) || 0;
-    const hasNetPnl = revenge.net_pnl !== undefined && revenge.net_pnl !== null;
-    const revengeNetPnl = parseFloat(revenge.net_pnl);
-    const revengeCost = hasNetPnl
-      ? (revengeNetPnl < 0 ? round2(Math.abs(revengeNetPnl)) : 0)
-      : round2(revenge.loss_cost);
-
-    if (revengeLosingHits >= 2 && revengeCost > 0) {
+    // 1. Revenge trades under the shared rule (revengeRule.js), net of wins
+    const revenge = await revengeSummary(userId, revengeRes.rows);
+    if (revenge && revenge.losing >= 2 && revenge.netPnl < 0) {
+      const revengeCost = round2(Math.abs(revenge.netPnl));
       candidates.push({
         priority: 4,
         impact: revengeCost,
-        kind: 'revenge_proxy',
+        kind: 'revenge_trades',
         tone: 'danger',
-        headline: `Post-loss re-entries cost you ${formatMoney(revengeCost)} net`,
-        detail: `${revengeTotalHits} trade${revengeTotalHits === 1 ? '' : 's'} opened within 30 minutes of a loss (${revengeLosingHits} lost) across ${scopeLabel}. Review these re-entries against your plan.`,
+        headline: `Revenge trades cost you ${formatMoney(revengeCost)} net`,
+        detail: `${revenge.count} revenge trade${revenge.count === 1 ? '' : 's'} (${revenge.losing} lost) across ${scopeLabel}. ${revenge.rule}.`,
         impact_amount: -revengeCost,
         cta_label: 'Inspect in Behavioral Analytics',
         cta_route: '/metrics/behavioral'

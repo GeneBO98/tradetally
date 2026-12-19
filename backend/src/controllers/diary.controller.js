@@ -1032,41 +1032,18 @@ const getSessionSummary = async (req, res) => {
     const trades = tradesResult.rows.map(row => ({
       id: row.id,
       symbol: String(row.symbol || '').trim().toUpperCase(),
-      pnl: Number(row.pnl) || 0,
-      entryMs: row.entry_time ? new Date(row.entry_time).getTime() : null,
-      exitMs: row.exit_time ? new Date(row.exit_time).getTime() : null
+      pnl: Number(row.pnl) || 0
     }));
 
-    // Collect losing-trade exits sorted by exitMs so overlapping trades still
-    // compare their entry time against the most recent losing exit <= entryMs.
-    const lossExits = trades
-      .filter(t => t.pnl < 0 && Number.isFinite(t.exitMs))
-      .map(t => ({ id: t.id, exitMs: t.exitMs }))
-      .sort((a, b) => a.exitMs - b.exitMs);
-
-    const hasRecentPriorLoss = (trade) => {
-      if (!Number.isFinite(trade.entryMs) || lossExits.length === 0) return false;
-      const windowMs = 30 * 60 * 1000;
-      let lo = 0;
-      let hi = lossExits.length - 1;
-      let idx = -1;
-      while (lo <= hi) {
-        const mid = (lo + hi) >> 1;
-        if (lossExits[mid].exitMs <= trade.entryMs) {
-          idx = mid;
-          lo = mid + 1;
-        } else {
-          hi = mid - 1;
-        }
-      }
-      while (idx >= 0) {
-        const delta = trade.entryMs - lossExits[idx].exitMs;
-        if (delta > windowMs) return false;
-        if (lossExits[idx].id !== trade.id) return true;
-        idx -= 1;
-      }
-      return false;
-    };
+    // Revenge trades under the shared rule (revengeRule.js), detected over the
+    // full history so a loss late yesterday still counts as a trigger.
+    let revenge = null;
+    try {
+      const RevengeDetectionService = require('../services/revengeDetectionService');
+      revenge = await RevengeDetectionService.revengeTradesFor(userId, trades.map(t => t.id));
+    } catch (error) {
+      console.warn('[DIARY] Revenge trade count unavailable:', error.message);
+    }
 
     let netPnl = 0;
     let wins = 0;
@@ -1074,7 +1051,6 @@ const getSessionSummary = async (req, res) => {
     let breakeven = 0;
     let bestTrade = null;
     let worstTrade = null;
-    let postLossReentries = 0;
     const symbolSet = new Set();
 
     for (const t of trades) {
@@ -1093,10 +1069,6 @@ const getSessionSummary = async (req, res) => {
       } else {
         breakeven += 1;
       }
-
-      if (hasRecentPriorLoss(t)) {
-        postLossReentries += 1;
-      }
     }
 
     const tradeCount = trades.length;
@@ -1114,7 +1086,8 @@ const getSessionSummary = async (req, res) => {
       worstTrade,
       symbols: Array.from(symbolSet).slice(0, 25),
       linkedTradeIds: trades.slice(0, 500).map(t => t.id),
-      postLossReentries,
+      revengeTrades: revenge ? revenge.count : 0,
+      revengeRule: revenge ? revenge.description.short : null,
       existingEntry: existingEntry
         ? {
             id: existingEntry.id,

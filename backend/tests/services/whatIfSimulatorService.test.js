@@ -5,11 +5,17 @@ jest.mock('../../src/services/tradeQueries', () => ({
 jest.mock('../../src/utils/timezone', () => ({
   getUserTimezone: jest.fn()
 }));
+jest.mock('../../src/services/revengeDetectionService', () => ({
+  revengeTradesFor: jest.fn()
+}));
 
 const db = require('../../src/config/database');
 const TradeQueries = require('../../src/services/tradeQueries');
 const { getUserTimezone } = require('../../src/utils/timezone');
+const RevengeDetectionService = require('../../src/services/revengeDetectionService');
 const WhatIfSimulatorService = require('../../src/services/whatIfSimulatorService');
+
+const RULE = 'Entries within 2 hours in the same symbol or 1 hour in the same industry after a loss of $500+ or 3%+ of your estimated account';
 
 describe('WhatIfSimulatorService', () => {
   beforeEach(() => {
@@ -20,6 +26,11 @@ describe('WhatIfSimulatorService', () => {
       needsSectorOuterJoin: false
     });
     getUserTimezone.mockResolvedValue('America/New_York');
+    RevengeDetectionService.revengeTradesFor.mockResolvedValue({
+      positions: [],
+      tradeIds: new Set(),
+      description: { short: RULE }
+    });
   });
 
   describe('analyzeTrades', () => {
@@ -62,7 +73,11 @@ describe('WhatIfSimulatorService', () => {
         }
       ];
 
-      const result = WhatIfSimulatorService.analyzeTrades(rows, 'America/New_York');
+      // The shared revenge rule flagged t4
+      const result = WhatIfSimulatorService.analyzeTrades(rows, 'America/New_York', {
+        revengeTrades: new Map([['t4', 't4']]),
+        revengeRule: RULE
+      });
 
       expect(result.actual).toEqual({
         tradeCount: 4,
@@ -80,6 +95,8 @@ describe('WhatIfSimulatorService', () => {
       expect(keys).toContain('worst_hour');
 
       const revenge = result.scenarios.find(s => s.key === 'revenge');
+      expect(revenge.label).toBe('Revenge trades');
+      expect(revenge.detail).toBe(RULE);
       expect(revenge.tradeCount).toBe(1);
       expect(revenge.recoverablePnl).toBe(450);
 
@@ -110,35 +127,48 @@ describe('WhatIfSimulatorService', () => {
       expect(result.actual.totalPnl).toBe(300);
     });
 
-    it('detects post-loss entries across overlapping positions', () => {
+    it('flags only what the shared revenge rule picked and counts a multi-leg position once', () => {
       const rows = [
-        // Trade A loses and exits at 15:10
         { id: 'A', symbol: 'AAPL', trade_date: '2026-03-02', entry_time: '2026-03-02T15:00:00Z', exit_time: '2026-03-02T15:10:00Z', pnl: -100 },
-        // Trade C loses and exits at 15:40 (before B closes, so exit-order loop would have overwritten lastLossExitMs!)
-        { id: 'C', symbol: 'MSFT', trade_date: '2026-03-02', entry_time: '2026-03-02T15:05:00Z', exit_time: '2026-03-02T15:40:00Z', pnl: -120 },
-        // Trade B opens at 15:20 (10 min after A exited!) and closes at 16:00
-        { id: 'B', symbol: 'TSLA', trade_date: '2026-03-02', entry_time: '2026-03-02T15:20:00Z', exit_time: '2026-03-02T16:00:00Z', pnl: -250 }
+        // Entered 10 minutes after a loss but not a revenge trade under the rule
+        { id: 'C', symbol: 'MSFT', trade_date: '2026-03-02', entry_time: '2026-03-02T15:20:00Z', exit_time: '2026-03-02T15:40:00Z', pnl: -120 },
+        // Two legs of one revenge position
+        { id: 'B1', symbol: 'AAPL', trade_date: '2026-03-02', entry_time: '2026-03-02T15:50:00Z', exit_time: '2026-03-02T16:00:00Z', pnl: -150 },
+        { id: 'B2', symbol: 'AAPL', trade_date: '2026-03-02', entry_time: '2026-03-02T15:50:00Z', exit_time: '2026-03-02T16:00:00Z', pnl: -100 }
       ];
 
-      const result = WhatIfSimulatorService.analyzeTrades(rows, 'UTC');
+      const result = WhatIfSimulatorService.analyzeTrades(rows, 'UTC', {
+        revengeTrades: new Map([['B1', 'B1'], ['B2', 'B1']])
+      });
       const revenge = result.scenarios.find(s => s.key === 'revenge');
-      expect(revenge).toBeDefined();
       expect(revenge.tradeCount).toBe(1);
       expect(revenge.recoverablePnl).toBe(250);
+      expect(result.behavioralRecoverablePnl).toBe(250);
     });
 
-    it('excludes post-loss cooling-off scenario when post-loss re-entries are net profitable', () => {
+    it('has no revenge scenario without the shared rule input', () => {
+      const rows = [
+        { id: 'A', symbol: 'AAPL', trade_date: '2026-03-02', entry_time: '2026-03-02T15:00:00Z', exit_time: '2026-03-02T15:10:00Z', pnl: -100 },
+        { id: 'B', symbol: 'AAPL', trade_date: '2026-03-02', entry_time: '2026-03-02T15:15:00Z', exit_time: '2026-03-02T15:20:00Z', pnl: -250 }
+      ];
+      const result = WhatIfSimulatorService.analyzeTrades(rows, 'UTC');
+      expect(result.scenarios.find(s => s.key === 'revenge')).toBeUndefined();
+    });
+
+    it('excludes the revenge scenario when revenge trades are net profitable', () => {
       const rows = [
         { id: 't1', symbol: 'AAPL', trade_date: '2026-03-02', entry_time: '2026-03-02T15:00:00Z', exit_time: '2026-03-02T15:10:00Z', pnl: -100 },
         // Re-entry 10m later wins +$400
         { id: 't2', symbol: 'AAPL', trade_date: '2026-03-02', entry_time: '2026-03-02T15:20:00Z', exit_time: '2026-03-02T15:30:00Z', pnl: 400 },
         // Another loss at 16:10
         { id: 't3', symbol: 'MSFT', trade_date: '2026-03-02', entry_time: '2026-03-02T16:00:00Z', exit_time: '2026-03-02T16:10:00Z', pnl: -100 },
-        // Re-entry 10m later loses -$150 (net across both post-loss re-entries is +$250!)
+        // Re-entry 10m later loses -$150 (net across both revenge trades is +$250!)
         { id: 't4', symbol: 'MSFT', trade_date: '2026-03-02', entry_time: '2026-03-02T16:20:00Z', exit_time: '2026-03-02T16:30:00Z', pnl: -150 }
       ];
 
-      const result = WhatIfSimulatorService.analyzeTrades(rows, 'UTC');
+      const result = WhatIfSimulatorService.analyzeTrades(rows, 'UTC', {
+        revengeTrades: new Map([['t2', 't2'], ['t4', 't4']])
+      });
       expect(result.scenarios.find(s => s.key === 'revenge')).toBeUndefined();
       expect(result.behavioralRecoverablePnl).toBe(0);
     });
@@ -175,6 +205,8 @@ describe('WhatIfSimulatorService', () => {
       expect(sql).not.toContain('trade_playbook_reviews');
       expect(result.actual.tradeCount).toBe(2);
       expect(result.actual.totalPnl).toBe(-250);
+      // Revenge trades come from the shared rule, scoped to the simulated trades.
+      expect(RevengeDetectionService.revengeTradesFor).toHaveBeenCalledWith('user-1', ['1', '2']);
     });
   });
 });

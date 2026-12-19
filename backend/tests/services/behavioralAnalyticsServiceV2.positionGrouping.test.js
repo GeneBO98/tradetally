@@ -300,6 +300,34 @@ describe('BehavioralAnalyticsServiceV2 position-level revenge detection', () => 
     expect(result.revengeEventsCreated).toBe(0);
   });
 
+  test('an account-filtered run clears the rows of a cross-account event before writing it again', async () => {
+    const triggerId = '00000000-0000-4000-8000-000000000101';
+    BehavioralAnalysisPositionService.getCompletedPositions.mockResolvedValue([
+      position({ id: triggerId, symbol: 'NAB', account_identifier: 'B', pnl: -600 }),
+      position({
+        id: '00000000-0000-4000-8000-000000000201',
+        symbol: 'NAB',
+        account_identifier: 'A',
+        entry_time: '2026-06-01T15:20:00.000Z',
+        exit_time: '2026-06-01T15:40:00.000Z',
+        pnl: 100,
+        position_size: 1300
+      })
+    ]);
+
+    const result = await BehavioralAnalyticsServiceV2.analyzeHistoricalTradesV2('user-1', { accounts: ['A'] });
+    expect(result.revengeEventsCreated).toBe(1);
+
+    const sqls = db.query.mock.calls.map(([sql]) => String(sql));
+    const triggerClears = db.query.mock.calls
+      .filter(([sql]) => String(sql).includes('trigger_trade_id = ANY($2::uuid[])'));
+    expect(triggerClears).toHaveLength(2);
+    triggerClears.forEach(([, params]) => expect(params).toEqual(['user-1', [triggerId]]));
+    const lastClear = Math.max(...triggerClears.map(call => db.query.mock.calls.indexOf(call)));
+    const firstInsert = sqls.findIndex(sql => sql.includes('INSERT INTO behavioral_patterns'));
+    expect(firstInsert).toBeGreaterThan(lastClear);
+  });
+
   test('clearHistoricalData scopes behavioral pattern deletion to revenge pattern types', async () => {
     await BehavioralAnalyticsServiceV2.clearHistoricalData('user-1');
 

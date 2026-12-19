@@ -1,4 +1,5 @@
 const db = require('../config/database');
+const { canonicalEventSql } = require('./revengeRule');
 const { fxUsd } = require('../utils/tradeFx');
 const AICurrency = require('./aiCurrency');
 
@@ -224,13 +225,17 @@ class AITraderContext {
       ),
       db.query(
         `SELECT COUNT(*)::int AS events,
+                (SELECT COUNT(DISTINCT revenge_trade_id)::int
+                   FROM revenge_trading_events e, unnest(e.revenge_trades) AS revenge_trade_id
+                  WHERE e.user_id = $1 AND e.trigger_timestamp >= NOW() - ($2 * INTERVAL '1 day')) AS revenge_trades,
                 AVG(trigger_loss_amount) AS avg_trigger_loss,
                 SUM(total_additional_loss) AS total_additional_loss,
                 AVG(position_size_increase_percent) AS avg_size_increase_pct,
                 AVG(time_window_minutes) AS avg_window_minutes,
                 MAX(trigger_timestamp) AS last_event
-         FROM revenge_trading_events
-         WHERE user_id = $1 AND trigger_timestamp >= NOW() - ($2 * INTERVAL '1 day')`,
+         FROM revenge_trading_events rte
+         WHERE rte.user_id = $1 AND rte.trigger_timestamp >= NOW() - ($2 * INTERVAL '1 day')
+           AND ${canonicalEventSql('rte')}`,
         [userId, windowDays]
       ),
       db.query(
@@ -268,6 +273,7 @@ class AITraderContext {
       })),
       revenge: revengeRow.events > 0 ? {
         events: revengeRow.events,
+        trades: Number(revengeRow.revenge_trades) || revengeRow.events,
         avg_trigger_loss_usd: this.toNumber(revengeRow.avg_trigger_loss),
         total_additional_loss_usd: this.toNumber(revengeRow.total_additional_loss),
         avg_size_increase_pct: this.toNumber(revengeRow.avg_size_increase_pct),
@@ -609,7 +615,7 @@ class AITraderContext {
     if (behavior.revenge) {
       const r = behavior.revenge;
       const parts = [
-        `${r.events} flagged re-entr${r.events === 1 ? 'y' : 'ies'} soon after a loss${r.events < FEW_EPISODES ? ' (too few to call a habit)' : ''}`,
+        `${r.trades ?? r.events} revenge trade${(r.trades ?? r.events) === 1 ? '' : 's'} after ${r.events} loss${r.events === 1 ? '' : 'es'}${r.events < FEW_EPISODES ? ' (too few to call a habit)' : ''}`,
         r.avg_trigger_loss_usd !== null ? `typically after a loss around ${money(Math.abs(r.avg_trigger_loss_usd))}` : null,
         r.avg_size_increase_pct !== null ? `size up about ${Math.round(r.avg_size_increase_pct)}% on the re-entry` : null,
         r.total_additional_loss_usd !== null ? `net ${money(r.total_additional_loss_usd)} on the follow-up trades` : null,

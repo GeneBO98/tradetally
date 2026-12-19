@@ -120,11 +120,13 @@ test('retirement account counts omit flat histories and recognize both typed and
 });
 
 test('account estimate and trading context use the same futures exposure', async () => {
-  const Detector = require('../../src/services/revengeTradeDetector');
+  const RevengeDetection = require('../../src/services/revengeDetectionService');
+  const RevengeRule = require('../../src/services/revengeRule');
   for (let i = 0; i < 5; i++) {
     await insert({ quantity: 1, entry_price: 5000, symbol: 'ESZ26', instrument_type: 'future', pnl: 50 });
   }
-  expect(await Detector.estimateAccountSize(user.id)).toBe(2500000);
+  const { positions } = await RevengeDetection.loadInputs(user.id, { sensitivity: 'medium' });
+  expect(RevengeRule.estimateAccountSize(positions)).toBe(2500000);
   const context = await Overconfidence.getUserTradingContext(user.id);
   expect(Number(context.avg_position_size)).toBe(250000);
   expect(Number(context.win_rate)).toBe(1);

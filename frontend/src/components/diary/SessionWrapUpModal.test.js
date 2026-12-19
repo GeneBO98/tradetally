@@ -28,7 +28,7 @@ describe('SessionWrapUpModal', () => {
   it('uses a factual timing tag and requires acceptance before saving an AI mindset suggestion', async () => {
     apiGet.mockResolvedValueOnce({ data: { date: '2026-04-10', tradeCount: 1,
       wins: 0, losses: 1, netPnl: -20, winRate: 0, symbols: [], linkedTradeIds: [],
-      postLossReentries: 1, existingEntry: null } })
+      revengeTrades: 1, revengeRule: 'Entries within 2 hours in the same symbol or 1 hour in the same industry after a loss of $500+ or 3%+ of your estimated account', existingEntry: null } })
     const requestId = '12345678-1234-4123-8123-123456789abc'
     apiPost.mockResolvedValueOnce({ data: { requestId, decisions: [{ tag: 'revenge-trade', suggested: true,
       evidence: 'I entered just to win it back.' }] } })
@@ -65,7 +65,7 @@ describe('SessionWrapUpModal', () => {
 
   it('discards a late AI response after the notes change', async () => {
     apiGet.mockResolvedValueOnce({ data: { date: '2026-04-10', tradeCount: 0, symbols: [],
-      postLossReentries: 0, existingEntry: null } })
+      revengeTrades: 0, existingEntry: null } })
     let finish
     apiPost.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
     const wrapper = mount(SessionWrapUpModal, { props: { modelValue: true }, global: { stubs: {
@@ -93,7 +93,7 @@ describe('SessionWrapUpModal', () => {
         worstTrade: { id: 't2', symbol: 'TSLA', pnl: -120 },
         symbols: ['NVDA', 'TSLA'],
         linkedTradeIds: ['t1', 't2'],
-        postLossReentries: 0,
+        revengeTrades: 0,
         existingEntry: null
       }
     })
@@ -153,7 +153,7 @@ describe('SessionWrapUpModal', () => {
         worstTrade: { id: 't9', symbol: 'AMD', pnl: -90 },
         symbols: ['AMD'],
         linkedTradeIds: ['t9'],
-        postLossReentries: 1,
+        revengeTrades: 1, revengeRule: 'Entries within 2 hours in the same symbol or 1 hour in the same industry after a loss of $500+ or 3%+ of your estimated account',
         existingEntry: {
           id: 'existing-99',
           title: 'Existing note',
@@ -181,7 +181,7 @@ describe('SessionWrapUpModal', () => {
     await flushPromises()
 
     expect(wrapper.text()).toContain("Updating today's journal entry")
-    expect(wrapper.text()).toContain('1 quick post-loss re-entry')
+    expect(wrapper.text()).toContain('1 revenge trade')
 
     const updateBtn = wrapper.findAll('button').find(b => b.text().includes('Update journal'))
     await updateBtn.trigger('click')
@@ -236,7 +236,7 @@ describe('SessionWrapUpModal', () => {
         worstTrade: null,
         symbols: ['AAPL'],
         linkedTradeIds: ['t1'],
-        postLossReentries: 0,
+        revengeTrades: 0,
         existingEntry: {
           id: 'existing-mostly',
           title: 'Mixed day',
@@ -284,7 +284,7 @@ describe('SessionWrapUpModal', () => {
         worstTrade: { id: 't1', symbol: 'AMD', pnl: -90 },
         symbols: ['AMD', 'NVDA'],
         linkedTradeIds: ['t1', 't2'],
-        postLossReentries: 0,
+        revengeTrades: 0,
         existingEntry: {
           id: 'wrap-1',
           title: 'Session Wrap-Up · Apr 10',
