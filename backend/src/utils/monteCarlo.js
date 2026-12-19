@@ -82,9 +82,13 @@ function summarizeDistribution(values, rounder = round2) {
 }
 
 function cleanSamples(samples) {
-  return (samples || [])
-    .map(Number)
-    .filter((value) => Number.isFinite(value));
+  const cleaned = [];
+  for (const sample of samples || []) {
+    if (typeof sample !== 'number' && !(typeof sample === 'string' && sample.trim())) continue;
+    const value = Number(sample);
+    if (Number.isFinite(value)) cleaned.push(value);
+  }
+  return cleaned;
 }
 
 // Step indices (1-based trade counts) at which equity bands are recorded
@@ -101,21 +105,35 @@ function bandCheckpoints(horizon) {
  * Historical stats of the realized sample (not simulated).
  */
 function describeSample(samples) {
-  const wins = samples.filter((v) => v > 0);
-  const losses = samples.filter((v) => v < 0);
-  const total = samples.reduce((sum, v) => sum + v, 0);
-  const grossWin = wins.reduce((sum, v) => sum + v, 0);
-  const grossLoss = Math.abs(losses.reduce((sum, v) => sum + v, 0));
+  let wins = 0;
+  let losses = 0;
+  let grossWin = 0;
+  let grossLoss = 0;
+  let total = 0;
+  let best = -Infinity;
+  let worst = Infinity;
+  for (const value of samples) {
+    total += value;
+    best = Math.max(best, value);
+    worst = Math.min(worst, value);
+    if (value > 0) {
+      wins++;
+      grossWin += value;
+    } else if (value < 0) {
+      losses++;
+      grossLoss -= value;
+    }
+  }
   return {
     count: samples.length,
-    win_rate: samples.length ? round4(wins.length / samples.length) : 0,
-    avg_win: wins.length ? round2(grossWin / wins.length) : 0,
-    avg_loss: losses.length ? round2(-grossLoss / losses.length) : 0,
+    win_rate: samples.length ? round4(wins / samples.length) : 0,
+    avg_win: wins ? round2(grossWin / wins) : 0,
+    avg_loss: losses ? round2(-grossLoss / losses) : 0,
     expectancy: samples.length ? round2(total / samples.length) : 0,
     profit_factor: grossLoss > 0 ? round2(grossWin / grossLoss) : null,
     total_pnl: round2(total),
-    best: samples.length ? round2(samples.reduce((max, v) => (v > max ? v : max), -Infinity)) : 0,
-    worst: samples.length ? round2(samples.reduce((min, v) => (v < min ? v : min), Infinity)) : 0
+    best: samples.length ? round2(best) : 0,
+    worst: samples.length ? round2(worst) : 0
   };
 }
 

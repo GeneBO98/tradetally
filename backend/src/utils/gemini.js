@@ -216,25 +216,24 @@ Keep recommendations highly specific and personalized. Use bullet points for cla
   }
 
   calculateAverageHoldTime(trades) {
-    const completedTrades = trades.filter(t => t.entry_time && t.exit_time);
-    if (completedTrades.length === 0) return 'N/A';
-    
-    const totalMinutes = completedTrades.reduce((sum, trade) => {
-      const entryTime = new Date(trade.entry_time);
-      const exitTime = new Date(trade.exit_time);
-      return sum + (exitTime - entryTime) / (1000 * 60); // Convert to minutes
-    }, 0);
-    
-    const avgMinutes = totalMinutes / completedTrades.length;
-    
+    const durations = [];
+    for (const trade of trades) {
+      const start = trade.entry_time ?? trade.entryTime;
+      const end = trade.exit_time ?? trade.exitTime;
+      if (start == null || end == null) continue;
+      const minutes = (new Date(end) - new Date(start)) / 60000;
+      if (Number.isFinite(minutes) && minutes >= 0) durations.push(minutes);
+    }
+    if (!durations.length) return 'N/A';
+    const avgMinutes = this.calculateAverage(durations);
     if (avgMinutes < 60) return `${Math.round(avgMinutes)} minutes`;
     if (avgMinutes < 1440) return `${Math.round(avgMinutes / 60)} hours`;
     return `${Math.round(avgMinutes / 1440)} days`;
   }
 
   calculateAverage(numbers) {
-    if (numbers.length === 0) return 0;
-    const validNumbers = numbers.map(num => parseFloat(num) || 0);
+    const validNumbers = numbers.map(num => parseFloat(num)).filter(Number.isFinite);
+    if (!validNumbers.length) return 0;
     return validNumbers.reduce((sum, num) => sum + num, 0) / validNumbers.length;
   }
 
@@ -242,6 +241,8 @@ Keep recommendations highly specific and personalized. Use bullet points for cla
     const brokerStats = {};
     
     trades.forEach(trade => {
+      const pnl = parseFloat(trade.pnl);
+      if (!Number.isFinite(pnl)) return;
       const broker = trade.broker || 'unknown';
       if (!brokerStats[broker]) {
         brokerStats[broker] = {
@@ -252,7 +253,6 @@ Keep recommendations highly specific and personalized. Use bullet points for cla
       }
       
       brokerStats[broker].trades++;
-      const pnl = parseFloat(trade.pnl) || 0;
       brokerStats[broker].pnl += pnl;
       if (pnl > 0) brokerStats[broker].wins++;
     });

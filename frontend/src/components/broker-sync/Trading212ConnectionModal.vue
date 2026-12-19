@@ -44,11 +44,7 @@
           <form class="space-y-4" @submit.prevent="handleSubmit">
             <div>
               <label for="trading212-environment" class="label">Environment</label>
-              <select id="trading212-environment" v-model="form.broker_environment" class="input" required>
-                <option v-for="option in availableEnvironments" :key="option.value" :value="option.value">
-                  {{ option.label }}
-                </option>
-              </select>
+              <BaseSelect id="trading212-environment" v-model="form.broker_environment" :options="availableEnvironments" :searchable="false" aria-required="true" />
               <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
                 API keys are specific to either your real-money or practice account.
               </p>
@@ -112,7 +108,7 @@
 
             <div v-if="form.auto_sync_enabled">
               <label for="trading212-sync-time" class="label">Sync time</label>
-              <input id="trading212-sync-time" v-model="form.sync_time" type="time" class="input" />
+              <BaseTimePicker id="trading212-sync-time" v-model="form.sync_time" />
             </div>
 
             <div>
@@ -128,13 +124,10 @@
                   {{ preset.label }}
                 </button>
               </div>
-              <input
+              <BaseDatePicker
                 v-if="activePreset === 'custom'"
                 v-model="form.syncStartDate"
-                type="date"
-                class="input"
-                :max="todayIso"
-              />
+                :max="todayIso" />
               <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
                 A shorter range reduces the number of rate-limited history requests.
               </p>
@@ -162,6 +155,9 @@
 </template>
 
 <script setup>
+import BaseDatePicker from '@/components/common/BaseDatePicker.vue'
+import BaseTimePicker from '@/components/common/BaseTimePicker.vue'
+import BaseSelect from '@/components/common/BaseSelect.vue'
 import { computed, ref } from 'vue'
 import { syncRangePresets, applyPresetToForm, todayIso } from '@/utils/syncRangePresets'
 

@@ -1,6 +1,10 @@
+const equityStatistics = require('../utils/equityStatistics');
 const sectorBreakdown = require('../utils/sectorBreakdown');
 const { instructionsForPrompt } = require('../utils/aiAnalysisInstructions');
 const AITraderContext = require('../services/aiTraderContext');
+const { MIN_GROUP, CAUTION, compareMeans, compareRates, isGraded, worded } = require('../services/insightEvidence');
+const { EVIDENCE_RULES } = require('../utils/aiEvidenceRules');
+const { checkedText } = require('../utils/aiTextChecks');
 const { sendAIUnavailable } = require('../utils/aiErrorResponse');
 const db = require('../config/database');
 const crypto = require('crypto');
@@ -9,15 +13,17 @@ const User = require('../models/User');
 const Trade = require('../models/Trade');
 const finnhub = require('../utils/finnhub');
 const cache = require('../utils/cache');
-const WhatIfSimulatorService = require('../services/whatIfSimulatorService');
 const MonteCarloService = require('../services/monteCarloService');
 const MAEEstimator = require('../utils/maeEstimator');
 const symbolCategories = require('../utils/symbolCategories');
 const { sendV1NotImplemented } = require('../utils/apiResponse');
 const ensureString = require('../utils/ensureString');
-const { getUserTimezone } = require('../utils/timezone');
+const { getUserTimezone, getDateInTimezone } = require('../utils/timezone');
+const { openTradesSql } = require('../utils/openLongTradesSql');
+const { getReportTimezone, tradeDaySql, weekStartOf, monthStartOf } = require('../utils/tradeDay');
 const { POSITION_GROUP_KEY, isPositionGroupingEnabled } = require('../utils/positionGrouping');
 const { convertForDisplay } = require('../utils/displayCurrency');
+const tradeMultiplierSql = require('../utils/tradeMultiplierSql');
 const { fxUsd } = require('../utils/tradeFx');
 
 // Materialized trade rows feeding JS computations (estimators, calendar
@@ -131,6 +137,8 @@ async function sendCachedAnalytics(req, res, name, keyParts, compute) {
 // to say something, widening from 30 to 90 days before falling back to the
 // whole filtered range.
 const EDGE_WINDOWS_DAYS = [30, 90];
+// Fewer flagged behavior episodes than this are too few to show as a pattern.
+const FEW_EPISODES = 5;
 const EDGE_MIN_WINDOW_TRADES = 8;
 
 // Lightweight keyword-based tone classifier for news headlines. NOT a real
@@ -347,11 +355,56 @@ function convertQueryToTradeFilters(query) {
 // of `AND ...` conditions referencing the trades table via alias `t`, with
 // placeholders starting at $2 ($1 is the user id at every call site). Any
 // query embedding the fragment MUST alias its trades table as `t`.
+//
+// Date ranges match the trade's final exit day in the user's timezone, the
+// same rule TradeQueries.getAnalytics (the Dashboard) applies, so a trade that
+// closes after midnight UTC lands in the same range on both pages.
 async function buildFilterConditions(query, userId) {
   const filters = convertQueryToTradeFilters(query);
-  const { whereClause, values } = await TradeQueries._buildWhereClause(userId, filters);
+  // The timezone only shapes the date-range predicate; skip the lookup when
+  // there is no range.
+  const timezone = (filters.startDate || filters.endDate) ? await getReportTimezone(userId) : null;
+  const { whereClause, values } = await TradeQueries._buildWhereClause(userId, filters, timezone);
   const filterConditions = whereClause.replace(/^WHERE t\.user_id = \$1/, '');
   return { filterConditions, params: values.slice(1) };
+}
+
+// The Dashboard's analytics (GET /trades/analytics) for the same filters.
+// Reports > Performance takes its headline numbers from here instead of a
+// second SQL path, so the two pages cannot disagree. Reuses a cached result
+// when the Dashboard already computed the same filter set.
+async function loadDashboardAnalytics(userId, query) {
+  const { restrictFiltersToTier } = require('../utils/tradeFilters');
+  const filters = await restrictFiltersToTier(userId, convertQueryToTradeFilters(query));
+  const cacheKey = TradeQueries.cacheKey(userId, filters);
+  const cached = cache.get(cacheKey);
+  if (cached) return cached;
+  return coalesceInFlight(`dashboard_analytics:${cacheKey}`, () => TradeQueries.getAnalytics(userId, filters));
+}
+
+// Overlays the Dashboard's headline numbers onto an /analytics/overview row.
+// Total P&L includes partial exits on still-open positions (realized per local
+// exit day); counts, win rate, averages and profit factor describe trades
+// completed in the range. Profit factor with no losing trades is 999.99, the
+// value the Dashboard has always returned.
+function applyDashboardHeadline(overview, summary) {
+  const num = (value) => Number(value) || 0;
+  overview.total_pnl = num(summary.totalNetPnL ?? summary.totalPnL);
+  overview.total_trades = parseInt(summary.totalTrades) || 0;
+  overview.winning_trades = parseInt(summary.winningTrades) || 0;
+  overview.losing_trades = parseInt(summary.losingTrades) || 0;
+  overview.breakeven_trades = parseInt(summary.breakevenTrades) || 0;
+  overview.avg_pnl = num(summary.avgPnL);
+  overview.avg_win = num(summary.avgWin);
+  overview.avg_loss = num(summary.avgLoss);
+  overview.best_trade = num(summary.bestTrade);
+  overview.worst_trade = num(summary.worstTrade);
+  overview.win_rate = num(summary.winRate).toFixed(2);
+  overview.win_rate_excluding_breakeven = num(summary.winRateExcludingBreakeven).toFixed(2);
+  overview.profit_factor = num(summary.profitFactor).toFixed(2);
+  overview.total_r_value = num(summary.totalRValue);
+  overview.max_drawdown = num(summary.maxDrawdown);
+  return overview;
 }
 
 
@@ -417,7 +470,9 @@ function buildCalendarDayContributions(trades, dateStr, timezone) {
       } else if (
         totalExitCount === 0 &&
         exactTradePnl != null &&
-        getExecutionDateString(timezone, trade.exit_time) === dateStr
+        // Same day the calendar overview uses: local exit day, else trade_date
+        // for a closed trade stored without an exit timestamp.
+        getExecutionDateString(timezone, trade.exit_time, trade.exit_price != null ? trade.trade_date : null) === dateStr
       ) {
         pnl = exactTradePnl;
         grossPnl = exactTradePnl
@@ -726,9 +781,7 @@ const analyticsController = {
             COALESCE(AVG(EXTRACT(EPOCH FROM (exit_time - entry_time)) / 60.0)
               FILTER (WHERE ${be.isNot} AND pnl < 0 AND entry_time IS NOT NULL AND exit_time IS NOT NULL), 0)::numeric as avg_hold_loss_minutes,
             COALESCE(AVG(EXTRACT(EPOCH FROM (exit_time - entry_time)) / 60.0)
-              FILTER (WHERE ${be.is} AND entry_time IS NOT NULL AND exit_time IS NOT NULL), 0)::numeric as avg_hold_scratch_minutes,
-            -- Ordered W/L/B sequence for trade-based consecutive win/loss streaks
-            array_agg(CASE WHEN ${be.is} THEN 'B' WHEN pnl > 0 THEN 'W' WHEN pnl < 0 THEN 'L' ELSE 'B' END ORDER BY trade_date, entry_time) as result_array
+              FILTER (WHERE ${be.is} AND entry_time IS NOT NULL AND exit_time IS NOT NULL), 0)::numeric as avg_hold_scratch_minutes
           FROM completed_trades
         `;
 
@@ -753,32 +806,6 @@ const analyticsController = {
               AND exit_price IS NOT NULL
             GROUP BY trade_date
             ORDER BY trade_date
-          ),
-          tagged AS (
-            SELECT
-              trade_date,
-              day_pnl,
-              day_trades,
-              CASE WHEN day_pnl > 0 THEN 'W'
-                   WHEN day_pnl < 0 THEN 'L'
-                   ELSE 'B' END AS result
-            FROM daily
-          ),
-          grouped AS (
-            SELECT
-              trade_date,
-              result,
-              ROW_NUMBER() OVER (ORDER BY trade_date)
-                - ROW_NUMBER() OVER (PARTITION BY result ORDER BY trade_date) AS grp
-            FROM tagged
-          ),
-          runs AS (
-            SELECT
-              result,
-              COUNT(*)::integer AS run_length,
-              MAX(trade_date) AS run_end
-            FROM grouped
-            GROUP BY result, grp
           )
           SELECT
             (SELECT COUNT(*) FROM daily)::integer AS trading_days,
@@ -786,12 +813,7 @@ const analyticsController = {
             (SELECT COALESCE(day_trades, 0)::integer FROM daily
               WHERE trade_date = CURRENT_DATE) AS today_trade_count,
             (SELECT COALESCE(day_pnl, 0)::numeric FROM daily
-              WHERE trade_date = CURRENT_DATE) AS today_pnl,
-            (SELECT result FROM tagged ORDER BY trade_date DESC LIMIT 1) AS last_day_result,
-            (SELECT run_length FROM runs
-              ORDER BY run_end DESC LIMIT 1) AS current_run_length,
-            (SELECT COALESCE(MAX(run_length), 0)::integer FROM runs WHERE result = 'W') AS best_win_streak,
-            (SELECT COALESCE(MAX(run_length), 0)::integer FROM runs WHERE result = 'L') AS worst_loss_streak
+              WHERE trade_date = CURRENT_DATE) AS today_pnl
         `;
 
         // Run the main overview query first so empty accounts or DB failures
@@ -814,12 +836,15 @@ const analyticsController = {
           };
         }
 
-        // Run the 3 independent secondary queries (K-Ratio equity snapshots,
-        // MAE/MFE, and daily streaks) in parallel instead of sequentially.
+        // Run the independent secondary queries (K-Ratio equity snapshots,
+        // MAE/MFE, daily counts, and win/loss streaks) in parallel.
         const maeTimeout = new Promise((_, reject) =>
           setTimeout(() => reject(new Error('MAE/MFE calculation timeout')), 5000)
         );
-        const [equityOutcome, maeOutcome, streakOutcome] = await Promise.all([
+        // The Dashboard computation (loadDashboardAnalytics) supplies the
+        // headline numbers; see applyDashboardHeadline.
+        const [dashboard, equityOutcome, maeOutcome, streakOutcome, winLossStreaks] = await Promise.all([
+          loadDashboardAnalytics(req.user.id, req.query),
           db.query(equityQuery, [req.user.id]).catch((error) => {
             console.error('K-Ratio calculation error:', error);
             return null;
@@ -833,6 +858,15 @@ const analyticsController = {
           }),
           db.query(streakQuery, params).catch((streakErr) => {
             console.error('[STREAK] calculation error:', streakErr);
+            return null;
+          }),
+          // Canonical win/loss streaks (services/winLossStreaks.js), shared
+          // with the dashboard so the numbers agree everywhere.
+          TradeQueries.getStreaks(req.user.id, normalizedFiltersForCache, {
+            breakevenConfig,
+            groupByPosition
+          }).catch((streakErr) => {
+            console.error('[STREAK] win/loss streak error:', streakErr);
             return null;
           })
         ]);
@@ -858,41 +892,26 @@ const analyticsController = {
         overview.avg_hold_win_minutes = parseFloat(overview.avg_hold_win_minutes) || 0;
         overview.avg_hold_loss_minutes = parseFloat(overview.avg_hold_loss_minutes) || 0;
         overview.avg_hold_scratch_minutes = parseFloat(overview.avg_hold_scratch_minutes) || 0;
+        // Per-share P&L divides closed-trade P&L by closed-trade volume, so it
+        // is taken before the headline total (which adds partial exits).
         overview.avg_per_share_pnl = overview.total_volume > 0
           ? overview.total_pnl / overview.total_volume
           : 0;
 
-        // Trade-based max consecutive wins/losses (a scratch/breakeven breaks a run)
-        {
-          const seq = Array.isArray(overview.result_array) ? overview.result_array : [];
-          let maxW = 0, maxL = 0, curW = 0, curL = 0;
-          for (const r of seq) {
-            if (r === 'W') { curW += 1; curL = 0; if (curW > maxW) maxW = curW; }
-            else if (r === 'L') { curL += 1; curW = 0; if (curL > maxL) maxL = curL; }
-            else { curW = 0; curL = 0; }
-          }
-          overview.max_consecutive_wins = maxW;
-          overview.max_consecutive_losses = maxL;
-        }
+        // Total P&L, counts, win rate, averages, best/worst, profit factor,
+        // total R and max drawdown: the Dashboard's numbers, not a second
+        // computation. SQN, Kelly and the daily averages below derive from them.
+        applyDashboardHeadline(overview, dashboard.summary);
 
-        overview.win_rate = overview.total_trades > 0
-          ? (overview.winning_trades / overview.total_trades * 100).toFixed(2)
-          : 0;
+        // Max consecutive wins/losses: canonical by-trade runs (breakeven
+        // trades are skipped - they neither extend nor end a run).
+        overview.max_consecutive_wins = winLossStreaks?.byTrade?.longestWin?.length || 0;
+        overview.max_consecutive_losses = winLossStreaks?.byTrade?.longestLoss?.length || 0;
 
-        // Win rate excluding breakeven trades (denominator = wins + losses only).
-        // The issue reporter asked for both figures since breakeven-heavy
-        // strategies skew the standard win rate.
-        const decisiveTrades = overview.winning_trades + overview.losing_trades;
-        overview.win_rate_excluding_breakeven = decisiveTrades > 0
-          ? (overview.winning_trades / decisiveTrades * 100).toFixed(2)
-          : 0;
+        // Win rate (with and without breakevens) and profit factor were set by
+        // applyDashboardHeadline above.
 
         // Calculate advanced trading metrics
-
-        // 1. Profit Factor (ratio) - Total gross wins divided by total gross losses
-        overview.profit_factor = overview.total_gross_losses > 0
-          ? (overview.total_gross_wins / overview.total_gross_losses).toFixed(2)
-          : overview.total_gross_wins > 0 ? 'Infinite' : '0.00';
 
         // 2. System Quality Number (ratio) - Measures trading system quality
         // SQN = (Average Trade / Standard Deviation) * sqrt(Number of Trades)
@@ -932,32 +951,9 @@ const analyticsController = {
           overview.kelly_percentage = '0.00';
         }
 
-        // 4. K-Ratio (ratio) - Measures consistency of returns over time using user-entered equity values
-        // K-Ratio = Average Return / Standard Deviation of Returns
-        // Uses only user-entered equity snapshots, not calculated trade data
-        if (equityOutcome && equityOutcome.rows && equityOutcome.rows.length >= 3) {
-          const equitySnapshots = equityOutcome.rows;
-          const returns = [];
-          for (let i = 1; i < equitySnapshots.length; i++) {
-            const prevEquity = parseFloat(equitySnapshots[i - 1].equity_amount);
-            const currentEquity = parseFloat(equitySnapshots[i].equity_amount);
-            if (prevEquity > 0) {
-              returns.push((currentEquity - prevEquity) / prevEquity);
-            }
-          }
-
-          if (returns.length > 0) {
-            const avgReturn = returns.reduce((sum, ret) => sum + ret, 0) / returns.length;
-            const variance = returns.reduce((sum, ret) => sum + Math.pow(ret - avgReturn, 2), 0) / returns.length;
-            const stdDev = Math.sqrt(variance);
-            const kRatio = stdDev === 0 ? 0 : avgReturn / stdDev;
-            overview.k_ratio = kRatio.toFixed(2);
-          } else {
-            overview.k_ratio = '0.00';
-          }
-        } else {
-          overview.k_ratio = '0.00';
-        }
+        // Preserve the overview's existing missing-data display convention.
+        const equity_stats = equityStatistics(equityOutcome?.rows || []);
+        overview.k_ratio = equity_stats?.k_ratio?.toFixed(2) ?? '0.00';
 
         // 5. Probability of Random Chance (probability) - Statistical significance of results
         // Uses chi-square test based on win rate deviation from 50%
@@ -992,30 +988,29 @@ const analyticsController = {
         // Streak & momentum metrics (computed in parallel above)
         if (streakOutcome) {
           const streak = streakOutcome.rows[0] || {};
-          const lastResult = streak.last_day_result;
-          const runLen = parseInt(streak.current_run_length) || 0;
 
           overview.trading_days = parseInt(streak.trading_days) || 0;
           overview.avg_daily_trades = parseFloat(streak.avg_daily_trades) || 0;
           overview.today_trade_count = parseInt(streak.today_trade_count) || 0;
           overview.today_pnl = parseFloat(streak.today_pnl) || 0;
-          // Positive = winning streak, negative = losing streak, 0 = no streak / breakeven
-          overview.current_streak = lastResult === 'W' ? runLen
-            : lastResult === 'L' ? -runLen
-            : 0;
-          overview.best_win_streak = parseInt(streak.best_win_streak) || 0;
-          overview.worst_loss_streak = parseInt(streak.worst_loss_streak) || 0;
         } else {
           overview.trading_days = 0;
           overview.avg_daily_trades = 0;
           overview.today_trade_count = 0;
           overview.today_pnl = 0;
-          overview.current_streak = 0;
-          overview.best_win_streak = 0;
-          overview.worst_loss_streak = 0;
         }
+        // Day streaks: canonical by-day runs. Positive = winning streak,
+        // negative = losing streak, 0 = none.
+        const dayRun = winLossStreaks?.byDay?.current;
+        overview.current_streak = dayRun?.type === 'win' ? dayRun.length
+          : dayRun?.type === 'loss' ? -dayRun.length
+          : 0;
+        overview.best_win_streak = winLossStreaks?.byDay?.longestWin?.length || 0;
+        overview.worst_loss_streak = winLossStreaks?.byDay?.longestLoss?.length || 0;
 
-        // Daily averages depend on trading_days resolved by the streak query above
+        // Daily averages use the Dashboard's trading days: days with realized
+        // P&L in the user's timezone, matching the headline total.
+        overview.trading_days = parseInt(dashboard.summary.tradingDays) || 0;
         overview.avg_daily_pnl = overview.trading_days > 0
           ? overview.total_pnl / overview.trading_days
           : 0;
@@ -1026,7 +1021,6 @@ const analyticsController = {
         // Clean up temporary fields
         delete overview.pnl_array;
         delete overview.pnl_stddev;
-        delete overview.result_array;
         delete overview.total_gross_wins;
         delete overview.total_gross_losses;
 
@@ -1054,22 +1048,6 @@ const analyticsController = {
       res.json(await convertForDisplay(req, isPro ? payload : stripProOverviewMetrics(payload)));
     } catch (error) {
       console.error('Analytics overview error:', error);
-      next(error);
-    }
-  },
-
-  /**
-   * What-If Mistake Simulator: per-trade rows plus hindsight patterns and the
-   * inputs for the forward-looking rules (loss limit, trades/day, cutoff,
-   * tags, playbook). The client applies the rules interactively.
-   * GET /api/analytics/what-if
-   */
-  async getWhatIfSimulation(req, res, next) {
-    try {
-      const filters = convertQueryToTradeFilters(req.query);
-      const simulation = await WhatIfSimulatorService.computeSimulation(req.user.id, filters, { includeRuleData: true });
-      res.json(simulation);
-    } catch (error) {
       next(error);
     }
   },
@@ -1288,27 +1266,15 @@ const analyticsController = {
     try {
       const { period = 'daily' } = req.query;
 
-      // Whitelist allowed periods to prevent SQL injection
       const allowedPeriods = ['daily', 'weekly', 'monthly'];
       const sanitizedPeriod = allowedPeriods.includes(period) ? period : 'daily';
+      const bucket = sanitizedPeriod === 'weekly'
+        ? weekStartOf
+        : sanitizedPeriod === 'monthly' ? monthStartOf : null;
 
-      let groupBy;
-      switch (sanitizedPeriod) {
-        case 'weekly':
-          groupBy = "DATE_TRUNC('week', trade_date)";
-          break;
-        case 'monthly':
-          groupBy = "DATE_TRUNC('month', trade_date)";
-          break;
-        default:
-          groupBy = 'trade_date';
-      }
-
-      const { filterConditions, params: filterParams } = await buildFilterConditions(req.query, req.user.id);
-      const params = [req.user.id, ...filterParams];
-
-      // Whole-trade win rate (issue #339): P&L and r-value sums are identical
-      // either way; only the trade/position counts change when grouping is on.
+      const filters = convertQueryToTradeFilters(req.query);
+      // Whole-trade win rate (issue #339): P&L sums are identical either way;
+      // only the trade/position counts change when grouping is on.
       const groupByPosition = await isPositionGroupingEnabled(req.user.id);
 
       return await sendCachedAnalytics(req, res, 'performance', {
@@ -1316,47 +1282,21 @@ const analyticsController = {
         period: sanitizedPeriod,
         grp: groupByPosition
       }, async () => {
-
-        const performanceQuery = groupByPosition ? `
-          WITH positions AS (
-            SELECT
-              MIN(trade_date) as trade_date,
-              SUM(${fxUsd('pnl', 't')}) as pnl,
-              SUM(r_value) FILTER (WHERE stop_loss IS NOT NULL) as r_value,
-              BOOL_OR(stop_loss IS NOT NULL) as has_stop
-            FROM trades t
-            WHERE t.user_id = $1 ${filterConditions}
-            GROUP BY ${POSITION_GROUP_KEY}
-          )
-          SELECT
-            ${groupBy} as period,
-            COUNT(*) as trades,
-            COALESCE(SUM(pnl), 0) as pnl,
-            COALESCE(SUM(SUM(pnl)) OVER (ORDER BY ${groupBy}), 0) as cumulative_pnl,
-            COALESCE(SUM(r_value) FILTER (WHERE has_stop), 0) as r_value,
-            COALESCE(SUM(SUM(r_value) FILTER (WHERE has_stop)) OVER (ORDER BY ${groupBy}), 0) as cumulative_r_value,
-            COUNT(CASE WHEN has_stop THEN 1 END) as trades_with_r
-          FROM positions
-          GROUP BY ${groupBy}
-          ORDER BY period
-        ` : `
-          SELECT
-            ${groupBy} as period,
-            COUNT(*) as trades,
-            COALESCE(SUM(${fxUsd('pnl', 't')}), 0) as pnl,
-            COALESCE(SUM(SUM(${fxUsd('pnl', 't')})) OVER (ORDER BY ${groupBy}), 0) as cumulative_pnl,
-            COALESCE(SUM(r_value) FILTER (WHERE stop_loss IS NOT NULL), 0) as r_value,
-            COALESCE(SUM(SUM(r_value) FILTER (WHERE stop_loss IS NOT NULL)) OVER (ORDER BY ${groupBy}), 0) as cumulative_r_value,
-            COUNT(CASE WHEN stop_loss IS NOT NULL THEN 1 END) as trades_with_r
-          FROM trades t
-          WHERE t.user_id = $1 ${filterConditions}
-          GROUP BY ${groupBy}
-          ORDER BY period
-        `;
-
-        const result = await db.query(performanceQuery, params);
-
-        return { performance: result.rows };
+        // Built from the Dashboard's realized series: each exit's P&L (partial
+        // exits included) on its local exit day, rolled up to Monday weeks or
+        // calendar months. The last cumulative value equals the Dashboard total.
+        const rows = await TradeQueries.getRealizedPnlSeries(req.user.id, filters, { bucket });
+        return {
+          performance: rows.map(row => ({
+            period: row.trade_date,
+            trades: row.trade_count,
+            pnl: row.daily_pnl,
+            cumulative_pnl: row.cumulative_pnl,
+            r_value: row.r_value,
+            cumulative_r_value: row.cumulative_r_value,
+            trades_with_r: row.r_trade_count
+          }))
+        };
       });
     } catch (error) {
       next(error);
@@ -1715,7 +1655,7 @@ const analyticsController = {
 
       // Bucket trades by the user's configured timezone so cross-midnight UTC
       // trades land on the correct calendar day from the user's perspective.
-      const userTz = await getUserTimezone(req.user.id);
+      const userTz = await getReportTimezone(req.user.id);
 
       // Build filter conditions without date range - dates are handled explicitly in each CTE
       // Using req.query directly avoids adding trade_date filters that exclude trades whose
@@ -1734,6 +1674,9 @@ const analyticsController = {
         // trades stay consistent even when stored trade P&L is stale.
         const paramOffset = params.length;
         const tableAlias = 't';
+        // Local exit day, falling back to trade_date for closed trades stored
+        // without an exit timestamp (the Dashboard series does the same).
+        const tradeDay = tradeDaySql(tableAlias, `$${paramOffset + 3}`);
         // The canonical fragment already references the trades table as `t`,
         // which is this query's alias, so no rewriting is needed.
         const fc = filterConditions;
@@ -1758,6 +1701,8 @@ const analyticsController = {
             ${tableAlias}.point_value,
             ${tableAlias}.underlying_asset,
             ${tableAlias}.exit_time,
+            ${tableAlias}.exit_price,
+            ${tableAlias}.trade_date,
             ${tableAlias}.executions,
             ${tableAlias}.original_currency,
             ${tableAlias}.exchange_rate,
@@ -1767,8 +1712,8 @@ const analyticsController = {
             AND (
               (
                 ${tableAlias}.pnl IS NOT NULL
-                AND (${tableAlias}.exit_time AT TIME ZONE $${paramOffset + 3})::date >= $${paramOffset + 1}::date
-                AND (${tableAlias}.exit_time AT TIME ZONE $${paramOffset + 3})::date <= $${paramOffset + 2}::date
+                AND ${tradeDay} >= $${paramOffset + 1}::date
+                AND ${tradeDay} <= $${paramOffset + 2}::date
               )
               OR EXISTS (
                 SELECT 1
@@ -1805,7 +1750,7 @@ const analyticsController = {
 
         const riskMetricsQuery = `
           SELECT
-            (${tableAlias}.exit_time AT TIME ZONE $${paramOffset + 3})::date::text AS trade_date,
+            ${tradeDay}::text AS trade_date,
             ${tableAlias}.r_value,
             ${tableAlias}.entry_price,
             ${tableAlias}.stop_loss,
@@ -1821,9 +1766,9 @@ const analyticsController = {
             ${tableAlias}.original_entry_price_currency
           FROM trades ${tableAlias}
           WHERE ${tableAlias}.user_id = $1
-            AND ${tableAlias}.exit_time IS NOT NULL
-            AND (${tableAlias}.exit_time AT TIME ZONE $${paramOffset + 3})::date >= $${paramOffset + 1}::date
-            AND (${tableAlias}.exit_time AT TIME ZONE $${paramOffset + 3})::date <= $${paramOffset + 2}::date
+            AND (${tableAlias}.exit_time IS NOT NULL OR ${tableAlias}.exit_price IS NOT NULL)
+            AND ${tradeDay} >= $${paramOffset + 1}::date
+            AND ${tradeDay} <= $${paramOffset + 2}::date
             ${fc}
         `;
 
@@ -1884,7 +1829,7 @@ const analyticsController = {
 
       // Bucket trades by the user's configured timezone so the day modal matches
       // the calendar overview's cross-midnight handling.
-      const userTz = await getUserTimezone(req.user.id);
+      const userTz = await getReportTimezone(req.user.id);
       const { filterConditions, params: filterParams } = await buildFilterConditions(req.query, req.user.id);
       const params = [req.user.id, ...filterParams, dateStr, userTz];
       const dateParam = params.length - 1;
@@ -1913,6 +1858,8 @@ const analyticsController = {
           t.point_value,
           t.underlying_asset,
           t.exit_time,
+          t.exit_price,
+          t.trade_date,
           t.executions,
           t.original_currency,
           t.exchange_rate,
@@ -1920,7 +1867,7 @@ const analyticsController = {
         FROM trades t
         WHERE t.user_id = $1
           AND (
-            (t.pnl IS NOT NULL AND (t.exit_time AT TIME ZONE $${tzParam})::date = $${dateParam}::date)
+            (t.pnl IS NOT NULL AND ${tradeDaySql('t', `$${tzParam}`)} = $${dateParam}::date)
             OR EXISTS (
               SELECT 1
               FROM jsonb_array_elements(COALESCE(t.executions, '[]'::jsonb)) AS arr(exec)
@@ -2157,7 +2104,7 @@ const analyticsController = {
         const performanceByPositionSizeQuery = `
           WITH position_sizes AS (
             SELECT
-              (${fxUsd('entry_price', 't')} * quantity) as position_size,
+              ABS(${fxUsd('entry_price', 't')} * t.quantity * ${tradeMultiplierSql('t')}) as position_size,
               ${fxUsd('pnl', 't')} as pnl,
               r_value,
               stop_loss
@@ -2166,9 +2113,6 @@ const analyticsController = {
           ),
           stats AS (
             SELECT
-              MIN(position_size) as min_size,
-              MAX(position_size) as max_size,
-              COUNT(*) as total_trades,
               -- Determine increment based on max position size
               CASE
                 WHEN MAX(position_size) <= 1000 THEN 100
@@ -2182,36 +2126,19 @@ const analyticsController = {
             FROM position_sizes
             WHERE position_size > 0
           ),
-          range_buckets AS (
-            -- Generate consistent range buckets from 0 to max
-            SELECT
-              generate_series(
-                0,
-                (SELECT CEIL(max_size / increment) * increment FROM stats),
-                (SELECT increment FROM stats)
-              ) as range_start
-            FROM stats
-          ),
           bucketed_trades AS (
-            SELECT
-              rb.range_start,
-              ps.pnl,
-              ps.r_value,
-              ps.stop_loss
-            FROM position_sizes ps
-            CROSS JOIN stats s
-            JOIN range_buckets rb ON ps.position_size >= rb.range_start
-              AND ps.position_size < rb.range_start + s.increment
+            SELECT FLOOR(ps.position_size / s.increment) * s.increment AS range_start,
+              s.increment, ps.pnl, ps.r_value, ps.stop_loss
+            FROM position_sizes ps CROSS JOIN stats s
             WHERE ps.position_size > 0
           )
           SELECT
-            range_start,
+            range_start, range_start + increment AS range_end,
             COALESCE(SUM(pnl), 0) as total_pnl,
             COALESCE(SUM(r_value) FILTER (WHERE stop_loss IS NOT NULL), 0) as total_r_value,
             COUNT(*) as trade_count
           FROM bucketed_trades
-          GROUP BY range_start
-          HAVING COUNT(*) > 0
+          GROUP BY range_start, increment
           ORDER BY range_start
         `;
 
@@ -2334,53 +2261,20 @@ const analyticsController = {
         const performanceByVolumeR = sortedVolumeEntries.map(([label]) => volumeRDataMap.get(label) || 0);
         const performanceByVolumeCounts = sortedVolumeEntries.map(([label]) => volumeCountMap.get(label) || 0);
 
-        // Process dynamic position size data
-        const formatPositionSizeRange = (rangeStart) => {
-          const start = parseFloat(rangeStart);
-
-          // Determine the increment based on the range
-          let increment;
-          if (start < 1000) increment = 100;
-          else if (start < 5000) increment = 500;
-          else if (start < 10000) increment = 1000;
-          else if (start < 50000) increment = 5000;
-          else if (start < 100000) increment = 10000;
-          else if (start < 500000) increment = 50000;
-          else increment = 100000;
-
-          const end = start + increment;
-
-          // Format the range label
-          const formatCurrency = (val) => {
-            if (val >= 1000000) return `$${(val / 1000000).toFixed(1)}M`;
-            if (val >= 1000) return `$${(val / 1000).toFixed(0)}K`;
-            return `$${val}`;
-          };
-
-          return `${formatCurrency(start)}-${formatCurrency(end)}`;
+        // Use the SQL bucket boundaries. The width depends on the largest
+        // position in the result, and a rounded label must never merge rows.
+        const formatBoundary = value => {
+          const amount = Number(value);
+          if (amount >= 1e6) return `$${(amount / 1e6).toFixed(1)}M`;
+          if (amount >= 1000) return `$${amount / 1000}K`;
+          return `$${amount}`;
         };
-
-        const positionSizeDataMap = new Map();
-        perfByPositionSizeResult.rows.forEach(row => {
-          if (row.range_start !== null) {
-            const label = formatPositionSizeRange(row.range_start);
-            positionSizeDataMap.set(label, {
-              pnl: parseFloat(row.total_pnl),
-              rValue: parseFloat(row.total_r_value || 0),
-              tradeCount: parseInt(row.trade_count || 0),
-              rangeStart: parseFloat(row.range_start)
-            });
-          }
-        });
-
-        // Sort by range_start value
-        const sortedPositionSizeEntries = Array.from(positionSizeDataMap.entries())
-          .sort((a, b) => a[1].rangeStart - b[1].rangeStart);
-
-        const dynamicPositionSizeLabels = sortedPositionSizeEntries.map(([label]) => label);
-        const performanceByPositionSize = sortedPositionSizeEntries.map(([, data]) => data.pnl);
-        const performanceByPositionSizeR = sortedPositionSizeEntries.map(([, data]) => data.rValue);
-        const performanceByPositionSizeCounts = sortedPositionSizeEntries.map(([, data]) => data.tradeCount);
+        const buckets = perfByPositionSizeResult.rows;
+        const dynamicPositionSizeLabels = buckets.map(row =>
+          `${formatBoundary(row.range_start)}-${formatBoundary(row.range_end)}`);
+        const performanceByPositionSize = buckets.map(row => Number(row.total_pnl));
+        const performanceByPositionSizeR = buckets.map(row => Number(row.total_r_value));
+        const performanceByPositionSizeCounts = buckets.map(row => Number(row.trade_count));
 
         const performanceByHoldTime = holdTimeLabels.map(label => {
           const found = perfByHoldTimeResult.rows.find(row => row.hold_time_range === label);
@@ -2560,61 +2454,18 @@ const analyticsController = {
 
   async getDrawdownAnalysis(req, res, next) {
     try {
-      const { filterConditions, params: filterParams } = await buildFilterConditions(req.query, req.user.id);
-      const params = [req.user.id, ...filterParams];
+      const filters = convertQueryToTradeFilters(req.query);
+      const groupByPosition = await isPositionGroupingEnabled(req.user.id);
 
-      return await sendCachedAnalytics(req, res, 'drawdown_r', {
-        query: req.query
+      return await sendCachedAnalytics(req, res, 'drawdown_realized', {
+        query: req.query,
+        grp: groupByPosition
       }, async () => {
-
-        const drawdownQuery = `
-          WITH daily_pnl AS (
-            SELECT
-              trade_date,
-              COALESCE(SUM(${fxUsd('pnl', 't')}), 0) as daily_pnl,
-              -- Same R basis as total_r_value: trades with a stop loss only.
-              COALESCE(SUM(t.r_value) FILTER (WHERE t.r_value IS NOT NULL AND t.stop_loss IS NOT NULL), 0) as daily_r_value,
-              COUNT(*) FILTER (WHERE t.r_value IS NOT NULL AND t.stop_loss IS NOT NULL) as r_trade_count
-            FROM trades t
-            WHERE t.user_id = $1 ${filterConditions}
-            GROUP BY trade_date
-            ORDER BY trade_date
-          ),
-          cumulative_pnl AS (
-            SELECT
-              trade_date,
-              daily_pnl,
-              r_trade_count,
-              SUM(daily_pnl) OVER (ORDER BY trade_date) as cumulative_pnl,
-              SUM(daily_r_value) OVER (ORDER BY trade_date) as cumulative_r_value
-            FROM daily_pnl
-          ),
-          running_max AS (
-            SELECT
-              trade_date,
-              daily_pnl,
-              cumulative_pnl,
-              r_trade_count,
-              cumulative_r_value,
-              MAX(cumulative_pnl) OVER (ORDER BY trade_date) as running_max_pnl,
-              MAX(cumulative_r_value) OVER (ORDER BY trade_date) as running_max_r_value
-            FROM cumulative_pnl
-          )
-          SELECT
-            trade_date,
-            daily_pnl,
-            cumulative_pnl,
-            running_max_pnl,
-            cumulative_pnl - running_max_pnl as drawdown,
-            r_trade_count,
-            cumulative_r_value - running_max_r_value as r_value_drawdown
-          FROM running_max
-          ORDER BY trade_date
-        `;
-
-        const result = await db.query(drawdownQuery, params);
-
-        return { drawdown: result.rows };
+        // Same realized-by-local-exit-day series and peak-from-zero rule as the
+        // Dashboard's Max Drawdown tile, which links here.
+        const rows = await TradeQueries.getRealizedPnlSeries(req.user.id, filters);
+        const { series, maxDrawdown } = TradeQueries.drawdownSeries(rows);
+        return { drawdown: series, max_drawdown: maxDrawdown };
       });
     } catch (error) {
       next(error);
@@ -2673,58 +2524,17 @@ const analyticsController = {
       const groupByPosition = await isPositionGroupingEnabled(req.user.id);
       const be = await analyticsBreakevenPredicate(req.user.id, groupByPosition);
 
-      // Get overview metrics
+      // Overview metrics: the same headline numbers as the Dashboard and the
+      // Performance page (closed trades only for win rate and averages, USD
+      // normalized, partial exits in total P&L, real profit factor).
       console.log('[DATA] Fetching trade metrics...');
-      const overviewQuery = groupByPosition
-        ? `
-        WITH positions AS (
-          SELECT
-            SUM(${fxUsd('pnl', 't')}) as pnl,
-            SUM(${fxUsd('pnl', 't')} + COALESCE(${fxUsd('commission', 't')}, 0) + COALESCE(${fxUsd('fees', 't')}, 0)) as gross_pnl,
-            COALESCE(AVG(pnl_percent), 0) as pnl_percent,
-            SUM(${fxUsd('commission', 't')}) as commission,
-            SUM(${fxUsd('fees', 't')}) as fees
-          FROM trades t
-          WHERE t.user_id = $1 ${filterConditions}
-          GROUP BY ${POSITION_GROUP_KEY}
-        )
-        SELECT
-          COUNT(*) as total_trades,
-          COUNT(CASE WHEN ${be.isNot} AND pnl > 0 THEN 1 END) as winning_trades,
-          COALESCE(SUM(pnl), 0) as total_pnl,
-          COALESCE(AVG(pnl), 0) as avg_pnl,
-          COALESCE(AVG(CASE WHEN ${be.isNot} AND pnl > 0 THEN pnl END), 0) as avg_win,
-          COALESCE(AVG(CASE WHEN ${be.isNot} AND pnl < 0 THEN pnl END), 0) as avg_loss,
-          COALESCE(MAX(pnl), 0) as best_trade,
-          COALESCE(MIN(pnl), 0) as worst_trade
-        FROM positions
-      `
-        : `
-        SELECT
-          COUNT(*) as total_trades,
-          COUNT(CASE WHEN ${be.isNot} AND pnl > 0 THEN 1 END) as winning_trades,
-          COALESCE(SUM(${fxUsd('pnl', 't')}), 0) as total_pnl,
-          COALESCE(AVG(${fxUsd('pnl', 't')}), 0) as avg_pnl,
-          COALESCE(AVG(CASE WHEN ${be.isNot} AND pnl > 0 THEN pnl END), 0) as avg_win,
-          COALESCE(AVG(CASE WHEN ${be.isNot} AND pnl < 0 THEN pnl END), 0) as avg_loss,
-          COALESCE(MAX(${fxUsd('pnl', 't')}), 0) as best_trade,
-          COALESCE(MIN(${fxUsd('pnl', 't')}), 0) as worst_trade
-        FROM trades t
-        WHERE t.user_id = $1 ${filterConditions}
-      `;
-
-      const overviewResult = await db.query(overviewQuery, params);
-      const metrics = overviewResult.rows[0];
+      const dashboard = await loadDashboardAnalytics(req.user.id, req.query);
+      const metrics = applyDashboardHeadline({}, dashboard.summary);
+      // The prompt prints profit factor; don't hand the model 999.99 as data.
+      if (Number(metrics.profit_factor) >= 999.99) {
+        metrics.profit_factor = 'not defined (no losing trades)';
+      }
       console.log(`[INFO] Found ${metrics.total_trades} trades for analysis`);
-
-      // Calculate derived metrics
-      metrics.win_rate = metrics.total_trades > 0
-        ? (metrics.winning_trades / metrics.total_trades * 100).toFixed(2)
-        : 0;
-
-      metrics.profit_factor = metrics.avg_loss !== 0
-        ? Math.abs(metrics.avg_win / metrics.avg_loss).toFixed(2)
-        : 0;
 
       // Get recent trade data for pattern analysis
       const tradesQuery = `
@@ -3395,13 +3205,15 @@ const analyticsController = {
             ${windowClause}
         ),
         sym AS (
-          SELECT symbol, COUNT(*) AS n, COUNT(*) FILTER (WHERE ${be.isNot} AND pnl > 0) AS wins, COALESCE(SUM(pnl), 0) AS pnl
+          SELECT symbol, COUNT(*) AS n, COUNT(*) FILTER (WHERE ${be.isNot} AND pnl > 0) AS wins, COALESCE(SUM(pnl), 0) AS pnl,
+                 COALESCE(SUM(pnl * pnl), 0) AS sq
           FROM completed
           GROUP BY symbol
           HAVING COUNT(*) >= 3
         ),
         strat AS (
-          SELECT strategy, COUNT(*) AS n, COUNT(*) FILTER (WHERE ${be.isNot} AND pnl > 0) AS wins, COALESCE(SUM(pnl), 0) AS pnl
+          SELECT strategy, COUNT(*) AS n, COUNT(*) FILTER (WHERE ${be.isNot} AND pnl > 0) AS wins, COALESCE(SUM(pnl), 0) AS pnl,
+                 COALESCE(SUM(pnl * pnl), 0) AS sq
           FROM completed
           WHERE strategy IS NOT NULL AND strategy <> ''
           GROUP BY strategy
@@ -3410,13 +3222,14 @@ const analyticsController = {
         SELECT 'overall' AS kind, NULL AS label, COUNT(*) AS n,
                COUNT(*) FILTER (WHERE ${be.isNot} AND pnl > 0) AS wins,
                COALESCE(SUM(pnl), 0) AS pnl,
+               COALESCE(SUM(pnl * pnl), 0) AS sq,
                AVG(pnl) FILTER (WHERE ${be.isNot} AND pnl > 0) AS avg_win,
                AVG(pnl) FILTER (WHERE ${be.isNot} AND pnl < 0) AS avg_loss
         FROM completed
         UNION ALL
-        SELECT 'symbol', symbol, n, wins, pnl, NULL, NULL FROM sym
+        SELECT 'symbol', symbol, n, wins, pnl, sq, NULL, NULL FROM sym
         UNION ALL
-        SELECT 'strategy', strategy, n, wins, pnl, NULL, NULL FROM strat
+        SELECT 'strategy', strategy, n, wins, pnl, sq, NULL, NULL FROM strat
       `, windowParams);
 
       const rows = result.rows.map(row => ({
@@ -3425,10 +3238,11 @@ const analyticsController = {
         n: parseInt(row.n) || 0,
         wins: parseInt(row.wins) || 0,
         pnl: parseFloat(row.pnl) || 0,
+        sq: parseFloat(row.sq) || 0,
         avg_win: Math.abs(parseFloat(row.avg_win) || 0),
         avg_loss: Math.abs(parseFloat(row.avg_loss) || 0)
       }));
-      const overall = rows.find(row => row.kind === 'overall') || { n: 0, wins: 0, pnl: 0, avg_win: 0, avg_loss: 0 };
+      const overall = rows.find(row => row.kind === 'overall') || { n: 0, wins: 0, pnl: 0, sq: 0, avg_win: 0, avg_loss: 0 };
       if (windowDays === null || overall.n >= EDGE_MIN_WINDOW_TRADES) {
         return {
           windowDays,
@@ -3454,30 +3268,42 @@ const analyticsController = {
     const keyLabel = label => String(label).toLowerCase().slice(0, 100);
     const pct = (wins, n) => (n > 0 ? (wins / n) * 100 : 0);
 
+    // A symbol or setup is named only when its average trade stands apart
+    // from the rest of the window by more than chance (insightEvidence.js).
+    // The best and worst were picked from many groups, hence the 'picked'
+    // bar. Weak evidence keeps the caution; none means no card.
+    const rest = g => ({ n: overall.n - g.n, sum: overall.pnl - g.pnl, sq: (overall.sq || 0) - (g.sq || 0) });
+    const standing = g => (g.sq == null || overall.sq == null)
+      ? { strength: 'none', direction: 'same' }
+      : compareMeans({ n: g.n, sum: g.pnl, sq: g.sq }, rest(g), 'picked');
+    const graded = groups.map(g => ({ ...g, ...standing(g) }));
+
     // The top two winners, so a retired leader has a successor.
-    groups.filter(g => g.pnl > 0).slice(0, 2).forEach((best, rank) => {
+    graded.filter(g => g.pnl > 0 && g.direction === 'higher' && isGraded(g.strength)).slice(0, 2).forEach((best, rank) => {
       const isSymbol = best.kind === 'symbol';
       insights.push({
         type: 'edge',
         key: `edge:best:${best.kind}:${keyLabel(best.label)}`,
         priority: rank === 0 ? 30 : 26,
-        headline: isSymbol ? `${best.label} is carrying your edge` : `Your ${best.label} setup is working`,
-        body: `${pct(best.wins, best.n).toFixed(0)}% win rate across ${best.n} ${isSymbol ? 'trades on this symbol' : 'attempts of this setup'} ${span}, +$${best.pnl.toFixed(0)} net. Keep sizing it as your A setup.`,
+        headline: isSymbol ? `${best.label} stands out in your results` : `Your ${best.label} setup stands out`,
+        body: worded(best.strength, `${pct(best.wins, best.n).toFixed(0)}% win rate across ${best.n} ${isSymbol ? 'trades on this symbol' : 'attempts of this setup'} ${span}, +$${best.pnl.toFixed(0)} net, above your other trades. Compare these trades with the rest to see what sets them apart.`),
+        evidence: best.strength,
         source: 'computed',
         action_label: isSymbol ? `View ${best.label} trades` : 'View setup breakdown',
         action_url: isSymbol ? `/trades?symbol=${encodeURIComponent(best.label)}` : '/metrics#strategies'
       });
     });
 
-    const worst = groups.length ? groups[groups.length - 1] : null;
-    if (worst && worst.pnl < 0) {
+    const worst = graded.filter(g => g.pnl < 0 && g.direction === 'lower' && isGraded(g.strength)).pop() || null;
+    if (worst) {
       const isSymbol = worst.kind === 'symbol';
       insights.push({
         type: 'edge',
         key: `edge:leak:${worst.kind}:${keyLabel(worst.label)}`,
         priority: 32,
-        headline: isSymbol ? `${worst.label} is dragging on results` : `${worst.label} setup is leaking edge`,
-        body: `${worst.n} trades ${span}, ${pct(worst.wins, worst.n).toFixed(0)}% winners, -$${Math.abs(worst.pnl).toFixed(0)} net. Tighten the entry rules or pause this ${isSymbol ? 'symbol' : 'setup'} until you can say what is different.`,
+        headline: isSymbol ? `${worst.label} trails your other trades` : `Your ${worst.label} setup trails your other trades`,
+        body: worded(worst.strength, `${worst.n} trades ${span}, ${pct(worst.wins, worst.n).toFixed(0)}% winners, -$${Math.abs(worst.pnl).toFixed(0)} net, below your other trades. Compare these trades with your better ones before taking the next one.`),
+        evidence: worst.strength,
         source: 'computed',
         action_label: 'Investigate',
         action_url: isSymbol ? `/trades?symbol=${encodeURIComponent(worst.label)}` : '/metrics#strategies'
@@ -3487,11 +3313,13 @@ const analyticsController = {
     // Recent win rate against the full filtered range. Only meaningful when
     // the window is a real subset with enough trades on both sides.
     if (windowDays && baseline && overall.n >= EDGE_MIN_WINDOW_TRADES && baseline.n >= overall.n + 10) {
+      // Recent trades against the earlier ones, not against a total that includes them.
+      const earlier = { n: baseline.n - overall.n, wins: baseline.wins - overall.wins };
       const recentRate = pct(overall.wins, overall.n);
-      const baseRate = pct(baseline.wins, baseline.n);
-      const shift = recentRate - baseRate;
-      if (Math.abs(shift) >= 10) {
-        const down = shift < 0;
+      const earlierRate = pct(earlier.wins, earlier.n);
+      const { strength, direction } = compareRates(overall.wins, overall.n, earlier.wins, earlier.n);
+      if (isGraded(strength)) {
+        const down = direction === 'lower';
         insights.push({
           type: 'edge',
           key: `edge:winrate-shift:${down ? 'down' : 'up'}`,
@@ -3499,9 +3327,10 @@ const analyticsController = {
           headline: down
             ? `Win rate down to ${recentRate.toFixed(0)}% ${span}`
             : `Win rate up to ${recentRate.toFixed(0)}% ${span}`,
-          body: down
-            ? `${overall.wins} of ${overall.n} recent trades won, against ${baseRate.toFixed(0)}% over ${baseline.n} trades overall. Compare your recent losers with your best setups before adding size.`
-            : `${overall.wins} of ${overall.n} recent trades won, against ${baseRate.toFixed(0)}% over ${baseline.n} trades overall. Note what changed so you can keep doing it.`,
+          body: worded(strength, down
+            ? `${overall.wins} of ${overall.n} recent trades won, against ${earlierRate.toFixed(0)}% of your ${earlier.n} earlier trades. Compare your recent losers with your best setups before adding size.`
+            : `${overall.wins} of ${overall.n} recent trades won, against ${earlierRate.toFixed(0)}% of your ${earlier.n} earlier trades. Note what changed so you can check whether it holds.`),
+          evidence: strength,
           source: 'computed',
           action_label: 'Review recent trades',
           action_url: '/trades'
@@ -3510,24 +3339,26 @@ const analyticsController = {
     }
 
     const { avg_win: avgWin, avg_loss: avgLoss } = overall;
-    if (avgWin > 0 && avgLoss > 0 && avgLoss / avgWin > 1.5) {
+    // Averages over a handful of trades say little, so the size balance needs a minimum sample.
+    const enoughForPayoff = overall.n >= MIN_GROUP.weak;
+    if (enoughForPayoff && avgWin > 0 && avgLoss > 0 && avgLoss / avgWin > 1.5) {
       insights.push({
         type: 'edge',
         key: 'edge:payoff:weak',
         priority: 33,
         headline: 'Your losses are bigger than your wins',
-        body: `Avg loss $${avgLoss.toFixed(0)} vs avg win $${avgWin.toFixed(0)} across ${overall.n} trades ${span}. Cap each loss at your average win until the ratio is back above 1.`,
+        body: `Avg loss $${avgLoss.toFixed(0)} vs avg win $${avgWin.toFixed(0)} across ${overall.n} trades ${span}. Max Loss Per Trade in the What-If Simulator shows what capping losses would have changed.`,
         source: 'computed',
         action_label: 'View full analytics',
         action_url: '/analytics'
       });
-    } else if (avgWin > 0 && avgLoss > 0 && avgWin / avgLoss > 1.5) {
+    } else if (enoughForPayoff && avgWin > 0 && avgLoss > 0 && avgWin / avgLoss > 1.5) {
       insights.push({
         type: 'edge',
         key: 'edge:payoff:strong',
         priority: 24,
         headline: `Your wins are ${(avgWin / avgLoss).toFixed(1)}x your losses`,
-        body: `Across ${overall.n} trades ${span} (${pct(overall.wins, overall.n).toFixed(0)}% winners), losses stay controlled. Protect that by keeping stops where they are, not wider.`,
+        body: `Across ${overall.n} trades ${span} (${pct(overall.wins, overall.n).toFixed(0)}% winners), your average loss is the smaller of the two.`,
         source: 'computed',
         action_label: 'View full analytics',
         action_url: '/analytics'
@@ -3560,28 +3391,21 @@ const analyticsController = {
   async computeOpenPositionInsights(userId) {
     const insights = [];
 
-    // Fetch open positions — exit_price IS NULL is the canonical "open" flag.
+    // Use remaining fills for both the quoted average and dollar exposure.
     const openQuery = `
-      SELECT symbol,
-             SUM(quantity)::numeric AS total_qty,
-             AVG(${fxUsd('entry_price', '')})::numeric AS avg_entry,
-             COALESCE(MIN(side), 'long') AS side,
-             MIN(entry_time) AS opened_at,
+      ${openTradesSql()}
+      SELECT symbol, SUM(net_position) AS total_qty,
+             SUM(net_position * ${fxUsd('entry_price', '')}) / SUM(net_position) AS avg_entry,
+             MIN(side) AS side, MIN(entry_time) AS opened_at,
              BOOL_OR(LOWER(strategy) IN ('swing_trading', 'swing', 'position_trading')) AS planned_multi_day,
              COUNT(*)::integer AS legs,
              COUNT(*) FILTER (WHERE stop_loss IS NULL)::integer AS legs_without_stop,
-             SUM(ABS(quantity) * ${fxUsd('entry_price', '')} * CASE
-               WHEN instrument_type = 'option' THEN COALESCE(contract_size, 100)
-               WHEN instrument_type = 'future' THEN COALESCE(point_value, 1)
-               ELSE 1
-             END)::numeric AS exposure
-      FROM trades
-      WHERE user_id = $1
-        AND exit_price IS NULL
-        AND symbol IS NOT NULL
-        AND symbol <> ''
+             CASE WHEN BOOL_AND(cost_multiplier IS NOT NULL)
+               THEN SUM(net_position * ${fxUsd('entry_price', '')} * cost_multiplier) END AS exposure
+      FROM trade_executions
+      WHERE net_position > 0 AND symbol <> ''
       GROUP BY symbol
-      HAVING SUM(quantity) IS NOT NULL AND SUM(quantity) <> 0
+      HAVING COUNT(DISTINCT side) = 1
       LIMIT 50
     `;
     let openRows = [];
@@ -3734,15 +3558,15 @@ const analyticsController = {
     try {
       const EarningsService = require('../services/earningsService');
       const earnings = await EarningsService.getEarningsForSymbols(symbols);
-      const now = new Date();
-      now.setHours(0, 0, 0, 0);
+      const today = getDateInTimezone(new Date(), await getUserTimezone(userId));
+      const todayMs = Date.parse(today + 'T00:00:00Z');
 
       for (const e of earnings || []) {
         if (!e || !e.symbol || !e.date) continue;
         const earningsDate = new Date(e.date);
         if (Number.isNaN(earningsDate.getTime())) continue;
-        earningsDate.setHours(0, 0, 0, 0);
-        const daysUntil = Math.ceil((earningsDate - now) / (1000 * 60 * 60 * 24));
+        earningsDate.setUTCHours(0, 0, 0, 0);
+        const daysUntil = (earningsDate.getTime() - todayMs) / 86400000;
         if (daysUntil < 0 || daysUntil > 14) continue;
 
         const pos = positionBySymbol.get(String(e.symbol).toUpperCase());
@@ -3798,14 +3622,15 @@ const analyticsController = {
     try {
       const NewsService = require('../services/newsService');
       const newsItems = await NewsService.getNewsForSymbols(symbols);
-      const dayAgo = Date.now() / 1000 - 36 * 60 * 60; // 36h window — catches overnight news
+      const nowSeconds = Date.now() / 1000;
+      const dayAgo = nowSeconds - 36 * 60 * 60; // 36h window — catches overnight news
 
       // Group recent items by symbol.
       const itemsBySymbol = new Map();
       for (const item of newsItems || []) {
         if (!item || !item.symbol || !item.headline) continue;
         const ts = Number(item.datetime) || 0;
-        if (ts < dayAgo) continue;
+        if (ts < dayAgo || ts > nowSeconds) continue;
         const sym = String(item.symbol).toUpperCase();
         if (!itemsBySymbol.has(sym)) itemsBySymbol.set(sym, []);
         itemsBySymbol.get(sym).push(item);
@@ -3820,7 +3645,7 @@ const analyticsController = {
         // Score each headline: keyword tone strength + recency.
         const scored = list.map(item => {
           const tone = classifyHeadlineTone(item.headline);
-          const ageHours = Math.max(0, (Date.now() / 1000 - Number(item.datetime || 0)) / 3600);
+          const ageHours = Math.max(0, (nowSeconds - Number(item.datetime || 0)) / 3600);
           // Stronger keyword signals + fresher articles rank higher.
           const score = (tone.magnitude * 10) + Math.max(0, 24 - ageHours);
           return { item, tone, score };
@@ -4030,45 +3855,47 @@ const analyticsController = {
         key: `streak:loss:${streak.length}`,
         priority: 50,
         headline: `${streak.length} losses in a row`,
-        body: `Your last ${streak.length} trades lost ${streak.total_pnl_usd !== null ? money(streak.total_pnl_usd) : 'money'} combined${behavior.revenge ? ', and revenge trading has followed losses like this before' : ''}. Cut size in half until you book two planned wins.`,
+        body: `Your last ${streak.length} trades, not counting breakeven trades, lost ${streak.total_pnl_usd !== null ? money(streak.total_pnl_usd) : 'money'} combined${behavior.revenge ? `. TradeTally has flagged ${behavior.revenge.trades ?? behavior.revenge.events} revenge trade${(behavior.revenge.trades ?? behavior.revenge.events) === 1 ? '' : 's'} in the last ${behavior.window_days} days` : ''}. Review these trades against your plan before the next entry.`,
         source: 'computed',
         action_label: 'Review recent trades',
         action_url: '/trades'
       });
-    } else if (streak && streak.type === 'win' && streak.length >= 4 && behavior?.overconfidence) {
+    } else if (streak && streak.type === 'win' && streak.length >= 4 && behavior?.overconfidence?.events >= FEW_EPISODES) {
       insights.push({
         type: 'streak',
         key: `streak:win:${streak.length}`,
         priority: 42,
         headline: `${streak.length} wins in a row, watch your size`,
-        body: `You are ${streak.length} for ${streak.length}${streak.total_pnl_usd !== null ? ` (+${money(streak.total_pnl_usd)})` : ''}. After streaks like this you have sized up about ${Math.round(behavior.overconfidence.avg_size_increase_pct || 0)}%${behavior.overconfidence.ended_in_loss ? ` and ${behavior.overconfidence.ended_in_loss} of ${behavior.overconfidence.events} ended in a loss` : ''}. Keep the next entry at your normal size.`,
+        body: `You are ${streak.length} for ${streak.length}${streak.total_pnl_usd !== null ? ` (+${money(streak.total_pnl_usd)})` : ''}. After ${behavior.overconfidence.events} earlier win streaks, your size went up about ${Math.round(behavior.overconfidence.avg_size_increase_pct || 0)}%${behavior.overconfidence.ended_in_loss ? ` and ${behavior.overconfidence.ended_in_loss} of ${behavior.overconfidence.events} ended in a loss` : ''}. Check the next entry against your normal size.`,
         source: 'computed',
         action_label: 'See behavioral analytics',
         action_url: '/metrics/behavioral'
       });
     }
 
-    // Revenge trading in the behavior window.
-    if (behavior?.revenge) {
+    // Patterns flagged by the behavior detectors. A flag comes from timing and
+    // size, not intent, so the card describes what happened and needs enough
+    // episodes before it calls anything a pattern.
+    if (behavior?.revenge?.events >= FEW_EPISODES) {
       const r = behavior.revenge;
       insights.push({
         type: 'behavior',
         key: 'behavior:revenge',
         priority: 45,
-        headline: `Revenge trading showed up ${r.events} time${r.events === 1 ? '' : 's'}`,
-        body: `In the last ${behavior.window_days} days you re-entered within about ${Math.round(r.avg_window_minutes || 0)} minutes of losses near ${r.avg_trigger_loss_usd !== null ? money(r.avg_trigger_loss_usd) : 'your pain point'}${r.avg_size_increase_pct !== null ? `, sizing up ${Math.round(r.avg_size_increase_pct)}%` : ''}${r.total_additional_loss_usd !== null && r.total_additional_loss_usd < 0 ? `, costing another ${money(r.total_additional_loss_usd)}` : ''}. Set a 30-minute cooldown after any loss over ${r.avg_trigger_loss_usd !== null ? money(r.avg_trigger_loss_usd * 0.5) : 'your daily limit'}.`,
+        headline: `${r.trades ?? r.events} revenge trades after ${r.events} losses`,
+        body: `TradeTally's revenge-trading detector flagged these in the last ${behavior.window_days} days: you re-entered within about ${Math.round(r.avg_window_minutes || 0)} minutes of losses near ${r.avg_trigger_loss_usd !== null ? money(r.avg_trigger_loss_usd) : 'your pain point'}${r.avg_size_increase_pct !== null ? `, sizing up ${Math.round(r.avg_size_increase_pct)}%` : ''}${r.total_additional_loss_usd !== null && r.total_additional_loss_usd < 0 ? `, costing another ${money(r.total_additional_loss_usd)}` : ''}. Skip Same Ticker After Loss and Daily Loss Lockout in the What-If Simulator show what pausing after a loss would have changed.`,
         source: 'computed',
         action_label: 'See revenge analysis',
         action_url: '/metrics/behavioral'
       });
-    } else if (behavior?.overconfidence && !(streak && streak.type === 'win')) {
+    } else if (behavior?.overconfidence?.events >= FEW_EPISODES && !(streak && streak.type === 'win')) {
       const o = behavior.overconfidence;
       insights.push({
         type: 'behavior',
         key: 'behavior:overconfidence',
         priority: 40,
-        headline: 'You size up after win streaks',
-        body: `${o.events} overconfidence episode${o.events === 1 ? '' : 's'} in the last ${behavior.window_days} days: after about ${Math.round(o.avg_streak_length || 0)} wins you raised size ${Math.round(o.avg_size_increase_pct || 0)}%${o.ended_in_loss ? `, and ${o.ended_in_loss} ended in a loss` : ''}. Fix position size for the day before the first trade.`,
+        headline: `Size went up after ${o.events} win streaks`,
+        body: `TradeTally's overconfidence detector flagged ${o.events} in the last ${behavior.window_days} days: after about ${Math.round(o.avg_streak_length || 0)} wins you raised size ${Math.round(o.avg_size_increase_pct || 0)}%${o.ended_in_loss ? `, and ${o.ended_in_loss} ended in a loss` : ''}. Setting the day's position size before the first trade is one way to test whether it matters.`,
         source: 'computed',
         action_label: 'See behavioral analytics',
         action_url: '/metrics/behavioral'
@@ -4164,29 +3991,35 @@ const analyticsController = {
     if (enrichable.length === 0) return insights;
 
     // The dossier lets the rewrite reference the trader's goals, limits and
-    // known tendencies instead of generic coaching.
+    // flagged patterns instead of generic coaching.
     const dossierText = await AITraderContext.render(userId, {
       sections: ['profile', 'observed', 'behavior', 'personality', 'edge', 'playbooks', 'risk']
     });
 
+    // The caution on a weakly supported insight is added back by code, so the
+    // model never sees it and cannot drop or reword it.
+    const withoutCaution = body => String(body || '').replace(CAUTION, '').trim();
     const numbered = enrichable.map(({ ins }, i) => ({
       n: i + 1,
       type: ins.type,
       tone: ins.tone || null,
       headline: ins.headline,
-      body: ins.body
+      body: withoutCaution(ins.body)
     }));
 
-    const prompt = `You are a senior trading coach. The user already has the following deterministic insights about their open positions, trading performance and tendencies. Your job is to rewrite ONLY the BODY text of each insight to be sharper, more analytical, and more useful — keep the same data points but add concrete reasoning and a clearer action.
-${dossierText ? `\n${dossierText}\n\nUse the dossier to tailor each body: tie actions to the trader's goals, risk limits, playbook rules and known tendencies. Use its numbers only when they support the insight's own facts.\n` : ''}
-Rules — non-negotiable:
+    const prompt = `You are a trading coach. The user already has the following insights, computed by TradeTally from their open positions, trades and flagged patterns. Rewrite ONLY the BODY of each insight so it is clearer and more useful to this trader. Keep the same facts; add context from the dossier where it helps.
+${dossierText ? `\n${dossierText}\n\nUse the dossier to tailor each body to the trader's goals, risk limits and playbook rules.\n` : ''}
+${EVIDENCE_RULES}
+
+Rules for this task:
 - Return ONLY a valid JSON array, no commentary, no markdown fences, no preface.
 - Each item: {"n": <number>, "body": "<rewritten body>"}.
 - Same number of items as input, same "n" values.
-- Keep the original facts (position size, EPS, win rate, headline). Do not invent new numbers.
+- Keep the original facts. Use only numbers that appear in that insight's own headline and body.
 - Each body ≤ 320 characters. Single paragraph, no line breaks, no bullet points.
-- End each body with a concrete action — a specific percentage to trim, a specific stop type, or an explicit "exit" / "hold" call. No "consider" without a what.
-- Match the tone of the data: positive news + winning history = lean in; negative news + losing history = exit faster.
+- End each body with one specific thing to check or test, such as a group of trades to review or a rule to try in the What-If Simulator.
+- Do not tell the trader to buy, sell, hold, exit, trim or resize a position, and do not set new thresholds or percentages. For earnings and news, say what to review in the trader's own plan for that position.
+- Do not predict where a price is heading or describe a stock as high-conviction, and do not call a result strong or weak; the numbers speak for themselves.
 
 Input insights:
 ${JSON.stringify(numbered, null, 2)}
@@ -4223,11 +4056,17 @@ Respond with the JSON array now.`;
       }
     }
 
+    // A rewrite that adds a number, guesses a motive, claims certainty or
+    // promises a result is dropped, and the computed body stays.
     const out = insights.slice();
     enrichable.forEach(({ idx }, i) => {
-      const newBody = enrichedBodyByN.get(i + 1);
-      if (newBody && newBody.length > 20) {
-        out[idx] = { ...out[idx], body: newBody, ai_enhanced: true };
+      const { headline, body } = numbered[i];
+      // grading: a rewrite may not call a result strong or weak; the card's
+      // computed grade already decides that.
+      const checked = checkedText(enrichedBodyByN.get(i + 1), `${headline} ${body}`, { grading: true });
+      if (checked) {
+        const caution = out[idx].evidence === 'weak' ? ` ${CAUTION}` : '';
+        out[idx] = { ...out[idx], body: checked + caution, ai_enhanced: true };
       }
     });
     return out;
@@ -4241,7 +4080,7 @@ Respond with the JSON array now.`;
       : '';
 
     // The shared dossier carries the full profile (declared + observed),
-    // known tendencies, Edge Report, playbooks and risk limits. The short
+    // flagged patterns, Edge Report, playbooks and risk limits. The short
     // settings-only block is the fallback when no dossier could be built.
     const tradingProfileInfo = dossierText
       ? `\n\n${dossierText}\n\n${AITraderContext.focusGuidelines()}`
@@ -4249,7 +4088,7 @@ Respond with the JSON array now.`;
         ? `\n\nTrading Profile:\n- Experience: ${tradingProfile.experienceLevel}\n- Risk Tolerance: ${tradingProfile.riskTolerance}\n- Trading Styles: ${tradingProfile.tradingStyles.join(', ')}\n- Strategies: ${tradingProfile.tradingStrategies.join(', ')}\n- Position Size: ${tradingProfile.averagePositionSize}\n- Markets: ${tradingProfile.primaryMarkets.join(', ') || 'Not specified'}\n- Goals: ${tradingProfile.tradingGoals.join(', ') || 'Not specified'}\n- Preferred Sectors: ${tradingProfile.preferredSectors.join(', ') || 'Not specified'}`
         : '');
 
-    return `As a professional trading analyst, provide personalized trading recommendations based on this performance data:
+    return `As a trading analyst, give personalized recommendations based on this performance data. Say how sure each point is, and say so when the data is too thin to judge.
 
 PERFORMANCE METRICS:
 - Total Trades: ${metrics.total_trades}
@@ -4262,60 +4101,46 @@ PERFORMANCE METRICS:
 - Worst Trade: $${parseFloat(metrics.worst_trade).toFixed(2)}
 - Profit Factor: ${metrics.profit_factor}${tradingProfileInfo}${sectorAnalysis}
 
-RECENT TRADES SAMPLE:
+RECENT TRADES (examples only; ten trades cannot show a pattern):
 ${trades.slice(0, 10).map(t =>
   `${t.symbol} - ${t.side} - Entry: $${t.entry_price} - Exit: $${t.exit_price} - P&L: $${t.pnl}`
 ).join('\n')}
 
-IMPORTANT: Format your response using proper markdown with clear headers and paragraphs. Use this exact structure:
+${EVIDENCE_RULES}
+${metrics.total_trades < 30 ? `\nThere are only ${metrics.total_trades} trades. Open the assessment by saying the sample is small and that every pattern below is tentative.\n` : ''}
+IMPORTANT: Format your response using proper markdown with clear headers and paragraphs. Use this structure, and leave a section to one line when the data supports nothing more:
 
 # Performance Assessment
 
-[Analyze strengths and weaknesses in detail]
+[What the metrics show, with the counts behind each point]
 
-## Key Strengths
-- [Specific strength 1]
-- [Specific strength 2]
+## What Is Working
+- [Up to 3 points the data supports, each with its numbers]
 
-## Areas for Improvement
-- [Specific weakness 1]
-- [Specific weakness 2]
+## What To Review
+- [Up to 3 points the data supports, each with its numbers]
 
 # Risk Management
 
-[Recommendations for position sizing and risk control]
+## Position Sizing
+[What the data shows about size and risk, and what to check]
 
-## Position Sizing Strategy
-[Detailed recommendations]
+## Risk Control
+[Risk controls to consider, tied to the data]
 
-## Risk Control Measures
-[Specific risk management techniques]
+# Trading Approach
 
-# Strategy Optimization
-
-[Specific actionable improvements]
-
-## Trading Approach
-[Recommendations for trading methodology]
-
-## Execution Improvements
-[Specific execution tips]
+[Observations on methodology and execution that the data supports]
 
 # Sector Insights
 
-[Analysis of sector performance if data available]
+[Only if sector data is available and the sectors have enough trades to compare]
 
 # Next Steps
 
-[3-5 concrete actions to improve performance]
+[Up to 5 specific things to check or test, numbered]
 
-1. [Action 1]
-2. [Action 2]
-3. [Action 3]
-4. [Action 4]
-5. [Action 5]
-
-Keep recommendations practical, specific, and actionable. Focus on data-driven insights. Use proper markdown formatting with clear headers (#, ##) and proper paragraph breaks.`;
+Keep recommendations practical and specific. Use proper markdown formatting with clear headers (#, ##) and proper paragraph breaks.`;
   }
 };
 

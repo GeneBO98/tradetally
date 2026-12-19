@@ -1,6 +1,6 @@
 <template>
   <div v-if="isTierResolved">
-    <div v-if="isProUser" class="card" data-tour="monte-carlo-risk">
+    <div v-if="isProUser" class="card" data-tour="monte-carlo-risk" :data-tour-empty="!result">
       <div class="card-body">
         <div class="flex items-start justify-between gap-4">
           <div>
@@ -240,7 +240,10 @@
                   {{ formatSignedMoney(result.sample.expectancy, 2) }}
                 </dd>
                 <dt class="text-gray-500 dark:text-gray-400">Profit factor</dt>
-                <dd class="text-right tabular-nums text-gray-900 dark:text-white">{{ result.sample.profit_factor ?? '--' }}</dd>
+                <dd
+                  class="text-right tabular-nums text-gray-900 dark:text-white"
+                  :title="sampleHasNoLosses(result.sample) ? INFINITE_PROFIT_FACTOR_TITLE : undefined"
+                >{{ sampleProfitFactor(result.sample) }}</dd>
               </dl>
             </div>
           </div>
@@ -266,12 +269,23 @@
 <script setup>
 import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue'
 import { Chart } from '@/lib/chartSetup'
+import { formatProfitFactor, INFINITE_PROFIT_FACTOR_TITLE } from '@/utils/formatters'
 import api from '@/services/api'
 import { useProAccess } from '@/composables/useProAccess'
 import { useDarkMode } from '@/composables/useDarkMode'
 import ProLockedSection from '@/components/common/ProLockedSection.vue'
 import CollapseToggle from '@/components/common/CollapseToggle.vue'
 import { useCollapsibleSection } from '@/composables/useCollapsibleSection'
+
+// The sample's profit factor is null when it has no losses to divide by;
+// show that as ∞ like the other analytics stats, and '--' only with no wins.
+function sampleHasNoLosses(sample) {
+  return sample?.profit_factor == null && Number(sample?.avg_win) > 0 && !Number(sample?.avg_loss)
+}
+function sampleProfitFactor(sample) {
+  if (sampleHasNoLosses(sample)) return '∞'
+  return sample?.profit_factor == null ? '--' : formatProfitFactor(sample.profit_factor)
+}
 
 const props = defineProps({
   filterParams: {

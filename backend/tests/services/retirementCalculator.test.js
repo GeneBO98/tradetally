@@ -96,6 +96,31 @@ describe('retirementCalculator', () => {
     expect(required).toBeCloseTo(1000, 1);
   });
 
+  test('returns the smallest monthly payment in cents that meets the goal', () => {
+    expect(solveRequiredMonthlyContribution({ months: 3 }, 100)).toBe(33.34);
+    expect(solveRequiredMonthlyContribution({ months: 3 }, 99.99)).toBe(33.33);
+    expect(solveRequiredMonthlyContribution({ months: 0 }, 1)).toBeNull();
+  });
+
+  test('excludes late first quotes from gains and counts each intervening dividend once', () => {
+    const result = calculateTimeWeightedReturn({
+      components: [{ symbol: 'A', shares: 1 }, { symbol: 'B', shares: 1, effective_date: '2025-12-01' }],
+      price_series_by_symbol: {
+        A: [{ date: '2026-01-02', close: 100 }, { date: '2026-01-05', close: 100 }],
+        B: [{ date: '2026-01-05', close: 100 }, { date: '2026-01-06', close: 120 }]
+      },
+      dividends: [
+        { payment_date: '2026-01-05', total_amount: 3 },
+        { payment_date: '2026-01-02', total_amount: 50 },
+        { payment_date: '2026-01-03', total_amount: 2 }
+      ],
+      start_date: '2026-01-02',
+      end_date: '2026-01-06'
+    });
+    // 5% dividend return, then 10% portfolio growth.
+    expect(result.total_return_percent).toBe(15.5);
+  });
+
   test('estimates the age at which the plan reaches its goal', () => {
     const age = estimateGoalAge({
       plan: {

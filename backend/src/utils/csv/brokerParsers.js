@@ -1,7 +1,7 @@
 const { parseIBKRTradeConfirmationInstrumentData } = require('./parsers/ibkr');
 const { buildOccOptionSymbol } = require('./parsers/normalizedBrokerRows');
 const { parseLightspeedDateTime, parseLightspeedSide, calculateLightspeedFees } = require('./parsers/lightspeed');
-const { parseDate, parseTimeOnly, parseDateTime, parseSide, parseTradervueSide, cleanString, parseTagList, parseInstrumentData, parseNumeric, parseInteger, hasExplicitTimezone } = require('./shared');
+const { normalizePositionQuantity, parseQuantity, parseDate, parseTimeOnly, parseDateTime, parseSide, parseTradervueSide, cleanString, parseTagList, parseInstrumentData, parseNumeric, parseInteger, hasExplicitTimezone } = require('./shared');
 
 
 function normalizeGenericHeader(header) {
@@ -156,11 +156,11 @@ const brokerParsers = {
     // Note: MetaTrader uses `lots` (lot size) — for forex 1 lot ≈ 100,000 units,
     // but for trade-journal purposes we record `lots` directly as the quantity
     // since `original_position_size` is also available and represents units.
-    const quantity = Math.abs(parseNumeric(findGenericColumn(row, [
+    const quantity = Math.abs(parseQuantity(findGenericColumn(row, [
       'Quantity', 'Qty', 'Shares', 'No. of shares', 'Size', 'Volume', 'Amount',
       'Fill Qty', 'Filled Qty', 'Filled quantity', 'Quantity filled',
       'Closing Quantity', 'original_position_size', 'Lots', 'Fill Size',
-      'Fill Quantity', 'Filled Quantity', 'Exec Qty', 'Executed Qty',
+      'Fill Quantity', 'Filled Quantity', 'Qty Filled', 'Exec Qty', 'Executed Qty',
       'quantity_fp', 'Filled'
     ]).value));
 
@@ -250,7 +250,7 @@ const brokerParsers = {
     tradeDate: parseDate(row['Trade Date']),
     entryTime: parseLightspeedDateTime(row['Trade Date'] + ' ' + (row['Execution Time'] || row['Raw Exec. Time'] || '09:30')),
     entryPrice: parseNumeric(row.Price),
-    quantity: parseInteger(row.Qty),
+    quantity: Math.abs(parseQuantity(row.Qty)),
     side: parseLightspeedSide(row.Side, row['Buy/Sell'], row['Principal Amount'], row['NET Amount']),
     commission: parseNumeric(row['Commission Amount']),
     fees: calculateLightspeedFees(row),
@@ -271,13 +271,13 @@ const brokerParsers = {
     // Parse trade details from description
     // Stock format:  "BOT +1,000 82655M107 @.77"
     // Option format: "BOT +5 CRM 100 (Weeklys) 2 APR 26 175 PUT @1.44 CBOE"
-    const tradeMatch = description.match(/(BOT|SOLD)\s+([\+\-]?[\d,]+)\s+(.+?)\s+@([\d.]+)/);
+    const tradeMatch = description.match(/(BOT|SOLD)\s+([\+\-]?[\d,]*\.?\d+)\s+(.+?)\s+@([\d.]+)/);
     if (!tradeMatch) {
       return null;
     }
 
     const [_, action, quantityStr, symbolPart, priceStr] = tradeMatch;
-    const quantity = Math.abs(parseFloat(quantityStr.replace(/,/g, '')));
+    const quantity = Math.abs(parseQuantity(quantityStr));
     const price = parseFloat(priceStr);
     const side = action === 'BOT' ? 'long' : 'short';
 
@@ -339,7 +339,7 @@ const brokerParsers = {
   ibkr: (row) => {
     // IBKR uses signed quantities: positive = buy, negative = sell
     const quantity = parseNumeric(row.Quantity, NaN);
-    const absQuantity = Math.abs(quantity);
+    const absQuantity = normalizePositionQuantity(Math.abs(quantity));
     const price = parseNumeric(row.Price, NaN);
     // IBKR commission: negative = fee paid, positive = rebate received
     // Convert to our convention: positive = fee paid, negative = rebate (credit)
@@ -406,7 +406,7 @@ const brokerParsers = {
       tradeDate: tradeDate,
       entryTime: entryTime,
       entryPrice: price,
-      quantity: Math.abs(quantity),
+      quantity: normalizePositionQuantity(Math.abs(quantity)),
       side: buySell === 'BUY' ? 'buy' : 'sell',
       commission: commission,
       fees: 0,
@@ -420,7 +420,7 @@ const brokerParsers = {
     tradeDate: parseDate(row['Transaction Date']),
     entryTime: parseDateTime(row['Transaction Date']),
     entryPrice: parseFloat(row.Price),
-    quantity: parseInt(row.Quantity),
+    quantity: parseQuantity(row.Quantity),
     side: row['Transaction Type'].includes('Buy') ? 'long' : 'short',
     commission: parseFloat(row.Commission || 0),
     fees: parseFloat(row.Fees || 0),
@@ -432,7 +432,7 @@ const brokerParsers = {
     tradeDate: parseDate(row.TradeDate || row['Trade Date']),
     entryTime: parseDateTime(row.TradeDate || row['Trade Date']),
     entryPrice: parseNumeric(row.Price),
-    quantity: Math.abs(parseNumeric(row.Quantity, 0)),
+    quantity: Math.abs(parseQuantity(row.Quantity)),
     side: cleanString(row.Action).toUpperCase() === 'BUY' ? 'buy' : 'sell',
     commission: Math.abs(parseNumeric(row.Commission, 0)),
     fees: Math.abs(parseNumeric(row.Fee, 0)),
@@ -441,7 +441,7 @@ const brokerParsers = {
 
   schwab: (row) => {
     // Schwab provides completed trades with entry and exit data
-    const quantity = Math.abs(parseFloat(row.Quantity || 0));
+    const quantity = Math.abs(parseQuantity(row.Quantity));
     const isShort = parseFloat(row['Cost Per Share'] || 0) > parseFloat(row['Proceeds Per Share'] || 0) &&
                     parseFloat(row['Gain/Loss ($)'] || 0) > 0;
 
@@ -466,7 +466,7 @@ const brokerParsers = {
     // PaperMoney provides individual executions that need to be grouped into trades
     const symbol = cleanString(row.Symbol);
     const side = row.Side ? row.Side.toLowerCase() : '';
-    const quantity = Math.abs(parseInt(row.Qty || 0));
+    const quantity = Math.abs(parseQuantity(row.Qty || 0));
     const price = parseFloat(row.Price || row['Net Price'] || 0);
     const execTime = row['Exec Time'] || '';
 
@@ -508,7 +508,7 @@ const brokerParsers = {
     const symbol = cleanString(row.Symbol);
     const side = row.Side ? row.Side.toLowerCase() : '';
     const status = row.Status || '';
-    const quantity = Math.abs(parseInteger(row['Filled Qty'] || row.Qty));
+    const quantity = Math.abs(parseQuantity(row['Filled Qty'] || row.Qty));
     const fillPrice = parseNumeric(row['Fill Price'] || row['Avg Fill Price']);
     const commission = parseNumeric(row.Commission);
     const placingTime = row['Placing Time'] || '';
@@ -604,7 +604,7 @@ const brokerParsers = {
       exitTime: parseDateTime(closeDateTime),
       entryPrice: parseNumeric(row['Entry Price']),
       exitPrice: parseNumeric(row['Exit Price']),
-      quantity: Math.abs(parseNumeric(row.Volume)),
+      quantity: Math.abs(parseQuantity(row.Volume)),
       side: parseTradervueSide(row.Side),
       commission: 0,
       fees: 0,
@@ -625,8 +625,12 @@ const brokerParsers = {
     const tradeDate = parseDate(row['T/D']); // Trade date
     const execTime = row['Exec Time'] || '';
     const entryTime = parseDateTime(`${row['T/D']} ${execTime}`);
-    const side = parseSide(row.Side);
-    let quantity = Math.abs(parseNumeric(row.Qty));
+    const sideCode = cleanString(row.Side).toUpperCase();
+    const side = ['SS', 'S', 'SELL', 'SOLD', 'SHORT', 'SELL SHORT', 'SELLSHORT', 'STO', 'STC'].includes(sideCode)
+      ? 'short'
+      : ['B', 'BC', 'BUY', 'BOUGHT', 'LONG', 'BUY TO COVER', 'BUYTOCOVER', 'COVER', 'BTO', 'BTC'].includes(sideCode)
+        ? 'long' : null;
+    let quantity = Math.abs(parseQuantity(row.Qty));
     const price = parseNumeric(row.Price);
 
     // TradeStation exports commission separately from regulatory/venue fees.
@@ -665,6 +669,7 @@ const brokerParsers = {
       fees: fees,
       currency: currency,
       broker: 'tradestation',
+      accountIdentifier: cleanString(row.Account) || null,
       notes: note || `TradeStation ${type} trade`,
       ...instrumentData
     };
@@ -675,7 +680,7 @@ const brokerParsers = {
     // Headers: symbol,_priceFormat,_priceFormatType,_tickSize,buyFillId,sellFillId,qty,buyPrice,sellPrice,pnl,boughtTimestamp,soldTimestamp,duration
 
     const symbol = cleanString(row.symbol);
-    const quantity = Math.abs(parseInteger(row.qty));
+    const quantity = Math.abs(parseQuantity(row.qty));
     const buyPrice = parseNumeric(row.buyPrice);
     const sellPrice = parseNumeric(row.sellPrice);
     const pnl = parseNumeric(row.pnl);

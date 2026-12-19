@@ -378,7 +378,8 @@ describe('Schwab importTrades attaches closes to stored positions', () => {
       executions: [{ type: 'entry', orderId: '5001', datetime: '2026-11-02T15:00:00Z', price: 1.10, quantity: 2 }]
     };
     db.query.mockImplementation(async sql => {
-      if (/FROM trades\s+WHERE user_id = \$1 AND broker_connection_id = \$2\s+AND UPPER\(symbol\)/.test(sql)) {
+      if (/FROM trades\s+WHERE .*AND user_id = \$1 AND broker_connection_id = \$2\s+AND UPPER\(symbol\)/.test(sql)) {
+        expect(sql).toContain(require('../../src/utils/sampleDataSql').realTradeSql());
         return { rows: [storedOpen] };
       }
       return { rows: [] };
@@ -400,4 +401,10 @@ describe('Schwab importTrades attaches closes to stored positions', () => {
     // (as a close-only row) rather than dropped.
     expect(Trade.create).toHaveBeenCalledTimes(1);
   });
+});
+
+test('Schwab zero-price expirations share costs equally without losing or duplicating fees', () => {
+  const legs = [{ price: 0, quantity: 5 }, { price: 0, quantity: 1 }];
+  schwabService._apportionLegCosts(legs, { commission: 2, fees: 0.5, netAmount: -2.5 });
+  for (const leg of legs) expect(leg).toMatchObject({ commission: 1, fees: 0.25, netAmount: -1.25 });
 });

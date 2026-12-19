@@ -171,4 +171,22 @@ describe('v1 auth security policy', () => {
     expect(res.statusCode).toBe(201);
     expect(User.create).toHaveBeenCalledWith(expect.objectContaining({ role: 'admin', adminApproved: true }));
   });
+
+  test('passes the device timezone from v1 registration to User.create', async () => {
+    User.findByEmail.mockResolvedValue(null);
+    User.getUserCount.mockResolvedValue(1);
+    User.create.mockResolvedValue({
+      id: 'user-3', email: 'tz@example.com', username: 'tz', role: 'user',
+      full_name: null, avatar_url: null, is_verified: true
+    });
+    refreshTokenService.generateAccessToken.mockReturnValue('access-token');
+    refreshTokenService.generateRefreshToken.mockResolvedValue({ token: 'refresh-token' });
+
+    await controller.register({
+      body: { email: 'tz@example.com', password: 'password123', timezone: 'Europe/Berlin' },
+      headers: { host: 'tradetally.example' }
+    }, response(), jest.fn());
+
+    expect(User.create).toHaveBeenCalledWith(expect.objectContaining({ timezone: 'Europe/Berlin' }));
+  });
 });

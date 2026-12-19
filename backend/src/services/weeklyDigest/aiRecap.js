@@ -1,11 +1,17 @@
 const db = require('../../config/database');
 const AIService = require('../../utils/aiService');
 const { fxUsd } = require('../../utils/tradeFx');
+const { getReportTimezone } = require('../../utils/tradeDay');
+const { reportingAccountSql } = require('../../utils/reportingAccounts');
 const maskEmail = require('../../utils/maskEmail');
 
 const MAX_TRADES_IN_PROMPT = 50;
 
+// Same trades as the digest's headline numbers (insights.fetchWeeklyAggregates):
+// local exit day inside the window, report-excluded accounts left out.
 async function fetchTradeSummariesForPrompt(userId, startDate, endDate) {
+  const { weekWindowSql } = require('./insights');
+  const timezone = await getReportTimezone(userId);
   const query = `
     SELECT
       t.symbol,
@@ -17,15 +23,15 @@ async function fetchTradeSummariesForPrompt(userId, startDate, endDate) {
       t.strategy
     FROM trades t
     WHERE t.user_id = $1
-      AND t.trade_date >= $2::date
-      AND t.trade_date <= $3::date
+      AND ${weekWindowSql('$5', '$2', '$3')}
       AND t.exit_price IS NOT NULL
       AND t.pnl IS NOT NULL
       AND NOT COALESCE('sample' = ANY(t.tags), false)
+      AND ${reportingAccountSql('t')}
     ORDER BY ABS(COALESCE(${fxUsd('pnl', 't')}, 0)) DESC
     LIMIT $4
   `;
-  const { rows } = await db.query(query, [userId, startDate, endDate, MAX_TRADES_IN_PROMPT]);
+  const { rows } = await db.query(query, [userId, startDate, endDate, MAX_TRADES_IN_PROMPT, timezone]);
   return rows;
 }
 
@@ -60,7 +66,7 @@ function buildPrompt(agg, trades, dossierText = '') {
   }).join('\n');
 
   const dossierSection = dossierText
-    ? `\nAbout this trader (use for tone and to connect the week to their goals or a known tendency; the week's numbers come only from the summary below):\n${dossierText}\n`
+    ? `\nAbout this trader (use for tone and to connect the week to their goals; the week's numbers come only from the summary below):\n${dossierText}\n`
     : '';
 
   const bestTradeLabel = agg.bestTradeSymbol && Number.isFinite(Number(agg.bestTradePnL))
@@ -84,6 +90,8 @@ Week summary:
 
 Top trades by absolute P&L (up to ${MAX_TRADES_IN_PROMPT}):
 ${tradeLines || '(no trades)'}
+
+One week is a small sample: describe what happened this week, and do not call anything a habit or a trend from one week alone. Do not guess at the trader's emotions or motives, and do not promise that a change will improve results.
 
 Write the summary now. 2-3 sentences. End with one specific observation or question, not a generic platitude.`;
 }

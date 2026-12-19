@@ -216,9 +216,8 @@ async function loadOpenPositionMetrics(userId, now = new Date()) {
     if (!Number.isFinite(currentPrice) || currentPrice <= 0) continue;
 
     const quantity = finiteNumber(position.totalQuantity);
-    const multiplier = position.instrumentType === 'option'
-      ? finiteNumber(position.contractSize, 100)
-      : (position.instrumentType === 'future' ? finiteNumber(position.pointValue, 1) : 1);
+    const multiplier = position.instrumentType === 'future' ? Number(position.pointValue) : 1;
+    if (!(multiplier > 0)) continue;
     const currentValue = currentPrice * quantity * multiplier;
     const unrealized = position.side === 'short'
       ? finiteNumber(position.totalCost) - currentValue

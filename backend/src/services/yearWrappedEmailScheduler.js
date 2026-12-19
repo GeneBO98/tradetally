@@ -2,6 +2,7 @@ const db = require('../config/database');
 const EmailService = require('./emailService');
 const YearWrappedService = require('./yearWrappedService');
 const maskEmail = require('../utils/maskEmail');
+const { tradeDaySql } = require('../utils/tradeDay');
 
 class YearWrappedEmailScheduler {
   /**
@@ -42,11 +43,15 @@ class YearWrappedEmailScheduler {
       console.log(`[YEAR_WRAPPED_EMAIL] Checking eligible users for ${year} Year Wrapped...`);
 
       const eligibleResult = await db.query(`
+        -- Same year membership as Year Wrapped itself: the trade's exit day
+        -- in the user's timezone (UTC for an unknown stored zone).
+        WITH valid_timezones AS (SELECT DISTINCT name FROM pg_timezone_names)
         SELECT DISTINCT u.id, u.email, u.username, u.full_name
         FROM users u
+        LEFT JOIN valid_timezones vtz ON vtz.name = u.timezone
         INNER JOIN trades t
           ON t.user_id = u.id
-         AND EXTRACT(YEAR FROM t.trade_date) = $1
+         AND EXTRACT(YEAR FROM ${tradeDaySql('t', "COALESCE(vtz.name, 'UTC')")}) = $1
          AND t.exit_price IS NOT NULL
          AND NOT COALESCE('sample' = ANY(t.tags), false)
         WHERE u.is_active = true

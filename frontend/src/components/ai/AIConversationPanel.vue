@@ -36,8 +36,15 @@
       </div>
     </div>
 
-    <p v-if="tradeId && !aiStore.hasActiveSession" class="text-sm text-gray-600 dark:text-gray-400 mb-4">
-      Attached screenshots will be sent to your configured AI provider for visual analysis when using Gemini, OpenAI, Claude, or a vision-capable self-hosted/OpenAI-compatible provider (Ollama, LM Studio, Local, Custom). Up to five recent screenshots are included. Other providers use text and attachment references.
+    <!-- Provider names only mean something to people who chose a provider
+         (self-hosted or their own key); managed AI gets a plain note. -->
+    <p v-if="tradeId && !aiStore.hasActiveSession" data-screenshot-note class="text-sm text-gray-600 dark:text-gray-400 mb-4">
+      <template v-if="usesConfiguredAIProvider(aiStore.credits)">
+        Attached screenshots will be sent to your configured AI provider for visual analysis when using Gemini, OpenAI, Claude, or a vision-capable self-hosted/OpenAI-compatible provider (Ollama, LM Studio, Local, Custom). Up to five recent screenshots are included. Other providers use text and attachment references.
+      </template>
+      <template v-else>
+        Up to five recent screenshots attached to this trade are included in the analysis.
+      </template>
     </p>
     <div v-if="screenshot_context" class="text-sm text-gray-600 dark:text-gray-400 mb-4" role="status">
       <p>Screenshots included: {{ screenshot_context.included_count }}. Skipped: {{ screenshot_context.skipped_count }}.</p>
@@ -175,6 +182,7 @@ import { useTradesStore } from '@/stores/trades'
 import { SparklesIcon, PaperAirplaneIcon } from '@heroicons/vue/24/outline'
 import AIReportRenderer from './AIReportRenderer.vue'
 import CreditBadge from './CreditBadge.vue'
+import { usesConfiguredAIProvider } from '@/utils/aiAccess'
 
 const aiStore = useAIStore()
 const tradesStore = useTradesStore()

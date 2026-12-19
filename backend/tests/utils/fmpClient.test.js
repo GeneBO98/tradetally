@@ -118,6 +118,18 @@ describe('FMP market data client', () => {
     jest.dontMock('../../src/utils/finnhubClient');
   });
 
+  test('forward yield uses annual dollars while trailing yield uses a fraction', async () => {
+    const fmp = require('../../src/utils/fmpClient');
+    const values = { '/quote': { price: '80' }, '/profile': { lastDividend: '2' }, '/ratios-ttm': { dividendYieldTTM: 0.03 } };
+    const request = jest.spyOn(fmp, 'makeRequest').mockImplementation(async path => [values[path] || {}]);
+    try {
+      const { metric } = await fmp.getBasicFinancials('ABC');
+      expect(metric).toMatchObject({ currentDividendYieldTTM: 3, dividendYieldIndicatedAnnual: 2.5 });
+    } finally {
+      request.mockRestore();
+    }
+  });
+
   test('normalizes quotes to Finnhub-compatible fields', async () => {
     const fmp = require('../../src/utils/fmpClient');
 

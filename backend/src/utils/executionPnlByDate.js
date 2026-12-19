@@ -1,5 +1,5 @@
 const { getFuturesPointValue, resolveFuturesRoot } = require('./futuresUtils');
-const { computeTradePnl } = require('../services/pnlEngine');
+const { computeTradePnl, dateInTimezone } = require('../services/pnlEngine');
 
 function parseNumericValue(value) {
   if (value === null || value === undefined || value === '') return null;
@@ -11,27 +11,8 @@ function parseNumericValue(value) {
 // Used for the legacy fallback when a trade has no annotated executions.
 function getExecutionDateString(timezone, ...candidates) {
   for (const candidate of candidates) {
-    if (!candidate) continue;
-
-    const str = String(candidate);
-    const dateOnly = str.match(/^(\d{4}-\d{2}-\d{2})$/);
-    if (dateOnly) return dateOnly[1];
-
-    const parsed = new Date(str);
-    if (Number.isNaN(parsed.getTime())) continue;
-
-    try {
-      const parts = new Intl.DateTimeFormat('en-CA', {
-        timeZone: timezone || 'UTC',
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit'
-      }).formatToParts(parsed);
-      const part = (type) => parts.find((item) => item.type === type)?.value || '';
-      return `${part('year').padStart(4, '0')}-${part('month')}-${part('day')}`;
-    } catch {
-      return parsed.toISOString().split('T')[0];
-    }
+    const date = dateInTimezone(candidate, timezone);
+    if (date) return date;
   }
 
   return null;
@@ -54,6 +35,16 @@ function getTradeValueMultiplier(trade) {
 }
 
 function legacyExitEventFromExecution(execution, trade, timezone) {
+  const exitPrice = parseNumericValue(execution.exitPrice ?? execution.exit_price);
+  const entryPrice = parseNumericValue(execution.entryPrice ?? execution.entry_price);
+  const quantity = Math.abs(parseNumericValue(execution.quantity) || 0);
+  const commission = parseNumericValue(execution.commission) || 0;
+  const fees = parseNumericValue(execution.fees ?? execution.fee) || 0;
+  const stored = parseNumericValue(execution.pnl ?? execution.p_l ?? execution.profit_loss);
+  const hasPrices = exitPrice != null && entryPrice != null && quantity > 0;
+  // Opening fills usually have a timestamp but no realized P&L to attribute.
+  if (stored == null && !hasPrices) return null;
+
   const date = getExecutionDateString(
     timezone,
     execution.exitTime,
@@ -62,15 +53,8 @@ function legacyExitEventFromExecution(execution, trade, timezone) {
   );
   if (!date) return null;
 
-  const exitPrice = parseNumericValue(execution.exitPrice ?? execution.exit_price);
-  const entryPrice = parseNumericValue(execution.entryPrice ?? execution.entry_price);
-  const quantity = Math.abs(parseNumericValue(execution.quantity) || 0);
-  const commission = parseNumericValue(execution.commission) || 0;
-  const fees = parseNumericValue(execution.fees ?? execution.fee) || 0;
-  const stored = parseNumericValue(execution.pnl ?? execution.p_l ?? execution.profit_loss);
   let grossPnl = null;
-
-  if (exitPrice != null && entryPrice != null && quantity > 0) {
+  if (hasPrices) {
     const multiplier = getTradeValueMultiplier(trade);
     if (multiplier == null) return stored == null ? null : { date, pnl: stored, gross_pnl: stored + commission + fees };
     const side = execution.side || trade.side;
@@ -215,10 +199,16 @@ function buildCalendarOverviewRows(trades, startDateStr, endDateStr, timezone) {
 // Build the Dashboard's daily series from the same exit-execution events as the
 // full Calendar. A multi-day position therefore contributes only the P&L
 // realized on each day instead of assigning the entire position to trade_date.
+//
+// `bucket` maps each local exit date to the period it is reported under
+// (identity for daily; Monday / first-of-month for weekly / monthly), so
+// Reports > Performance can roll the same events up without re-deriving them.
+// trade_count and r_trade_count count each trade (or position) once per
+// period even when it has several exits inside it.
 function buildExecutionDailyPnlRows(
   trades,
   timezone,
-  { startDate, endDate, groupByPosition = false } = {}
+  { startDate, endDate, groupByPosition = false, bucket = null } = {}
 ) {
   const byDate = new Map();
 
@@ -237,15 +227,17 @@ function buildExecutionDailyPnlRows(
       if (startDate && event.date < startDate) continue;
       if (endDate && event.date > endDate) continue;
 
-      let day = byDate.get(event.date);
+      const key = bucket ? bucket(event.date) : event.date;
+      let day = byDate.get(key);
       if (!day) {
         day = {
           dailyPnl: 0,
           daily_gross_pnl: 0,
           dailyRValue: 0,
-          countKeys: new Set()
+          countKeys: new Set(),
+          rCountKeys: new Set()
         };
-        byDate.set(event.date, day);
+        byDate.set(key, day);
       }
 
       day.dailyPnl += event.pnl;
@@ -256,8 +248,10 @@ function buildExecutionDailyPnlRows(
       // Legacy callers may only have the previously derived R ratio.
       if (risk_amount > 0) {
         day.dailyRValue += event.pnl / risk_amount;
+        day.rCountKeys.add(countKey);
       } else if (derivedRValue != null && eventTotalPnl !== 0) {
         day.dailyRValue += derivedRValue * (event.pnl / eventTotalPnl);
+        day.rCountKeys.add(countKey);
       }
     }
   }
@@ -276,7 +270,8 @@ function buildExecutionDailyPnlRows(
         cumulative_pnl: cumulativePnl,
         r_value: day.dailyRValue,
         cumulative_r_value: cumulativeRValue,
-        trade_count: day.countKeys.size
+        trade_count: day.countKeys.size,
+        r_trade_count: day.rCountKeys.size
       };
     });
 }

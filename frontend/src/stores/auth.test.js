@@ -40,6 +40,25 @@ describe('auth store', () => {
     localStorage.clear()
   })
 
+  it('isolates synced preferences across an expired session and signup', async () => {
+    const { useAuthStore } = await import('./auth')
+    const store = useAuthStore()
+    api.get.mockResolvedValueOnce({ data: { user: { id: 1 }, settings: { ui_preferences: {
+      diaryView: 'templates', strategyOrder: ['private'], passkey_prompt_dismissed: true
+    } } } })
+    await store.checkAuth()
+    expect(localStorage.getItem('diaryView')).toBe('templates')
+    api.get.mockRejectedValueOnce({ response: { status: 401 } })
+    await store.checkAuth()
+    api.post.mockResolvedValueOnce({ data: { token: 'new' } })
+    api.get.mockResolvedValueOnce({ data: { user: { id: 2 }, settings: { ui_preferences: { diaryView: 'list' } } } })
+    await store.register({})
+    expect(store.signupSession).toBe(true)
+    expect(localStorage.getItem('strategyOrder')).toBeNull()
+    expect(localStorage.getItem('passkey_prompt_dismissed')).toBeNull()
+    expect(localStorage.getItem('diaryView')).toBe('list')
+  })
+
   it('logs in, stores token, fetches the user, and navigates to the return URL', async () => {
     const { useAuthStore } = await import('./auth')
     api.post.mockResolvedValueOnce({
@@ -146,6 +165,23 @@ describe('auth store', () => {
     expect(store.pendingOnboarding).toBe(true)
     expect(store.error).toBe(null)
     expect(router.push).toHaveBeenCalledWith({ name: 'dashboard' })
+  })
+
+  it('sends the browser timezone with registration', async () => {
+    const { useAuthStore } = await import('./auth')
+    const resolvedOptions = vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions')
+      .mockReturnValue({ timeZone: 'America/Chicago' })
+    api.post.mockResolvedValueOnce({ data: { requiresApproval: true } })
+    const store = useAuthStore()
+
+    await store.register({ email: 'trader@example.com', password: 'password123' })
+    resolvedOptions.mockRestore()
+
+    expect(api.post).toHaveBeenCalledWith('/auth/register', {
+      email: 'trader@example.com',
+      password: 'password123',
+      timezone: 'America/Chicago'
+    })
   })
 
   it('throws the approval flow error and exposes the server message', async () => {

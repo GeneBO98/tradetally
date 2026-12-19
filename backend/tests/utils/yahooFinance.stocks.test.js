@@ -238,6 +238,63 @@ describe('Yahoo Finance quotes', () => {
     expect(quote.source).toBe('yahoo');
   });
 
+  test('measures the day change from the previous session, not the start of the range', async () => {
+    const day = 24 * 60 * 60;
+    const timestamp = [0, 1, 2, 3, 4].map(index => 1765809000 + index * day);
+    axios.get.mockResolvedValue({
+      data: {
+        chart: {
+          error: null,
+          result: [{
+            meta: {
+              regularMarketPrice: 100,
+              regularMarketTime: timestamp[4] + 3600,
+              // Close before the first bar of the 5d range.
+              chartPreviousClose: 80,
+              currency: 'USD'
+            },
+            timestamp,
+            indicators: { quote: [{ close: [90, 92, 94, 96, 100] }] }
+          }]
+        }
+      }
+    });
+
+    const quote = await yahooFinance.getQuote('AAPL');
+
+    expect(quote.pc).toBe(96);
+    expect(quote.d).toBeCloseTo(4, 6);
+    expect(quote.dp).toBeCloseTo(4.1667, 3);
+  });
+
+  test.each([
+    ['latest bar missing', [90, 96], {}, 96],
+    ['missing prior close', [90, null, 100], {}, 90],
+    ['explicit previous close', [90, 96, 100], { previousClose: 97 }, 97],
+    ['missing trade time', [90, 96, 100], { regularMarketTime: null }, 96],
+    ['only current bar', [100], {}, 80],
+    ['future placeholder', [90, 96, 100, null], {}, 96]
+  ])('selects the previous session close with %s', async (_, close, overrides, expected) => {
+    // Sydney opens the preceding UTC evening during daylight saving.
+    const open = Date.parse('2025-12-16T23:00:00Z') / 1000;
+    const response = quoteResponse({
+      regularMarketPrice: 100,
+      regularMarketTime: open + 7200,
+      gmtoffset: 11 * 3600,
+      chartPreviousClose: 80,
+      ...overrides
+    });
+    const result = response.data.chart.result[0];
+    const currentIndex = close.length === 1 ? 0 : 2;
+    result.timestamp = close.map((_, index) => open + (index - currentIndex) * 86400);
+    result.indicators.quote[0].close = close;
+    axios.get.mockResolvedValue(response);
+
+    const quote = await yahooFinance.getQuote('BHP.AX');
+    expect(quote.pc).toBe(expected);
+    expect(quote.d).toBe(100 - expected);
+  });
+
   test('returns null rather than a bogus quote when there is no price', async () => {
     axios.get.mockResolvedValue(quoteResponse({ currency: 'EUR' }));
     expect(await yahooFinance.getQuote('EXCO.DE')).toBeNull();

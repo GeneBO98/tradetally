@@ -11,6 +11,9 @@
 //   option symbols are normalized to the bare underlying ticker).
 // - Stocks and futures keep the plain symbol key; quote lookups depend on it.
 
+const { resolveMultiplier, resolvePointValue } = require('./excursionMetrics');
+const { remaining_quantity } = require('../services/pnlEngine');
+const { addQuantity, normalizePositionQuantity } = require('./tradeQuantity');
 const { parseInstrumentData } = require('./csvParser');
 
 const OPTION_FALLBACK_PREFIX = 'option:';
@@ -93,49 +96,8 @@ function getPositionKey(trade) {
 
 // Calculate net position (signed shares/contracts still held) from executions
 function calculateNetPosition(trade) {
-  if (trade.executions && Array.isArray(trade.executions) && trade.executions.length > 0) {
-    let netPosition = 0;
-    trade.executions.forEach(execution => {
-      const qty = parseFloat(execution.quantity) || 0;
-
-      // Determine if this is a grouped execution (has entryPrice/exitPrice/entryTime) or individual fill
-      const isGroupedExecution = execution.entryPrice !== undefined ||
-                                  execution.exitPrice !== undefined ||
-                                  execution.entryTime !== undefined;
-
-      const isMixedFormat = isGroupedExecution && execution.action && execution.price !== undefined && execution.datetime;
-      if (isGroupedExecution && !isMixedFormat) {
-        // Grouped execution: represents a round-trip trade or open position
-        // If no exitPrice, it's an open position - add/subtract based on trade side
-        // If has exitPrice, it's a closed round-trip - net 0 (but shouldn't be in open trades)
-        if (!execution.exitPrice) {
-          if (trade.side === 'long') {
-            netPosition += qty;
-          } else {
-            netPosition -= qty;
-          }
-        }
-        // Closed round-trips (exitPrice exists) don't affect net position
-      } else {
-        // Individual fill: use action field to determine buy/sell
-        const action = (execution.action || execution.side || '').toLowerCase();
-
-        if (action === 'buy' || action === 'long') {
-          netPosition += qty;
-        } else if (action === 'sell' || action === 'short') {
-          netPosition -= qty;
-        } else if (action === '' || action === 'unknown') {
-          // If action is missing we cannot reliably determine buy/sell;
-          // skip the execution rather than guess.
-          console.warn(`[POSITION] Execution missing action for trade ${trade.id}, skipping from net position calculation`);
-        }
-      }
-    });
-    return netPosition;
-  }
-
-  // Fallback to trade.quantity if no executions
-  return trade.side === 'long' ? trade.quantity : -trade.quantity;
+  const size = remaining_quantity(trade);
+  return trade.side === 'short' ? -size : size;
 }
 
 // Total shares/contracts traded across executions (all quantities positive)
@@ -143,12 +105,11 @@ function calculateTotalSharesTraded(trade) {
   if (trade.executions && Array.isArray(trade.executions) && trade.executions.length > 0) {
     let totalTraded = 0;
     trade.executions.forEach(execution => {
-      const qty = parseFloat(execution.quantity) || 0;
-      totalTraded += Math.abs(qty);
+      totalTraded = addQuantity(totalTraded, Math.abs(normalizePositionQuantity(execution?.quantity)));
     });
     return totalTraded;
   }
-  return trade.quantity || 0;
+  return normalizePositionQuantity(trade.quantity);
 }
 
 function firstPriceLevel(trades, field) {
@@ -182,7 +143,7 @@ function groupTradesIntoPositions(openTrades) {
         avgPrice: 0,
         instrumentType: trade.instrument_type || 'stock',
         contractSize: trade.contract_size || (trade.instrument_type === 'option' ? 100 : 1),
-        pointValue: trade.point_value || null,
+        pointValue: resolvePointValue(trade),
         // Option metadata for Alpaca pricing and frontend contract display
         underlying_symbol: trade.underlying_symbol || null,
         expiration_date: trade.expiration_date || null,
@@ -199,20 +160,14 @@ function groupTradesIntoPositions(openTrades) {
     positionMap[posKey].trades.push(trade);
 
     const netPosition = calculateNetPosition(trade);
-    positionMap[posKey].totalQuantity += netPosition;
+    positionMap[posKey].totalQuantity = addQuantity(positionMap[posKey].totalQuantity, netPosition);
 
     const sharesTraded = calculateTotalSharesTraded(trade);
-    positionMap[posKey].totalSharesTraded += sharesTraded;
+    positionMap[posKey].totalSharesTraded = addQuantity(positionMap[posKey].totalSharesTraded, sharesTraded);
 
-    // For cost calculation, account for multipliers (options use contract_size, futures use point_value)
-    let costMultiplier;
-    if (trade.instrument_type === 'future') {
-      costMultiplier = trade.point_value || 1;
-    } else if (trade.instrument_type === 'option') {
-      costMultiplier = trade.contract_size || 100;
-    } else {
-      costMultiplier = 1;
-    }
+    // Keep the price average available even when the contract multiplier
+    // is unknown. Suppress the dollar basis below in that case.
+    const costMultiplier = resolveMultiplier(trade) ?? 1;
     positionMap[posKey].totalCost += Math.abs(netPosition) * trade.entry_price * costMultiplier;
   });
 
@@ -265,8 +220,8 @@ function groupTradesIntoPositions(openTrades) {
       console.log(`[POSITION] Merging fallback position "${fbKey}" into composite position "${compositeKey}" (symbol: ${fbPosition.symbol})`);
 
       compositePosition.trades.push(...fbPosition.trades);
-      compositePosition.totalQuantity += fbPosition.totalQuantity;
-      compositePosition.totalSharesTraded += fbPosition.totalSharesTraded;
+      compositePosition.totalQuantity = addQuantity(compositePosition.totalQuantity, fbPosition.totalQuantity);
+      compositePosition.totalSharesTraded = addQuantity(compositePosition.totalSharesTraded, fbPosition.totalSharesTraded);
       compositePosition.totalCost += fbPosition.totalCost;
 
       // Fill in missing option metadata from the fallback position
@@ -292,19 +247,9 @@ function groupTradesIntoPositions(openTrades) {
     const absQuantity = Math.abs(position.totalQuantity);
     position.totalQuantity = absQuantity;
 
-    // Multiplier from the first trade in the position (for avg price)
-    const firstTrade = position.trades[0];
-    let avgPriceMultiplier;
-    if (firstTrade.instrument_type === 'future') {
-      avgPriceMultiplier = firstTrade.point_value || 1;
-    } else if (firstTrade.instrument_type === 'option') {
-      avgPriceMultiplier = firstTrade.contract_size || 100;
-    } else {
-      avgPriceMultiplier = 1;
-    }
-
-    // avgPrice is per-share/per-contract, so divide by (quantity * multiplier)
-    position.avgPrice = position.totalCost / (absQuantity * avgPriceMultiplier);
+    const multiplier = resolveMultiplier(position);
+    position.avgPrice = position.totalCost / (absQuantity * (multiplier ?? 1));
+    if (multiplier == null) position.totalCost = null;
 
     // Trades arrive newest first, so the first stop/target found is the
     // trader's current plan for the position.

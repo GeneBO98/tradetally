@@ -172,6 +172,7 @@ describe('chat account scope and timezone', () => {
     }
     const system = Service.buildChatSystemPrompt({ today: '2026-11-18', timezone: 'America/Chicago' });
     expect(system).toContain("TODAY: 2026-11-18 (trader's timezone: America/Chicago)");
+    expect(system).toContain('EVIDENCE RULES');
   });
 });
 

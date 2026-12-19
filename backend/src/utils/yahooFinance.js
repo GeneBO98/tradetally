@@ -73,6 +73,31 @@ function asNumber(value) {
   return Number.isFinite(number) ? number : null;
 }
 
+// chartPreviousClose is the close before the first bar of the requested range,
+// so on a 5d daily chart it is five sessions old. The previous session's close
+// is the last daily close before the bar holding the latest regular trade.
+function previousSessionClose(result) {
+  const timestamps = Array.isArray(result?.timestamp) ? result.timestamp : [];
+  const closes = result?.indicators?.quote?.[0]?.close;
+  if (!Array.isArray(closes)) return null;
+
+  const marketTime = asNumber(result?.meta?.regularMarketTime);
+  // The latest trade can arrive before its daily bar. Compare exchange
+  // dates so that yesterday's bar is still eligible in that window.
+  const offset = asNumber(result?.meta?.gmtoffset) ?? 0;
+  const tradingDay = seconds => Math.floor((seconds + offset) / 86400);
+  const lastIndex = timestamps.length - 1;
+  const firstCandidate = marketTime === null ? lastIndex - 1 : lastIndex;
+  for (let index = firstCandidate; index >= 0; index--) {
+    const timestamp = asNumber(timestamps[index]);
+    if (timestamp === null) continue;
+    if (marketTime !== null && tradingDay(timestamp) >= tradingDay(marketTime)) continue;
+    const close = asNumber(closes[index]);
+    if (close !== null) return close;
+  }
+  return null;
+}
+
 function isRetryableNetworkError(error) {
   const code = error?.code || error?.cause?.code;
   return RETRYABLE_NETWORK_CODES.has(code) || error?.response?.status >= 500;
@@ -117,11 +142,14 @@ class YahooFinanceClient {
     return ['D'];
   }
 
-  effectiveResolution(requestedResolution, entryDate) {
+  effectiveResolution(requestedResolution, entryDate, { allowHourlyFallback = false } = {}) {
     const requested = Object.hasOwn(RESOLUTIONS, requestedResolution) ? requestedResolution : '1';
     const available = this.availableResolutions(entryDate);
     if (available.includes(requested)) return requested;
     if (requested === '1' && available.includes('5')) return '5';
+    // Stock excursions can use hourly history beyond the shorter intraday
+    // retention window. Charts and futures keep their existing daily fallback.
+    if (allowHourlyFallback && toDate(entryDate)?.getTime() >= Date.now() - 730 * DAY_MS) return '60';
     return 'D';
   }
 
@@ -411,11 +439,13 @@ class YahooFinanceClient {
         }
       );
 
-      const meta = response.data?.chart?.result?.[0]?.meta;
+      const result = response.data?.chart?.result?.[0];
+      const meta = result?.meta;
       const current = asNumber(meta?.regularMarketPrice);
       if (current === null) return null;
 
-      const previousClose = asNumber(meta?.chartPreviousClose) ?? asNumber(meta?.previousClose) ?? 0;
+      const previousClose = asNumber(meta?.previousClose) ?? previousSessionClose(result)
+        ?? asNumber(meta?.chartPreviousClose) ?? 0;
       const change = previousClose ? current - previousClose : 0;
 
       const quote = {

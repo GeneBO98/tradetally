@@ -1,13 +1,23 @@
 <template>
     <div class="content-wrapper py-8">
-        <!-- Header -->
-        <div class="flex items-center justify-between mb-8">
+        <StickyFilterBar
+            v-model:overlay-open="filterOverlayOpen"
+            :filters="filters"
+            :anchor="titleRowRef"
+            overlay
+            keep-mounted
+        >
+            <TradeFilters :dialog-open="filterOverlayOpen" @filter="handleFilter" />
+        </StickyFilterBar>
+
+        <div ref="titleRowRef" class="mb-6 flex flex-wrap items-end justify-between gap-4">
             <div>
                 <h1 class="heading-page">Trade Management</h1>
                 <p class="text-gray-600 dark:text-gray-400 mt-1">
                     Analyze trade execution quality with R-Multiple analysis
                 </p>
             </div>
+            <FilterButton :open="filterOverlayOpen" :filters="filters" @click="filterOverlayOpen = true" />
         </div>
 
         <!-- Pro onboarding: step 3 -->
@@ -21,47 +31,6 @@
             description="Advanced stop loss analysis, R-value tracking, and position sizing tools."
             cta-label="Done"
         />
-
-        <StickyFilterBar
-            v-model:overlay-open="filterOverlayOpen"
-            :filters="filters"
-            :anchor="filterCardRef"
-            overlay
-        />
-
-        <!-- Filters: collapsed by default, mirrors the Performance page. Drives
-             both the R-Multiple Performance chart and the trade list below. -->
-        <div ref="filterCardRef" class="card mb-8">
-            <div class="card-body">
-                <button
-                    type="button"
-                    class="flex w-full items-center justify-between text-left"
-                    :aria-expanded="filtersExpanded"
-                    @click="filtersExpanded = !filtersExpanded"
-                >
-                    <span class="inline-flex items-center gap-2 text-sm font-medium text-gray-900 dark:text-white">
-                        <FunnelIcon class="h-4 w-4 text-gray-500 dark:text-gray-400" />
-                        Filters
-                        <span
-                            v-if="activeFilterCount > 0"
-                            class="inline-flex h-5 min-w-[1.25rem] items-center justify-center rounded-full bg-primary-700 px-1.5 text-xs font-semibold text-white"
-                        >{{ activeFilterCount }}</span>
-                    </span>
-                    <ChevronDownIcon
-                        class="h-4 w-4 text-gray-500 transition-transform dark:text-gray-400"
-                        :class="{ 'rotate-180': filtersExpanded }"
-                    />
-                </button>
-
-                <div v-show="filtersExpanded" class="mt-4">
-                    <!-- Moves into the sticky bar's overlay while it is open
-                         (same instance, so filter state is shared) -->
-                    <Teleport defer :to="`#${FILTER_OVERLAY_TARGET}`" :disabled="!filterOverlayOpen">
-                        <TradeFilters @filter="handleFilter" />
-                    </Teleport>
-                </div>
-            </div>
-        </div>
 
         <!-- R-Multiple Performance Chart -->
         <RPerformanceChart
@@ -197,7 +166,6 @@
 import { resolveMonthlyFilterParams } from '@/utils/datePresets'
 import { ref, computed, onMounted, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { FunnelIcon, ChevronDownIcon } from "@heroicons/vue/24/outline";
 import api from "@/services/api";
 import OnboardingCard from "@/components/onboarding/OnboardingCard.vue";
 import { useAuthStore } from "@/stores/auth";
@@ -207,7 +175,8 @@ const authStore = useAuthStore();
 const tradesStore = useTradesStore();
 import { useGlobalAccountFilter } from "@/composables/useGlobalAccountFilter";
 import TradeFilters from "@/components/trades/TradeFilters.vue";
-import StickyFilterBar, { FILTER_OVERLAY_TARGET } from "@/components/common/StickyFilterBar.vue";
+import FilterButton from '@/components/common/FilterButton.vue'
+import StickyFilterBar from "@/components/common/StickyFilterBar.vue";
 import TradeSelector from "@/components/trade-management/TradeSelector.vue";
 import StopLossTakeProfitForm from "@/components/trade-management/StopLossTakeProfitForm.vue";
 import TradeManagementChart from "@/components/trade-management/TradeManagementChart.vue";
@@ -234,8 +203,6 @@ const pagination = ref({
 // page uses). Seeded synchronously with the global account filter so the
 // R-Performance chart's initial fetch already respects it.
 const filters = ref({ accounts: selectedAccount.value || "" });
-const filtersExpanded = ref(false);
-const activeFilterCount = ref(0);
 
 // Selected trade is restorable from the URL independently of the filter set.
 const initialTradeId = route.query.tradeId || null;
@@ -355,20 +322,10 @@ async function loadMoreTrades() {
 }
 
 const filterOverlayOpen = ref(false);
-const filterCardRef = ref(null);
+const titleRowRef = ref(null);
 
 function handleFilter(newFilters) {
     filterOverlayOpen.value = false;
-    // TradeFilters only emits non-empty values, so their count is the badge.
-    activeFilterCount.value = Object.entries(newFilters || {}).filter(([key]) => key !== 'date_preset').map(([, value]) => value).filter(
-        (v) =>
-            v !== "" &&
-            v !== null &&
-            v !== undefined &&
-            v !== false &&
-            !(Array.isArray(v) && v.length === 0),
-    ).length;
-
     // Replace wholesale so cleared filters actually clear. Keep the global
     // account filter (managed separately from TradeFilters) in sync so the
     // R-Performance chart, which reads `filters` directly, stays scoped.

@@ -36,6 +36,7 @@ export const SYNCED_KEYS = Object.freeze([
   'import_notes_and_descriptions',
   TRADE_CHART_RESOLUTION_PREFERENCE_KEY,
   'passkey_prompt_dismissed',
+  'timezone_prompt_dismissed',
   'hiddenStrategies',
   'hiddenSetups',
   'strategyOrder',
@@ -76,6 +77,7 @@ export const useUiPreferencesStore = defineStore('uiPreferences', () => {
   let flushTimer = null
   let flushInFlight = null
   let initInFlight = null
+  let generation = 0
 
   function scheduleFlush() {
     if (flushTimer) clearTimeout(flushTimer)
@@ -89,11 +91,13 @@ export const useUiPreferencesStore = defineStore('uiPreferences', () => {
     if (!initialized.value) return
     if (Object.keys(pending.value).length === 0) return
 
+    const started = generation
     // Wait for any in-flight flush to settle so we send a coherent snapshot.
     if (flushInFlight) {
       try { await flushInFlight } catch (_) {}
     }
 
+    if (generation !== started) return
     const snapshot = pending.value
     pending.value = {}
 
@@ -112,6 +116,7 @@ export const useUiPreferencesStore = defineStore('uiPreferences', () => {
     flushInFlight = api.put('/settings', { uiPreferences: payload })
       .catch(err => {
         console.warn('[UI PREFS] Failed to sync to server, will retry on next change:', err?.response?.status || err?.message)
+        if (generation !== started) return
         // Re-queue the snapshot so the next change picks it up.
         pending.value = { ...snapshot, ...pending.value }
       })
@@ -149,18 +154,21 @@ export const useUiPreferencesStore = defineStore('uiPreferences', () => {
     }
     if (initInFlight) return initInFlight
 
+    const started = generation
     initInFlight = (async () => {
       try {
         const response = await api.get('/settings')
+        if (started !== generation) return
         const remote = response.data?.settings?.uiPreferences || response.data?.settings?.ui_preferences || {}
         applyRemotePreferences(remote)
       } catch (err) {
         console.warn('[UI PREFS] Failed to load remote preferences, continuing with local values:', err?.response?.status || err?.message)
+        if (started !== generation) return
         // Still mark as initialized so subsequent writes attempt to sync.
         initialized.value = true
       }
     })().finally(() => {
-      initInFlight = null
+      if (started === generation) initInFlight = null
     })
 
     await initInFlight
@@ -179,7 +187,16 @@ export const useUiPreferencesStore = defineStore('uiPreferences', () => {
     scheduleFlush()
   }
 
+  function claimAccount(id) {
+    const owner = String(id)
+    if (localStorage.getItem('ui_preferences_owner') === owner) return
+    reset()
+    localStorage.setItem('ui_preferences_owner', owner)
+  }
+
   function reset() {
+    generation++
+    localStorage.removeItem('ui_preferences_owner')
     if (flushTimer) {
       clearTimeout(flushTimer)
       flushTimer = null
@@ -194,6 +211,7 @@ export const useUiPreferencesStore = defineStore('uiPreferences', () => {
   }
 
   return {
+    claimAccount,
     initialized,
     init,
     notifyChanged,

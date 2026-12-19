@@ -4,7 +4,7 @@ const db = require('../../../config/database');
 const { localToUTC } = require('../../timezone');
 const { isExecutionDuplicate } = require('../dedup');
 const { extractAccountFromRecord } = require('../detect');
-const { parseDate, getExecutionTimeBounds, cleanString, parseInstrumentData, parseNumeric, parseInteger } = require('../shared');
+const { normalizePositionQuantity, addQuantity, parseQuantity, parseDate, getExecutionTimeBounds, cleanString, parseInstrumentData, parseNumeric } = require('../shared');
 
 
 // Lightspeed-specific datetime parser that handles Central Time
@@ -245,7 +245,7 @@ async function parseLightspeedTransactions(records, existingPositions = {}, user
         tradeDate: parseDate(record['Trade Date']),
         entryTime: parseLightspeedDateTime(record['Trade Date'] + ' ' + (record['Execution Time'] || record['Raw Exec. Time'] || '09:30')),
         entryPrice: parseNumeric(record.Price),
-        quantity: parseInteger(record.Qty),
+        quantity: Math.abs(parseQuantity(record.Qty)),
         side: side,
         commission: parseNumeric(record['Commission Amount']),
         fees: calculateLightspeedFees(record),
@@ -307,8 +307,8 @@ async function parseLightspeedTransactions(records, existingPositions = {}, user
     // Track position and round-trip trades
     // Start with existing position if we have one for this symbol
     const existingPosition = existingPositions[symbol];
-    let currentPosition = existingPosition ?
-      (existingPosition.side === 'long' ? existingPosition.quantity : -existingPosition.quantity) : 0;
+    let currentPosition = normalizePositionQuantity(existingPosition ?
+      (existingPosition.side === 'long' ? Number(existingPosition.quantity) : -existingPosition.quantity) : 0);
     let currentTrade = existingPosition ? {
       symbol: symbol,
       entryTime: null,  // Will be set from first CSV transaction
@@ -317,8 +317,8 @@ async function parseLightspeedTransactions(records, existingPositions = {}, user
       executions: Array.isArray(existingPosition.executions)
         ? existingPosition.executions
         : (existingPosition.executions ? JSON.parse(existingPosition.executions) : []),  // Parse JSON executions
-      totalQuantity: existingPosition.quantity,
-      totalFees: existingPosition.commission || 0,
+      totalQuantity: normalizePositionQuantity(existingPosition.quantity),
+      totalFees: Number(existingPosition.commission || 0),
       entryValue: existingPosition.quantity * existingPosition.entryPrice * valueMultiplier,
       exitValue: 0,
       broker: existingPosition.broker || 'lightspeed',
@@ -439,25 +439,19 @@ async function parseLightspeedTransactions(records, existingPositions = {}, user
 
       // Process the transaction
       if (transaction.side === 'buy') {
-        currentPosition += qty;
+        currentPosition = addQuantity(currentPosition, qty);
 
         // Add to entry or exit value based on trade direction
         if (currentTrade && currentTrade.side === 'long') {
           currentTrade.entryValue += qty * transaction.entryPrice * valueMultiplier;
-          currentTrade.totalQuantity += qty;
+          currentTrade.totalQuantity = addQuantity(currentTrade.totalQuantity, qty);
         } else if (currentTrade && currentTrade.side === 'short') {
           currentTrade.exitValue += qty * transaction.entryPrice * valueMultiplier;
           // Don't add to totalQuantity for covering short position
 
           // Check if this is a partial close (position will still be negative after this buy)
           if (currentPosition < 0 && currentTrade.totalQuantity > 0) {
-            // Calculate P&L for this partial close using weighted average entry price
             const avgEntryPrice = currentTrade.entryValue / (currentTrade.totalQuantity * valueMultiplier);
-            const partialPnl = (avgEntryPrice - transaction.entryPrice) * qty * valueMultiplier;
-            // Prorate commission for partial close
-            const partialCommission = (currentTrade.totalFees / currentTrade.totalQuantity) * qty;
-            const netPartialPnl = partialPnl - partialCommission;
-
             // Update the last execution with exit info and P&L
             const lastExec = currentTrade.executions[currentTrade.executions.length - 1];
             if (lastExec && lastExec.action === 'buy') {
@@ -465,8 +459,6 @@ async function parseLightspeedTransactions(records, existingPositions = {}, user
               lastExec.exitTime = transaction.entryTime;
               lastExec.exitPrice = transaction.entryPrice;
               lastExec.entryPrice = avgEntryPrice;
-              lastExec.pnl = netPartialPnl;
-              console.log(`  → [PARTIAL COVER] Covered ${qty} @ $${transaction.entryPrice.toFixed(2)}, Entry avg: $${avgEntryPrice.toFixed(2)}, P&L: $${netPartialPnl.toFixed(2)}, Remaining: ${Math.abs(currentPosition)} shares short`);
             }
           }
 
@@ -486,7 +478,6 @@ async function parseLightspeedTransactions(records, existingPositions = {}, user
               closingExec.exitTime = transaction.entryTime;
               closingExec.exitPrice = transaction.entryPrice;
               closingExec.entryPrice = avgEntryPrice;
-              closingExec.pnl = ((avgEntryPrice - transaction.entryPrice) * closeQty * valueMultiplier) - closeFees;
             }
 
             currentTrade.totalFees -= openFees;
@@ -521,25 +512,19 @@ async function parseLightspeedTransactions(records, existingPositions = {}, user
         }
 
       } else if (transaction.side === 'sell') {
-        currentPosition -= qty;
+        currentPosition = addQuantity(currentPosition, -qty);
 
         // Add to entry or exit value based on trade direction
         if (currentTrade && currentTrade.side === 'short') {
           currentTrade.entryValue += qty * transaction.entryPrice * valueMultiplier;
-          currentTrade.totalQuantity += qty;
+          currentTrade.totalQuantity = addQuantity(currentTrade.totalQuantity, qty);
         } else if (currentTrade && currentTrade.side === 'long') {
           currentTrade.exitValue += qty * transaction.entryPrice * valueMultiplier;
           // Don't modify totalQuantity when selling from long position
 
           // Check if this is a partial close (position will still be positive after this sell)
           if (currentPosition > 0 && currentTrade.totalQuantity > 0) {
-            // Calculate P&L for this partial close using weighted average entry price
             const avgEntryPrice = currentTrade.entryValue / (currentTrade.totalQuantity * valueMultiplier);
-            const partialPnl = (transaction.entryPrice - avgEntryPrice) * qty * valueMultiplier;
-            // Prorate commission for partial close
-            const partialCommission = (currentTrade.totalFees / currentTrade.totalQuantity) * qty;
-            const netPartialPnl = partialPnl - partialCommission;
-
             // Update the last execution with exit info and P&L
             const lastExec = currentTrade.executions[currentTrade.executions.length - 1];
             if (lastExec && lastExec.action === 'sell') {
@@ -547,8 +532,6 @@ async function parseLightspeedTransactions(records, existingPositions = {}, user
               lastExec.exitTime = transaction.entryTime;
               lastExec.exitPrice = transaction.entryPrice;
               lastExec.entryPrice = avgEntryPrice;
-              lastExec.pnl = netPartialPnl;
-              console.log(`  → [PARTIAL CLOSE] Sold ${qty} @ $${transaction.entryPrice.toFixed(2)}, Entry avg: $${avgEntryPrice.toFixed(2)}, P&L: $${netPartialPnl.toFixed(2)}, Remaining: ${currentPosition} shares`);
             }
           }
 
@@ -568,7 +551,6 @@ async function parseLightspeedTransactions(records, existingPositions = {}, user
               closingExec.exitTime = transaction.entryTime;
               closingExec.exitPrice = transaction.entryPrice;
               closingExec.entryPrice = avgEntryPrice;
-              closingExec.pnl = ((transaction.entryPrice - avgEntryPrice) * closeQty * valueMultiplier) - closeFees;
             }
 
             currentTrade.totalFees -= openFees;

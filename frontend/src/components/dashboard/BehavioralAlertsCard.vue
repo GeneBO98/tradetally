@@ -110,7 +110,7 @@
 
         <!-- Pro pattern signal counts (only when there are patterns logged) -->
         <div v-if="proPatternSignals.length > 0" class="pt-2 border-t border-gray-200 dark:border-gray-700">
-          <div class="text-label mb-1.5">Behavioral analysis · last 90 days</div>
+          <div class="text-label mb-1.5">Other behavioral patterns</div>
           <div class="space-y-1">
             <div
               v-for="signal in proPatternSignals"
@@ -143,7 +143,7 @@
           <div class="flex items-start gap-2">
             <MdiIcon :icon="mdiLockOutline" :size="14" class="text-primary-700 dark:text-primary-400 mt-0.5 shrink-0" />
             <div class="min-w-0 flex-1">
-              <div class="text-xs font-medium text-gray-900 dark:text-white">Pro adds revenge-trade detection, overconfidence tracking, and real-time alerts</div>
+              <div class="text-xs font-medium text-gray-900 dark:text-white">Pro adds the revenge trade breakdown, overconfidence tracking, and real-time alerts</div>
               <router-link
                 to="/billing"
                 class="mt-1 inline-flex items-center gap-1 text-xs font-medium text-primary-700 dark:text-primary-400 hover:text-primary-800"

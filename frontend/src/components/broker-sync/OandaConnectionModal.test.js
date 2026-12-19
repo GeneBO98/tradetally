@@ -2,11 +2,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import OandaConnectionModal from './OandaConnectionModal.vue'
 import api from '@/services/api'
+import { pick, selectHandle, optionsOf, selectedValue } from '@/test/baseSelect'
 
 vi.mock('@/services/api', () => ({ default: { post: vi.fn() } }))
 beforeEach(() => {
   vi.clearAllMocks()
-  HTMLDialogElement.prototype.showModal = vi.fn(function () { this.open = true })
 })
 
 describe('OANDA connection', () => {
@@ -38,7 +38,7 @@ describe('OANDA connection', () => {
     await wrapper.find('#oanda-token').setValue('test-token')
     await wrapper.findAll('button').find(button => button.text() === 'Load accounts').trigger('click')
     await flushPromises()
-    await wrapper.find('#oanda-environment').setValue('live')
+    await pick(wrapper, '#oanda-environment', 'live')
     expect(wrapper.find('#oanda-account').exists()).toBe(false)
     expect(wrapper.find('button[type="submit"]').attributes('disabled')).toBeDefined()
     wrapper.unmount()

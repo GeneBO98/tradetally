@@ -84,43 +84,80 @@ describe('analyticsController.getStrategyStats', () => {
 });
 
 describe('analyticsController.getPerformance', () => {
+  const TradeQueries = require('../../src/services/tradeQueries');
+  const { weekStartOf, monthStartOf } = require('../../src/utils/tradeDay');
+  let series;
+
   beforeEach(() => {
     db.query.mockReset();
     positionGrouping.isPositionGroupingEnabled.mockReset();
+    series = jest.spyOn(TradeQueries, 'getRealizedPnlSeries').mockResolvedValue([
+      {
+        trade_date: '2026-03-02', daily_pnl: -200, cumulative_pnl: -200,
+        r_value: -1, cumulative_r_value: -1, trade_count: 2, r_trade_count: 1
+      }
+    ]);
   });
 
-  test('counts legs when grouping is disabled', async () => {
+  afterEach(() => series.mockRestore());
+
+  test('rolls the Dashboard realized series up by calendar month', async () => {
     positionGrouping.isPositionGroupingEnabled.mockResolvedValue(false);
-    db.query.mockResolvedValue({ rows: [] });
 
-    const req = { user: { id: 'user-1' }, query: { period: 'monthly' } };
+    const req = { user: { id: 'user-perf-month' }, query: { period: 'monthly', startDate: '2026-03-01' } };
     const res = { json: jest.fn() };
     const next = jest.fn();
 
     await analyticsController.getPerformance(req, res, next);
 
     expect(next).not.toHaveBeenCalled();
-    const [query] = db.query.mock.calls[0];
-    expect(query).toContain('FROM trades');
-    expect(query).not.toContain('WITH positions');
-    expect(query).toContain("DATE_TRUNC('month', trade_date)");
+    expect(series).toHaveBeenCalledWith('user-perf-month', expect.objectContaining({ startDate: '2026-03-01' }), { bucket: monthStartOf });
+    expect(res.json.mock.calls[0][0].performance).toEqual([{
+      period: '2026-03-02',
+      trades: 2,
+      pnl: -200,
+      cumulative_pnl: -200,
+      r_value: -1,
+      cumulative_r_value: -1,
+      trades_with_r: 1
+    }]);
   });
 
-  test('counts positions when grouping is enabled', async () => {
+  test('uses Monday weeks for the weekly view and days by default', async () => {
     positionGrouping.isPositionGroupingEnabled.mockResolvedValue(true);
-    db.query.mockResolvedValue({ rows: [] });
-
-    const req = { user: { id: 'user-1' }, query: { period: 'weekly' } };
     const res = { json: jest.fn() };
     const next = jest.fn();
 
-    await analyticsController.getPerformance(req, res, next);
+    await analyticsController.getPerformance({ user: { id: 'user-perf-week' }, query: { period: 'weekly' } }, res, next);
+    await analyticsController.getPerformance({ user: { id: 'user-perf-day' }, query: { period: 'bogus' } }, res, next);
 
     expect(next).not.toHaveBeenCalled();
-    const [query] = db.query.mock.calls[0];
-    expect(query).toContain('WITH positions');
-    expect(query).toContain('GROUP BY COALESCE(position_group_id::text');
-    expect(query).toContain('FROM positions');
-    expect(query).toContain("DATE_TRUNC('week', trade_date)");
+    expect(series.mock.calls[0][2]).toEqual({ bucket: weekStartOf });
+    expect(series.mock.calls[1][2]).toEqual({ bucket: null });
+  });
+});
+
+describe('analyticsController.getDrawdownAnalysis', () => {
+  const TradeQueries = require('../../src/services/tradeQueries');
+
+  test('starts the peak at zero so a losing first day is a drawdown, like the Dashboard tile', async () => {
+    positionGrouping.isPositionGroupingEnabled.mockResolvedValue(false);
+    const series = jest.spyOn(TradeQueries, 'getRealizedPnlSeries').mockResolvedValue([
+      { trade_date: '2026-03-02', daily_pnl: -200, cumulative_pnl: -200, cumulative_r_value: -1, r_trade_count: 1 },
+      { trade_date: '2026-03-03', daily_pnl: 500, cumulative_pnl: 300, cumulative_r_value: 1.5, r_trade_count: 1 },
+      { trade_date: '2026-03-04', daily_pnl: -100, cumulative_pnl: 200, cumulative_r_value: 1, r_trade_count: 0 }
+    ]);
+    const res = { json: jest.fn() };
+    const next = jest.fn();
+
+    await analyticsController.getDrawdownAnalysis({ user: { id: 'user-dd' }, query: {} }, res, next);
+
+    expect(next).not.toHaveBeenCalled();
+    const payload = res.json.mock.calls[0][0];
+    expect(payload.drawdown.map(d => d.drawdown)).toEqual([-200, 0, -100]);
+    expect(payload.drawdown.map(d => d.running_max_pnl)).toEqual([0, 300, 300]);
+    expect(payload.drawdown.map(d => d.r_value_drawdown)).toEqual([-1, 0, -0.5]);
+    expect(payload.max_drawdown).toBe(-200);
+    series.mockRestore();
   });
 });

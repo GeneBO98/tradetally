@@ -322,7 +322,7 @@ function moveTag(name, direction) {
 }
 
 const emit = defineEmits(["update:modelValue"]);
-const { showDangerConfirmation } = useNotification();
+const { showDangerConfirmation, showError } = useNotification();
 
 const showTagDropdown = ref(false);
 const showTagManager = ref(false);
@@ -378,7 +378,7 @@ async function createTag() {
         newTagColor.value = "#F0812A";
     } catch (error) {
         console.error("[ERROR] Failed to create tag:", error);
-        alert(error.response?.data?.message || "Failed to create tag");
+        showError("Tag not created", error.response?.data?.message || "Failed to create tag");
     } finally {
         creatingTag.value = false;
     }
@@ -395,7 +395,7 @@ async function updateTagColor(tag, newColor) {
     } catch (error) {
         console.error("[ERROR] Failed to update tag color:", error);
         tag.color = previousColor;
-        alert(error.response?.data?.message || "Failed to update tag color");
+        showError("Tag not updated", error.response?.data?.message || "Failed to update tag color");
     }
 }
 
@@ -407,7 +407,7 @@ async function toggleTagHidden(tag) {
     } catch (error) {
         console.error("[ERROR] Failed to update tag visibility:", error);
         tag.hidden = !next; // revert
-        alert(error.response?.data?.message || "Failed to update tag");
+        showError("Tag not updated", error.response?.data?.message || "Failed to update tag");
     }
 }
 
@@ -423,7 +423,7 @@ function deleteTag(tagId) {
                 );
             } catch (error) {
                 console.error("[ERROR] Failed to delete tag:", error);
-                alert("Failed to delete tag");
+                showError("Tag not deleted", "Failed to delete tag");
             }
         },
     );

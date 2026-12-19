@@ -37,11 +37,7 @@
           <form class="space-y-4" @submit.prevent="handleSubmit">
             <div v-if="provider.environments?.length > 1">
               <label :for="fieldId('environment')" class="label">Environment</label>
-              <select :id="fieldId('environment')" v-model="form.broker_environment" class="input">
-                <option v-for="option in provider.environments" :key="option.value" :value="option.value">
-                  {{ option.label }}
-                </option>
-              </select>
+              <BaseSelect :id="fieldId('environment')" v-model="form.broker_environment" :options="provider.environments" :searchable="false" />
             </div>
 
             <div>
@@ -51,17 +47,13 @@
 
             <div v-for="field in provider.credentialFields" :key="field.key">
               <label :for="fieldId(field.key)" class="label">{{ field.label }}</label>
-              <select
+              <BaseSelect
                 v-if="field.type === 'select'"
                 :id="fieldId(field.key)"
                 v-model="form.credentials[field.key]"
-                class="input"
-                :required="field.required"
-              >
-                <option v-for="option in field.options || []" :key="option.value" :value="option.value">
-                  {{ option.label }}
-                </option>
-              </select>
+                :options="field.options || []"
+                :aria-required="field.required ? 'true' : undefined"
+              />
               <textarea
                 v-else-if="field.type === 'textarea'"
                 :id="fieldId(field.key)"
@@ -108,7 +100,7 @@
 
             <div v-if="form.auto_sync_enabled">
               <label :for="fieldId('sync-time')" class="label">Sync time</label>
-              <input :id="fieldId('sync-time')" v-model="form.sync_time" type="time" class="input" />
+              <BaseTimePicker :id="fieldId('sync-time')" v-model="form.sync_time" />
             </div>
 
             <div>
@@ -124,7 +116,7 @@
                   {{ preset.label }}
                 </button>
               </div>
-              <input v-if="activePreset === 'custom'" v-model="form.syncStartDate" type="date" class="input" :max="todayIso" />
+              <BaseDatePicker v-if="activePreset === 'custom'" v-model="form.syncStartDate" :max="todayIso" />
             </div>
           </form>
         </div>
@@ -145,6 +137,9 @@
 </template>
 
 <script setup>
+import BaseDatePicker from '@/components/common/BaseDatePicker.vue'
+import BaseTimePicker from '@/components/common/BaseTimePicker.vue'
+import BaseSelect from '@/components/common/BaseSelect.vue'
 import { computed, ref } from 'vue'
 import { syncRangePresets, applyPresetToForm, todayIso } from '@/utils/syncRangePresets'
 

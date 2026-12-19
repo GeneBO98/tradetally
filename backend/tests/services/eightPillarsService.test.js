@@ -261,3 +261,27 @@ describe('EightPillarsService AAPL fixture comparison', () => {
     expect(pillar8.data.periodsAnalyzed).toBe(5);
   });
 });
+
+test.each([4, 5, 6])('pillar %i measures turnarounds relative to the starting magnitude', pillar => {
+  const calculate = EightPillarsService[`calculatePillar${pillar}`];
+  expect(calculate(25, -100)).toMatchObject({ value: 125, passed: true });
+  expect(calculate(-50, -100)).toMatchObject({ value: 50, passed: true });
+  expect(calculate('80', '100')).toMatchObject({ value: -20, passed: false });
+  expect(calculate(10, 0)).toMatchObject({ value: null, passed: true, displayValue: 'N/A' });
+});
+
+test('cached growth and debt use the same arithmetic as live results', () => {
+  const { pillars } = EightPillarsService.rowToAnalysis({
+    pillar4_data: { currentFCF: 25, priorFCF: -100 },
+    pillar5_data: { currentIncome: 50, priorIncome: 0 },
+    pillar6_data: { currentRevenue: 120, priorRevenue: 100 },
+    pillar7_data: { longTermDebt: 0, avgFCF: null }
+  });
+  expect(pillars.pillar4.value).toBe(125);
+  expect(pillars.pillar5.value).toBeNull();
+  expect(pillars.pillar6.value).toBe(20);
+  expect(pillars.pillar7.value).toBe(0);
+  expect(EightPillarsService.calculatePillar7(50, 20).value).toBe(2.5);
+  expect(EightPillarsService.calculatePillar7(50, 0).value).toBeNull();
+  expect(EightPillarsService.calculatePillar3(90, 100).value).toBe(-10);
+});

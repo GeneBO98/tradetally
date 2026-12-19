@@ -1,3 +1,5 @@
+const openLongTradesSql = require('../utils/openLongTradesSql');
+const { resolveMultiplier } = require('../utils/excursionMetrics');
 const { parseReportDateRange } = require('../utils/reportDateRange');
 const db = require('../config/database');
 const finnhub = require('../utils/finnhub');
@@ -196,12 +198,12 @@ function buildAccountFilter(column, accounts, values, startingParamIndex) {
 }
 
 function annualizeReturn(totalReturnDecimal, observationCount) {
-  if (!Number.isFinite(totalReturnDecimal) || observationCount <= 1) {
+  if (!Number.isFinite(totalReturnDecimal) || observationCount < 1) {
     return 0;
   }
 
   const years = observationCount / 252;
-  if (years <= 0 || 1 + totalReturnDecimal <= 0) {
+  if (years <= 0 || 1 + totalReturnDecimal < 0) {
     return 0;
   }
 
@@ -366,44 +368,7 @@ class PortfolioService {
 
   static async getRetirementAccountBreakdown(userId) {
     const result = await db.query(
-      `WITH trade_executions AS (
-         SELECT
-           t.account_identifier,
-           t.symbol,
-           t.broker,
-           COALESCE(
-             (
-               SELECT SUM(
-                 CASE
-                   WHEN exec->>'entryPrice' IS NOT NULL
-                     OR exec->>'exitPrice' IS NOT NULL
-                     OR exec->>'entryTime' IS NOT NULL
-                   THEN
-                     CASE
-                       WHEN exec->>'exitPrice' IS NULL THEN
-                         CASE
-                           WHEN t.side = 'long' THEN (exec->>'quantity')::numeric
-                           ELSE -(exec->>'quantity')::numeric
-                         END
-                       ELSE 0
-                     END
-                   WHEN COALESCE(exec->>'action', exec->>'side', '') IN ('buy', 'long')
-                     THEN (exec->>'quantity')::numeric
-                   WHEN COALESCE(exec->>'action', exec->>'side', '') IN ('sell', 'short')
-                     THEN -(exec->>'quantity')::numeric
-                   ELSE 0
-                 END
-               )
-               FROM jsonb_array_elements(COALESCE(t.executions, '[]'::jsonb)) AS exec
-               WHERE exec->>'quantity' IS NOT NULL
-             ),
-             t.quantity
-           ) AS net_position
-         FROM trades t
-         WHERE t.user_id = $1
-           AND t.exit_price IS NULL
-           AND t.side = 'long'
-       ),
+      `${openLongTradesSql()},
        eligible_trade_positions AS (
          SELECT
            COALESCE(NULLIF(account_identifier, ''), '${UNSORTED_ACCOUNT}') AS account_identifier,
@@ -511,7 +476,7 @@ class PortfolioService {
       ...position,
       currentValue: roundNullable(position.currentValue),
       currentPrice: roundNullable(position.currentPrice, 4),
-      totalCostBasis: round(position.totalCostBasis || 0),
+      totalCostBasis: roundNullable(position.totalCostBasis),
       averageCostBasis: roundNullable(position.averageCostBasis, 4),
       totalDividendsReceived: round(position.totalDividendsReceived || 0),
       dividendYieldOnCost: roundNullable(position.dividendYieldOnCost, 2),
@@ -548,6 +513,7 @@ class PortfolioService {
     const positions = await this.getPositions(userId, options);
     const preferences = await this.getPreferences(userId);
     const totalValue = positions.reduce((sum, position) => sum + (position.currentValue || 0), 0);
+    const fullyPriced = positions.every(position => Number.isFinite(position.currentValue));
     const targetPositions = positions.filter(position => position.targetAllocationPercent !== null && position.targetAllocationPercent !== undefined);
     const rawTargetPercent = targetPositions.reduce((sum, position) => sum + (position.targetAllocationPercent || 0), 0);
 
@@ -587,11 +553,17 @@ class PortfolioService {
         normalizedTargetPercent = totalValue > 0
           ? 100 * targetValue / totalValue
           : 100 * position.targetAllocationPercent / rawTargetPercent;
-        valueDelta = targetValue - (position.currentValue || 0);
+        // Unpriced holdings make every portfolio weight uncertain.
+        if (!fullyPriced) {
+          return { ...position, actualAllocationPercent: null, normalizedTargetPercent: round(normalizedTargetPercent),
+            driftPercent: null, targetValue: null, valueDelta: null, shareDelta: null, action };
+        }
+        valueDelta = targetValue - position.currentValue;
         driftPercent = actualPercent - normalizedTargetPercent;
 
-        if (position.currentPrice && position.currentPrice > 0) {
-          shareDelta = valueDelta / position.currentPrice;
+        const multiplier = position.source === 'trades' ? resolveMultiplier(position) : 1;
+        if (position.currentPrice > 0 && multiplier > 0) {
+          shareDelta = valueDelta / (position.currentPrice * multiplier);
         }
 
         if (valueDelta > 0.01) {
@@ -711,7 +683,7 @@ class PortfolioService {
       // whose price history predates the first holding would be measured over a longer
       // window than the portfolio, overstating its return.
       if (!portfolioStarted) {
-        if (currentValues.size === 0 || benchmarkClose === null) {
+        if (currentValues.size === 0 || !(benchmarkClose > 0)) {
           continue;
         }
         portfolioStarted = true;
@@ -779,22 +751,19 @@ class PortfolioService {
       .map(point => point.benchmarkDailyReturn)
       .filter(value => Number.isFinite(value));
 
-    const alignedReturnsLength = Math.min(portfolioReturns.length, benchmarkReturns.length);
-    const alignedPortfolioReturns = portfolioReturns.slice(-alignedReturnsLength);
-    const alignedBenchmarkReturns = benchmarkReturns.slice(-alignedReturnsLength);
-
-    const totalReturnDecimal = series.length > 0
-      ? (series[series.length - 1].portfolioIndex / 100) - 1
-      : 0;
-    const benchmarkReturnDecimal = series.length > 0
-      ? (series[series.length - 1].benchmarkIndex / 100) - 1
-      : 0;
-    const annualizedReturn = annualizeReturn(totalReturnDecimal, series.length);
-    const benchmarkAnnualizedReturn = annualizeReturn(benchmarkReturnDecimal, series.length);
+    const paired = series.filter(point =>
+      Number.isFinite(point.portfolioDailyReturn) && Number.isFinite(point.benchmarkDailyReturn)
+    );
+    // Series entries are rounded for display. Use unrounded levels and count
+    // return intervals (the first close is only the starting reference).
+    const totalReturnDecimal = portfolioIndexLevel / 100 - 1;
+    const benchmarkReturnDecimal = previousBenchmarkIndex != null ? previousBenchmarkIndex / 100 - 1 : 0;
+    const annualizedReturn = annualizeReturn(totalReturnDecimal, portfolioReturns.length);
+    const benchmarkAnnualizedReturn = annualizeReturn(benchmarkReturnDecimal, benchmarkReturns.length);
     const volatility = calculateAnnualizedVolatility(portfolioReturns);
     const benchmarkVolatility = calculateAnnualizedVolatility(benchmarkReturns);
     const sharpeRatio = volatility > 0 ? annualizedReturn / volatility : 0;
-    const beta = calculateBeta(alignedPortfolioReturns, alignedBenchmarkReturns);
+    const beta = calculateBeta(paired.map(point => point.portfolioDailyReturn), paired.map(point => point.benchmarkDailyReturn));
     const alpha = annualizedReturn - (beta * benchmarkAnnualizedReturn);
     const maxDrawdown = calculateMaxDrawdown(series.map(point => point.portfolioIndex));
 
@@ -1472,69 +1441,23 @@ class PortfolioService {
     const params = [userId];
     const { clause } = buildAccountFilter('t.account_identifier', accounts, params, 2);
     const query = `
-      WITH trade_executions AS (
-        SELECT
-          t.id AS trade_id,
-          t.symbol,
-          t.side,
-          t.quantity AS trade_quantity,
-          t.entry_price,
-          t.entry_time,
-          t.account_identifier,
-          t.broker,
-          t.executions,
-          t.instrument_type,
-          t.contract_size,
-          t.point_value,
-          CASE
-            WHEN t.instrument_type = 'future' THEN COALESCE(t.point_value, 1)
-            WHEN t.instrument_type = 'option' THEN COALESCE(t.contract_size, 100)
-            ELSE 1
-          END AS cost_multiplier,
-          COALESCE(
-            (
-              SELECT SUM(
-                CASE
-                  WHEN exec->>'entryPrice' IS NOT NULL OR exec->>'exitPrice' IS NOT NULL OR exec->>'entryTime' IS NOT NULL THEN
-                    CASE
-                      WHEN exec->>'exitPrice' IS NULL THEN
-                        CASE WHEN t.side = 'long' THEN (exec->>'quantity')::numeric ELSE -(exec->>'quantity')::numeric END
-                      ELSE 0
-                    END
-                  WHEN COALESCE(exec->>'action', exec->>'side', '') IN ('buy', 'long') THEN (exec->>'quantity')::numeric
-                  WHEN COALESCE(exec->>'action', exec->>'side', '') IN ('sell', 'short') THEN -(exec->>'quantity')::numeric
-                  ELSE 0
-                END
-              )
-              FROM jsonb_array_elements(COALESCE(t.executions, '[]'::jsonb)) AS exec
-              WHERE exec->>'quantity' IS NOT NULL
-            ),
-            t.quantity
-          ) AS net_position
-        FROM trades t
-        WHERE t.user_id = $1
-          AND t.exit_price IS NULL
-          AND t.side = 'long'
-          ${clause}
-      )
+      ${openLongTradesSql(clause)}
       SELECT
         symbol,
         COALESCE(SUM(net_position), 0) AS total_shares,
-        COALESCE(SUM(net_position * COALESCE(entry_price, 0) * cost_multiplier), 0) AS total_cost_basis,
-        CASE
-          WHEN COALESCE(SUM(net_position), 0) > 0 THEN COALESCE(SUM(net_position * COALESCE(entry_price, 0) * cost_multiplier), 0) / SUM(net_position)
-          ELSE NULL
-        END AS average_cost_basis,
+        CASE WHEN BOOL_AND(cost_multiplier IS NOT NULL) THEN SUM(net_position * entry_price * cost_multiplier) END AS total_cost_basis,
+        CASE WHEN BOOL_AND(cost_multiplier IS NOT NULL) THEN SUM(net_position * entry_price * cost_multiplier) / SUM(net_position) END AS average_cost_basis,
         ARRAY_REMOVE(ARRAY_AGG(DISTINCT account_identifier), NULL) AS account_identifiers,
         STRING_AGG(DISTINCT broker, ', ') AS brokers,
         COUNT(*) AS trade_count,
         MIN(entry_time) AS opened_at,
         MAX(instrument_type) AS instrument_type,
         MAX(contract_size) AS contract_size,
-        MAX(point_value) AS point_value
+        MAX(cost_multiplier) FILTER (WHERE instrument_type IN ('future', 'futures')
+          OR (COALESCE(instrument_type, 'stock') = 'stock' AND cost_multiplier <> 1)) AS point_value
       FROM trade_executions
+      WHERE net_position > 0
       GROUP BY symbol
-      HAVING COALESCE(SUM(net_position), 0) > 0
     `;
 
     const result = await db.query(query, params);
@@ -1546,7 +1469,7 @@ class PortfolioService {
       sector: null,
       targetAllocationPercent: null,
       totalShares: parseFloat(row.total_shares) || 0,
-      totalCostBasis: parseFloat(row.total_cost_basis) || 0,
+      totalCostBasis: row.total_cost_basis == null ? null : Number(row.total_cost_basis),
       averageCostBasis: row.average_cost_basis !== null ? parseFloat(row.average_cost_basis) : null,
       totalDividendsReceived: 0,
       dividendYieldOnCost: null,
@@ -1555,7 +1478,7 @@ class PortfolioService {
       lotCount: parseInt(row.trade_count, 10) || 0,
       openedAt: row.opened_at,
       brokers: row.brokers,
-      instrumentType: row.instrument_type || 'stock',
+      instrumentType: row.point_value != null ? 'future' : (row.instrument_type || 'stock'),
       contractSize: row.contract_size !== null ? parseFloat(row.contract_size) : null,
       pointValue: row.point_value !== null ? parseFloat(row.point_value) : null
     }));
@@ -1670,16 +1593,10 @@ class PortfolioService {
         symbolsNeedingRefresh.add(position.symbol);
       }
 
-      const valueMultiplier = position.source === 'trades'
-        ? (position.instrumentType === 'future'
-          ? (position.pointValue || 1)
-          : (position.instrumentType === 'option'
-            ? (position.contractSize || 100)
-            : 1))
-        : 1;
+      const valueMultiplier = position.source === 'trades' ? resolveMultiplier(position) : 1;
 
       position.currentPrice = currentPrice;
-      position.currentValue = currentPrice !== null
+      position.currentValue = currentPrice !== null && valueMultiplier != null && position.totalCostBasis != null
         ? position.totalShares * currentPrice * valueMultiplier
         : null;
       position.unrealizedPnL = position.currentValue !== null
@@ -1742,6 +1659,7 @@ class PortfolioService {
     const totals = positions.reduce((accumulator, position) => {
       accumulator.totalValue += position.currentValue || 0;
       accumulator.totalCostBasis += position.totalCostBasis || 0;
+      if (position.currentValue != null) accumulator.pricedCostBasis += position.totalCostBasis || 0;
       accumulator.totalDividends += position.totalDividendsReceived || 0;
       if (position.targetAllocationPercent !== null && position.targetAllocationPercent !== undefined) {
         accumulator.targetedValue += position.currentValue || 0;
@@ -1750,17 +1668,18 @@ class PortfolioService {
     }, {
       totalValue: 0,
       totalCostBasis: 0,
+      pricedCostBasis: 0,
       totalDividends: 0,
       targetedValue: 0
     });
 
-    totals.unrealizedPnL = totals.totalValue - totals.totalCostBasis;
-    totals.unrealizedPnLPercent = totals.totalCostBasis > 0
-      ? (totals.unrealizedPnL / totals.totalCostBasis) * 100
+    totals.unrealizedPnL = totals.totalValue - totals.pricedCostBasis;
+    totals.unrealizedPnLPercent = totals.pricedCostBasis > 0
+      ? (totals.unrealizedPnL / totals.pricedCostBasis) * 100
       : 0;
     totals.totalReturn = totals.unrealizedPnL + totals.totalDividends;
-    totals.totalReturnPercent = totals.totalCostBasis > 0
-      ? (totals.totalReturn / totals.totalCostBasis) * 100
+    totals.totalReturnPercent = totals.pricedCostBasis > 0
+      ? (totals.totalReturn / totals.pricedCostBasis) * 100
       : 0;
     totals.targetCoveragePercent = totals.totalValue > 0
       ? (totals.targetedValue / totals.totalValue) * 100
@@ -1846,42 +1765,10 @@ class PortfolioService {
     const params = [userId];
     const { clause } = buildAccountFilter('t.account_identifier', accounts, params, 2);
     const result = await db.query(
-      `WITH trade_executions AS (
-         SELECT
-           t.symbol,
-           t.entry_time,
-           t.instrument_type,
-           t.contract_size,
-           t.point_value,
-           COALESCE(
-             (
-               SELECT SUM(
-                 CASE
-                   WHEN exec->>'entryPrice' IS NOT NULL OR exec->>'exitPrice' IS NOT NULL OR exec->>'entryTime' IS NOT NULL THEN
-                     CASE
-                       WHEN exec->>'exitPrice' IS NULL THEN
-                         CASE WHEN t.side = 'long' THEN (exec->>'quantity')::numeric ELSE -(exec->>'quantity')::numeric END
-                       ELSE 0
-                     END
-                   WHEN COALESCE(exec->>'action', exec->>'side', '') IN ('buy', 'long') THEN (exec->>'quantity')::numeric
-                   WHEN COALESCE(exec->>'action', exec->>'side', '') IN ('sell', 'short') THEN -(exec->>'quantity')::numeric
-                   ELSE 0
-                 END
-               )
-               FROM jsonb_array_elements(COALESCE(t.executions, '[]'::jsonb)) AS exec
-               WHERE exec->>'quantity' IS NOT NULL
-             ),
-             t.quantity
-           ) AS net_position
-         FROM trades t
-         WHERE t.user_id = $1
-           AND t.exit_price IS NULL
-           AND t.side = 'long'
-           ${clause}
-       )
+      `${openLongTradesSql(clause)}
        SELECT *
        FROM trade_executions
-       WHERE net_position > 0`,
+       WHERE net_position > 0 AND cost_multiplier IS NOT NULL`,
       params
     );
 
@@ -1889,11 +1776,7 @@ class PortfolioService {
       symbol: row.symbol,
       shares: parseFloat(row.net_position) || 0,
       effectiveDate: this._normalizeDateValue(row.entry_time),
-      valueMultiplier: row.instrument_type === 'future'
-        ? (parseFloat(row.point_value) || 1)
-        : row.instrument_type === 'option'
-          ? (parseFloat(row.contract_size) || 100)
-          : 1
+      valueMultiplier: Number(row.cost_multiplier)
     }));
   }
 

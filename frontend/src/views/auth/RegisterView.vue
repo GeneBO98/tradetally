@@ -17,7 +17,7 @@
     <div class="max-w-md w-full space-y-8">
       <div>
         <div class="flex items-center justify-center mb-6 gap-2 sm:gap-3">
-          <img src="/favicon.svg?v=2" alt="TradeTally Logo" class="h-10 w-10 sm:h-12 sm:w-12 flex-shrink-0" />
+          <img :src="logoSrc" alt="TradeTally Logo" class="h-10 w-10 sm:h-12 sm:w-12 flex-shrink-0" />
           <span class="brand-tagline">DOMINATE WITH DATA</span>
         </div>
         <h2 class="mt-6 text-center text-3xl font-extrabold text-gray-900 dark:text-white">
@@ -66,18 +66,31 @@
 
           <div>
             <label for="password" class="label">Password</label>
-            <input
-              id="password"
-              v-model="form.password"
-              name="password"
-              type="password"
-              autocomplete="new-password"
-              required
-              minlength="8"
-              aria-describedby="password-hint"
-              class="input"
-              placeholder="Minimum 8 characters"
-            />
+            <div class="relative">
+              <input
+                id="password"
+                v-model="form.password"
+                name="password"
+                :type="showPassword ? 'text' : 'password'"
+                autocomplete="new-password"
+                required
+                minlength="8"
+                aria-describedby="password-hint"
+                class="input pr-11"
+                placeholder="Minimum 8 characters"
+              />
+              <button
+                type="button"
+                class="btn-icon absolute inset-y-0 right-1 my-auto h-9 w-9"
+                aria-label="Show password"
+                :aria-pressed="showPassword ? 'true' : 'false'"
+                aria-controls="password"
+                @click="showPassword = !showPassword"
+              >
+                <EyeSlashIcon v-if="showPassword" class="h-5 w-5" aria-hidden="true" />
+                <EyeIcon v-else class="h-5 w-5" aria-hidden="true" />
+              </button>
+            </div>
             <p id="password-hint" class="mt-1 text-sm text-gray-500 dark:text-gray-400">Use at least 8 characters.</p>
           </div>
         </div>
@@ -95,10 +108,10 @@
           </div>
           <div class="ml-3 text-sm">
             <label for="marketing_consent" class="text-gray-700 dark:text-gray-300">
-              I agree to receive marketing and promotional emails about TradeTally features, tips, and special offers.
+              Send me product updates, weekly trading summaries, tips, and occasional offers.
             </label>
             <p class="mt-1 text-xs leading-5 text-gray-500 dark:text-gray-400">
-              After opting in, check your spam folder and mark TradeTally emails as trusted so updates reach your inbox.
+              You can opt out anytime. Even if you don't opt in, we'll still send essential service and account notifications (such as security alerts and broker sync issues).
             </p>
           </div>
         </div>
@@ -120,6 +133,14 @@
             <span v-if="authStore.loading">Creating account...</span>
             <span v-else>Create account</span>
           </button>
+          <p class="mt-3 text-center text-xs text-gray-500 dark:text-gray-400" data-testid="register-legal">
+            By creating an account you agree to the
+            <template v-if="hasTermsPage">
+              <router-link :to="{ name: 'terms-of-service' }" class="font-medium text-primary-700 hover:text-primary-500 underline dark:text-primary-400">Terms of Service</router-link>
+              and
+            </template>
+            <router-link :to="{ name: 'privacy-policy' }" class="font-medium text-primary-700 hover:text-primary-500 underline dark:text-primary-400">Privacy Policy</router-link>.
+          </p>
         </div>
         
       </form>
@@ -133,6 +154,7 @@ import { useRouter, useRoute } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { useNotification } from '@/composables/useNotification'
 import { useRegistrationMode } from '@/composables/useRegistrationMode'
+import { EyeIcon, EyeSlashIcon } from '@heroicons/vue/24/outline'
 
 const authStore = useAuthStore()
 const router = useRouter()
@@ -140,7 +162,14 @@ const route = useRoute()
 const { showError, showSuccess } = useNotification()
 const { registrationConfig, fetchRegistrationConfig } = useRegistrationMode()
 
+// Bound rather than static so the SFC compiler leaves the public URL alone
+// (a static absolute src becomes a module import the unit tests can't load).
+const logoSrc = '/favicon.svg?v=2'
 const isDark = ref(localStorage.getItem('darkMode') === 'true')
+const showPassword = ref(false)
+// The Terms page ships only where a hosted instance defines it; self-hosted
+// builds link the Privacy Policy alone.
+const hasTermsPage = router.hasRoute('terms-of-service')
 
 function toggleDarkMode() {
   isDark.value = !isDark.value

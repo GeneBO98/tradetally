@@ -8,14 +8,18 @@ const MINOR_UNITS = {
   ILS: { code: 'ILS', divisor: 100 }
 };
 
+// Yahoo's codes for those minor units. Johannesburg quotes in cents as "ZAc"
+// and Tel Aviv in agorot as "ILA", neither of which shares the major's code.
+const MINOR_CODES = { GBX: 'GBP', ZAC: 'ZAR', ILA: 'ILS' };
+
 function normaliseMinorUnit(currency) {
   const raw = String(currency || '').trim();
   if (!raw) return null;
 
-  // The minor-unit form is signalled by case ("GBp") or an X suffix ("GBX").
+  // The minor-unit form is signalled by case ("GBp") or its own code ("GBX").
   const upper = raw.toUpperCase();
-  const isMinor = (raw !== upper && raw.length === 3) || upper.endsWith('X');
-  const base = upper.endsWith('X') ? `${upper.slice(0, 2)}P` : upper;
+  const isMinor = (raw !== upper && raw.length === 3) || Boolean(MINOR_CODES[upper]);
+  const base = MINOR_CODES[upper] || upper;
 
   if (isMinor && MINOR_UNITS[base]) {
     return { code: MINOR_UNITS[base].code, divisor: MINOR_UNITS[base].divisor };

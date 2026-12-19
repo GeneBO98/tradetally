@@ -261,8 +261,8 @@
                 <h4 class="heading-sub">{{ insight.title }}</h4>
                 <p class="mt-1 text-sm">{{ insight.description }}</p>
                 <div class="mt-2 flex items-center justify-between">
-                  <span class="text-xs opacity-75">
-                    Confidence: {{ formatPercent(insight.confidence, { multiplier: 100 }) }}
+                  <span v-if="evidenceLabel(insight.confidence)" class="text-xs opacity-75" data-health-evidence>
+                    {{ evidenceLabel(insight.confidence) }}
                   </span>
                   <span v-if="insight.isActionable" class="badge-primary">
                     Actionable
@@ -591,6 +591,14 @@ async function refreshInsights() {
   } finally {
     loadingInsights.value = false
   }
+}
+
+// Confidence is set from how the comparison was graded on the server:
+// 0.8 strong, 0.5 limited, 0 for the not-enough-data note.
+function evidenceLabel(confidence) {
+  const value = Number(confidence)
+  if (!(value > 0)) return ''
+  return value >= 0.75 ? 'Clear in your data so far' : 'Limited evidence, could be chance'
 }
 
 function getInsightTypeClass(type) {

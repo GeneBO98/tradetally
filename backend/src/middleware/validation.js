@@ -205,6 +205,9 @@ const schemas = {
     }),
     fullName: Joi.string().max(255).allow(''),
     marketing_consent: Joi.boolean().default(false),
+    // Client IANA zone. Deliberately loose: User.create validates it and falls
+    // back to UTC, so a bad zone never blocks a signup.
+    timezone: Joi.any().optional(),
     utm_source: Joi.string().max(255).allow('', null),
     utm_medium: Joi.string().max(255).allow('', null),
     utm_campaign: Joi.string().max(255).allow('', null),

@@ -2,6 +2,8 @@ jest.mock('../../src/config/database', () => ({ query: jest.fn() }));
 jest.mock('../../src/utils/timezone', () => ({
   getUserTimezone: jest.fn().mockResolvedValue('UTC'),
   getUserLocalDate: jest.fn().mockResolvedValue('2026-10-15')
+,
+  getDateInTimezone: jest.requireActual('../../src/utils/timezone').getDateInTimezone
 }));
 jest.mock('../../src/services/achievementService', () => ({
   checkAndAwardAchievements: jest.fn().mockResolvedValue([]),

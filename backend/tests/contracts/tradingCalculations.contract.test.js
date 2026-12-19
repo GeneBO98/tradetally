@@ -179,3 +179,18 @@ describe('trading calculation contract fixtures', () => {
     expectClose(rValue, fixture.expected_r_value);
   });
 });
+
+test.each(contracts.open_futures_multipliers)('open futures multiplier for $symbol with $point_value', ({ symbol, point_value, expected }) => {
+  const { computeUnrealized } = require('../../src/services/openPositionPricing');
+  const { groupTradesIntoPositions } = require('../../src/utils/openPositionGrouping');
+  const trade = { symbol, instrument_type: 'future', point_value, quantity: 2, side: 'long', entry_price: 100 };
+  const position = Object.values(groupTradesIntoPositions([trade]))[0];
+  expect(position.pointValue).toBe(expected);
+  expect(position.avgPrice).toBe(100);
+  expect(position.totalCost).toBe(expected == null ? null : expected * 200);
+  expect(computeUnrealized(trade, 101).unrealizedPnl).toBe(expected == null ? null : expected * 2);
+});
+
+test('options with unspecified contract size use the same standard multiplier across the model and engine', () => {
+  expect(Trade.calculatePnL(2, 0, 1, 'short', 1, 0, 'option')).toBe(199);
+});

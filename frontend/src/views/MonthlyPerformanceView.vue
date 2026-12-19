@@ -250,8 +250,12 @@
                         <div
                             class="text-center p-4 bg-gray-50 dark:bg-gray-700 rounded-lg"
                         >
-                            <div class="stat-value text-success">
-                                {{ formatCurrency(yearTotals.pnl.best) }}
+                            <div
+                                class="stat-value"
+                                :class="yearTotals.trades.total > 0 ? getPnLClass(yearTotals.pnl.best) : 'text-gray-500'"
+                                data-testid="year-best-trade"
+                            >
+                                {{ yearTotals.trades.total > 0 ? formatCurrency(yearTotals.pnl.best) : "—" }}
                             </div>
                             <div
                                 class="text-xs text-gray-600 dark:text-gray-400 mt-1"
@@ -263,8 +267,14 @@
                         <div
                             class="text-center p-4 bg-gray-50 dark:bg-gray-700 rounded-lg"
                         >
-                            <div class="stat-value text-danger">
-                                {{ formatCurrency(yearTotals.pnl.worst) }}
+                            <!-- Worst = lowest-P&L trade, which is still a
+                                 win in an all-winning year: colour by sign. -->
+                            <div
+                                class="stat-value"
+                                :class="yearTotals.trades.total > 0 ? getPnLClass(yearTotals.pnl.worst) : 'text-gray-500'"
+                                data-testid="year-worst-trade"
+                            >
+                                {{ yearTotals.trades.total > 0 ? formatCurrency(yearTotals.pnl.worst) : "—" }}
                             </div>
                             <div
                                 class="text-xs text-gray-600 dark:text-gray-400 mt-1"
@@ -575,7 +585,14 @@
                                 }}
                             </button>
                         </div>
-                        <div class="h-80">
+                        <!-- Canvas stays mounted so the ref exists when the
+                             chart is drawn; the skeleton covers it until then. -->
+                        <div class="relative h-80" :aria-busy="!chartsReady">
+                            <div
+                                v-if="!chartsReady"
+                                class="skeleton absolute inset-0"
+                                data-testid="pnl-chart-skeleton"
+                            ></div>
                             <canvas
                                 ref="pnlChartCanvas"
                                 id="pnl-chart"
@@ -591,7 +608,12 @@
                         >
                             Win Rate by Month
                         </h3>
-                        <div class="h-80">
+                        <div class="relative h-80" :aria-busy="!chartsReady">
+                            <div
+                                v-if="!chartsReady"
+                                class="skeleton absolute inset-0"
+                                data-testid="winrate-chart-skeleton"
+                            ></div>
                             <canvas
                                 ref="winRateChartCanvas"
                                 id="winrate-chart"
@@ -718,6 +740,8 @@ const pnlChartCanvas = ref(null);
 const winRateChartCanvas = ref(null);
 let pnlChartInstance = null;
 let winRateChartInstance = null;
+// False until both charts have drawn; the chart cards show a skeleton meanwhile.
+const chartsReady = ref(false);
 
 const availableYears = computed(() => {
     const currentYear = new Date().getFullYear();
@@ -830,6 +854,7 @@ const renderCharts = () => {
     } else {
         console.warn("[CHARTS] No data available for charts");
     }
+    chartsReady.value = true;
 };
 
 const createPnLChart = () => {
@@ -932,7 +957,7 @@ const createWinRateChart = () => {
     const labels = monthlyData.value.map((m) =>
         m.monthName.trim().substring(0, 3),
     );
-    const data = monthlyData.value.map((m) => m.metrics.winRate);
+    const data = winRateSeries(monthlyData.value);
 
     console.log("[CHARTS] Win Rate data:", { labels, data });
 
@@ -947,7 +972,10 @@ const createWinRateChart = () => {
                     borderColor: "rgb(240, 129, 42)", // primary-500
                     backgroundColor: "rgba(240, 129, 42, 0.1)",
                     borderWidth: 2,
-                    tension: 0.3,
+                    // Straight segments, and months without trades are gaps
+                    // (null) rather than 0%, so the line never invents a dip.
+                    tension: 0,
+                    spanGaps: false,
                     fill: true,
                     pointRadius: 4,
                     pointHoverRadius: 6,
@@ -982,6 +1010,11 @@ const createWinRateChart = () => {
 
     console.log("[CHARTS] Win Rate chart created successfully");
 };
+
+// Win rate per month for the chart. A month with no trades has no win rate,
+// so it is null (a gap) instead of a 0% point.
+const winRateSeries = (months) =>
+    months.map((m) => (m.trades?.total > 0 ? m.metrics.winRate : null));
 
 // Formatting helpers
 const formatPercentage = (value) => formatPercentBase(value, { digits: 1 });

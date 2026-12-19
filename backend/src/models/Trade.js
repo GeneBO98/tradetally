@@ -1,10 +1,11 @@
+const { normalizePositionQuantity, addQuantity } = require('../utils/tradeQuantity');
 const db = require('../config/database');
 const { insertRestTrade } = require('../services/restTradeCreation');
 const AchievementService = require('../services/achievementService');
-const { getUserLocalDate, getUserTimezone } = require('../utils/timezone');
-const { getFuturesPointValue, getFuturesTickSize, extractUnderlyingFromFuturesSymbol } = require('../utils/futuresUtils');
+const { getUserLocalDate, getUserTimezone, getDateInTimezone } = require('../utils/timezone');
+const { getFuturesPointValue, getFuturesTickSize, extractUnderlyingFromFuturesSymbol, resolveFuturesRoot } = require('../utils/futuresUtils');
 const { applyExecutionEdits } = require('../services/executionEdits');
-const { computeTradePnl } = require('../services/pnlEngine');
+const { computeTradePnl, closingFills } = require('../services/pnlEngine');
 const logger = require('../utils/logger');
 const { toSnakeCase } = require('../utils/caseConvert');
 
@@ -265,7 +266,7 @@ class Trade {
       }
     }
 
-    const userTimezone = await getUserTimezone(userId);
+    const userTimezone = options.split_source?.timezone ?? await getUserTimezone(userId);
     const rawExecutions = executions || executionData || [];
     let engineExecutions = Array.isArray(rawExecutions) ? rawExecutions.filter(Boolean) : [];
     if (engineExecutions.length === 0) {
@@ -316,11 +317,21 @@ class Trade {
     // Will be calculated after finalStopLoss is determined
     let rValue = null;
 
-    // Use exit date as trade date if available, otherwise use entry date
-    // If tradeDate is explicitly provided (e.g., from imports), use it directly
-    // Otherwise, extract the date portion from the timestamp WITHOUT timezone conversion
-    // This preserves the date the user entered in the form
+    // Use exit date as trade date if available, otherwise use entry date.
+    // If tradeDate is explicitly provided (e.g., from imports), use it directly.
+    // A timestamp with a zone (the form sends UTC) is dated in the user's
+    // timezone, so a 19:30 Chicago trade stays on its local day instead of
+    // landing on the next UTC day. Naive strings are already local: split them.
     let finalTradeDate = tradeDate;
+    if (!finalTradeDate) {
+      const timestampToUse = cleanExitTime || finalEntryTime;
+      const hasZone = timestampToUse instanceof Date
+        || (typeof timestampToUse === 'string' && /(?:Z|[+-]\d{2}:?\d{2})$/i.test(timestampToUse.trim()));
+      if (hasZone) {
+        const userTimezone = await getUserTimezone(userId);
+        finalTradeDate = getDateInTimezone(timestampToUse, userTimezone || 'UTC', false);
+      }
+    }
     if (!finalTradeDate) {
       // Extract date from timestamp (YYYY-MM-DD format)
       const timestampToUse = cleanExitTime || finalEntryTime;
@@ -404,7 +415,7 @@ class Trade {
           
           if (typeof classification === 'object') {
             finalStrategy = classification.strategy;
-            strategyConfidence = Math.round((classification.confidence || 0.5) * 100);
+            strategyConfidence = Math.round((classification.confidence ?? 0.5) * 100);
             classificationMethod = classification.method || (cleanExitTime ? 'technical_analysis' : 'time_based_partial');
             classificationMetadata = {
               signals: classification.signals || [],
@@ -459,7 +470,7 @@ class Trade {
     }
 
     // Ensure tags exist in tags table
-    if (tags && tags.length > 0) {
+    if (!options.split_source && tags && tags.length > 0) {
       await this.ensureTagsExist(userId, tags);
     }
 
@@ -471,7 +482,7 @@ class Trade {
     // Debug logging for default stop loss/take profit application
     console.log(`[DEFAULTS] Checking defaults for ${symbol}: stopLoss=${stopLoss}, takeProfit=${takeProfit}, entryPrice=${entryPrice}`);
 
-    if ((!finalStopLoss || !finalTakeProfit) && entryPrice) {
+    if (!options.split_source && (!finalStopLoss || !finalTakeProfit) && entryPrice) {
       try {
         const User = require('./User');
         userSettings = await User.getSettings(userId);
@@ -484,102 +495,11 @@ class Trade {
 
         // Apply default stop loss if not provided
         if (!finalStopLoss) {
-          const stopLossType = userSettings?.default_stop_loss_type || 'percent';
-          console.log(`[DEFAULTS] Applying default stop loss, type=${stopLossType}`);
-          
-          if (stopLossType === 'lod') {
-            // Use Low of Day for long positions, High of Day for short positions
-            try {
-              if (side === 'long' || side === 'buy') {
-                const lod = await this.getLowOfDayAtEntry(symbol, finalEntryTime, userId);
-                if (lod !== null && lod !== undefined) {
-                  finalStopLoss = lod;
-                  if (finalStopLoss >= entryPrice) {
-                    console.warn(`[STOP LOSS] LoD (${finalStopLoss}) is not below entry price (${entryPrice}), using entry price - 0.01 as fallback`);
-                    finalStopLoss = entryPrice - 0.01;
-                  }
-                  console.log(`[STOP LOSS] Applied Low of Day (LoD) stop loss for ${side} position: $${finalStopLoss}`);
-                } else {
-                  console.warn(`[STOP LOSS] Failed to fetch LoD, falling back to percentage`);
-                  if (userSettings?.default_stop_loss_percent && userSettings.default_stop_loss_percent > 0) {
-                    const stopLossPercent = parseFloat(userSettings.default_stop_loss_percent);
-                    finalStopLoss = entryPrice * (1 - stopLossPercent / 100);
-                    finalStopLoss = Math.round(finalStopLoss * 10000) / 10000;
-                    console.log(`[STOP LOSS] Applied default ${stopLossPercent}% stop loss for ${side} position: $${finalStopLoss}`);
-                  }
-                }
-              } else {
-                const hod = await this.getHighOfDayAtEntry(symbol, finalEntryTime, userId);
-                if (hod !== null && hod !== undefined) {
-                  finalStopLoss = hod;
-                  if (finalStopLoss <= entryPrice) {
-                    console.warn(`[STOP LOSS] HoD (${finalStopLoss}) is not above entry price (${entryPrice}), using entry price + 0.01 as fallback`);
-                    finalStopLoss = entryPrice + 0.01;
-                  }
-                  console.log(`[STOP LOSS] Applied High of Day (HoD) stop loss for ${side} position: $${finalStopLoss}`);
-                } else {
-                  console.warn(`[STOP LOSS] Failed to fetch HoD, falling back to percentage`);
-                  if (userSettings?.default_stop_loss_percent && userSettings.default_stop_loss_percent > 0) {
-                    const stopLossPercent = parseFloat(userSettings.default_stop_loss_percent);
-                    finalStopLoss = entryPrice * (1 + stopLossPercent / 100);
-                    finalStopLoss = Math.round(finalStopLoss * 10000) / 10000;
-                    console.log(`[STOP LOSS] Applied default ${stopLossPercent}% stop loss for ${side} position: $${finalStopLoss}`);
-                  }
-                }
-              }
-            } catch (lodError) {
-              console.warn(`[STOP LOSS] Error fetching LoD/HoD: ${lodError.message}, falling back to percentage`);
-              if (userSettings?.default_stop_loss_percent && userSettings.default_stop_loss_percent > 0) {
-                const stopLossPercent = parseFloat(userSettings.default_stop_loss_percent);
-                if (side === 'long' || side === 'buy') {
-                  finalStopLoss = entryPrice * (1 - stopLossPercent / 100);
-                } else if (side === 'short' || side === 'sell') {
-                  finalStopLoss = entryPrice * (1 + stopLossPercent / 100);
-                }
-                finalStopLoss = Math.round(finalStopLoss * 10000) / 10000;
-                console.log(`[STOP LOSS] Applied default ${stopLossPercent}% stop loss for ${side} position: $${finalStopLoss}`);
-              }
-            }
-          } else if (stopLossType === 'points') {
-            finalStopLoss = this.calculateDefaultStopLossFromSettings({
-              symbol, side, entry_price: entryPrice, quantity,
-              instrument_type: instrumentType, underlying_asset: finalUnderlyingAsset || underlyingAsset
-            }, userSettings);
-          } else if (stopLossType === 'dollar' && userSettings?.default_stop_loss_dollars > 0 && quantity > 0) {
-            // Dollar-based stop loss: fixed risk per trade (e.g., $100 per trade)
-            // Uses same multipliers as calculatePnL: stocks 1, options contractSize (100), futures pointValue
-            const stopLossDollars = parseFloat(userSettings.default_stop_loss_dollars);
-            const pointValueForSl = instrumentType === 'future' ? (finalPointValue || pointValue) : null;
-            const priceMove = this.getDollarStopLossPriceMove(stopLossDollars, quantity, instrumentType, contractSize || null, pointValueForSl);
-            if (priceMove != null) {
-              if (side === 'long' || side === 'buy') {
-                finalStopLoss = entryPrice - priceMove;
-              } else if (side === 'short' || side === 'sell') {
-                finalStopLoss = entryPrice + priceMove;
-              }
-              finalStopLoss = Math.round(finalStopLoss * 10000) / 10000;
-              console.log(`[STOP LOSS] Applied default $${stopLossDollars} stop loss for ${side} ${instrumentType} (qty ${quantity}): $${finalStopLoss}`);
-            }
-          } else if (userSettings?.default_stop_loss_percent && userSettings.default_stop_loss_percent > 0) {
-            // Default percentage-based stop loss
-            const stopLossPercent = parseFloat(userSettings.default_stop_loss_percent);
-
-            // Calculate stop loss price based on entry price and side
-            // For long positions: entry price - (entry price * stop loss %)
-            // For short positions: entry price + (entry price * stop loss %)
-            if (side === 'long' || side === 'buy') {
-              finalStopLoss = entryPrice * (1 - stopLossPercent / 100);
-            } else if (side === 'short' || side === 'sell') {
-              finalStopLoss = entryPrice * (1 + stopLossPercent / 100);
-            }
-
-            // Round to 2 decimal places for stocks, 4 for precise pricing
-            finalStopLoss = Math.round(finalStopLoss * 10000) / 10000;
-
-            console.log(`[STOP LOSS] Applied default ${stopLossPercent}% stop loss for ${side} position: $${finalStopLoss}`);
-          } else {
-            console.log(`[DEFAULTS] No default stop loss applied: stopLossType=${stopLossType}, default_stop_loss_percent=${userSettings?.default_stop_loss_percent}`);
-          }
+          finalStopLoss = await this.resolveDefaultStop({
+            symbol, side, entry_price: entryPrice, entry_time: finalEntryTime, quantity,
+            instrument_type: instrumentType, underlying_asset: finalUnderlyingAsset || underlyingAsset,
+            point_value: finalPointValue || pointValue, contract_size: contractSize
+          }, userSettings, userId);
         }
 
         if (!stopLoss && finalStopLoss != null && !this.isValidStopForEntry(finalStopLoss, entryPrice, side)) {
@@ -703,18 +623,18 @@ class Trade {
     const values = [
       userId, symbol.toUpperCase(), finalTradeDate, finalEntryTime, cleanExitTime,
       roundToDbPrecision(computedEntryPrice), roundToDbPrecision(computedExitPrice),
-      roundToDbPrecision(computedQuantity), side,
+      normalizePositionQuantity(computedQuantity), side,
       roundToDbPrecision(computedCommission) || 0, roundToDbPrecision(entryCommission) || 0, roundToDbPrecision(exitCommission) || 0,
       roundToDbPrecision(computedFees) || 0, roundToDbPrecision(pnl), roundToDbPrecision(pnlPercent), notes, isPublic || false,
       broker, finalStrategy, setup, tags || [], JSON.stringify(annotatedExecutions),
-      roundToDbPrecision(excursion_values.mae ?? mae), roundToDbPrecision(excursion_values.mfe ?? mfe), confidence || 5,
+      roundToDbPrecision(excursion_values.mae ?? mae), roundToDbPrecision(excursion_values.mfe ?? mfe), confidence ?? null,
       strategyConfidence, classificationMethod, JSON.stringify(classificationMetadata), manualOverride,
       JSON.stringify(newsData.newsEvents || []), newsData.hasNews || false, newsData.sentiment, newsData.checkedAt,
       instrumentType || 'stock', roundToDbPrecision(finalStrikePrice), cleanExpirationDate, finalOptionType,
       contractSize || (instrumentType === 'option' ? 100 : null), normalizeUnderlyingSymbol(finalUnderlyingSymbol),
       contractMonth || null, contractYear || null, roundToDbPrecision(finalTickSize), roundToDbPrecision(finalPointValue), finalUnderlyingAsset || null,
       importId || null,
-      String(finalOriginalCurrency).toUpperCase(), roundToDbPrecision(finalExchangeRate) || 1.0,
+      String(finalOriginalCurrency).toUpperCase(), roundToDbPrecision(finalExchangeRate, 10) || 1.0,
       roundToDbPrecision(originalEntryPriceCurrency ?? original_entry_price_currency),
       roundToDbPrecision(originalExitPriceCurrency ?? original_exit_price_currency),
       roundToDbPrecision(originalPnlCurrency ?? original_pnl_currency),
@@ -742,7 +662,7 @@ class Trade {
         exit_time: cleanExitTime,
         entry_price: roundToDbPrecision(computedEntryPrice),
         exit_price: roundToDbPrecision(computedExitPrice),
-        quantity: roundToDbPrecision(computedQuantity),
+        quantity: normalizePositionQuantity(computedQuantity),
         side,
         commission: roundToDbPrecision(computedCommission) || 0,
         fees: roundToDbPrecision(computedFees) || 0,
@@ -761,7 +681,7 @@ class Trade {
       if (result.duplicate) return result;
       createdTrade = result.trade;
     } else {
-      const result = await db.query(query, values);
+      const result = await (options.client ?? db).query(query, values);
       createdTrade = result.rows[0];
     }
 
@@ -773,73 +693,78 @@ class Trade {
       console.log(`[TRADE CREATE] Trade ${createdTrade.id}: conid=${conid} (saved for IBKR position matching)`);
     }
     
-    // Check enrichment cache for existing data
-    let appliedCachedData = false;
-    if (!manualOverride && options.skipApiCalls) {
-      try {
-        const enrichmentCacheService = require('../services/enrichmentCacheService');
-        appliedCachedData = await enrichmentCacheService.applyEnrichmentDataToTrade(
-          createdTrade.id,
-          symbol.toUpperCase(),
-          finalEntryTime,
-          new Date(finalEntryTime).toTimeString().substring(0, 8) // Convert to HH:MM:SS format
-        );
-        
-        if (appliedCachedData) {
-          console.log(`Applied cached enrichment data to trade ${createdTrade.id}`);
+    // Cache writes and jobs use other connections. They must only see committed trades.
+    const enrich = async () => {
+      // Check enrichment cache for existing data
+      let appliedCachedData = false;
+      if (!manualOverride && options.skipApiCalls) {
+        try {
+          const enrichmentCacheService = require('../services/enrichmentCacheService');
+          appliedCachedData = await enrichmentCacheService.applyEnrichmentDataToTrade(
+            createdTrade.id,
+            symbol.toUpperCase(),
+            finalEntryTime,
+            new Date(finalEntryTime).toTimeString().substring(0, 8) // Convert to HH:MM:SS format
+          );
+
+          if (appliedCachedData) {
+            console.log(`Applied cached enrichment data to trade ${createdTrade.id}`);
+          }
+        } catch (cacheError) {
+          console.warn(`Failed to check enrichment cache for trade ${createdTrade.id}:`, cacheError.message);
         }
-      } catch (cacheError) {
-        console.warn(`Failed to check enrichment cache for trade ${createdTrade.id}:`, cacheError.message);
       }
-    }
-    
-    // Check if trade needs any enrichment (only if no cached data was applied)
-    const needsEnrichment = (!appliedCachedData && shouldQueueClassification) || 
-                           (symbol && symbol.match(/^[A-Z0-9]{8}[0-9]$/)); // CUSIP pattern
-    
-    // Queue strategy classification job if needed
-    if (shouldQueueClassification) {
-      try {
-        const jobQueue = require('../utils/jobQueue');
-        await jobQueue.addJob(
-          'strategy_classification',
-          {
-            tradeId: createdTrade.id,
-            symbol: symbol.toUpperCase(),
-            entry_time: finalEntryTime,
-            exit_time: cleanExitTime,
-            entry_price: entryPrice,
-            exit_price: cleanExitPrice,
-            quantity,
-            side,
-            pnl,
-            hold_time_minutes: cleanExitTime ? 
-              (new Date(cleanExitTime) - new Date(finalEntryTime)) / (1000 * 60) : null
-          },
-          3, // Medium priority
-          userId
-        );
-        console.log(`Queued strategy classification job for trade ${createdTrade.id}`);
-      } catch (error) {
-        console.warn(`Failed to queue strategy classification for trade ${createdTrade.id}:`, error.message);
+
+      // Check if trade needs any enrichment (only if no cached data was applied)
+      const needsEnrichment = (!appliedCachedData && shouldQueueClassification) ||
+                             (symbol && symbol.match(/^[A-Z0-9]{8}[0-9]$/)); // CUSIP pattern
+
+      // Queue strategy classification job if needed
+      if (shouldQueueClassification) {
+        try {
+          const jobQueue = require('../utils/jobQueue');
+          await jobQueue.addJob(
+            'strategy_classification',
+            {
+              tradeId: createdTrade.id,
+              symbol: symbol.toUpperCase(),
+              entry_time: finalEntryTime,
+              exit_time: cleanExitTime,
+              entry_price: entryPrice,
+              exit_price: cleanExitPrice,
+              quantity,
+              side,
+              pnl,
+              hold_time_minutes: cleanExitTime ?
+                (new Date(cleanExitTime) - new Date(finalEntryTime)) / (1000 * 60) : null
+            },
+            3, // Medium priority
+            userId
+          );
+          console.log(`Queued strategy classification job for trade ${createdTrade.id}`);
+        } catch (error) {
+          console.warn(`Failed to queue strategy classification for trade ${createdTrade.id}:`, error.message);
+        }
       }
-    }
-    
-    // If no enrichment is needed, mark as completed immediately
-    if (!needsEnrichment) {
-      try {
-        await db.query(`
-          UPDATE trades 
-          SET enrichment_status = 'completed', 
-              enrichment_completed_at = CURRENT_TIMESTAMP
-          WHERE id = $1
-        `, [createdTrade.id]);
-        console.log(`Trade ${createdTrade.id} marked as enrichment completed (no enrichment needed)`);
-      } catch (error) {
-        console.warn(`Failed to update enrichment status for trade ${createdTrade.id}:`, error.message);
+
+      // If no enrichment is needed, mark as completed immediately
+      if (!needsEnrichment) {
+        try {
+          await db.query(`
+            UPDATE trades
+            SET enrichment_status = 'completed',
+                enrichment_completed_at = CURRENT_TIMESTAMP
+            WHERE id = $1
+          `, [createdTrade.id]);
+          console.log(`Trade ${createdTrade.id} marked as enrichment completed (no enrichment needed)`);
+        } catch (error) {
+          console.warn(`Failed to update enrichment status for trade ${createdTrade.id}:`, error.message);
+        }
       }
-    }
-    
+    };
+    if (options.after_commit) options.after_commit.push(enrich);
+    else await enrich();
+
     // Check for new achievements (async, don't wait for completion)
     if (!options.skipAchievements) {
       AchievementService.checkAndAwardAchievements(userId).catch(error => {
@@ -933,7 +858,7 @@ class Trade {
     const values = [
       userId, symbol.toUpperCase(), side,
       notes || null, broker || null, strategy || null, setup || null, tags || [],
-      confidence || 5, instrumentType || 'stock',
+      confidence ?? null, instrumentType || 'stock',
       roundToDbPrecision(strikePrice), cleanExpirationDate, optionType || null,
       contractSize || (instrumentType === 'option' ? 100 : null), normalizeUnderlyingSymbol(underlyingSymbol),
       contractMonth || null, contractYear || null, roundToDbPrecision(finalTickSize),
@@ -997,15 +922,15 @@ class Trade {
       }
 
       // Validate: exit quantity cannot exceed entry quantity
-      const totalEntryQty = entryFills.reduce((sum, e) => sum + parseFloat(e.quantity), 0);
+      const totalEntryQty = entryFills.reduce((sum, e) => addQuantity(sum, e.quantity), 0);
       const existingExitFills = executions.filter(e => {
         const eAction = e.action;
         return (trade.side === 'long' && eAction === 'sell') ||
                (trade.side === 'short' && eAction === 'buy');
       });
-      const totalExitQty = existingExitFills.reduce((sum, e) => sum + parseFloat(e.quantity), 0);
+      const totalExitQty = existingExitFills.reduce((sum, e) => addQuantity(sum, e.quantity), 0);
 
-      if (roundToDbPrecision(totalExitQty + Number(quantity)) > roundToDbPrecision(totalEntryQty)) {
+      if (addQuantity(totalExitQty, quantity) > totalEntryQty) {
         const error = new Error(`Exit quantity (${totalExitQty + Number(quantity)}) would exceed entry quantity (${totalEntryQty})`);
         error.status = 400;
         throw error;
@@ -1079,7 +1004,7 @@ class Trade {
       JSON.stringify(annotated),
       roundToDbPrecision(aggregates.entry_price),
       roundToDbPrecision(aggregates.exit_price),
-      roundToDbPrecision(aggregates.quantity),
+      normalizePositionQuantity(aggregates.quantity),
       aggregates.entry_time,
       aggregates.exit_time,
       aggregates.trade_date,
@@ -1220,10 +1145,10 @@ class Trade {
     const query = `
       SELECT 
         rt.*,
-        array_agg(t.*) FILTER (WHERE t.id IS NOT NULL) as executions,
+        json_agg(t ORDER BY t.entry_time, t.id) FILTER (WHERE t.id IS NOT NULL) as executions,
         COUNT(t.id) as execution_count
       FROM round_trip_trades rt
-      LEFT JOIN trades t ON rt.id = t.round_trip_id
+      LEFT JOIN trades t ON rt.id = t.round_trip_id AND t.user_id = rt.user_id
       WHERE rt.id = $1 AND rt.user_id = $2
       GROUP BY rt.id
     `;
@@ -1237,15 +1162,15 @@ class Trade {
       id: row.id,
       symbol: row.symbol,
       trade_date: row.entry_time ? new Date(row.entry_time).toISOString().split('T')[0] : null,
-      pnl: parseFloat(row.total_pnl) || 0,
-      pnl_percent: parseFloat(row.pnl_percent) || 0,
+      pnl: row.total_pnl == null ? null : Number(row.total_pnl),
+      pnl_percent: row.pnl_percent == null ? null : Number(row.pnl_percent),
       commission: parseFloat(row.total_commission) || 0,
       fees: parseFloat(row.total_fees) || 0,
       execution_count: parseInt(row.execution_count) || 0,
       entry_time: row.entry_time,
       exit_time: row.exit_time,
-      entry_price: parseFloat(row.entry_price) || 0,
-      exit_price: parseFloat(row.exit_price) || 0,
+      entry_price: row.entry_price == null ? null : Number(row.entry_price),
+      exit_price: row.exit_price == null ? null : Number(row.exit_price),
       quantity: parseFloat(row.total_quantity) || 0,
       side: row.side,
       strategy: row.strategy || '',
@@ -1291,6 +1216,8 @@ class Trade {
         t.id,
         t.symbol,
         t.side,
+        t.underlying_asset,
+        t.account_identifier,
         t.quantity,
         t.entry_price,
         t.executions,
@@ -1358,7 +1285,7 @@ class Trade {
     }
 
     // First get the current trade data for calculations
-    const currentTrade = await this.findById(id, userId);
+    const currentTrade = options.split_source ?? await this.findById(id, userId);
     if (!currentTrade) return null;
 
     // Auto-set point value and underlying asset for futures trades if not provided
@@ -1464,7 +1391,7 @@ class Trade {
     const needsTakeProfitDefault = (updates.takeProfit === null || updates.takeProfit === undefined) && !currentTrade.take_profit;
     const quantityForDefaults = updates.quantity ?? currentTrade.quantity;
 
-    if ((needsStopLossDefault || needsTakeProfitDefault) && entryPrice) {
+    if (!options.split_source && (needsStopLossDefault || needsTakeProfitDefault) && entryPrice) {
       try {
         const User = require('./User');
         const userSettings = await User.getSettings(userId);
@@ -1474,97 +1401,14 @@ class Trade {
 
         // Apply default stop loss if not provided
         if (needsStopLossDefault) {
-          const stopLossType = userSettings?.default_stop_loss_type || 'percent';
-          console.log(`[DEFAULTS UPDATE] Applying default stop loss, type=${stopLossType}`);
-
-          if (stopLossType === 'lod') {
-            // Use Low of Day for long positions, High of Day for short positions
-            try {
-              if (side === 'long' || side === 'buy') {
-                const lod = await this.getLowOfDayAtEntry(symbol, entryTime, userId);
-                if (lod !== null && lod !== undefined) {
-                  updates.stopLoss = lod;
-                  if (updates.stopLoss >= entryPrice) {
-                    console.warn(`[STOP LOSS UPDATE] LoD (${updates.stopLoss}) is not below entry price (${entryPrice}), using entry price - 0.01`);
-                    updates.stopLoss = entryPrice - 0.01;
-                  }
-                  console.log(`[STOP LOSS UPDATE] Applied Low of Day stop loss for ${side} position: $${updates.stopLoss}`);
-                } else {
-                  console.warn(`[STOP LOSS UPDATE] LoD unavailable, falling back to percentage`);
-                  if (userSettings?.default_stop_loss_percent && userSettings.default_stop_loss_percent > 0) {
-                    const stopLossPercent = parseFloat(userSettings.default_stop_loss_percent);
-                    updates.stopLoss = entryPrice * (1 - stopLossPercent / 100);
-                    updates.stopLoss = Math.round(updates.stopLoss * 10000) / 10000;
-                    console.log(`[STOP LOSS UPDATE] Applied ${stopLossPercent}% stop loss for ${side} position: $${updates.stopLoss}`);
-                  }
-                }
-              } else {
-                const hod = await this.getHighOfDayAtEntry(symbol, entryTime, userId);
-                if (hod !== null && hod !== undefined) {
-                  updates.stopLoss = hod;
-                  if (updates.stopLoss <= entryPrice) {
-                    console.warn(`[STOP LOSS UPDATE] HoD (${updates.stopLoss}) is not above entry price (${entryPrice}), using entry price + 0.01`);
-                    updates.stopLoss = entryPrice + 0.01;
-                  }
-                  console.log(`[STOP LOSS UPDATE] Applied High of Day stop loss for ${side} position: $${updates.stopLoss}`);
-                } else {
-                  console.warn(`[STOP LOSS UPDATE] HoD unavailable, falling back to percentage`);
-                  if (userSettings?.default_stop_loss_percent && userSettings.default_stop_loss_percent > 0) {
-                    const stopLossPercent = parseFloat(userSettings.default_stop_loss_percent);
-                    updates.stopLoss = entryPrice * (1 + stopLossPercent / 100);
-                    updates.stopLoss = Math.round(updates.stopLoss * 10000) / 10000;
-                    console.log(`[STOP LOSS UPDATE] Applied ${stopLossPercent}% stop loss for ${side} position: $${updates.stopLoss}`);
-                  }
-                }
-              }
-            } catch (lodError) {
-              console.warn(`[STOP LOSS UPDATE] Error fetching LoD/HoD: ${lodError.message}`);
-              if (userSettings?.default_stop_loss_percent && userSettings.default_stop_loss_percent > 0) {
-                const stopLossPercent = parseFloat(userSettings.default_stop_loss_percent);
-                if (side === 'long' || side === 'buy') {
-                  updates.stopLoss = entryPrice * (1 - stopLossPercent / 100);
-                } else {
-                  updates.stopLoss = entryPrice * (1 + stopLossPercent / 100);
-                }
-                updates.stopLoss = Math.round(updates.stopLoss * 10000) / 10000;
-                console.log(`[STOP LOSS UPDATE] Applied fallback ${stopLossPercent}% stop loss: $${updates.stopLoss}`);
-              }
-            }
-          } else if (stopLossType === 'points') {
-            updates.stopLoss = this.calculateDefaultStopLossFromSettings({
-              symbol, side, entry_price: entryPrice, quantity: quantityForDefaults,
-              instrument_type: updates.instrumentType ?? currentTrade.instrument_type,
-              underlying_asset: updates.underlyingAsset ?? currentTrade.underlying_asset
-            }, userSettings);
-          } else if (stopLossType === 'dollar' && userSettings?.default_stop_loss_dollars > 0 && quantityForDefaults > 0) {
-            // Dollar-based stop loss (same multipliers as calculatePnL for options/futures)
-            const stopLossDollars = parseFloat(userSettings.default_stop_loss_dollars);
-            const instrumentTypeUpdate = updates.instrumentType ?? currentTrade.instrument_type ?? 'stock';
-            const contractSizeUpdate = updates.contractSize !== undefined ? updates.contractSize : currentTrade.contract_size;
-            const pointValueUpdate = updates.pointValue !== undefined ? updates.pointValue : currentTrade.point_value;
-            const priceMove = this.getDollarStopLossPriceMove(stopLossDollars, quantityForDefaults, instrumentTypeUpdate, contractSizeUpdate, pointValueUpdate);
-            if (priceMove != null) {
-              if (side === 'long' || side === 'buy') {
-                updates.stopLoss = entryPrice - priceMove;
-              } else {
-                updates.stopLoss = entryPrice + priceMove;
-              }
-              updates.stopLoss = Math.round(updates.stopLoss * 10000) / 10000;
-              console.log(`[STOP LOSS UPDATE] Applied $${stopLossDollars} stop loss for ${side} ${instrumentTypeUpdate}: $${updates.stopLoss}`);
-            }
-          } else if (userSettings?.default_stop_loss_percent && userSettings.default_stop_loss_percent > 0) {
-            // Percentage-based stop loss
-            const stopLossPercent = parseFloat(userSettings.default_stop_loss_percent);
-            if (side === 'long' || side === 'buy') {
-              updates.stopLoss = entryPrice * (1 - stopLossPercent / 100);
-            } else {
-              updates.stopLoss = entryPrice * (1 + stopLossPercent / 100);
-            }
-            updates.stopLoss = Math.round(updates.stopLoss * 10000) / 10000;
-            console.log(`[STOP LOSS UPDATE] Applied ${stopLossPercent}% stop loss for ${side} position: $${updates.stopLoss}`);
-          } else {
-            console.log(`[DEFAULTS UPDATE] No default stop loss configured`);
-          }
+          const stop = await this.resolveDefaultStop({
+            symbol, side, entry_price: entryPrice, entry_time: entryTime, quantity: quantityForDefaults,
+            instrument_type: updates.instrumentType ?? currentTrade.instrument_type,
+            underlying_asset: updates.underlyingAsset ?? currentTrade.underlying_asset,
+            point_value: updates.pointValue ?? currentTrade.point_value,
+            contract_size: updates.contractSize ?? currentTrade.contract_size
+          }, userSettings, userId);
+          if (stop != null) updates.stopLoss = stop;
         }
 
         if (needsStopLossDefault && updates.stopLoss != null &&
@@ -1674,7 +1518,7 @@ class Trade {
 
         if (typeof classification === 'object') {
           updates.strategy = classification.strategy;
-          updates.strategyConfidence = Math.round((classification.confidence || 0.5) * 100);
+          updates.strategyConfidence = Math.round((classification.confidence ?? 0.5) * 100);
           updates.classificationMethod = classification.method || (updatedTrade.exit_time ? 'technical_analysis' : 'time_based_partial');
           updates.classificationMetadata = {
             signals: classification.signals || [],
@@ -1836,7 +1680,7 @@ class Trade {
       if (!engineExecs.length && currentTrade.exit_price != null) {
         throw new AppError(400, { error: 'Supply the missing entry and executions before changing this trade.' });
       }
-      const updateTz = await getUserTimezone(userId);
+      const updateTz = options.split_source?.timezone ?? await getUserTimezone(userId);
       const engineResult = computeTradePnl({
         side,
         instrumentType,
@@ -1962,9 +1806,6 @@ class Trade {
     // R-Multiple = Profit / Risk (where Risk = distance from entry to stop loss)
     // Check executions for stopLoss values (use executionsToSet since updates.executions was deleted above)
     const executionsForRCalc = executionsToSet || currentTrade.executions || [];
-    const hasExecutionStopLoss = executionsForRCalc.length > 0 &&
-      executionsForRCalc.some(ex => ex.stopLoss !== null && ex.stopLoss !== undefined);
-
     if (updates.entryPrice !== undefined || updates.exitPrice !== undefined ||
         updates.stopLoss !== undefined || updates.side || executionsToSet !== null ||
         updates.quantity !== undefined || updates.commission !== undefined ||
@@ -1983,27 +1824,13 @@ class Trade {
       const pointValue = updates.pointValue !== undefined ? updates.pointValue : currentTrade.point_value;
       const underlyingAsset = updates.underlyingAsset !== undefined ? updates.underlyingAsset : currentTrade.underlying_asset;
 
-      // If stopLoss is in executions, calculate weighted average
-      if (!stopLoss && hasExecutionStopLoss) {
-        // For grouped executions with entry/exit prices, use weighted average
-        const executionsWithStopLoss = executionsForRCalc.filter(ex => ex.stopLoss);
-        if (executionsWithStopLoss.length > 0) {
-          // Calculate weighted average entry price and stop loss from executions
-          const totalQty = executionsWithStopLoss.reduce((sum, ex) => sum + (ex.quantity || 0), 0);
-          if (totalQty > 0) {
-            const weightedEntry = executionsWithStopLoss.reduce((sum, ex) =>
-              sum + ((ex.entryPrice || 0) * (ex.quantity || 0)), 0) / totalQty;
-            const weightedStopLoss = executionsWithStopLoss.reduce((sum, ex) =>
-              sum + ((ex.stopLoss || 0) * (ex.quantity || 0)), 0) / totalQty;
-            const weightedExit = executionsWithStopLoss.reduce((sum, ex) =>
-              sum + ((ex.exitPrice || 0) * (ex.quantity || 0)), 0) / totalQty;
-
-            entryPrice = weightedEntry;
-            stopLoss = weightedStopLoss;
-            exitPrice = weightedExit || exitPrice;
-
-            console.log('[R-MULTIPLE] Using weighted averages from executions:', { entryPrice, stopLoss, exitPrice });
-          }
+      if (!stopLoss && Array.isArray(executionsForRCalc)) {
+        const weighted = this.weightedExecutionStops(executionsForRCalc);
+        if (weighted) {
+          entryPrice = weighted.entry_price;
+          stopLoss = weighted.stop_loss;
+          // An open trade must stay open even if some legs have closed.
+          if (exitPrice != null) exitPrice = weighted.exit_price ?? exitPrice;
         }
       }
 
@@ -2055,7 +1882,7 @@ class Trade {
       }
     }
 
-    const result = await db.query(query, values);
+    const result = await (options.client ?? db).query(query, values);
     const updatedTrade = result.rows[0];
 
     const optionGroupingFields = [
@@ -2096,7 +1923,7 @@ class Trade {
     try {
       // Run both deletes in a single transaction on one dedicated client so
       // the trade and its associated jobs are removed together.
-      const deletedTrade = await db.withTransaction(async (client) => {
+      const deleteWithClient = async (client) => {
         // Sync reconciliation removes rows the broker no longer reports;
         // those must not become exclusions that block a future import.
         if (!options.skipExclusion) {
@@ -2133,7 +1960,10 @@ class Trade {
         }
 
         return result.rows[0];
-      });
+      };
+      const deletedTrade = options.client
+        ? await deleteWithClient(options.client)
+        : await db.withTransaction(deleteWithClient);
 
       console.log(`Successfully deleted trade ${id} and its associated jobs`);
       if (!options.skipOptionGrouping) {
@@ -2261,7 +2091,36 @@ class Trade {
     return result.rows;
   }
 
-  static calculatePnL(entryPrice, exitPrice, quantity, side, commission = 0, fees = 0, instrumentType = 'stock', contractSize = 1, pointValue = null) {
+  static weightedExecutionStops(executions) {
+    let quantity = 0;
+    let entry_total = 0;
+    let stop_total = 0;
+    let exit_total = 0;
+    let closed = 0;
+    for (const leg of executions) {
+      if (!leg) continue;
+      const size = Math.abs(normalizePositionQuantity(leg.quantity));
+      const entry = parseFloat(leg.entry_price ?? leg.entryPrice ?? leg.price);
+      const stop = parseFloat(leg.stop_loss ?? leg.stopLoss);
+      if (!size || !Number.isFinite(entry) || !(stop > 0)) continue;
+      quantity = addQuantity(quantity, size);
+      entry_total += entry * size;
+      stop_total += stop * size;
+      const exit = parseFloat(leg.exit_price ?? leg.exitPrice);
+      if (Number.isFinite(exit)) {
+        exit_total += exit * size;
+        closed = addQuantity(closed, size);
+      }
+    }
+    if (!quantity) return null;
+    return {
+      entry_price: entry_total / quantity,
+      stop_loss: stop_total / quantity,
+      exit_price: closed === quantity ? exit_total / quantity : null
+    };
+  }
+
+  static calculatePnL(entryPrice, exitPrice, quantity, side, commission = 0, fees = 0, instrumentType = 'stock', contractSize = null, pointValue = null) {
     // Note: exitPrice === 0 is valid for expired worthless options, so use explicit null checks
     if (exitPrice == null || entryPrice == null || quantity <= 0) return null;
 
@@ -2595,7 +2454,7 @@ class Trade {
       if (instrumentType === 'future') {
         const parsedPointValue = parseFloat(pointValue);
         if (!isFinite(parsedPointValue) || parsedPointValue <= 0) {
-          const underlying = trade.underlying_asset || trade.underlyingAsset || extractUnderlyingFromFuturesSymbol(trade.symbol);
+          const underlying = trade.underlying_asset || trade.underlyingAsset || resolveFuturesRoot(trade.symbol);
           pointValue = getFuturesPointValue(underlying);
         }
       }
@@ -2619,9 +2478,34 @@ class Trade {
       : null;
   }
 
+  // Create and update share the same numeric rules as stop synchronization.
+  // Only the day-extreme mode needs a quote at the time of entry.
+  static async resolveDefaultStop(trade, settings, userId) {
+    const type = this.getSettingValue(settings, 'default_stop_loss_type', 'defaultStopLossType');
+    if (type !== 'lod') return this.calculateDefaultStopLossFromSettings(trade, settings);
+
+    const { symbol, entry_time, side } = trade;
+    const entry = Number(trade.entry_price);
+    const long = side === 'long' || side === 'buy';
+    if (!long && side !== 'short' && side !== 'sell') return null;
+    try {
+      const price = long
+        ? await this.getLowOfDayAtEntry(symbol, entry_time, userId)
+        : await this.getHighOfDayAtEntry(symbol, entry_time, userId);
+      if (Number.isFinite(Number(price)) && Number(price) > 0) {
+        const stop = this.isValidStopForEntry(price, entry, side)
+          ? Number(price) : Math.round((entry + (long ? -0.01 : 0.01)) * 10000) / 10000;
+        return this.isValidStopForEntry(stop, entry, side) ? stop : null;
+      }
+    } catch (error) {
+      console.warn(`[STOP LOSS] Day extreme unavailable for ${symbol}: ${error.message}`);
+    }
+    return this.calculateDefaultStopLossFromSettings(trade, { ...settings, default_stop_loss_type: 'percent' });
+  }
+
   static calculateDefaultStopLossFromSettings(trade, settings) {
     const stopLossType = this.getSettingValue(settings, 'default_stop_loss_type', 'defaultStopLossType') || 'percent';
-    const entryPrice = parseFloat(trade.entry_price);
+    const entryPrice = parseFloat(trade.entry_price ?? trade.entryPrice);
     const quantity = parseFloat(trade.quantity);
     const side = trade.side;
 
@@ -2659,14 +2543,12 @@ class Trade {
       const instrumentType = normalizeInstrumentType(trade.instrument_type || trade.instrumentType || 'stock', trade.symbol);
 
       // Resolve the futures point value the same way calculateRiskAmount does;
-      // getDollarStopLossPriceMove would otherwise fall back to 1 while the
-      // R calculation falls back to the symbol's real multiplier, placing the
-      // stop up to 50x too far from entry on rows with NULL point_value.
-      let pointValue = trade.point_value;
+      // the stored multiplier may be absent on imported contracts.
+      let pointValue = trade.point_value ?? trade.pointValue;
       if (instrumentType === 'future') {
         const parsedPointValue = parseFloat(pointValue);
         if (!isFinite(parsedPointValue) || parsedPointValue <= 0) {
-          const underlying = trade.underlying_asset || extractUnderlyingFromFuturesSymbol(trade.symbol);
+          const underlying = trade.underlying_asset || trade.underlyingAsset || resolveFuturesRoot(trade.symbol);
           pointValue = getFuturesPointValue(underlying);
         }
       }
@@ -2675,7 +2557,7 @@ class Trade {
         stopLossDollars,
         quantity,
         instrumentType,
-        trade.contract_size,
+        trade.contract_size ?? trade.contractSize,
         pointValue
       );
       if (priceMove == null) return null;
@@ -3097,30 +2979,20 @@ class Trade {
       if (!Array.isArray(executions) || executions.length === 0) continue;
 
       const side = String(trade.side || 'long').toLowerCase();
-      const entryPrice = parseFloat(trade.entry_price);
+      const entryPrice = parseFloat(trade.entry_price ?? trade.entryPrice);
       if (isNaN(entryPrice)) continue;
 
-      // Separate exit fills using case-insensitive action/side rules, as
-      // recalculateFromFills does.
-      const exitFills = executions.filter((e) => {
-        const rawAction = String(e?.action || '').trim();
-        const rawSide = String(e?.side || '').trim();
-        const act = (rawAction || rawSide).toLowerCase();
-        return (side === 'long' && act === 'sell') || (side === 'short' && (act === 'buy' || act === 'cover'));
-      });
-
-      // Must have at least 2 exit fills to be included
+      const exitFills = closingFills(executions, side);
       if (exitFills.length < 2) continue;
-
-      // Sort exit fills chronologically
-      exitFills.sort((a, b) => new Date(a.datetime) - new Date(b.datetime));
+      exitFills.sort((a, b) => a.time - b.time);
 
       // Determine tick size for classification
       const tickSize = parseFloat(trade.tick_size) || 0.01;
 
       // Calculate stop distance in points
       const stopLoss = parseFloat(trade.stop_loss);
-      const hasStopLoss = !isNaN(stopLoss) && stopLoss > 0;
+      const hasStopLoss = Number.isFinite(stopLoss) && stopLoss > 0 &&
+        (side === 'long' ? stopLoss < entryPrice : stopLoss > entryPrice);
       const slDistance = hasStopLoss ? Math.abs(entryPrice - stopLoss) : null;
 
       // Process each exit fill as a partial
@@ -3129,11 +3001,13 @@ class Trade {
         // pts from entry
         const pts = side === 'long' ? (exitPrice - entryPrice) : (entryPrice - exitPrice);
 
-        // Classify
+        // Compare at price precision so binary floating point noise at
+        // exactly one tick cannot turn a scratch into a winner or loss.
+        const tolerance = Number.EPSILON * Math.max(Math.abs(entryPrice), Math.abs(exitPrice), 1) * 2;
         let classification;
-        if (pts > tickSize) {
+        if (pts > tickSize + tolerance) {
           classification = 'profitable';
-        } else if (pts < -tickSize) {
+        } else if (pts < -tickSize - tolerance) {
           classification = 'loss';
         } else {
           classification = 'be_scratch';
@@ -3178,7 +3052,7 @@ class Trade {
     }
 
     // Find max partial index across all trades
-    const maxPartialIndex = Math.max(...filteredTradePartials.map(t => t.exitCount));
+    const maxPartialIndex = filteredTradePartials.reduce((max, t) => Math.max(max, t.exitCount), 0);
 
     // Aggregate metrics per partial index
     const partialResults = [];
@@ -3324,7 +3198,9 @@ class Trade {
 
     const timezone = (await getUserTimezone(userId)) || 'UTC';
     params.push(timezone);
-    const close_day = `COALESCE((exit_time AT TIME ZONE $${params.length})::date, trade_date)`;
+    const close_day = require('../utils/tradeDay').tradeDaySql('', `$${params.length}`);
+    // Grouped mode reads position_trades, whose trade_date column is the
+    // position's last local exit day (MAX(close_day)), not the entry date.
     const month_day = groupByPosition ? 'trade_date' : close_day;
     const whereBody = `
         WHERE user_id = $1
@@ -3646,99 +3522,71 @@ class Trade {
   }
 
   // Create a new round trip trade record
+  static roundTripMetrics({ entry_price, exit_price, exit_time, total_quantity, side, total_commission, total_fees }) {
+    const is_completed = Boolean(exit_time) && exit_price != null;
+    const total_pnl = is_completed
+      ? this.calculatePnL(entry_price, exit_price, total_quantity, side, total_commission, total_fees)
+      : null;
+    const pnl_percent = total_pnl == null
+      ? null
+      : this.calculatePnLPercent(entry_price, exit_price, side, total_pnl, total_quantity);
+    return { is_completed, total_pnl, pnl_percent };
+  }
+
   static async createRoundTrip(userId, roundTripData) {
     const {
       symbol, entry_time, exit_time, entry_price, exit_price,
       total_quantity, side, strategy, notes
     } = roundTripData;
 
-    // Calculate P&L and commission totals
-    const total_pnl = this.calculatePnL(entry_price, exit_price, total_quantity, side);
-    const pnl_percent = this.calculatePnLPercent(entry_price, exit_price, side);
-    const is_completed = !!exit_time && !!exit_price;
+    const { total_pnl, pnl_percent, is_completed } = this.roundTripMetrics(roundTripData);
 
     const query = `
       INSERT INTO round_trip_trades (
         user_id, symbol, entry_time, exit_time, entry_price, exit_price,
-        total_quantity, total_pnl, pnl_percent, side, strategy, notes, is_completed
+        total_quantity, total_pnl, pnl_percent, side, strategy, notes, is_completed, total_commission, total_fees
       )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
       RETURNING *
     `;
 
     const values = [
       userId, symbol.toUpperCase(), entry_time, exit_time, entry_price, exit_price,
-      total_quantity, total_pnl, pnl_percent, side, strategy, notes, is_completed
+      total_quantity, total_pnl, pnl_percent, side, strategy, notes, is_completed,
+      roundTripData.total_commission ?? 0, roundTripData.total_fees ?? 0
     ];
 
     const result = await db.query(query, values);
+    await require('../services/analyticsCache').invalidate(userId);
     return result.rows[0];
   }
 
   // Update a round trip trade record
   static async updateRoundTrip(roundTripId, userId, updates) {
-    const fields = [];
-    const values = [];
-    let paramCount = 1;
+    const allowed = ['exit_time', 'exit_price', 'total_quantity', 'strategy', 'notes'];
+    const changes = Object.fromEntries(allowed.filter(key => updates[key] !== undefined).map(key => [key, updates[key]]));
+    if (!Object.keys(changes).length) return null;
 
-    // Handle allowed updates
-    const allowedFields = [
-      'exit_time', 'exit_price', 'total_quantity', 'strategy', 'notes'
-    ];
-
-    allowedFields.forEach(field => {
-      if (updates[field] !== undefined) {
-        fields.push(`${field} = $${paramCount}`);
-        values.push(updates[field]);
-        paramCount++;
+    const updated = await db.withTransaction(async client => {
+      // Lock the current row so concurrent quantity and price edits cannot
+      // leave the stored return calculated from two different versions.
+      const params = [roundTripId, userId];
+      if (['exit_time', 'exit_price', 'total_quantity'].some(key => key in changes)) {
+        const { rows } = await client.query(
+          'SELECT * FROM round_trip_trades WHERE id = $1 AND user_id = $2 FOR UPDATE', params
+        );
+        if (!rows.length) return null;
+        Object.assign(changes, this.roundTripMetrics({ ...rows[0], ...changes }));
       }
+      const fields = Object.keys(changes).map((key, index) => `${key} = $${index + 3}`);
+      const result = await client.query(
+        `UPDATE round_trip_trades SET ${fields.join(', ')}, updated_at = NOW()
+         WHERE id = $1 AND user_id = $2 RETURNING *`, [...params, ...Object.values(changes)]
+      );
+      return result.rows[0];
     });
-
-    // Recalculate P&L if prices/quantity changed
-    if (updates.exit_price !== undefined || updates.total_quantity !== undefined) {
-      // Get current round trip data to calculate P&L
-      const currentData = await this.findRoundTripById(roundTripId, userId);
-      if (currentData) {
-        const entry_price = currentData.entry_price;
-        const exit_price = updates.exit_price !== undefined ? updates.exit_price : currentData.exit_price;
-        const quantity = updates.total_quantity !== undefined ? updates.total_quantity : currentData.quantity;
-        const side = currentData.side;
-
-        if (exit_price) {
-          const total_pnl = this.calculatePnL(entry_price, exit_price, quantity, side);
-          const pnl_percent = this.calculatePnLPercent(entry_price, exit_price, side);
-          
-          fields.push(`total_pnl = $${paramCount}`);
-          values.push(total_pnl);
-          paramCount++;
-          
-          fields.push(`pnl_percent = $${paramCount}`);
-          values.push(pnl_percent);
-          paramCount++;
-          
-          fields.push(`is_completed = $${paramCount}`);
-          values.push(true);
-          paramCount++;
-        }
-      }
-    }
-
-    if (fields.length === 0) {
-      return null; // No updates to apply
-    }
-
-    values.push(roundTripId);
-    values.push(userId);
-
-    const query = `
-      UPDATE round_trip_trades
-      SET ${fields.join(', ')}
-      WHERE id = $${paramCount} AND user_id = $${paramCount + 1}
-      RETURNING *
-    `;
-
-    const result = await db.query(query, values);
-    return result.rows[0];
+    if (updated) await require('../services/analyticsCache').invalidate(userId);
+    return updated;
   }
 
   // Link individual trades to a round trip
@@ -3902,7 +3750,7 @@ class Trade {
         DATE(rt.entry_time) as trade_date
       FROM round_trip_trades rt
       LEFT JOIN symbol_categories sc ON rt.symbol = sc.symbol
-      LEFT JOIN trades t ON rt.id = t.round_trip_id
+      LEFT JOIN trades t ON rt.id = t.round_trip_id AND t.user_id = rt.user_id
       ${whereClause}
       GROUP BY rt.id, sc.finnhub_industry
       ORDER BY rt.entry_time DESC
@@ -3917,15 +3765,15 @@ class Trade {
       id: row.id,
       symbol: row.symbol,
       trade_date: row.trade_date,
-      pnl: parseFloat(row.total_pnl) || 0,
-      pnl_percent: parseFloat(row.pnl_percent) || 0,
+      pnl: row.total_pnl == null ? null : Number(row.total_pnl),
+      pnl_percent: row.pnl_percent == null ? null : Number(row.pnl_percent),
       commission: parseFloat(row.total_commission) || 0,
       fees: parseFloat(row.total_fees) || 0,
       execution_count: parseInt(row.execution_count) || 0,
       entry_time: row.entry_time,
       exit_time: row.exit_time,
-      entry_price: parseFloat(row.entry_price) || 0,
-      exit_price: parseFloat(row.exit_price) || 0,
+      entry_price: row.entry_price == null ? null : Number(row.entry_price),
+      exit_price: row.exit_price == null ? null : Number(row.exit_price),
       quantity: parseFloat(row.total_quantity) || 0,
       side: row.side,
       strategy: row.strategy || '',
@@ -4065,7 +3913,8 @@ class Trade {
       const holdTimeMinutes = parseFloat(trade.hold_time_minutes || 0);
       const pnl = Math.abs(parseFloat(trade.pnl || 0));
       const quantity = parseFloat(trade.quantity || 0);
-      const value = quantity * parseFloat(trade.entry_price || 0);
+      const multiplier = require('../utils/excursionMetrics').resolveMultiplier(trade);
+      const value = Math.abs(quantity) * Number(trade.entry_price ?? trade.entryPrice ?? 0) * (multiplier ?? 0);
 
       // Fast path: Skip expensive API calls for small/simple trades
       // Only do full technical analysis for significant trades
@@ -4086,7 +3935,7 @@ class Trade {
       const symbol = trade.symbol;
       const entryTime = new Date(trade.entry_time);
       const exitTime = trade.exit_time ? new Date(trade.exit_time) : new Date();
-      const entryPrice = parseFloat(trade.entry_price);
+      const entryPrice = parseFloat(trade.entry_price ?? trade.entryPrice);
       const exitPrice = parseFloat(trade.exit_price);
 
       // Get price data around the trade period (minimal range for performance)
@@ -4271,10 +4120,11 @@ class Trade {
   static analyzeTradeCharacteristics({ trade, patterns, candles, technicalData, entryTimestamp, exitTimestamp, newsData = null }) {
     const holdTimeMinutes = parseFloat(trade.hold_time_minutes || 0);
     const pnl = parseFloat(trade.pnl || 0);
-    const entryPrice = parseFloat(trade.entry_price);
+    const entryPrice = parseFloat(trade.entry_price ?? trade.entryPrice);
     const exitPrice = parseFloat(trade.exit_price);
     const side = trade.side;
-    const priceMove = side === 'long' ? (exitPrice - entryPrice) / entryPrice : (entryPrice - exitPrice) / entryPrice;
+    const priceMove = entryPrice > 0 && Number.isFinite(exitPrice)
+      ? (side === 'long' ? 1 : -1) * (exitPrice - entryPrice) / entryPrice : null;
 
     let strategy = 'day_trading'; // Default
     let confidence = 0.5;
@@ -4380,7 +4230,7 @@ class Trade {
       }
       
       // Mixed sentiment might indicate uncertainty-driven mean reversion
-      if (newsData.sentiment === 'mixed' && Math.abs(priceMove) < 0.01) {
+      if (newsData.sentiment === 'mixed' && priceMove != null && Math.abs(priceMove) < 0.01) {
         strategy = 'news_uncertainty';
         confidence = Math.max(confidence, 0.7);
         signals.push('Mixed news sentiment led to range-bound trading');
@@ -4392,7 +4242,7 @@ class Trade {
       confidence: Math.round(confidence * 100) / 100,
       signals,
       holdTimeMinutes,
-      priceMove: Math.round(priceMove * 10000) / 100 // As percentage
+      priceMove: priceMove == null ? null : Math.round(priceMove * 10000) / 100 // As percentage
     };
   }
 
@@ -4680,269 +4530,49 @@ class Trade {
     }
   }
 
-  /**
-   * Get Low of Day "to the left" (LoD) at entry time for a symbol
-   * This is used for Qullamaggie-style swing trades where stop loss is set to the lowest price BEFORE entry
-   * The LoD is the minimum low from all candles STRICTLY BEFORE the entry candle
-   * @param {string} symbol - Stock symbol
-   * @param {Date|string} entryTime - Entry time of the trade
-   * @param {string} userId - User ID for API usage tracking
-   * @returns {Promise<number|null>} - Low of Day price before entry time, or null if unavailable
-   */
-  static async getLowOfDayAtEntry(symbol, entryTime, userId = null) {
-    try {
-      const finnhub = require('../utils/finnhub');
-      const priceFallbackManager = require('../utils/priceFallbackManager');
-
-      const entryDate = new Date(entryTime);
-
-      // Ensure entry time is valid
-      if (isNaN(entryDate.getTime())) {
-        console.warn(`[LoD] Invalid entry time: ${entryTime}`);
-        return null;
-      }
-
-      // Get the start of the trading day (4:00 AM ET for premarket)
-      const entryDateStr = entryDate.toISOString().split('T')[0];
-
-      // Calculate UTC offset for Eastern Time
-      const testUTC = new Date(`${entryDateStr}T12:00:00.000Z`);
-      const etParts = new Intl.DateTimeFormat('en-US', {
-        timeZone: 'America/New_York',
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit',
-        hour: '2-digit',
-        minute: '2-digit',
-        second: '2-digit',
-        hour12: false
-      }).formatToParts(testUTC);
-
-      const etHour = parseInt(etParts.find(p => p.type === 'hour').value);
-      const offsetHours = 12 - etHour;
-      const utcHour4amET = 4 + offsetHours;
-      const dayStart = new Date(`${entryDateStr}T${String(utcHour4amET).padStart(2, '0')}:00:00.000Z`);
-
-      const entryTimestamp = Math.floor(entryDate.getTime() / 1000);
-      const dayStartTimestamp = Math.floor(dayStart.getTime() / 1000);
-
-      // Calculate time available before entry (in minutes)
-      const minutesBeforeEntry = (entryTimestamp - dayStartTimestamp) / 60;
-
-      console.log(`[LoD] Entry time: ${entryDate.toISOString()}, Day start: ${dayStart.toISOString()}`);
-      console.log(`[LoD] Minutes of trading before entry: ${minutesBeforeEntry.toFixed(1)}`);
-
-      // If entry is within 1 minute of day start, we can't determine LoD "to the left"
-      if (minutesBeforeEntry < 1) {
-        console.warn(`[LoD] Entry time is less than 1 minute after day start, cannot determine LoD to the left`);
-        return null;
-      }
-
-      // Helper function to fetch candles with Finnhub->Schwab fallback
-      const fetchCandlesWithFallback = async (res, from, to) => {
-        // Use the fallback manager which handles 403 errors and routes to Schwab
-        const { data, source } = await priceFallbackManager.getCandlesWithFallback(
-          symbol,
-          res,
-          from,
-          to,
-          async (sym, resolution, fromTs, toTs) => {
-            return await finnhub.getStockCandles(sym, resolution, fromTs, toTs, userId);
-          },
-          finnhub.providerName || 'finnhub'
-        );
-
-        if (data && data.length > 0) {
-          console.log(`[LoD] Got ${data.length} candles for ${symbol} from ${source}`);
-        }
-        return data;
-      };
-
-      // Ensure entry time is after day start
-      if (entryTimestamp <= dayStartTimestamp) {
-        console.warn(`[LoD] Entry time is before market open, cannot determine LoD to the left`);
-        return null;
-      }
-
-      // Choose resolution based on time available before entry
-      // Use 1-minute candles if we have less than 30 minutes, otherwise 5-minute is sufficient
-      let resolution = minutesBeforeEntry < 30 ? '1' : '5';
-      console.log(`[LoD] Using ${resolution}-minute resolution based on ${minutesBeforeEntry.toFixed(1)} minutes before entry`);
-
-      // Fetch candles from start of day to entry time
-      let candles = await fetchCandlesWithFallback(resolution, dayStartTimestamp, entryTimestamp);
-
-      // If chosen resolution data is not available, try the other resolution
-      if (!candles || candles.length === 0) {
-        const fallbackResolution = resolution === '1' ? '5' : '1';
-        console.log(`[LoD] No ${resolution}-minute data available, trying ${fallbackResolution}-minute candles`);
-        candles = await fetchCandlesWithFallback(fallbackResolution, dayStartTimestamp, entryTimestamp);
-      }
-
-      // If still no data, cannot determine LoD to the left
-      if (!candles || candles.length === 0) {
-        console.warn(`[LoD] No intraday candle data available for ${symbol}`);
-        return null;
-      }
-
-      // CRITICAL: Filter candles to only include those STRICTLY BEFORE entry time
-      // This gives us "LoD to the left" - the lowest price before we entered the trade
-      const candlesBeforeEntry = candles.filter(c => c.time < entryTimestamp);
-
-      console.log(`[LoD] Filtering candles: ${candles.length} total, ${candlesBeforeEntry.length} strictly before entry`);
-
-      if (candlesBeforeEntry.length === 0) {
-        console.warn(`[LoD] No candles found before entry time for ${symbol}`);
-        return null;
-      }
-
-      // Find the minimum low price from candles BEFORE entry
-      const lows = candlesBeforeEntry.map(c => parseFloat(c.low)).filter(l => !isNaN(l));
-
-      if (lows.length === 0) {
-        console.warn(`[LoD] No valid low prices found for ${symbol}`);
-        return null;
-      }
-
-      const lod = Math.min(...lows);
-
-      // Log detailed info for debugging
-      const firstCandle = candlesBeforeEntry[0];
-      const lastCandle = candlesBeforeEntry[candlesBeforeEntry.length - 1];
-      console.log(`[LoD] Candle range: ${new Date(firstCandle.time * 1000).toISOString()} to ${new Date(lastCandle.time * 1000).toISOString()}`);
-      console.log(`[LoD] Low of Day "to the left" for ${symbol}: $${lod.toFixed(2)} (from ${candlesBeforeEntry.length} candles before entry)`);
-
-      return roundToDbPrecision(lod, 4);
-    } catch (error) {
-      console.warn(`[LoD] Error fetching Low of Day for ${symbol}: ${error.message}`);
-      return null;
-    }
+  static getLowOfDayAtEntry(symbol, entryTime, userId = null) {
+    return this.dayExtremeBeforeEntry(symbol, entryTime, userId, 'low');
   }
 
-  /**
-   * Get the High of Day (HoD) price "to the left" of entry time.
-   * Mirror of getLowOfDayAtEntry() but for short positions.
-   * The HoD is the maximum high from all candles STRICTLY BEFORE the entry candle
-   * @param {string} symbol - Stock symbol
-   * @param {Date|string} entryTime - Entry time of the trade
-   * @param {string} userId - User ID for API usage tracking
-   * @returns {Promise<number|null>} - High of Day price before entry time, or null if unavailable
-   */
-  static async getHighOfDayAtEntry(symbol, entryTime, userId = null) {
+  static getHighOfDayAtEntry(symbol, entryTime, userId = null) {
+    return this.dayExtremeBeforeEntry(symbol, entryTime, userId, 'high');
+  }
+
+  // Anchor the session at 04:00 Eastern, including after-hours entries
+  // which already fall on the next UTC date. Exclude unfinished candles.
+  static async dayExtremeBeforeEntry(symbol, entryTime, userId, field) {
+    const { getDateInTimezone, localToUTC } = require('../utils/timezone');
+    const feed = require('../utils/finnhub');
+    const fallback = require('../utils/priceFallbackManager');
+    const entry = Math.floor(new Date(entryTime).getTime() / 1000);
+    if (!Number.isFinite(entry)) return null;
+    const zone = 'America/New_York';
+    const day = getDateInTimezone(entryTime, zone, false);
+    const start = Date.parse(localToUTC(day + 'T04:00:00', zone)) / 1000;
+    const minutes = (entry - start) / 60;
+    if (minutes < 1) return null;
     try {
-      const finnhub = require('../utils/finnhub');
-      const priceFallbackManager = require('../utils/priceFallbackManager');
-
-      const entryDate = new Date(entryTime);
-
-      if (isNaN(entryDate.getTime())) {
-        console.warn(`[HoD] Invalid entry time: ${entryTime}`);
-        return null;
-      }
-
-      const entryDateStr = entryDate.toISOString().split('T')[0];
-
-      // Calculate UTC offset for Eastern Time
-      const testUTC = new Date(`${entryDateStr}T12:00:00.000Z`);
-      const etParts = new Intl.DateTimeFormat('en-US', {
-        timeZone: 'America/New_York',
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit',
-        hour: '2-digit',
-        minute: '2-digit',
-        second: '2-digit',
-        hour12: false
-      }).formatToParts(testUTC);
-
-      const etHour = parseInt(etParts.find(p => p.type === 'hour').value);
-      const offsetHours = 12 - etHour;
-      const utcHour4amET = 4 + offsetHours;
-      const dayStart = new Date(`${entryDateStr}T${String(utcHour4amET).padStart(2, '0')}:00:00.000Z`);
-
-      const entryTimestamp = Math.floor(entryDate.getTime() / 1000);
-      const dayStartTimestamp = Math.floor(dayStart.getTime() / 1000);
-
-      const minutesBeforeEntry = (entryTimestamp - dayStartTimestamp) / 60;
-
-      console.log(`[HoD] Entry time: ${entryDate.toISOString()}, Day start: ${dayStart.toISOString()}`);
-      console.log(`[HoD] Minutes of trading before entry: ${minutesBeforeEntry.toFixed(1)}`);
-
-      if (minutesBeforeEntry < 1) {
-        console.warn(`[HoD] Entry time is less than 1 minute after day start, cannot determine HoD to the left`);
-        return null;
-      }
-
-      const fetchCandlesWithFallback = async (res, from, to) => {
-        const { data, source } = await priceFallbackManager.getCandlesWithFallback(
-          symbol,
-          res,
-          from,
-          to,
-          async (sym, resolution, fromTs, toTs) => {
-            return await finnhub.getStockCandles(sym, resolution, fromTs, toTs, userId);
-          },
-          finnhub.providerName || 'finnhub'
+      for (const resolution of minutes < 30 ? ['1', '5'] : ['5', '1']) {
+        if (minutes < Number(resolution)) continue;
+        const { data } = await fallback.getCandlesWithFallback(
+          symbol, resolution, start, entry,
+          (sym, interval, from, to) => feed.getStockCandles(sym, interval, from, to, userId),
+          feed.providerName || 'finnhub'
         );
-
-        if (data && data.length > 0) {
-          console.log(`[HoD] Got ${data.length} candles for ${symbol} from ${source}`);
+        let extreme = null;
+        for (const candle of data || []) {
+          const time = Number(candle.time);
+          const price = Number(candle[field]);
+          if (!(time >= start && time + Number(resolution) * 60 <= entry)) continue;
+          if (!(price > 0) || !Number.isFinite(price)) continue;
+          if (extreme == null || (field === 'low' ? price < extreme : price > extreme)) extreme = price;
         }
-        return data;
-      };
-
-      if (entryTimestamp <= dayStartTimestamp) {
-        console.warn(`[HoD] Entry time is before market open, cannot determine HoD to the left`);
-        return null;
+        if (extreme != null) return roundToDbPrecision(extreme, 4);
       }
-
-      let resolution = minutesBeforeEntry < 30 ? '1' : '5';
-      console.log(`[HoD] Using ${resolution}-minute resolution based on ${minutesBeforeEntry.toFixed(1)} minutes before entry`);
-
-      let candles = await fetchCandlesWithFallback(resolution, dayStartTimestamp, entryTimestamp);
-
-      if (!candles || candles.length === 0) {
-        const fallbackResolution = resolution === '1' ? '5' : '1';
-        console.log(`[HoD] No ${resolution}-minute data available, trying ${fallbackResolution}-minute candles`);
-        candles = await fetchCandlesWithFallback(fallbackResolution, dayStartTimestamp, entryTimestamp);
-      }
-
-      if (!candles || candles.length === 0) {
-        console.warn(`[HoD] No intraday candle data available for ${symbol}`);
-        return null;
-      }
-
-      // CRITICAL: Filter candles to only include those STRICTLY BEFORE entry time
-      // This gives us "HoD to the left" - the highest price before we entered the trade
-      const candlesBeforeEntry = candles.filter(c => c.time < entryTimestamp);
-
-      console.log(`[HoD] Filtering candles: ${candles.length} total, ${candlesBeforeEntry.length} strictly before entry`);
-
-      if (candlesBeforeEntry.length === 0) {
-        console.warn(`[HoD] No candles found before entry time for ${symbol}`);
-        return null;
-      }
-
-      // Find the maximum high price from candles BEFORE entry
-      const highs = candlesBeforeEntry.map(c => parseFloat(c.high)).filter(h => !isNaN(h));
-
-      if (highs.length === 0) {
-        console.warn(`[HoD] No valid high prices found for ${symbol}`);
-        return null;
-      }
-
-      const hod = Math.max(...highs);
-
-      const firstCandle = candlesBeforeEntry[0];
-      const lastCandle = candlesBeforeEntry[candlesBeforeEntry.length - 1];
-      console.log(`[HoD] Candle range: ${new Date(firstCandle.time * 1000).toISOString()} to ${new Date(lastCandle.time * 1000).toISOString()}`);
-      console.log(`[HoD] High of Day "to the left" for ${symbol}: $${hod.toFixed(2)} (from ${candlesBeforeEntry.length} candles before entry)`);
-
-      return roundToDbPrecision(hod, 4);
     } catch (error) {
-      console.warn(`[HoD] Error fetching High of Day for ${symbol}: ${error.message}`);
-      return null;
+      console.warn(`[STOP LOSS] Error fetching ${field} for ${symbol}: ${error.message}`);
     }
+    return null;
   }
 
   // Simple sentiment analysis for news headlines and summaries

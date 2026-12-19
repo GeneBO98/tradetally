@@ -1,3 +1,4 @@
+const { realTradeSql, SAMPLE_DIARY_TITLE, SAMPLE_DIARY_CONTENT_START } = require('../utils/sampleDataSql');
 const db = require('../config/database');
 const { fxUsd } = require('../utils/tradeFx');
 
@@ -11,13 +12,13 @@ const tradeDay = (column) => `CASE WHEN (${column} AT TIME ZONE 'UTC')::time = '
 
 // Keep journal text, account balances and review notes out of the response.
 async function readActivity(userId) {
-  const query = async (sql) =>
+  const query = async (sql, params = []) =>
     (
       await db.query(
         `WITH z AS (
     SELECT COALESCE(NULLIF(timezone,''),'UTC') tz FROM users WHERE id=$1
   ) ${sql}`,
-        [userId],
+        [userId, ...params],
       )
     ).rows;
   const [[clock], diary, reviews, tradeDays, accountDays, [riskRow], events] = await Promise.all([
@@ -26,21 +27,23 @@ async function readActivity(userId) {
       FROM z`),
     query(`SELECT entry_date::text AS date, tags, length(btrim(coalesce(lessons_learned,''), E' \\t\\r\\n')) >= 10 AS lesson
       FROM diary_entries WHERE user_id=$1 AND entry_type='diary'
+      AND ('sample' = ANY(tags) AND title = $2 AND content LIKE $3) IS NOT TRUE
       AND length(coalesce(content,'')) >= 20
-      AND length(btrim(regexp_replace(content,'<[^>]*>','','g'), E' \\t\\r\\n')) >= 20 ORDER BY entry_date`),
+      AND length(btrim(regexp_replace(content,'<[^>]*>','','g'), E' \\t\\r\\n')) >= 20 ORDER BY entry_date`,
+      [SAMPLE_DIARY_TITLE, `${SAMPLE_DIARY_CONTENT_START}%`]),
     query(`SELECT ${local('r.reviewed_at')} AS date, r.followed_plan AS followed,
       length(trim(coalesce(r.review_notes,''))) >= 20 AS notes, t.pnl < 0 AS loss,
       r.playbook_id AS book, p.name AS setup
       FROM trade_playbook_reviews r JOIN trades t ON t.id=r.trade_id AND t.user_id=r.user_id
       JOIN playbooks p ON p.id=r.playbook_id AND p.user_id=r.user_id CROSS JOIN z
-      WHERE r.user_id=$1 AND r.review_type='adherence' AND t.exit_time <= now()
+      WHERE ${realTradeSql('t')} AND r.user_id=$1 AND r.review_type='adherence' AND t.exit_time <= now()
       AND r.reviewed_at <= now() ORDER BY r.reviewed_at DESC,r.id`),
     query(`, base AS (
         SELECT ${tradeDay('t.entry_time')} AS opened, ${tradeDay('t.exit_time')} AS closed,
           ${fxUsd('pnl', 't')}::float8 AS pnl,
           coalesce(greatest(t.created_at,t.updated_at,t.entry_time) <= s.revenge_analysis_at, false) AS analyzed
         FROM trades t CROSS JOIN z LEFT JOIN user_gamification_stats s ON s.user_id=t.user_id
-        WHERE t.user_id=$1
+        WHERE ${realTradeSql('t')} AND t.user_id=$1
       )
       SELECT opened AS date, true AS is_entry, bool_and(analyzed) AS analyzed, NULL::float8 AS pnl
       FROM base WHERE opened IS NOT NULL GROUP BY opened
@@ -53,7 +56,7 @@ async function readActivity(userId) {
       FROM trades t CROSS JOIN z
       JOIN account_rule_profiles a ON a.user_id=t.user_id AND a.account_identifier=t.account_identifier
         AND a.is_active AND a.max_daily_loss>0
-      WHERE t.user_id=$1 AND t.exit_time IS NOT NULL
+      WHERE ${realTradeSql('t')} AND t.user_id=$1 AND t.exit_time IS NOT NULL
         AND ${tradeDay('t.exit_time')} >= a.start_date::text
         AND ${tradeDay('t.exit_time')} < ${local('now()')}
       GROUP BY a.id, a.max_daily_loss, ${tradeDay('t.exit_time')}
@@ -63,7 +66,7 @@ async function readActivity(userId) {
           row_number() OVER (ORDER BY exit_time, id) AS rn,
           row_number() OVER (PARTITION BY (stop_loss IS NOT NULL) ORDER BY exit_time, id) AS grp_rn
         FROM trades
-        WHERE user_id=$1 AND exit_time IS NOT NULL AND exit_time <= now()
+        WHERE ${realTradeSql()} AND user_id=$1 AND exit_time IS NOT NULL AND exit_time <= now()
       )
       SELECT COALESCE(MAX(run), 0)::int AS risk_first
       FROM (SELECT COUNT(*) AS run FROM ordered WHERE has_stop GROUP BY rn - grp_rn) s`),

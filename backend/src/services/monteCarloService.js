@@ -10,6 +10,7 @@
 const db = require('../config/database');
 const WhatIfSimulatorService = require('./whatIfSimulatorService');
 const { simulateEquity, riskOfRuinBySize, simulatePropChallenge } = require('../utils/monteCarlo');
+const { formatDateOnly } = require('../utils/tradeDay');
 
 // Below these sample sizes the simulation still runs but the UI warns that
 // resampling a short history mostly echoes it back.
@@ -25,15 +26,16 @@ function toNumber(value) {
   return Number.isFinite(num) ? num : null;
 }
 
-// Group closed trades into chronological daily P&L rows
+// Group closed trades into chronological daily P&L rows. A trade belongs to
+// its final exit day in the user's timezone (`trade_day` from
+// fetchRealClosedTrades), the day the Dashboard and Calendar show it on;
+// trade_date is only a fallback for rows without it.
 function groupDailyPnl(trades) {
   const byDate = new Map();
   for (const trade of trades) {
     const pnl = toNumber(trade.pnl);
-    if (pnl === null || !trade.trade_date) continue;
-    const date = trade.trade_date instanceof Date
-      ? trade.trade_date.toISOString().slice(0, 10)
-      : String(trade.trade_date).slice(0, 10);
+    const date = formatDateOnly(trade.trade_day) || formatDateOnly(trade.trade_date);
+    if (pnl === null || !date) continue;
     byDate.set(date, (byDate.get(date) || 0) + pnl);
   }
   return Array.from(byDate.entries())

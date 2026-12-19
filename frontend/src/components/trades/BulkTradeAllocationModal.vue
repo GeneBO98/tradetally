@@ -17,10 +17,8 @@
           <div v-for="(row, index) in rows" :key="row.key" class="grid grid-cols-[minmax(0,1fr)_7rem_auto] items-end gap-3">
             <div>
               <label :for="`bulk-group-${index}`" class="label">Group</label>
-              <select :id="`bulk-group-${index}`" v-model="row.allocation_group_id" class="input">
-                <option value="" disabled>Select a group</option>
-                <option v-for="group in availableGroups(row.allocation_group_id)" :key="group.id" :value="group.id">{{ group.name }}</option>
-              </select>
+              <BaseSelect :id="`bulk-group-${index}`" v-model="row.allocation_group_id" :options="availableGroups(row.allocation_group_id)"
+                value-key="id" label-key="name" placeholder="Select a group" :clearable="false" noun="groups" />
             </div>
             <div>
               <label :for="`bulk-percent-${index}`" class="label">Percent</label>
@@ -57,6 +55,7 @@
 </template>
 
 <script setup>
+import BaseSelect from '@/components/common/BaseSelect.vue'
 import { computed, ref, watch } from 'vue'
 import { PlusIcon, TrashIcon, XMarkIcon } from '@heroicons/vue/24/outline'
 import api from '@/services/api'

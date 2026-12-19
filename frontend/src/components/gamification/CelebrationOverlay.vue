@@ -221,7 +221,7 @@ import {
   advanceCelebrationCursor,
 } from '@/composables/usePriceAlertNotifications'
 import RewardCandles from './RewardCandles.vue'
-import { CandleReward, ParticleBudget, cardDelay, choreography, emblem, hasUnlockPct, rarityFor } from './celebration'
+import { CandleReward, ParticleBudget, cardDelay, choreography, emblem, hasUnlockPct, levelBarPercent, normalizeLevelData, rarityFor } from './celebration'
 import api from '@/services/api'
 import {
   primeCelebrationAudio,
@@ -245,10 +245,17 @@ const {
 } = usePriceAlertNotifications()
 const authStore = useAuthStore()
 
+const emit = defineEmits(['busy'])
 const visible = ref(false)
+
+
+function onKeydown(event) {
+  if (event.key === 'Escape' && visible.value) handleDismissAll()
+}
 const currentItem = ref(null)
 const animationCanvas = ref(null)
 const isAnimating = ref(false)
+watch(() => visible.value || isAnimating.value, busy => emit('busy', busy), { flush: 'sync' })
 const remainingCount = ref(0)
 
 let animationRafId = null
@@ -297,11 +304,7 @@ const levelFlashKey = ref(0)         // bumped when a level-up boundary is cross
 
 // XP bar fill within the CURRENT level's range
 const xpBarPercent = computed(() => {
-  if (levelData.value) {
-    const range = levelData.value.xpPerLevel || 100
-    const within = displayedXPCurrent.value % range
-    return Math.min(100, (within / range) * 100)
-  }
+  if (levelData.value) return levelBarPercent(levelData.value, displayedXPCurrent.value)
   // Fallback: simple total-based bar when we have no level data
   const total = totalAchievementPoints.value
   if (!total) return 0
@@ -328,11 +331,9 @@ function animateXPCount(target, duration = 800) {
 
 function animateLevelProgress(data, duration = 1500) {
   if (xpRafId) cancelAnimationFrame(xpRafId)
-  const { oldXP, newXP, oldLevel, currentLevelMinXPBefore, nextLevelMinXPBefore } = data
-  // Approximate per-level XP requirement using the BEFORE level's range
-  // (good enough for visualization without backend sending every threshold)
-  const xpPerLevel = Math.max(1, nextLevelMinXPBefore - currentLevelMinXPBefore)
-  data.xpPerLevel = xpPerLevel
+  // xpPerLevel approximates every level with the BEFORE level's range (set by
+  // normalizeLevelData); good enough without the backend sending each threshold.
+  const { oldXP, newXP, oldLevel, nextLevelMinXPBefore, xpPerLevel } = data
 
   displayedXP.value = 0
   displayedXPCurrent.value = oldXP
@@ -828,7 +829,8 @@ function showNextItem() {
   while (props.queue.length > 0 && props.queue[0]?.type === 'xp_update') {
     pendingLevelData = props.queue.shift().payload
   }
-  levelData.value = pendingLevelData
+  // A malformed payload shows the plain points total rather than NaN/undefined.
+  levelData.value = normalizeLevelData(pendingLevelData)
 
   if (props.queue.length === 0) {
     visible.value = false
@@ -875,9 +877,8 @@ function showNextItem() {
         playLevelUpFanfare()
       } else if (sortedAchievements.value.length) {
         const data = levelData.value
-        displayedXP.value = data ? data.newXP - data.oldXP : totalAchievementPoints.value
+        displayedXP.value = data && data.newXP > data.oldXP ? data.newXP - data.oldXP : totalAchievementPoints.value
         if (data) {
-          data.xpPerLevel = Math.max(1, data.nextLevelMinXPBefore - data.currentLevelMinXPBefore)
           displayedLevel.value = data.newLevel
           displayedXPCurrent.value = data.newXP
         }
@@ -936,9 +937,12 @@ function showNextItem() {
       }
 
       schedule(() => {
-        if (levelData.value) {
-          animateLevelProgress(levelData.value, xp_duration)
+        const data = levelData.value
+        if (data && data.newXP > data.oldXP) {
+          animateLevelProgress(data, xp_duration)
         } else {
+          // No XP gain to animate (unknown, or the static current-level bar):
+          // count up the achievements' points beside the current level.
           animateXPCount(totalPoints, xp_duration)
         }
       }, xp_start)
@@ -1027,17 +1031,19 @@ async function handleContinue() {
   showNextItem()
 }
 
-watch(() => props.queue.length, (newLen) => {
+watch(() => props.queue.length, (newLen, _, onCleanup) => {
   if (newLen > 0 && !visible.value && !isAnimating.value) {
     // Tiny settling delay so any remaining achievements that arrive in the same SSE batch
     // get grouped into a single modal instead of opening one and queuing the rest.
-    setTimeout(() => {
+    const timer = setTimeout(() => {
       if (!visible.value && !isAnimating.value) showNextItem()
     }, 80)
+    onCleanup(() => clearTimeout(timer))
   }
 }, { immediate: true })
 
 onMounted(() => {
+  document.addEventListener('keydown', onKeydown)
   primeCelebrationAudio()
   if (props.queue.length > 0 && !visible.value) {
     showNextItem()
@@ -1045,6 +1051,8 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  document.removeEventListener('keydown', onKeydown)
+  emit('busy', false)
   stopAnimation()
 })
 </script>

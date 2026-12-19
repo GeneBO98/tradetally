@@ -29,6 +29,19 @@ describe('option snapshots for currency-split positions', () => {
     alpacaMarketData.apiSecretKey = 'test-secret';
   });
 
+  test('a numeric-string spread prices both positions at its midpoint', async () => {
+    cache.get.mockReturnValue(null);
+    const request = jest.spyOn(alpacaMarketData, 'makeRequest').mockResolvedValue({
+      snapshots: { MRVL260220P00065000: { latestQuote: { bp: '2.10', ap: '2.50' } } }
+    });
+    try {
+      const quotes = await alpacaMarketData.getOptionSnapshots(positionsSharingOneContract());
+      expect(Object.values(quotes).map(q => q.price)).toEqual([2.3, 2.3]);
+    } finally {
+      request.mockRestore();
+    }
+  });
+
   test('a cached quote reaches every position sharing the contract', async () => {
     cache.get.mockReturnValue({ price: 2.5, bid: 2.4, ask: 2.6 });
 

@@ -31,6 +31,7 @@
  *   https://developer.tastytrade.com/openapi/accounts-and-customers.json
  *   https://developer.tastytrade.com/openapi/instruments.json
  */
+const { normalizePositionQuantity, addQuantity } = require('../../utils/tradeQuantity');
 const axios = require('axios');
 const OAuthBrokerBase = require('./oauthBrokerBase');
 const BrokerConnection = require('../../models/BrokerConnection');
@@ -477,12 +478,12 @@ class TastytradeService extends OAuthBrokerBase {
    */
   async toCsvRecord(session, transaction, multiplierCache, warnings) {
     const kind = instrumentKind(transaction['instrument-type']);
-    const quantity = Math.abs(toNumber(transaction.quantity));
+    const quantity = Math.abs(normalizePositionQuantity(toNumber(transaction.quantity)));
     const price = Math.abs(toNumber(transaction.price));
     if (!quantity || !transaction['executed-at'] || !transaction.action) return null;
 
-    if (!Number.isInteger(quantity)) {
-      warnings.add(`Skipped fractional ${transaction['instrument-type'] || ''} quantities (${transaction.symbol}); tastytrade CSV imports truncate them too.`);
+    if (kind !== 'equity' && !Number.isInteger(quantity)) {
+      warnings.add(`Skipped fractional ${transaction['instrument-type'] || ''} quantities (${transaction.symbol}).`);
       return null;
     }
 
@@ -575,7 +576,7 @@ class TastytradeService extends OAuthBrokerBase {
   mapCryptoFill(transaction, accountNumber) {
     const action = String(transaction.action || '').toLowerCase();
     const side = action.startsWith('buy') ? 'buy' : action.startsWith('sell') ? 'sell' : null;
-    const quantity = Math.abs(toNumber(transaction.quantity));
+    const quantity = Math.abs(normalizePositionQuantity(toNumber(transaction.quantity)));
     const price = Math.abs(toNumber(transaction.price));
     const symbol = cryptoBase(transaction.symbol);
     if (!side || !quantity || !price || !symbol || !transaction['executed-at']) return null;
@@ -629,7 +630,6 @@ class TastytradeService extends OAuthBrokerBase {
       bySymbol.get(fill.symbol).push(fill);
     }
 
-    const round = value => Math.round(value * 1e10) / 1e10;
     const execution = (fill, quantity, suffix = '') => ({
       action: fill.action,
       quantity,
@@ -641,10 +641,14 @@ class TastytradeService extends OAuthBrokerBase {
       execution_id: fill.executionId ? `${fill.executionId}${suffix}` : null
     });
     const finish = (trade, closed) => {
-      const opens = trade.executions.filter(exec => exec.action === (trade.side === 'long' ? 'buy' : 'sell'));
-      const closes = trade.executions.filter(exec => !opens.includes(exec));
+      const opens = [];
+      const closes = [];
+      const opening_action = trade.side === 'long' ? 'buy' : 'sell';
+      for (const exec of trade.executions) {
+        (exec.action === opening_action ? opens : closes).push(exec);
+      }
       const avg = list => {
-        const qty = list.reduce((sum, exec) => sum + exec.quantity, 0);
+        const qty = list.reduce((sum, exec) => addQuantity(sum, exec.quantity), 0);
         return qty ? list.reduce((sum, exec) => sum + exec.quantity * exec.price, 0) / qty : null;
       };
       const last = trade.executions[trade.executions.length - 1];
@@ -653,7 +657,7 @@ class TastytradeService extends OAuthBrokerBase {
         ...update,
         symbol: trade.symbol,
         side: trade.side,
-        quantity: round(opens.reduce((sum, exec) => sum + exec.quantity, 0)),
+        quantity: opens.reduce((sum, exec) => addQuantity(sum, exec.quantity), 0),
         entryPrice: avg(opens),
         exitPrice: closed ? avg(closes) : null,
         entryTime: trade.executions[0].datetime,
@@ -695,7 +699,7 @@ class TastytradeService extends OAuthBrokerBase {
         }
         track(current, fill);
         const closing = position !== 0 && Math.sign(signed) !== Math.sign(position);
-        if (closing && Math.abs(signed) > Math.abs(position) + 1e-12) {
+        if (closing && Math.abs(signed) > Math.abs(position)) {
           // Sold more than the tracked long: close it, drop the excess.
           current.executions.push(execution(fill, Math.abs(position), '-close'));
           emit(current, true);
@@ -705,8 +709,8 @@ class TastytradeService extends OAuthBrokerBase {
           continue;
         }
         current.executions.push(execution(fill, fill.quantity));
-        position = round(position + signed);
-        if (Math.abs(position) < 1e-12) {
+        position = addQuantity(position, signed);
+        if (position === 0) {
           emit(current, true);
           current = null;
           position = 0;
@@ -732,7 +736,7 @@ class TastytradeService extends OAuthBrokerBase {
       const executions = Array.isArray(position.executions) ? position.executions : [];
       const converted = executions.map(exec => {
         const action = String(exec?.action || '').toLowerCase();
-        const quantity = Math.abs(Number(exec?.quantity));
+        const quantity = Math.abs(normalizePositionQuantity(exec?.quantity));
         const price = Number(exec?.price);
         const id = exec?.execution_id != null ? String(exec.execution_id) : '';
         if (!['buy', 'sell'].includes(action) || !(quantity > 0) || !(price > 0) || !exec.datetime || !id.startsWith('tastytrade-')) return null;

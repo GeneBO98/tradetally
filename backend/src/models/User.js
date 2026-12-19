@@ -5,7 +5,10 @@ const encryptionService = require('../services/brokerSync/encryptionService');
 const tierCache = require('../services/tierCache');
 const settingsCache = require('../services/settingsCache');
 const { normalizeEmail } = require('../utils/normalizeEmail');
-const { invalidateUserTimezoneCache } = require('../utils/timezone');
+const { invalidateUserTimezoneCache, normalizeTimezone } = require('../utils/timezone');
+
+// Matches the users.timezone column default.
+const DEFAULT_USER_TIMEZONE = 'UTC';
 
 // Reset and email-verification tokens are stored as sha256 hashes so a read-only
 // DB disclosure (backup dump, replica snapshot) can't be turned into live account-
@@ -49,8 +52,11 @@ function encryptSettingsField(value) {
 }
 
 class User {
-  static async create({ email, username, password, fullName, verificationToken, verificationExpires, role = 'user', isVerified = false, adminApproved = true, tier = 'free', marketingConsent = false }) {
+  static async create({ email, username, password, fullName, verificationToken, verificationExpires, role = 'user', isVerified = false, adminApproved = true, tier = 'free', marketingConsent = false, timezone = null }) {
     const hashedPassword = await bcrypt.hash(password, 10);
+    // Signup clients send the browser/device zone. Anything missing or not a
+    // real IANA zone falls back to the column default instead of failing signup.
+    const userTimezone = normalizeTimezone(timezone) || DEFAULT_USER_TIMEZONE;
 
     // Admins get Pro tier by default
     if (role === 'admin' || role === 'owner') {
@@ -58,12 +64,12 @@ class User {
     }
 
     const query = `
-      INSERT INTO users (email, username, password_hash, full_name, verification_token, verification_expires, role, is_verified, admin_approved, tier, marketing_consent)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+      INSERT INTO users (email, username, password_hash, full_name, verification_token, verification_expires, role, is_verified, admin_approved, tier, marketing_consent, timezone)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
       RETURNING id, email, username, full_name, avatar_url, role, is_verified, admin_approved, is_active, timezone, tier, marketing_consent, session_version, created_at
     `;
 
-    const values = [normalizeEmail(email), username, hashedPassword, fullName, hashLookupToken(verificationToken), verificationExpires, role, isVerified, adminApproved, tier, marketingConsent];
+    const values = [normalizeEmail(email), username, hashedPassword, fullName, hashLookupToken(verificationToken), verificationExpires, role, isVerified, adminApproved, tier, marketingConsent, userTimezone];
     const result = await db.query(query, values);
 
     return result.rows[0];
@@ -158,6 +164,13 @@ class User {
     const result = await db.query(query, values);
     if (updates.timezone !== undefined) {
       invalidateUserTimezoneCache(id);
+      // Every day-grouped report (Dashboard, Calendar, Performance) buckets
+      // trades by local exit day, so cached results are stale now.
+      try {
+        await require('../services/analyticsCache').invalidate(id);
+      } catch (error) {
+        console.warn(`Could not invalidate analytics cache after timezone change for user ${id}:`, error.message);
+      }
     }
     return result.rows[0];
   }

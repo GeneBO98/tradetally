@@ -6,6 +6,20 @@ function nearly(actual, expected, tol = 0.001) {
 }
 
 describe('pnlEngine.computeTradePnl', () => {
+  test('retains the original execution order and switches journal timezones between imports', () => {
+    const executions = [
+      { action: 'sell', price: 15, quantity: 2, datetime: '2026-01-02T01:00:00Z' },
+      { action: 'buy', price: 12, quantity: 1, datetime: '2026-01-02T01:00:00Z' },
+      { action: 'buy', price: 10, quantity: 1, datetime: '2026-01-01T23:00:00Z' }
+    ];
+    for (const [timezone, date] of [['America/Chicago', '2026-01-01'], ['UTC', '2026-01-02'],
+      ['invalid', '2026-01-02'], ['America/Chicago', '2026-01-01']]) {
+      const result = computeTradePnl({ side: 'long', executions, timezone });
+      expect(result.annotatedExecutions[0]).toMatchObject({ action: 'sell', realized_pnl: 8, exit_date: date });
+      expect(result.aggregate.is_fully_closed).toBe(true);
+    }
+  });
+
   describe('fill-based shape', () => {
     test('long single round trip', () => {
       const { annotatedExecutions, aggregate } = computeTradePnl({
@@ -703,5 +717,70 @@ describe('pnlEngine.computeTradePnl leg-type precedence', () => {
 
     expect(aggregate.is_fully_closed).toBe(true);
     nearly(aggregate.pnl, 100);
+  });
+});
+
+describe('pnlEngine.computeTradePnl closing fill that carries its entry', () => {
+  // The Questrade parser records a partial close as one fill holding the
+  // position's entryTime/entryPrice beside its own exitTime/exitPrice, with no
+  // price or datetime. Pricing and dating it by the entry fields made the
+  // partial close worth nothing and booked it on the entry day.
+  const fixture = require('../../../tests/fixtures/trading-calculation-contracts.json').questrade_partial_close;
+
+  test('the partial close is priced and dated by its exit', () => {
+    const { aggregate, annotatedExecutions } = computeTradePnl({
+      side: 'long',
+      instrumentType: 'stock',
+      executions: fixture.executions,
+      timezone: 'UTC'
+    });
+
+    // 40 x (12 - 10) + 60 x (11 - 10) - 3 commissions
+    nearly(aggregate.pnl, fixture.expected_pnl);
+    nearly(aggregate.exit_price, fixture.expected_exit_price);
+    expect(aggregate.is_fully_closed).toBe(true);
+    nearly(annotatedExecutions[1].realized_pnl, fixture.partial_pnl);
+    expect(annotatedExecutions[1].exit_date).toBe(fixture.partial_exit_date);
+  });
+
+  test('a short partial cover is priced by its exit', () => {
+    const { aggregate } = computeTradePnl({
+      side: 'short',
+      instrumentType: 'stock',
+      executions: [
+        { entryTime: '2025-12-01T10:00:00Z', entryPrice: 10, quantity: 100, side: 'short' },
+        {
+          entryTime: '2025-12-01T10:00:00Z', entryPrice: 10,
+          exitTime: '2025-12-02T10:00:00Z', exitPrice: 8,
+          quantity: 50, side: 'buy'
+        },
+        { exitTime: '2025-12-03T10:00:00Z', exitPrice: 9, quantity: 50, side: 'buy' }
+      ],
+      timezone: 'UTC'
+    });
+
+    // 50 x (10 - 8) + 50 x (10 - 9)
+    nearly(aggregate.pnl, 150);
+    expect(aggregate.exit_time).toBe('2025-12-03T10:00:00Z');
+  });
+});
+
+describe('closed fill partitions', () => {
+  const { partitionClosedFills } = require('../../src/services/pnlEngine');
+  const { split_closed_fills } = require('../../../tests/fixtures/trading-calculation-contracts.json');
+
+  test('rejects unmatched or overclosed fills before splitting', () => {
+    const trade = { side: 'long' };
+    expect(partitionClosedFills(trade, split_closed_fills.slice(0, 3))).toBeNull();
+    expect(partitionClosedFills(trade, split_closed_fills.slice(1))).toBeNull();
+  });
+
+  test('a worthless close and trade-level fee allocate once across fractional entries', () => {
+    const trade = { side: 'short', fees: 4 };
+    const fills = [{ action: 'sell', quantity: 0.25, price: 20 }, { action: 'sell', quantity: 0.75, price: 12 },
+      { action: 'buy', quantity: 1, price: 0 }];
+    const parts = partitionClosedFills(trade, fills);
+    const totals = parts.map(part => computeTradePnl({ side: trade.side, executions: part.fills }).aggregate);
+    expect(totals.map(t => [t.exit_price, t.fees, t.pnl])).toEqual([[0, 1, 4], [0, 3, 6]]);
   });
 });

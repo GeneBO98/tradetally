@@ -5,6 +5,8 @@ jest.mock('../../src/config/database', () => ({
 jest.mock('../../src/utils/timezone', () => ({
   getUserTimezone: jest.fn().mockResolvedValue('America/New_York'),
   getUserLocalDate: jest.fn()
+,
+  getDateInTimezone: jest.requireActual('../../src/utils/timezone').getDateInTimezone
 }));
 
 jest.mock('../../src/services/achievementService', () => ({
@@ -43,6 +45,51 @@ describe('Trade.create', () => {
     const insertCall = db.query.mock.calls.find(([sql]) => sql.includes('INSERT INTO trades'));
     expect(insertCall).toBeDefined();
     expect(insertCall[1][2]).toBe('2026-06-01');
+  });
+
+  it('dates an evening trade on the user\'s local day, not the next UTC day', async () => {
+    const { getUserTimezone } = require('../../src/utils/timezone');
+    getUserTimezone.mockResolvedValueOnce('America/Chicago');
+    await Trade.create('user-1', {
+      symbol: 'AAPL',
+      side: 'long',
+      quantity: 10,
+      entryPrice: 100,
+      // 19:30 in Chicago on Jan 15 is 01:30Z on Jan 16
+      entryTime: '2026-01-16T01:30:00.000Z'
+    }, { skipApiCalls: true });
+
+    const insertCall = db.query.mock.calls.find(([sql]) => sql.includes('INSERT INTO trades'));
+    expect(insertCall[1][2]).toBe('2026-01-15');
+  });
+
+  it('stores an unrated trade with no confidence instead of 5', async () => {
+    for (const confidence of [undefined, 7]) {
+      await Trade.create('user-1', {
+        symbol: 'AAPL', side: 'long', quantity: 10, entryPrice: 100,
+        entryTime: '2026-06-01T14:30:00Z', confidence
+      }, { skipApiCalls: true });
+    }
+
+    const inserts = db.query.mock.calls.filter(([sql]) => sql.includes('INSERT INTO trades'));
+    const columns = inserts[0][0].match(/INSERT INTO trades\s*\(([^)]*)\)/)[1].split(',').map(c => c.trim());
+    const index = columns.indexOf('confidence');
+    expect(index).toBeGreaterThan(-1);
+    expect(inserts.map(([, params]) => params[index])).toEqual([null, 7]);
+  });
+
+  it('keeps an explicit tradeDate and splits naive local timestamps as-is', async () => {
+    await Trade.create('user-1', {
+      symbol: 'AAPL', side: 'long', quantity: 10, entryPrice: 100,
+      entryTime: '2026-01-15T23:30:00'
+    }, { skipApiCalls: true });
+    await Trade.create('user-1', {
+      symbol: 'AAPL', side: 'long', quantity: 10, entryPrice: 100,
+      entryTime: '2026-01-16T01:30:00Z', tradeDate: '2026-01-14'
+    }, { skipApiCalls: true });
+
+    const inserts = db.query.mock.calls.filter(([sql]) => sql.includes('INSERT INTO trades'));
+    expect(inserts.map(([, params]) => params[2])).toEqual(['2026-01-15', '2026-01-14']);
   });
 
   it('applies the instrument point default on creation while preserving explicit stops', async () => {

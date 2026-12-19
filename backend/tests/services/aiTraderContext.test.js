@@ -2,7 +2,12 @@ jest.mock('../../src/config/database', () => ({
   query: jest.fn()
 }));
 
+jest.mock('../../src/services/tradeQueries', () => ({
+  getStreaks: jest.fn()
+}));
+
 const db = require('../../src/config/database');
+const TradeQueries = require('../../src/services/tradeQueries');
 const AITraderContext = require('../../src/services/aiTraderContext');
 const AICurrency = require('../../src/services/aiCurrency');
 
@@ -74,8 +79,9 @@ describe('AITraderContext.format', () => {
     expect(text).toContain('median hold 2 min');
     expect(text).toContain('Most active entry hours (America/New_York): 8am (15), 1pm (7)');
     expect(text).toContain('Setup quality grades: A: 2, B: 21, C: 10, D: 29, F: 1');
-    expect(text).toContain('KNOWN TENDENCIES');
-    expect(text).toContain('Revenge trading: 3 revenge-trading episodes, typically after a loss around $480.00');
+    expect(text).toContain('PATTERNS FLAGGED BY TRADETALLY');
+    expect(text).toContain('a flag does not show intent or emotion');
+    expect(text).toContain('Revenge trading detector: 3 revenge trades after 3 losses (too few to call a habit), typically after a loss around $480.00');
     expect(text).toContain('Current streak: 4 losses in a row');
     expect(text).toContain('TRADING PERSONALITY');
     expect(text).toContain('Drift (2026-10-25): high severity, shifted from momentum to scalper');
@@ -100,7 +106,7 @@ describe('AITraderContext.format', () => {
 
     expect(text).toContain('DECLARED PROFILE');
     expect(text).toContain('WATCHLISTS');
-    expect(text).not.toContain('KNOWN TENDENCIES');
+    expect(text).not.toContain('PATTERNS FLAGGED BY TRADETALLY');
     expect(text).not.toContain('INVESTMENT HOLDINGS');
     expect(text).not.toContain('OBSERVED FROM THEIR TRADES');
   });
@@ -121,6 +127,8 @@ describe('AITraderContext.format', () => {
     expect(text).toMatch(/Risk before returns/);
     expect(text).toMatch(/Process over outcome/);
     expect(text).toMatch(/asked you to remember/);
+    expect(text).toMatch(/not as a state of mind/);
+    expect(text).not.toMatch(/known tendency/);
   });
 });
 
@@ -128,6 +136,7 @@ describe('AITraderContext.build', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     db.query.mockReset();
+    TradeQueries.getStreaks.mockResolvedValue({ byTrade: { current: { type: null, length: 0 } } });
     AITraderContext.invalidate();
   });
 
@@ -141,7 +150,6 @@ describe('AITraderContext.build', () => {
       if (/FROM behavioral_patterns/.test(sql)) return { rows: [] };
       if (/FROM revenge_trading_events/.test(sql)) return { rows: [{ events: 0 }] };
       if (/FROM overconfidence_events/.test(sql)) return { rows: [{ events: 0 }] };
-      if (/FROM win_loss_streaks/.test(sql)) return { rows: [] };
       if (/FROM trading_personality_profiles/.test(sql)) return { rows: [] };
       if (/FROM personality_drift_tracking/.test(sql)) return { rows: [] };
       if (/FROM edge_reports/.test(sql)) return { rows: [{ period_start: '2026-10-19', period_end: '2026-10-25', report: JSON.stringify({ week: { total_trades: 3 }, edge: null, leak: null, action_item: 'Rest' }) }] };
@@ -180,6 +188,40 @@ describe('AITraderContext.build', () => {
     db.query.mockRejectedValue(new Error('db down'));
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
     await expect(AITraderContext.render('user-2')).resolves.toBe('');
+    warn.mockRestore();
+  });
+});
+
+describe('AITraderContext.loadBehavior streak', () => {
+  beforeEach(() => {
+    db.query.mockReset();
+    db.query.mockImplementation(async (sql) => {
+      if (/FROM behavioral_patterns/.test(sql)) return { rows: [] };
+      return { rows: [{ events: 0 }] };
+    });
+  });
+
+  test('reads the current run from the canonical streaks, not win_loss_streaks', async () => {
+    TradeQueries.getStreaks.mockResolvedValue({
+      byTrade: { current: { type: 'loss', length: 3, pnl: -412.5, startDate: '2026-12-15', endDate: '2026-12-17' } }
+    });
+
+    const behavior = await AITraderContext.loadBehavior('user-1');
+
+    expect(TradeQueries.getStreaks).toHaveBeenCalledWith('user-1', {});
+    expect(behavior.active_streak).toEqual({
+      type: 'loss', length: 3, total_pnl_usd: -412.5, last_trade_date: '2026-12-17'
+    });
+    expect(db.query.mock.calls.some(([sql]) => /win_loss_streaks/.test(sql))).toBe(false);
+  });
+
+  test('omits the streak when there is no current run or the lookup fails', async () => {
+    TradeQueries.getStreaks.mockResolvedValue({ byTrade: { current: { type: null, length: 0 } } });
+    expect(await AITraderContext.loadBehavior('user-1')).toBeNull();
+
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    TradeQueries.getStreaks.mockRejectedValue(new Error('db down'));
+    expect(await AITraderContext.loadBehavior('user-1')).toBeNull();
     warn.mockRestore();
   });
 });

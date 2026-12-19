@@ -5,6 +5,8 @@
  * API Documentation: https://www.interactivebrokers.com/docs/web-api/flex-web-service/using-flex-web-service
  */
 
+const { normalizePositionQuantity, addQuantity, quantitiesMatch } = require('../../utils/tradeQuantity');
+const { realTradeSql } = require('../../utils/sampleDataSql');
 const axios = require('axios');
 const crypto = require('crypto');
 const { parse } = require('csv-parse/sync');
@@ -825,9 +827,9 @@ class IBKRService {
     for (const row of source_rows.values()) {
       const executions = (typeof row.executions === 'string' ? JSON.parse(row.executions) : row.executions || [])
         .filter(e => new Date(e.datetime || e.entry_time || e.entryTime) < new Date(boundary));
-      const quantity = executions.reduce((sum, e) => sum + (e.action === 'sell' ? -1 : 1) * Math.abs(Number(e.quantity) || 0), 0);
-      if (Math.abs(quantity) < 0.000001) continue;
-      rows.push({ ...row, quantity: Math.abs(quantity), side: quantity < 0 ? 'short' : 'long', exit_price: null, exit_time: null, executions });
+      const quantity = executions.reduce((sum, e) => addQuantity(sum, (e.action === 'sell' ? -1 : 1) * Math.abs(Number(e.quantity) || 0)), 0);
+      if (normalizePositionQuantity(quantity) === 0) continue;
+      rows.push({ ...row, quantity: Math.abs(normalizePositionQuantity(quantity)), side: quantity < 0 ? 'short' : 'long', exit_price: null, exit_time: null, executions });
     }
     return require('./ibkrReconciliation').contextFromRows(rows);
   }
@@ -1457,7 +1459,8 @@ class IBKRService {
       }
 
       if (Number.isFinite(summaryQuantity) && representedQuantity !== 0) {
-        if (Math.abs(summaryQuantity - representedQuantity) < 0.0001) {
+        // The broker summary is independently rounded. Do not synthesize a fill for rounding drift.
+        if (Math.abs(addQuantity(summaryQuantity, -representedQuantity)) < 0.0001) {
           console.log(`[IBKR] Open Positions quantity for ${symbol} matches reconstructed executions`);
           return;
         }
@@ -1471,7 +1474,7 @@ class IBKRService {
           return;
         }
 
-        const missingQuantity = summaryQuantity - representedQuantity;
+        const missingQuantity = addQuantity(summaryQuantity, -representedQuantity);
         const explicitPrice = this.getFirstFiniteRecordNumber(record, OPEN_POSITION_COST_FIELDS);
         const totalCostBasis = this.getFirstFiniteRecordNumber(record, OPEN_POSITION_BASIS_FIELDS);
         const derivedUnitCost = (!Number.isFinite(explicitPrice) || explicitPrice <= 0) && Number.isFinite(totalCostBasis)
@@ -1517,14 +1520,14 @@ class IBKRService {
       return isOpen && this.tradesRepresentSameStockPosition(openTrade, trade);
     });
     if (parsedMatches.length > 0) {
-      return parsedMatches.reduce((sum, trade) => sum + signedQuantity(trade), 0);
+      return parsedMatches.reduce((sum, trade) => addQuantity(sum, signedQuantity(trade)), 0);
     }
 
     const uniqueExistingPositions = this.getAllExistingOpenPositions(existingContext);
     let quantity = 0;
     for (const existingPosition of uniqueExistingPositions) {
       if (this.tradesRepresentSameStockPosition(openTrade, existingPosition)) {
-        quantity += signedQuantity(existingPosition);
+        quantity = addQuantity(quantity, signedQuantity(existingPosition));
       }
     }
     return quantity;
@@ -1706,7 +1709,8 @@ class IBKRService {
     const candidates = explicitOpenPositionsSection
       ? ['Position', 'Position Quantity', 'Open Quantity', 'Quantity', 'Qty']
       : ['Position', 'Position Quantity', 'Open Quantity'];
-    return parseOpenPositionNumber(getRecordValue(record, candidates));
+    const quantity = parseOpenPositionNumber(getRecordValue(record, candidates));
+    return Number.isFinite(quantity) ? normalizePositionQuantity(quantity) : quantity;
   }
 
   getFirstFiniteRecordNumber(record, fields) {
@@ -1799,6 +1803,8 @@ class IBKRService {
     // For options: symbol_strike_expiration_type (e.g., "GIS_66_2024-02-23_call")
     // For stocks: just symbol
     const buildPositionKey = (row) => {
+      // CFDs share tickers with stocks; key them apart (see ibkrCfdPositionKey).
+      if (row.instrument_type === 'cfd') return `${row.symbol}__cfd`;
       if (row.instrument_type === 'option' && row.strike_price && row.expiration_date && row.option_type) {
         // Format expiration date consistently (YYYY-MM-DD)
         const expDate = row.expiration_date instanceof Date
@@ -1816,7 +1822,7 @@ class IBKRService {
       SELECT id, symbol, side, quantity, entry_price, entry_time, trade_date, commission, broker, executions,
              instrument_type, strike_price, expiration_date, option_type, conid, account_identifier
       FROM trades
-      WHERE user_id = $1
+      WHERE ${realTradeSql()} AND user_id = $1
       AND exit_price IS NULL
       AND exit_time IS NULL
       ORDER BY symbol, entry_time
@@ -1827,7 +1833,7 @@ class IBKRService {
     const completedTradesQuery = `
       SELECT id, symbol, executions, instrument_type, strike_price, expiration_date, option_type, conid
       FROM trades
-      WHERE user_id = $1
+      WHERE ${realTradeSql()} AND user_id = $1
       AND exit_price IS NOT NULL
       AND executions IS NOT NULL
       ORDER BY symbol, entry_time
@@ -1954,7 +1960,7 @@ class IBKRService {
              expiration_date, option_type, conid, account_identifier,
              stop_loss, contract_size, point_value, underlying_asset
       FROM trades
-      WHERE user_id = $1
+      WHERE ${realTradeSql()} AND user_id = $1
     `;
 
     if (minDate && maxDate) {
@@ -2072,8 +2078,7 @@ class IBKRService {
       const existingQuantity = parseFloat(existing.quantity);
       const newQuantity = parseFloat(newTrade.quantity);
       const quantityMatch = Number.isFinite(existingQuantity) && Number.isFinite(newQuantity)
-        ? Math.abs(existingQuantity - newQuantity) < 0.0001
-        : parseInt(existing.quantity) === parseInt(newTrade.quantity);
+        && quantitiesMatch(existingQuantity, newQuantity);
 
       if (entryTimeMatch && entryPriceMatch && quantityMatch) {
         return true;

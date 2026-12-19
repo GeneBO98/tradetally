@@ -1,5 +1,6 @@
 const db = require('../config/database');
 const AnalyticsCache = require('./analyticsCache');
+const { tradeDaySql, getReportTimezone } = require('../utils/tradeDay');
 
 const RATIO_TOLERANCE = 0.000001;
 const COLOR_PATTERN = /^#[0-9A-Fa-f]{6}$/;
@@ -470,9 +471,11 @@ async function getSummary(userId, { accounts } = {}) {
     params
   );
 
+  // Months follow each trade's local exit day, like every other P&L report.
+  const monthlyParams = [...params, await getReportTimezone(userId)];
   const monthlyResult = await db.query(
     `SELECT
-       DATE_TRUNC('month', COALESCE(t.exit_time, t.entry_time, t.trade_date::timestamp))::date AS month,
+       DATE_TRUNC('month', ${tradeDaySql('t', `$${monthlyParams.length}`)})::date AS month,
        ag.id AS allocation_group_id,
        ag.name AS allocation_group_name,
        ag.color AS allocation_group_color,
@@ -485,7 +488,7 @@ async function getSummary(userId, { accounts } = {}) {
        ${accountCondition}
      GROUP BY month, ag.id
      ORDER BY month, ag.archived_at NULLS FIRST, ag.sort_order, ag.name`,
-    params
+    monthlyParams
   );
 
   const allocationCountsResult = await db.query(

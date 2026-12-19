@@ -1,3 +1,6 @@
+const pagination = require('../utils/pagination');
+const { realTradeSql } = require('../utils/sampleDataSql');
+const { normalizeTimezone } = require('../utils/timezone');
 const User = require('../models/User');
 const Trade = require('../models/Trade');
 const TierService = require('../services/tierService');
@@ -203,7 +206,7 @@ const userController = {
           (EXISTS(SELECT 1 FROM trades WHERE user_id = $1)
            OR EXISTS(SELECT 1 FROM import_logs WHERE user_id = $1 AND status = 'completed')) as has_activated,
           EXISTS(SELECT 1 FROM trades WHERE user_id = $1
-            AND NOT COALESCE('sample'=ANY(tags), false)) AS has_imported
+            AND ${realTradeSql()}) AS has_imported
       `;
       const result = await db.query(query, [req.user.id]);
       const hasActivated = Boolean(result.rows[0]?.has_activated);
@@ -270,7 +273,13 @@ const userController = {
       
       const updates = {};
       if (fullName !== undefined) updates.full_name = fullName;
-      if (timezone !== undefined) updates.timezone = timezone;
+      if (timezone !== undefined) {
+        const normalizedTimezone = normalizeTimezone(timezone);
+        if (!normalizedTimezone) {
+          return res.status(400).json({ error: 'Unknown timezone' });
+        }
+        updates.timezone = normalizedTimezone;
+      }
 
       // Check if email change is requested
       if (email !== undefined && email !== req.user.email) {
@@ -497,9 +506,7 @@ const userController = {
   // Admin-only user management endpoints
   async getAllUsers(req, res, next) {
     try {
-      const page = parseInt(req.query.page) || 1;
-      const limit = parseInt(req.query.limit) || 25;
-      const offset = (page - 1) * limit;
+      const { page, limit, offset } = pagination(req.query, 25);
       const filters = {
         search: req.query.search || '',
         role: req.query.role || 'all',
@@ -797,31 +804,21 @@ const userController = {
       const jobQueue = require('../utils/jobQueue');
       const staleQualityCondition = tradeQualityService.getStaleQualityCondition();
 
-      // Count trades that need news enrichment
-      const newsCountQuery = `
-        SELECT COUNT(*) as count
-        FROM trades
-        WHERE user_id = $1
-          AND (has_news = FALSE OR has_news IS NULL OR news_checked_at IS NULL)
-      `;
-
-      // Count trades that need quality grading
-      const qualityCountQuery = `
-        SELECT COUNT(*) as count
-        FROM trades
-        WHERE user_id = $1
-          AND ${staleQualityCondition}
-          AND (instrument_type IS NULL OR instrument_type != 'future')
-      `;
-
-      const [newsCountResult, qualityCountResult] = await Promise.all([
-        db.query(newsCountQuery, [userId]),
-        db.query(qualityCountQuery, [userId])
-      ]);
-
-      const newsTradesCount = parseInt(newsCountResult.rows[0].count);
-      const qualityTradesCount = parseInt(qualityCountResult.rows[0].count);
-      const totalTradesCount = Math.max(newsTradesCount, qualityTradesCount);
+      // Count the union once, even when news and quality have only partial overlap.
+      const { rows: [counts] } = await db.query(`
+        SELECT COUNT(*) FILTER (WHERE needs_news) AS news_count,
+               COUNT(*) FILTER (WHERE needs_quality) AS quality_count,
+               COUNT(*) FILTER (WHERE needs_news OR needs_quality) AS total_count
+        FROM (
+          SELECT (has_news IS NOT TRUE OR news_checked_at IS NULL) AS needs_news,
+                 (${staleQualityCondition} AND instrument_type IS DISTINCT FROM 'future') AS needs_quality
+          FROM trades
+          WHERE user_id = $1
+        ) AS eligibility
+      `, [userId]);
+      const newsTradesCount = Number(counts.news_count);
+      const qualityTradesCount = Number(counts.quality_count);
+      const totalTradesCount = Number(counts.total_count);
 
       if (totalTradesCount === 0) {
         return res.json({

@@ -112,6 +112,15 @@
             <div class="text-xs text-gray-500 dark:text-gray-400 mt-0.5 truncate shrink-0">
               {{ summary.winning_trades }}W / {{ summary.losing_trades }}L<template v-if="summary.break_even_trades > 0"> / {{ summary.break_even_trades }}BE</template>
             </div>
+            <!-- Basis differs from the dashboard win rate, which counts every
+                 trade; this one only counts trades with a stop loss. -->
+            <div
+              class="text-xs text-gray-500 dark:text-gray-400 truncate shrink-0"
+              data-testid="r-perf-win-rate-basis"
+              title="Only trades with a stop loss count here, so this can differ from the dashboard win rate"
+            >
+              {{ summary.total_trades }} {{ summary.total_trades === 1 ? 'trade' : 'trades' }} with a stop
+            </div>
           </div>
 
           <!-- Avg Win/Loss R -->
@@ -136,15 +145,22 @@
             <span class="w-6 h-1 rounded-full bg-green-600 dark:bg-green-500 mr-2"></span>
             <span class="text-gray-600 dark:text-gray-400">Actual Performance (Net)</span>
           </div>
-          <div class="flex items-center">
+          <div v-if="hasTargetData" class="flex items-center" data-testid="r-perf-legend-target">
             <span class="w-6 h-1 rounded-full bg-primary-500 mr-2"></span>
             <span class="text-gray-600 dark:text-gray-400">Target Performance (Net)</span>
           </div>
-          <div class="flex items-center">
+          <div v-if="hasManagementData" class="flex items-center" data-testid="r-perf-legend-management">
             <span class="w-6 h-1 rounded-full bg-red-600 mr-2"></span>
             <span class="text-gray-600 dark:text-gray-400">Trade Management Impact</span>
           </div>
         </div>
+        <p
+          v-if="!hasTargetData"
+          class="mt-2 text-center text-xs text-gray-500 dark:text-gray-400"
+          data-testid="r-perf-target-note"
+        >
+          Add take-profit targets to compare against plan
+        </p>
 
         <!-- Trades Count -->
         <div class="mt-4 text-center text-sm text-gray-500 dark:text-gray-400">
@@ -162,7 +178,7 @@
 import { pnlClass, winRateClass } from '@/utils/metricTone'
 import { formatPercent } from '@/utils/formatters'
 import { formatR } from '@/utils/rFormat'
-import { ref, watch, onMounted, onUnmounted, nextTick } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { Chart } from '@/lib/chartSetup'
 import api from '@/services/api'
 import { useDarkMode } from '@/composables/useDarkMode'
@@ -186,6 +202,13 @@ const initialLoading = ref(true)
 const chartData = ref(null)
 const summary = ref(null)
 let chartInstance = null
+
+// Target and management lines are only drawn (and listed in the legend) when
+// some trade actually contributes to them; otherwise they are flat zero lines.
+const hasTargetData = computed(() => (Number(summary.value?.trades_with_target) || 0) > 0)
+const hasManagementData = computed(() =>
+  (chartData.value || []).some(d => (Number(d.cumulative_management_r) || 0) !== 0)
+)
 
 async function fetchRPerformance() {
   loading.value = true
@@ -248,15 +271,13 @@ function createChart() {
   const potentialData = chartData.value.map(d => d.cumulative_potential_r)
   const managementData = chartData.value.map(d => d.cumulative_management_r || 0)
 
-  // Check if we have any management R data
-  const hasManagementData = managementData.some(v => v !== 0)
-
   // Get primary color from CSS custom property or use default
   // Theme accent; --color-primary-500 is exported from tailwind.config.js in main.css.
   const primaryColor = getComputedStyle(document.documentElement).getPropertyValue('--color-primary-500').trim() || '#F0812A'
 
   const datasets = [
     {
+      key: 'actual',
       label: 'Actual R (Net)',
       data: actualData,
       borderColor: '#15803d', // emerald-600 - softer green
@@ -266,8 +287,12 @@ function createChart() {
       pointRadius: actualData.length > 50 ? 0 : 3,
       pointHoverRadius: 5,
       borderWidth: 2
-    },
-    {
+    }
+  ]
+
+  if (hasTargetData.value) {
+    datasets.push({
+      key: 'target',
       label: 'Target R (Net)',
       data: potentialData,
       borderColor: primaryColor,
@@ -278,12 +303,13 @@ function createChart() {
       pointHoverRadius: 5,
       borderWidth: 2,
       borderDash: [5, 5]
-    }
-  ]
+    })
+  }
 
   // Add management R line if there's data
-  if (hasManagementData) {
+  if (hasManagementData.value) {
     datasets.push({
+      key: 'management',
       label: 'Management R',
       data: managementData,
       // Neutral slate so it can't be confused with the orange Target line
@@ -332,11 +358,13 @@ function createChart() {
             },
             label: (context) => {
               const dataPoint = chartData.value[context.dataIndex]
-              if (context.datasetIndex === 0) {
+              // Keyed by dataset, not index: target/management are optional.
+              const key = context.dataset?.key
+              if (key === 'actual') {
                 return `Actual R (Net): ${dataPoint.cumulative_actual_r}R (this trade: ${dataPoint.actual_r > 0 ? '+' : ''}${dataPoint.actual_r}R)`
-              } else if (context.datasetIndex === 1) {
+              } else if (key === 'target') {
                 return `Target R (Net): ${dataPoint.cumulative_potential_r}R`
-              } else if (context.datasetIndex === 2) {
+              } else if (key === 'management') {
                 const mgmtR = dataPoint.management_r || 0
                 return `Management R: ${dataPoint.cumulative_management_r || 0}R (this trade: ${mgmtR > 0 ? '+' : ''}${mgmtR}R)`
               }

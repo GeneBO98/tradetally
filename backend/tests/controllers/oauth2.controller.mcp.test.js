@@ -236,6 +236,30 @@ describe('OAuth for MCP clients', () => {
   });
 
   describe('token endpoint', () => {
+    test('an OpenID token lasts one hour from issuance in seconds', async () => {
+      const original = process.env.OAUTH_PRIVATE_KEY;
+      process.env.OAUTH_PRIVATE_KEY = 'mock';
+      const now = jest.spyOn(Date, 'now').mockReturnValue(1700000000999);
+      const sign = jest.spyOn(require('jsonwebtoken'), 'sign').mockReturnValue('test-token');
+      try {
+        User.findById.mockResolvedValueOnce({ id: 'user-1' });
+        oauth2Service.getClient.mockResolvedValue({ ...publicClient, allowed_scopes: ['openid'] });
+        oauth2Service.verifyAuthorizationCode.mockResolvedValue({ user_id: 'user-1', scopes: ['openid'] });
+        const res = response();
+        await controller.token(request({
+          body: { grant_type: 'authorization_code', code: 'c', redirect_uri: 'http://127.0.0.1:8787/callback',
+            client_id: 'mcp_0123', code_verifier: 'v'.repeat(43) }
+        }), res);
+        expect(res.payload.id_token).toBe('test-token');
+        expect(sign.mock.calls[0][0]).toMatchObject({ iat: 1700000000, exp: 1700003600 });
+      } finally {
+        sign.mockRestore();
+        now.mockRestore();
+        if (original === undefined) delete process.env.OAUTH_PRIVATE_KEY;
+        else process.env.OAUTH_PRIVATE_KEY = original;
+      }
+    });
+
     test('a public client exchanges a code with PKCE and no secret', async () => {
       oauth2Service.getClient.mockResolvedValue(publicClient);
       oauth2Service.verifyAuthorizationCode.mockResolvedValue({ user_id: 'user-1', scopes: ['trades:read'], resource: MCP });

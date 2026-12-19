@@ -23,28 +23,20 @@
             <div class="flex flex-wrap items-end gap-4">
               <div class="min-w-[160px]">
                 <label class="label" for="cashflow-period">Period</label>
-                <select id="cashflow-period" v-model="selected_date_preset" class="input" @change="applyDateFilter">
-                  <option value="custom">Custom Range</option>
-                  <option v-for="option in monthPresetOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
-                </select>
+                <BaseSelect id="cashflow-period" v-model="selected_date_preset" :searchable="false"
+                  :options="[{ value: 'custom', label: 'Custom Range' }, ...monthPresetOptions]" @change="applyDateFilter" />
               </div>
               <div class="flex-1 min-w-[140px]">
                 <label class="label">Start Date</label>
-                <input
+                <BaseDatePicker
                   v-model="startDate"
-                  @change="selected_date_preset = 'custom'"
-                  type="date"
-                  class="input w-full"
-                />
+                  @change="selected_date_preset = 'custom'" />
               </div>
               <div class="flex-1 min-w-[140px]">
                 <label class="label">End Date</label>
-                <input
+                <BaseDatePicker
                   v-model="endDate"
-                  @change="selected_date_preset = 'custom'"
-                  type="date"
-                  class="input w-full"
-                />
+                  @change="selected_date_preset = 'custom'" />
               </div>
               <div class="flex gap-2">
                 <button @click="applyDateFilter" class="btn-primary">
@@ -410,7 +402,7 @@
 
               <div>
                 <label class="label">Date</label>
-                <input v-model="transactionForm.date" type="date" class="input w-full" required />
+                <BaseDatePicker v-model="transactionForm.date" required />
               </div>
 
               <div>
@@ -483,6 +475,7 @@
 </template>
 
 <script setup>
+import BaseDatePicker from '@/components/common/BaseDatePicker.vue'
 import { pnlClass } from '@/utils/metricTone'
 import { resolveDatePreset, monthPresetOptions } from '@/utils/datePresets'
 import { ref, computed, watch, onMounted } from 'vue'

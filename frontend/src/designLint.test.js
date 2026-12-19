@@ -27,7 +27,8 @@ const FULLSCREEN_OVERLAYS = [
   'components/trades/TradeImageViewer.vue',
   'components/gamification/CelebrationOverlay.vue',
   'components/layout/Sidebar.vue',
-  'components/yearWrapped/YearWrappedModal.vue'
+  'components/yearWrapped/YearWrappedModal.vue',
+  'components/trades/KLineTradeChart.vue'
 ]
 const PRESENTATION = path => path.includes('components/yearWrapped/') || path.endsWith('CelebrationOverlay.vue')
 

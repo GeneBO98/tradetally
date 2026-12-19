@@ -17,6 +17,10 @@ router.get('/dashboard-summary', behavioralAnalyticsController.getDashboardSumma
 // Behavioral analytics is a Pro feature - enforce tier requirement
 router.use(requiresTier('pro'));
 
+router.use('/strategies', require('./strategyLibrary.routes'));
+router.get('/discipline-simulator', behavioralAnalyticsController.getDisciplineSimulator);
+router.post('/discipline-simulator/summary', behavioralAnalyticsController.createDisciplineSimulatorSummary);
+
 // Get behavioral analytics overview
 router.get('/overview', behavioralAnalyticsController.getOverview);
 

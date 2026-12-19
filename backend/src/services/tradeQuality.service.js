@@ -204,11 +204,11 @@ class TradeQualityService {
       // Legacy fallback: the original flat columns hold the stock profile
       if (profileType === 'stock') {
         return {
-          newsSentiment: (row.quality_weight_news || 30) / 100,
-          gap: (row.quality_weight_gap || 20) / 100,
-          relativeVolume: (row.quality_weight_relative_volume || 20) / 100,
-          float: (row.quality_weight_float || 15) / 100,
-          priceRange: (row.quality_weight_price_range || 15) / 100
+          newsSentiment: (row.quality_weight_news ?? 30) / 100,
+          gap: (row.quality_weight_gap ?? 20) / 100,
+          relativeVolume: (row.quality_weight_relative_volume ?? 20) / 100,
+          float: (row.quality_weight_float ?? 15) / 100,
+          priceRange: (row.quality_weight_price_range ?? 15) / 100
         };
       }
 

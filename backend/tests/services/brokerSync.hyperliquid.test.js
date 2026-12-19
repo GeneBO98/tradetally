@@ -194,3 +194,10 @@ describe('fetchRawFills paging past a saturated millisecond', () => {
     expect(fills).toHaveLength(502);
   });
 });
+
+test('rounds the net spot fill once and normalizes perpetual sells', () => {
+  const markets = new Map([['@107', { base: 'HYPE', quote: 'USDC', symbol: 'HYPE' }]]);
+  const buy = hlFill({ coin: '@107', side: 'B', sz: '1.000000006', fee: '0.000000004', feeToken: 'HYPE' });
+  expect(hyperliquid.mapFill(buy, markets).quantity).toBe(1);
+  expect(hyperliquid.mapFill(hlFill({ side: 'A', sz: '1.000000006' }), markets).quantity).toBe(1.00000001);
+});

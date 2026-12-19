@@ -32,7 +32,7 @@ describe('account cashflow (real PostgreSQL, temporary fixtures)', () => {
       entry_price numeric DEFAULT 7855.50, exit_price numeric,
       trade_date date DEFAULT '2026-10-12',
       entry_time timestamptz DEFAULT '2026-10-12 18:45:33+00', exit_time timestamptz,
-      point_value numeric DEFAULT 5, contract_size numeric,
+      underlying_asset varchar, point_value numeric DEFAULT 5, contract_size numeric,
       commission numeric DEFAULT 0, entry_commission numeric, exit_commission numeric,
       fees numeric DEFAULT 0, pnl numeric, is_simulated boolean DEFAULT false
     )`);
@@ -109,6 +109,13 @@ describe('account cashflow (real PostgreSQL, temporary fixtures)', () => {
     expect((await activity('2026-10-13')).trades[0]).toMatchObject({
       eventType: 'exit', grossAmount: 50, direction, commission: 2
     });
+  });
+
+  test('a missing point value uses the contract root in both balances and daily detail', async () => {
+    await trade({ symbol: 'ESZ26', point_value: null, entry_price: 5000, exit_price: 4998,
+      exit_time: '2026-10-13 12:00:00+00', commission: 4, fees: 1 });
+    expect((await cashflow()).summary.currentBalance).toBe(1095);
+    expect((await activity('2026-10-13')).trades[0].grossAmount).toBe(100);
   });
 
   test('closed futures without stored P&L fall back to price movement and point value', async () => {

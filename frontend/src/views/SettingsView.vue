@@ -122,37 +122,61 @@
                                     class="flex items-start justify-between gap-6 p-4 bg-gray-50 dark:bg-gray-800/60 rounded-lg border border-gray-200 dark:border-gray-700"
                                 >
                                     <div class="flex-1 min-w-0">
-                                        <label
-                                            for="edgeReportEnabled"
-                                            class="block text-sm font-semibold text-gray-900 dark:text-white"
-                                        >
-                                            Weekly Edge Report
-                                        </label>
+                                        <div class="flex items-center gap-2">
+                                            <span
+                                                id="edgeReportEnabledLabel"
+                                                class="block text-sm font-semibold text-gray-900 dark:text-white"
+                                            >
+                                                Weekly Edge Report
+                                            </span>
+                                            <span
+                                                v-if="edgeReportLocked"
+                                                class="badge-primary"
+                                                data-testid="edge-report-pro-badge"
+                                            >
+                                                Pro
+                                            </span>
+                                        </div>
                                         <p
                                             class="mt-1.5 text-sm text-gray-500 dark:text-gray-400 leading-relaxed"
                                         >
                                             Get a weekly coaching digest every Monday:
-                                            your numbers vs last week, your best edge,
-                                            your biggest leak, and one concrete action
-                                            item. The narrative is written by your
+                                            your numbers vs last week, your best result,
+                                            your biggest drag, and one thing to check
+                                            next week. The narrative is written by your
                                             configured AI provider when available and
                                             delivered by email.
                                         </p>
+                                        <p
+                                            v-if="edgeReportLocked"
+                                            class="mt-2 text-sm text-gray-600 dark:text-gray-400"
+                                            data-testid="edge-report-pro-note"
+                                        >
+                                            Weekly Edge Report is part of Pro.
+                                            <router-link
+                                                :to="edgeReportPricingLink"
+                                                class="btn-link"
+                                                @click="trackEdgeReportCtaClick"
+                                            >
+                                                {{ edgeReportCtaLabel }}
+                                            </router-link>
+                                        </p>
                                     </div>
                                     <div class="flex-shrink-0 pt-0.5">
-                                        <button                                             type="button"
-                                            @click="
-                                                analyticsForm.edgeReportEnabled =
-                                                    !analyticsForm.edgeReportEnabled
-                                            "
-                                            :class="[ analyticsForm.edgeReportEnabled ? 'switch-on' : '', 'switch', ]"
+                                        <button
+                                            id="edgeReportEnabled"
+                                            type="button"
+                                            :disabled="!edgeReportAvailable || edgeReportSaving"
+                                            @click="toggleEdgeReport"
+                                            :class="[ analyticsForm.edgeReportEnabled && edgeReportAvailable ? 'switch-on' : '', !edgeReportAvailable ? 'opacity-50 cursor-not-allowed' : '', 'switch', ]"
                                             role="switch"
+                                            aria-labelledby="edgeReportEnabledLabel"
                                             :aria-checked="
-                                                analyticsForm.edgeReportEnabled
+                                                analyticsForm.edgeReportEnabled && edgeReportAvailable
                                             "
                                         >
                                             <span
-                                                :class="[ analyticsForm.edgeReportEnabled ? 'translate-x-5' : 'translate-x-0', 'switch-knob', ]"
+                                                :class="[ analyticsForm.edgeReportEnabled && edgeReportAvailable ? 'translate-x-5' : 'translate-x-0', 'switch-knob', ]"
                                             />
                                         </button>
                                     </div>
@@ -1544,6 +1568,8 @@ import { useAccountsStore } from "@/stores/accounts";
 import { useVersionStore } from "@/stores/version";
 import { useUiPreferencesStore } from "@/stores/uiPreferences";
 import { useNotification } from "@/composables/useNotification";
+import { useProAccess } from "@/composables/useProAccess";
+import { useProUpgradeCta } from "@/composables/useProUpgradeCta";
 import api from "@/services/api";
 import {
     normalizeTradeChartResolution,
@@ -1576,6 +1602,48 @@ const accountsStore = useAccountsStore();
 const versionStore = useVersionStore();
 const uiPreferencesStore = useUiPreferencesStore();
 const { showSuccess, showError, showDangerConfirmation } = useNotification();
+
+// Weekly Edge Report is Pro-only: edgeReportService skips non-Pro users and
+// PUT /settings refuses to turn it on for them. Free users see a Pro badge, a
+// disabled switch and the upgrade CTA instead of a switch that does nothing.
+const { isProUser: edgeReportAvailable, showProLock: edgeReportLocked } = useProAccess();
+const edgeReportSaving = ref(false);
+const {
+    ctaLabel: edgeReportCtaLabel,
+    pricingLink: edgeReportPricingLink,
+    trackClick: trackEdgeReportCtaClick,
+} = useProUpgradeCta({
+    feature: "edge_report",
+    placement: "settings_toggle",
+    visible: edgeReportLocked,
+});
+
+// The switch saves on its own. It used to change only the form, so flipping it
+// without pressing "Save Analytics Settings" at the bottom of the card was
+// lost on reload.
+async function toggleEdgeReport() {
+    if (!edgeReportAvailable.value || edgeReportSaving.value) return;
+    const previous = analyticsForm.value.edgeReportEnabled === true;
+    const next = !previous;
+    analyticsForm.value.edgeReportEnabled = next;
+    edgeReportSaving.value = true;
+    try {
+        await api.put("/settings", { edgeReportEnabled: next });
+        showSuccess(
+            "Saved",
+            next ? "Weekly Edge Report turned on" : "Weekly Edge Report turned off",
+        );
+    } catch (error) {
+        analyticsForm.value.edgeReportEnabled = previous;
+        showError(
+            "Error",
+            error.response?.data?.error ||
+                "Could not update the Weekly Edge Report setting",
+        );
+    } finally {
+        edgeReportSaving.value = false;
+    }
+}
 
 // Icons
 const apiIcon = mdiApi;
@@ -2140,8 +2208,10 @@ async function updateAnalyticsSettings() {
             statisticsCalculation: analyticsForm.value.statisticsCalculation,
             analyticsPositionGrouping:
                 analyticsForm.value.analyticsPositionGrouping === true,
-            edgeReportEnabled:
-                analyticsForm.value.edgeReportEnabled === true,
+            // Saved by its own switch; only echoed for users who can use it.
+            ...(edgeReportAvailable.value
+                ? { edgeReportEnabled: analyticsForm.value.edgeReportEnabled === true }
+                : {}),
             breakeven_tolerance_mode:
                 analyticsForm.value.breakeven_tolerance_mode,
             breakevenToleranceTicks:

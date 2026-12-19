@@ -1,16 +1,19 @@
 <template>
   <label class="flex flex-wrap items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
     MAE/MFE units
-    <select v-model="excursion_display_unit" class="input py-1.5 text-xs w-auto" title="R requires a stop loss defining positive risk. Points measure price movement per share or contract.">
-      <option value="auto">Default</option>
-      <option value="dollars">Currency</option>
-      <option value="points">Points</option>
-      <option value="r">R multiples</option>
-    </select>
+    <BaseSelect v-model="excursion_display_unit" size="sm" auto-width :searchable="false" aria-label="Excursion unit"
+      title="R requires a stop loss defining positive risk. Points measure price movement per share or contract."
+      :options="[
+        { value: 'auto', label: 'Default' },
+        { value: 'dollars', label: 'Currency' },
+        { value: 'points', label: 'Points' },
+        { value: 'r', label: 'R multiples' }
+      ]" />
   </label>
 </template>
 
 <script setup>
+import BaseSelect from '@/components/common/BaseSelect.vue'
 import { useExcursionDisplay } from '@/composables/useExcursionDisplay'
 const { excursion_display_unit } = useExcursionDisplay()
 </script>

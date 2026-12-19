@@ -92,6 +92,21 @@ describe('TradeQueries.getAnalytics (real database)', () => {
     await db.pool.end();
   });
 
+  test('loss-aversion batches refresh stored P&L and winner status after an edit', async () => {
+    const service = require('../../src/services/lossAversionAnalyticsService');
+    const { rows } = await db.query('SELECT id, symbol, pnl FROM trades WHERE user_id = $1', [user.id]);
+    const store = async trades => {
+      const { patterns } = await service.analyzeTradePatterns(
+        trades.map(t => ({ ...t, hold_time_minutes: 12 })), 12, 12);
+      await service.storeTradePatterns(user.id, patterns);
+    };
+    await store(rows);
+    await store(rows.map(t => ({ ...t, pnl: -5 })));
+    const saved = await db.query('SELECT is_winner, pnl FROM trade_hold_patterns WHERE user_id = $1', [user.id]);
+    expect(saved.rows).toHaveLength(2);
+    expect(saved.rows.every(t => !t.is_winner && Number(t.pnl) === -5)).toBe(true);
+  });
+
   test('per-leg mode counts each leg as a trade', async () => {
     const analytics = await TradeQueries.getAnalytics(user.id, {});
 

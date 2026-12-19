@@ -46,12 +46,13 @@
           <NotificationBell />
         </div>
         <BrokerReconnectBanner />
+        <TimezoneSwitchPrompt />
         <main class="flex-1">
           <router-view />
         </main>
         <AppFooter @show-support="showSupportModal = true" />
       </div>
-      <FeatureTourHost />
+      <FeatureTourHost v-if="authStore.user && !authStore.showOnboardingModal" :key="authStore.user.id" @busy="featureBusy = $event" />
     </template>
 
     <!-- Unauthenticated / public layout: top nav -->
@@ -73,7 +74,7 @@
     <ModalAlert />
     <CookieConsentBanner v-if="isBillingEnabled" />
     <!-- Gamification celebration overlay -->
-    <CelebrationOverlay v-if="!isImportRoute" :queue="celebrationQueue" />
+    <CelebrationOverlay v-if="!isImportRoute && !authStore.showOnboardingModal && !featureBusy && !showPasskeyPrompt" :queue="celebrationQueue" @busy="celebrating = $event" />
 
     <!-- Passkey registration prompt (shown after login if user has no passkeys) -->
     <div v-if="showPasskeyPrompt" class="modal-overlay flex items-center justify-center">
@@ -163,7 +164,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted, watch, ref } from 'vue'
+import { computed, provide, onMounted, onUnmounted, watch, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { useVersionStore } from '@/stores/version'
@@ -183,8 +184,10 @@ import UpdateBanner from '@/components/common/UpdateBanner.vue'
 import EmailVerificationBanner from '@/components/common/EmailVerificationBanner.vue'
 import IOSAppBanner from '@/components/common/IOSAppBanner.vue'
 import BrokerReconnectBanner from '@/components/broker-sync/BrokerReconnectBanner.vue'
+import TimezoneSwitchPrompt from '@/components/common/TimezoneSwitchPrompt.vue'
 import CookieConsentBanner from '@/components/common/CookieConsentBanner.vue'
 import { useRegistrationMode } from '@/composables/useRegistrationMode'
+import { usePasskeyInvitation, PASSKEY_PROMPT_DISMISSED_KEY } from '@/composables/usePasskeyInvitation'
 import { useUiPreferencesStore } from '@/stores/uiPreferences'
 import { useVisibilityPolling } from '@/composables/useVisibilityPolling'
 import api from '@/services/api'
@@ -274,47 +277,14 @@ watch(isImportRoute, (onImportRoute) => {
 }, { immediate: true })
 
 // Passkey registration prompt
-const showPasskeyPrompt = ref(false)
+const featureBusy = ref(false)
+const celebrating = ref(false)
+const passkeyPending = usePasskeyInvitation(authStore, uiPreferencesStore)
+const showPasskeyPrompt = computed(() => passkeyPending.value && route.name === 'dashboard' &&
+  !authStore.showOnboardingModal && !featureBusy.value && !celebrating.value)
+provide('onboardingBusy', computed(() => authStore.showOnboardingModal || featureBusy.value ||
+  celebrating.value || showPasskeyPrompt.value))
 const passkeyRegistering = ref(false)
-const PASSKEY_PROMPT_DISMISSED_KEY = 'passkey_prompt_dismissed'
-
-// Watch for login: when session becomes active, check if user has passkeys
-let previousSessionState = authStore.isAuthenticated
-watch(() => authStore.isAuthenticated, async (isAuthenticated) => {
-  if (isAuthenticated && !previousSessionState) {
-    if (localStorage.getItem(PASSKEY_PROMPT_DISMISSED_KEY)) {
-      previousSessionState = isAuthenticated
-      return
-    }
-    // Wait for page to settle after redirect
-    setTimeout(async () => {
-      try {
-        if (!uiPreferencesStore.initialized) {
-          await uiPreferencesStore.init()
-        }
-        if (localStorage.getItem(PASSKEY_PROMPT_DISMISSED_KEY)) {
-          return
-        }
-        const res = await api.get('/auth/passkey')
-        if (!authStore.isAuthenticated) {
-          return
-        }
-        if (!res.data.passkeys || res.data.passkeys.length === 0) {
-          showPasskeyPrompt.value = true
-        }
-      } catch (e) {
-        // Not critical
-      }
-    }, 1500)
-  }
-  if (!isAuthenticated) {
-    // Logout with the prompt open: close it so it doesn't sit over the login
-    // page, and so dismissing it there can't write the previous user's
-    // dismissal into the next user's preferences.
-    showPasskeyPrompt.value = false
-  }
-  previousSessionState = isAuthenticated
-})
 
 async function registerPasskey() {
   passkeyRegistering.value = true
@@ -328,10 +298,10 @@ async function registerPasskey() {
       deviceName: navigator.platform || 'My device',
     })
 
-    showPasskeyPrompt.value = false
+    passkeyPending.value = false
     showSuccess('Passkey added', 'You can now sign in with your passkey next time.')
   } catch (err) {
-    showPasskeyPrompt.value = false
+    passkeyPending.value = false
     if (err.name !== 'NotAllowedError') {
       showError('Error', err.response?.data?.error || err.message || 'Failed to register passkey.')
     }
@@ -341,7 +311,7 @@ async function registerPasskey() {
 }
 
 async function dismissPasskeyPrompt() {
-  showPasskeyPrompt.value = false
+  passkeyPending.value = false
   localStorage.setItem(PASSKEY_PROMPT_DISMISSED_KEY, 'true')
   uiPreferencesStore.notifyChanged(PASSKEY_PROMPT_DISMISSED_KEY, true)
   await uiPreferencesStore.flush()

@@ -147,7 +147,7 @@ class DeviceService {
              d.is_trusted, d.last_active, d.created_at,
              COUNT(rt.id) as active_tokens
       FROM devices d
-      LEFT JOIN refresh_tokens rt ON d.id = rt.device_id AND rt.revoked_at IS NULL
+      LEFT JOIN refresh_tokens rt ON d.id = rt.device_id AND rt.revoked_at IS NULL AND rt.expires_at > CURRENT_TIMESTAMP
       WHERE d.user_id = $1
       GROUP BY d.id
       ORDER BY d.last_active DESC, d.created_at DESC
@@ -178,7 +178,7 @@ class DeviceService {
              d.is_trusted, d.last_active, d.created_at, d.push_token, d.push_platform,
              COUNT(rt.id) as active_tokens
       FROM devices d
-      LEFT JOIN refresh_tokens rt ON d.id = rt.device_id AND rt.revoked_at IS NULL
+      LEFT JOIN refresh_tokens rt ON d.id = rt.device_id AND rt.revoked_at IS NULL AND rt.expires_at > CURRENT_TIMESTAMP
       WHERE d.id = $1 AND d.user_id = $2
       GROUP BY d.id
     `, [deviceId, userId]);

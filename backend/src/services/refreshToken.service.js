@@ -220,8 +220,8 @@ class RefreshTokenService {
     const result = await db.query(`
       SELECT 
         COUNT(*) as total_tokens,
-        COUNT(*) FILTER (WHERE revoked_at IS NULL) as active_tokens,
-        COUNT(*) FILTER (WHERE expires_at < CURRENT_TIMESTAMP) as expired_tokens,
+        COUNT(*) FILTER (WHERE revoked_at IS NULL AND expires_at > CURRENT_TIMESTAMP) as active_tokens,
+        COUNT(*) FILTER (WHERE expires_at <= CURRENT_TIMESTAMP) as expired_tokens,
         COUNT(*) FILTER (WHERE used_at IS NOT NULL) as used_tokens
       FROM refresh_tokens
     `);

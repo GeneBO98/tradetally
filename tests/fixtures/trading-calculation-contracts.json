@@ -1,4 +1,174 @@
 {
+  "round_trip": {
+    "symbol": "XYZ",
+    "side": "long",
+    "entry_time": "2025-01-06T15:00:00Z",
+    "exit_time": "2025-01-06T16:00:00Z",
+    "entry_price": 10,
+    "exit_price": 0,
+    "total_quantity": 2.5
+  },
+  "split_currency": {
+    "original_currency": "EUR",
+    "exchange_rate": 1.25,
+    "original_amounts": [
+      { "entry_price": 80, "exit_price": 96, "commission": 0.8, "fees": 1.6, "pnl": 29.6 },
+      { "entry_price": 88, "exit_price": 88, "commission": 0.8, "fees": 3.2, "pnl": -4 }
+    ]
+  },
+  "split_closed_fills": [
+    { "action": "buy", "quantity": "2", "price": "100", "datetime": "2025-01-06T14:30:00Z", "commission": "1" },
+    { "action": "buy", "quantity": "3", "price": "110", "datetime": "2025-01-06T15:30:00Z", "fees": "2" },
+    { "action": "sell", "quantity": "4", "price": "120", "datetime": "2025-01-07T15:30:00Z", "fees": "4" },
+    { "action": "sell", "quantity": "1", "price": "90", "datetime": "2025-01-08T15:30:00Z", "commission": "1" }
+  ],
+  "reversal_fills": [
+    { "quantity": 10, "price": 100, "fees": 2 },
+    { "quantity": 4, "price": 101, "fees": 1 },
+    { "quantity": 8, "price": 102, "fees": 4 }
+  ],
+  "report_series": {
+    "pnl": [20, -5, 0, 15],
+    "total_pnl": 30, "avg_pnl": 7.5, "win_rate": 50,
+    "winning_trades": 2, "losing_trades": 1, "breakeven_trades": 1
+  },
+  "partial_management": {
+    "entry_price": 10, "stop_loss": 9, "quantity": 4, "side": "long", "exit_price": 10, "tick_size": 0.01,
+    "manual_target_hit_first": "stop_loss",
+    "take_profit_targets": [{ "price": 11, "shares": 2 }, { "price": 11.25, "shares": 2 }],
+    "executions": [{ "action": "sell", "price": 11, "quantity": 1 }, { "type": "exit", "side": "long", "price": 10, "quantity": 3 }],
+    "expected": { "actual_r": 0.25, "planned_r": -0.5, "management_r": 0.75 }
+  },
+  "partial_exit_analytics": [
+    { "side": "long", "entry_price": 100, "stop_loss": 98, "tick_size": 0.01, "executions": [
+      { "type": "exit", "side": "long", "price": 104, "datetime": "2026-02-01T14:10:00Z" },
+      { "type": "exit", "side": "long", "price": 102, "datetime": "2026-02-01T14:05:00Z" }
+    ] },
+    { "side": "short", "entry_price": 100, "stop_loss": 102, "tick_size": 0.01, "executions": [
+      { "entry_price": 100, "exit_price": 99.99, "exit_time": "2026-02-02T14:05:00Z" },
+      { "entryPrice": 100, "exitPrice": 102, "exitTime": "2026-02-02T14:10:00Z" }
+    ] }
+  ],
+  "equity_curve": {
+    "snapshots": [
+      { "equity_amount": "100.00", "snapshot_date": "2026-01-05" },
+      { "equity_amount": "110.00", "snapshot_date": "2026-01-06" },
+      { "equity_amount": "105.00", "snapshot_date": "2026-01-07" }
+    ],
+    "k_ratio": 0.3333333333333333
+  },
+  "open_lots": [
+    { "quantity": 10, "entry_price": 20, "executions": [{ "side": "long", "type": "entry", "quantity": 10 }, { "side": "long", "type": "exit", "quantity": 7 }], "remaining": 3 },
+    { "quantity": 6, "entry_price": 30, "executions": [{ "entry_price": 30, "exit_price": 0, "quantity": 3 }, { "entry_price": 30, "quantity": 2 }, { "entryPrice": 30, "quantity": 1 }], "remaining": 3 }
+  ],
+  "tick_window": {
+    "t": [97, 98, 99, 100, 101, 103], "p": [98, 99, 100, 101, 102, 95], "v": ["10", "20", "30", "40", "50", "60"],
+    "entry_seconds": 100, "exit_seconds": 102, "expected": { "price_before_entry": 100, "price_at_entry": 101, "price_at_exit": 102, "price_after_exit": 95, "volume_before_avg": 20, "volume_after_avg": 50 }
+  },
+  "open_futures_multipliers": [
+    { "symbol": "ESZ26", "point_value": null, "expected": 50 },
+    { "symbol": "MES", "point_value": null, "expected": 5 },
+    { "symbol": "UNKNOWN", "point_value": 12.5, "expected": 12.5 },
+    { "symbol": "UNKNOWN", "point_value": null, "expected": null }
+  ],
+  "fractional_targets": {
+    "entry_price": 100, "exit_price": 108, "stop_loss": 95, "quantity": 2,
+    "side": "long", "take_profit": 105, "take_profit_targets": [{ "price": 115, "shares": 0.5 }],
+    "commission": 0.75, "fees": 0.25, "pnl": 15, "manual_target_hit_first": "take_profit",
+    "expected": { "actual_r": 1.5, "target_r": 1.4, "target_pl_amount": 14, "management_r": 0.1 }
+  },
+  "expired_options": [
+    { "side": "long", "entry_price": 2, "quantity": 2, "contract_size": 100,
+      "commission": 2, "fees": 1, "pnl": -103, "pnl_percent": -25.75, "exit_price": 1.5,
+      "executions": [
+        { "action": "buy", "price": 2, "quantity": 2, "datetime": "2025-01-02T15:00:00Z", "commission": 2 },
+        { "action": "sell", "price": 3, "quantity": 1, "datetime": "2025-01-03T15:00:00Z", "fees": 1 }
+      ] },
+    { "side": "short", "entry_price": 5, "quantity": 1, "contract_size": 10,
+      "commission": 1, "fees": 0.5, "pnl": 48.5, "pnl_percent": 97, "exit_price": 0, "executions": [] }
+  ],
+  "candle_replay": {
+    "signals": ["macd_bull", "ema_bull", "above_vwap", "rsi_high"],
+    "actual_pnl": -50, "simulated_pnl": -10, "target_net_after_fees": 95
+  },
+  "paired_exit_replay": {
+    "rules": { "stop_loss_percent": 1, "take_profit_percent": 2 },
+    "pnl": [1, 2, 3, 4, 5],
+    "excursions": [[10, 20], [0, 20], [10, 6], [0, 6], [null, 25]],
+    "stop_first": 3, "target_first": 33
+  },
+  "strategy_replay": {
+    "pnl": [-50, -20, 30, 40, 70],
+    "entry_start": "06:01", "entry_end": "06:04",
+    "actual_pnl": 70, "simulated_pnl": 70
+  },
+  "webhook_quantities": [
+    { "input": "1000000000.00000001", "expected": null },
+    { "input": "1000000000000", "expected": null },
+    { "input": "999999999999.999999995", "expected": null },
+    { "input": "999999999999", "expected": 999999999999 },
+    { "input": "1000000000.125", "expected": 1000000000.125 },
+    { "input": "1.00000000499999999999", "expected": 1 },
+    { "input": "1.000000005", "expected": 1.00000001 }
+  ],
+  "import_quantities": [
+    { "first": "0.1", "second": "0.2", "total": 0.3, "net_pnl": 3 },
+    { "first": "0.00000001", "second": "0.00000002", "total": 0.00000003, "net_pnl": 0.0000003 },
+    { "first": "50000000.1", "second": "50000000.2", "total": 100000000.3, "net_pnl": 1000000003 }
+  ],
+  "firstrade_fractional_reversals": [
+    { "sell": "0.5", "short_quantity": 0.2 },
+    { "sell": "0.30000001", "short_quantity": 0.00000001 }
+  ],
+  "generic_fractional_balances": [
+    { "opening": "0.3", "closing": "0.29999999", "remaining": 0.00000001 },
+    { "opening": "0.00000001", "closing": "0.00000001", "remaining": 0 }
+  ],
+  "webull_fractional_exit": {
+    "opening_quantity": "0.3",
+    "partial_quantity": "0.1",
+    "final_quantity": "0.2",
+    "entry_price": "200",
+    "partial_price": "210",
+    "final_price": "215",
+    "expected_pnl": 4
+  },
+  "tradingview_paper_quantities": [
+    { "qty": "0.05", "quantity": 0.05, "pnl": 50 },
+    { "qty": "1.5", "quantity": 1.5, "pnl": 1500 },
+    { "qty": "-0.125", "quantity": 0.125, "pnl": 125 }
+  ],
+  "tastytrade_occ_cases": [
+    {
+      "description": "only the strike is missing",
+      "columns": { "Root Symbol": "IBM", "Underlying Symbol": "IBM", "Expiration Date": "2/20/26", "Call or Put": "C" },
+      "option_type": "call",
+      "strike_price": 265
+    },
+    {
+      "description": "lowercase unpadded contract",
+      "columns": { "Symbol": "ibm260220c00265500" },
+      "option_type": "call",
+      "strike_price": 265.5
+    },
+    {
+      "description": "legacy put default when neither source identifies the side",
+      "columns": { "Symbol": "IBM", "Underlying Symbol": "IBM", "Expiration Date": "2/20/26", "Strike Price": "265" },
+      "option_type": "put",
+      "strike_price": 265
+    }
+  ],
+  "questrade_partial_close": {
+    "executions": [
+      { "entry_time": "2025-12-01T10:00:00Z", "entry_price": 10, "quantity": 100, "side": "long", "commission": 1 },
+      { "entry_time": "2025-12-01T10:00:00Z", "entry_price": 10, "exit_time": "2025-12-02T10:00:00Z", "exit_price": 12, "quantity": 40, "side": "sell", "commission": 1 },
+      { "exit_time": "2025-12-03T10:00:00Z", "exit_price": 11, "quantity": 60, "side": "sell", "commission": 1 }
+    ],
+    "expected_pnl": 137,
+    "expected_exit_price": 11.4,
+    "partial_pnl": 78.6,
+    "partial_exit_date": "2025-12-02"
+  },
   "tradingview_blank_filled_qty": {
     "symbol": "ETHUSD.SB", "side": "long", "quantity": 0.5, "entryPrice": 1411.9, "exitPrice": 1429.7
   },
@@ -1449,10 +1619,12 @@
           "original_currency": "JPY", "currency": "USD", "exchange_rate": 0.01,
           "original_entry_price_currency": 150, "original_exit_price_currency": 151,
           "entryPrice": 1.5, "exitPrice": 1.51,
+          "stop_loss": 1.49,
+          "risk_level_history": [{ "type": "stop_loss", "old_value": 1.48, "new_value": 1.49 }],
           "entryTime": "2026-09-01T12:00:00Z", "quantity": 1, "pnl": 1
         }
       },
-      "expected": { "close": 150, "volume": 1000, "candles_currency": "JPY", "effective_currency": "EUR", "price_currency": "JPY", "price_scale": 1, "entry_price": 1.2, "native_entry_price": 150, "pnl": 0.8 }
+      "expected": { "close": 150, "volume": 1000, "candles_currency": "JPY", "effective_currency": "EUR", "price_currency": "JPY", "price_scale": 1, "entry_price": 1.2, "native_entry_price": 150, "native_original_stop": 148, "pnl": 0.8 }
     },
     {
       "id": "jpy_quote_usd_trade",

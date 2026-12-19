@@ -78,7 +78,7 @@ Numbers can be sent as numbers or as strings. Field names can be camelCase or sn
 | `symbol` (or `ticker`) | both | Required. An exchange prefix such as `NASDAQ:AAPL` is split off. Up to 20 characters. |
 | `action` | execution | Required. `buy` or `sell`. `bot`, `sld`, `buy_to_open` and similar are also accepted. |
 | `side` | trade | Required. `long` or `short`. `buy` and `sell` are also accepted. |
-| `quantity` (or `qty`, `contracts`, `size`) | both | Required. Must be greater than 0. |
+| `quantity` (or `qty`, `contracts`, `size`) | both | Required. Rounded to eight decimal places, with ties rounded up. The result must be positive, below 1 trillion and representable without further precision loss. Otherwise the whole delivery returns HTTP 400. |
 | `price` | execution | Required. The fill price, greater than 0. |
 | `entryPrice`, `entryTime` | trade | Required. |
 | `exitPrice`, `exitTime` | trade | Optional. Send both or neither. |

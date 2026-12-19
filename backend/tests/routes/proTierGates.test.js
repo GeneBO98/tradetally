@@ -68,7 +68,6 @@ const PRO_ROUTES = [
   ['get', '/api/analytics/maemfe'],
   ['get', '/api/analytics/maemfe/trades'],
   ['get', '/api/analytics/monte-carlo'],
-  ['get', '/api/analytics/what-if'],
   ['get', '/api/analytics/hours'],
   ['get', '/api/analytics/sectors'],
   ['get', '/api/analytics/sectors/available'],

@@ -1,3 +1,4 @@
+const equityStatistics = require('../utils/equityStatistics');
 const pool = require('../config/database');
 const settingsCache = require('../services/settingsCache');
 const { convertForDisplay } = require('../utils/displayCurrency');
@@ -237,53 +238,25 @@ const equityController = {
 
       const snapshots = result.rows;
 
-      if (snapshots.length < 2) {
+      const stats = equityStatistics(snapshots);
+      if (!stats) {
         return res.json({
           success: true,
           data: {
             kRatio: null,
-            message: 'Insufficient data to calculate K Ratio. Need at least 2 equity snapshots.'
+            message: 'K-Ratio requires at least 3 valid equity snapshots on distinct dates.'
           }
         });
       }
-
-      // Calculate daily returns
-      const returns = [];
-      for (let i = 1; i < snapshots.length; i++) {
-        const prevEquity = parseFloat(snapshots[i - 1].equity_amount);
-        const currentEquity = parseFloat(snapshots[i].equity_amount);
-        const dailyReturn = (currentEquity - prevEquity) / prevEquity;
-        returns.push(dailyReturn);
-      }
-
-      if (returns.length === 0) {
-        return res.json({
-          success: true,
-          data: {
-            kRatio: null,
-            message: 'No returns to calculate K Ratio'
-          }
-        });
-      }
-
-      // Calculate average return
-      const avgReturn = returns.reduce((sum, ret) => sum + ret, 0) / returns.length;
-
-      // Calculate standard deviation of returns
-      const variance = returns.reduce((sum, ret) => sum + Math.pow(ret - avgReturn, 2), 0) / returns.length;
-      const stdDev = Math.sqrt(variance);
-
-      // Calculate K Ratio
-      const kRatio = stdDev === 0 ? 0 : avgReturn / stdDev;
 
       res.json({
         success: true,
         data: {
-          kRatio: kRatio,
+          kRatio: stats.k_ratio,
           period: period,
           dataPoints: snapshots.length,
-          averageReturn: avgReturn,
-          standardDeviation: stdDev,
+          averageReturn: stats.average_return,
+          standardDeviation: stats.standard_deviation,
           startDate: startDate.toISOString().split('T')[0],
           endDate: endDate.toISOString().split('T')[0]
         }

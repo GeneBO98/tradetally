@@ -178,6 +178,31 @@ describe('groupTradesIntoPositions', () => {
     expect(positions[`${OPTION_FALLBACK_PREFIX}XYZ|UNKNOWN`].totalQuantity).toBe(3);
   });
 
+  test('nets decimal fills exactly and keeps the last eight-decimal unit open', () => {
+    const { generic_fractional_balances } = require('../../../tests/fixtures/trading-calculation-contracts.json');
+    const group = executions => Object.values(groupTradesIntoPositions([{
+      symbol: 'ABC', side: 'long', quantity: '0.3', entry_price: '10', executions
+    }]));
+    expect(group([{ action: 'buy', quantity: '0.1' }, { action: 'buy', quantity: '0.2' },
+      { action: 'sell', quantity: '0.3' }])).toEqual([]);
+    for (const { opening, closing, remaining } of generic_fractional_balances) {
+      const positions = group([{ type: 'entry', quantity: opening }, { type: 'exit', quantity: closing }]);
+      expect(positions[0]?.totalQuantity ?? 0).toBe(remaining);
+    }
+  });
+
+  test('aggregates numeric strings and counts zero-price exits as closed in either format', () => {
+    const positions = groupTradesIntoPositions([
+      optionLeg({ quantity: '2', executions: [
+        { entry_price: 1.5, exit_price: 0, quantity: 1 },
+        { entry_price: 1.5, exit_price: null, quantity: 1 }
+      ] }),
+      optionLeg({ quantity: '1', executions: [{ entryPrice: 1.5, exitPrice: 0, quantity: 1 }] }),
+      optionLeg({ quantity: '2' })
+    ]);
+    expect(Object.values(positions)[0]).toMatchObject({ totalQuantity: 3, avgPrice: 1.5, totalSharesTraded: 5 });
+  });
+
   test('removes zero-net positions and computes avgPrice with the contract multiplier', () => {
     const positions = groupTradesIntoPositions([
       optionLeg({ id: 'leg-1', side: 'short', quantity: 2, entry_price: 1.5 }),

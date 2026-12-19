@@ -10,7 +10,7 @@ vi.mock('@/composables/useGlobalAccountFilter', () => ({
   })
 }))
 
-import StickyFilterBar, { FILTER_OVERLAY_TARGET } from './StickyFilterBar.vue'
+import StickyFilterBar from './StickyFilterBar.vue'
 
 // Captures the observer callback so tests can simulate scrolling past the anchor
 let observerCallback = null
@@ -84,18 +84,22 @@ describe('StickyFilterBar', () => {
     expect(wrapper.emitted('update:overlayOpen')).toBeUndefined()
   })
 
-  it('hosts the overlay target and closes on Escape in overlay mode', async () => {
+  it('opens the shared filter dialog from the floating bar and closes on Escape', async () => {
     const wrapper = mount(StickyFilterBar, {
       props: { anchor, overlay: true, overlayOpen: false },
+      slots: { default: '<input aria-label="Symbol">' },
       attachTo: document.body
     })
-    expect(document.getElementById(FILTER_OVERLAY_TARGET)).not.toBeNull()
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+    scrollPastAnchor(true)
+    await nextTick()
 
     await wrapper.get('[data-testid="sticky-filter-bar"] button').trigger('click')
     expect(wrapper.emitted('update:overlayOpen')).toEqual([[true]])
 
     await wrapper.setProps({ overlayOpen: true })
     expect(document.body.style.overflow).toBe('hidden')
+    expect(document.querySelector('[role="dialog"] input[aria-label="Symbol"]')).not.toBeNull()
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
     expect(wrapper.emitted('update:overlayOpen').at(-1)).toEqual([false])
 

@@ -11,3 +11,18 @@ describe('formatDecimal', () => {
     expect(formatDecimal('12.5', { digits: 0 })).toBe('13')
   })
 })
+
+describe('formatProfitFactor', () => {
+  it('renders every "no losses" encoding as ∞ with an accessible title', async () => {
+    const { formatProfitFactor, profitFactorTitle } = await import('./formatters')
+    const { profitFactorClass, GAIN } = await import('./metricTone')
+    // /analytics/overview sends 'Infinite'; the trade summary sends 999.99.
+    for (const value of ['Infinite', 999.99, Infinity, '∞']) {
+      expect(formatProfitFactor(value)).toBe('∞')
+      expect(profitFactorTitle(value)).toBe('No losing trades')
+      expect(profitFactorClass(value)).toBe(GAIN)
+    }
+    expect(formatProfitFactor('1.5')).toBe('1.50')
+    expect(profitFactorTitle('1.50')).toBeUndefined()
+  })
+})

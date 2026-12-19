@@ -97,3 +97,47 @@ describe('DCF getHistoricalMetrics currency normalization', () => {
     expect(metrics.reporting_currency).toBe('EUR');
   });
 });
+
+describe('per-share ratios on consistent price and earnings bases', () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  test('reconstructed EPS, currency translation, and an explicit zero in annual price ratios', async () => {
+    const Pillars = require('../../src/services/eightPillarsService');
+    jest.spyOn(Pillars, 'cacheAnalysis').mockResolvedValue();
+    jest.spyOn(Pillars, 'syncScanRow').mockResolvedValue();
+    jest.spyOn(FundamentalDataService, 'getProfile').mockResolvedValue({ currency: 'USD', shareOutstanding: 100 });
+    jest.spyOn(FundamentalDataService, 'getQuote').mockResolvedValue({ c: 80 });
+    jest.spyOn(FundamentalDataService, 'getMetrics').mockResolvedValue(null);
+    const annualData = [2025, 2024, 2023, 2022, 2021, 2020].map((year, i) => ({
+      ...eurPeriod(year, 1e9), eps: i === 0 ? null : i === 5 ? 0 : 2
+    }));
+    jest.spyOn(FundamentalDataService, 'getFiveYearAggregates').mockResolvedValue({
+      currency: 'EUR', annualData, current: annualData[0], prior: annualData.at(-1), averages: { freeCashFlow: 3e8 }
+    });
+    currencyConverter.getDailyCrossRate.mockResolvedValue(1.25);
+    jest.spyOn(FundamentalDataService, 'getYearEndPrices').mockResolvedValue(
+      Object.fromEntries(annualData.map(period => [period.fiscalYear, 50])));
+    const { pillars } = await Pillars.analyzeStock('ABC', true);
+    expect(pillars.pillar1.value).toBe(20);
+    expect(pillars.pillar1.data.annualPEs).toHaveLength(5);
+    expect(Pillars.calculatePillar8(null, [10, 0, 20, null]).data.avgAnnualFCF).toBe(10);
+    expect(Pillars.rowToAnalysis({ pillar3_data: { currentShares: 90, priorShares: 100 } }).pillars.pillar3.value).toBe(-10);
+  });
+
+  test('forward P/E and PEG use numeric fiscal years and the requested growth horizon', async () => {
+    jest.spyOn(FundamentalDataService, 'getProfile').mockResolvedValue({ currency: 'EUR', shareOutstanding: 100 });
+    jest.spyOn(FundamentalDataService, 'getQuote').mockResolvedValue({ c: 80 });
+    jest.spyOn(FundamentalDataService, 'getMetrics').mockResolvedValue(null);
+    jest.spyOn(FundamentalDataService, 'getFinancials').mockResolvedValue([eurPeriod('2025', 1e9), eurPeriod('2024', 9e8)]);
+    jest.spyOn(FundamentalDataService, 'getYearEndPrices').mockResolvedValue({});
+    jest.spyOn(FundamentalDataService, 'getAnalystEstimates').mockResolvedValue([
+      { date: '2026-12-31', epsAvg: 2.2 }, { date: '2028-12-31', epsAvg: 2.662 }, { date: '2029-12-31', epsAvg: 9 }
+    ]);
+    const metrics = await DCFValuationService.getHistoricalMetrics('ABC');
+    expect(metrics.forward_pe).toBeCloseTo(80 / 2.2);
+    expect(metrics.peg_ratio).toBeCloseTo(4);
+    const periods = [400, 100, 10].map(sharesOutstanding => ({ sharesOutstanding }));
+    expect(DCFValuationService.splitAdjustFinancials(periods).map(p => p.sharesOutstanding)).toEqual([400, 400, 400]);
+    expect(periods[2].sharesOutstanding).toBe(10);
+  });
+});

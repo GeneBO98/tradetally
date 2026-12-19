@@ -97,7 +97,7 @@ function queuePasswordResetEmail(email, token) {
 const authController = {
   async register(req, res, next) {
     try {
-      const { email, username: providedUsername, password, fullName, marketing_consent } = req.body;
+      const { email, username: providedUsername, password, fullName, marketing_consent, timezone } = req.body;
 
       // Check registration mode. A fresh instance always accepts its first
       // account (it becomes the admin), even with registration disabled.
@@ -166,7 +166,10 @@ const authController = {
         role: isFirstUser ? 'admin' : 'user',
         isVerified,
         adminApproved,
-        marketingConsent: marketing_consent || false
+        marketingConsent: marketing_consent || false,
+        // Browser zone from the signup form; User.create validates it and
+        // falls back to UTC.
+        timezone
       });
       await User.createSettings(user.id);
 

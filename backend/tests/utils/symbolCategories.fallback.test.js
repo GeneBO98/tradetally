@@ -35,6 +35,36 @@ describe('symbol category provider fallback', () => {
     yahooFinance.getSymbolProfile.mockResolvedValue(null);
   });
 
+  test('a batch reuses fresh rows, stale fallbacks and known misses without per-symbol reads or sleeps', async () => {
+    storedRows([
+      { symbol: 'AMD', company_name: 'AMD', updated_at: new Date() },
+      { symbol: 'NVDA', company_name: 'NVIDIA', updated_at: '2020-01-01' }
+    ]);
+    finnhub.getCompanyProfile.mockResolvedValue(null);
+    jest.useFakeTimers();
+    try {
+      const pending = symbolCategories.getSymbolCategories(['AMD', 'nvda', 'NVDA', 'MSFT']);
+      await jest.advanceTimersByTimeAsync(0);
+      expect(jest.getTimerCount()).toBe(0);
+      const results = await pending;
+      expect(results.get('AMD').company_name).toBe('AMD');
+      expect(results.get('NVDA').company_name).toBe('NVIDIA');
+      expect(results.has('MSFT')).toBe(false);
+      expect(db.query).toHaveBeenCalledTimes(1);
+      expect(finnhub.getCompanyProfile.mock.calls).toEqual([['NVDA'], ['MSFT']]);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test('retries individual lookups when the batch read fails', async () => {
+    db.query.mockRejectedValueOnce(new Error('batch read failed'))
+      .mockResolvedValueOnce({ rows: [{ symbol: 'AMD', company_name: 'AMD', updated_at: new Date() }] });
+    const results = await symbolCategories.getSymbolCategories(['AMD']);
+    expect(results.get('AMD').company_name).toBe('AMD');
+    expect(finnhub.getCompanyProfile).not.toHaveBeenCalled();
+  });
+
   test('a plan restriction no longer abandons the symbol', async () => {
     finnhub.getCompanyProfile.mockRejectedValue(planRestriction());
     yahooFinance.getSymbolProfile.mockResolvedValue({

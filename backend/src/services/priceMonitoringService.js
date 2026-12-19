@@ -1,3 +1,4 @@
+const quoteChanges = require('../utils/quoteChanges');
 const db = require('../config/database');
 const logger = require('../utils/logger');
 const finnhub = require('../utils/finnhub');
@@ -373,10 +374,9 @@ class PriceMonitoringService {
         this.failedSymbols.delete(symbol);
       }
 
-      const currentPrice = priceData.c;
-      const previousClose = priceData.pc || 0;
-      const priceChange = priceData.d || (currentPrice - previousClose);
-      const percentChange = priceData.dp || (previousClose > 0 ? ((currentPrice - previousClose) / previousClose) * 100 : 0);
+      const { current_price: currentPrice, previous_close: previousClose,
+        price_change: priceChange, percent_change: percentChange } = quoteChanges(priceData);
+      if (!(currentPrice > 0)) return false;
 
       // Extract LOD/HOD data if available
       const highOfDay = priceData.h || null;

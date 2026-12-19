@@ -213,11 +213,8 @@ import { useProAccess } from '@/composables/useProAccess'
 // The full notifications page is Pro-only; send free users to the upgrade
 // page (returning to /notifications after upgrading) instead of a silent bounce.
 const { showProLock } = useProAccess()
-const allNotificationsLink = computed(() =>
-  showProLock.value
-    ? { path: '/pricing', query: { redirect: '/notifications' } }
-    : '/notifications'
-)
+// The notifications page shows its own Pro lock, so free users land there too.
+const allNotificationsLink = '/notifications'
 
 const router = useRouter()
 const authStore = useAuthStore()

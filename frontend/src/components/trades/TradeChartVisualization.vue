@@ -62,7 +62,11 @@
           @resolution-change="selectResolution"
         />
 
-        <dl v-if="chartData.trade" class="mt-4 grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
+        <dl v-if="chartData.trade" class="mt-4 grid grid-cols-2 gap-3 text-sm sm:grid-cols-[repeat(auto-fit,minmax(8.5rem,1fr))]">
+          <div v-if="positionLabel" class="rounded-lg bg-gray-50 px-3 py-2 dark:bg-gray-800/70">
+            <dt class="text-gray-500 dark:text-gray-400">Position</dt>
+            <dd class="mt-0.5 font-semibold text-gray-900 dark:text-white">{{ positionLabel }}</dd>
+          </div>
           <div class="rounded-lg bg-gray-50 px-3 py-2 dark:bg-gray-800/70">
             <dt class="text-gray-500 dark:text-gray-400">Entry</dt>
             <dd class="mt-0.5 font-semibold text-gray-900 dark:text-white">{{ formatTradePrice(chartData.trade, 'entry_price') }}</dd>
@@ -79,6 +83,10 @@
             <dt class="text-gray-500 dark:text-gray-400">Return</dt>
             <dd class="mt-0.5 font-semibold" :class="metricClass(chartData.trade.pnlPercent)">{{ formatPercent(chartData.trade.pnlPercent) }}</dd>
           </div>
+          <div v-if="hasRValue" class="rounded-lg bg-gray-50 px-3 py-2 dark:bg-gray-800/70">
+            <dt class="text-gray-500 dark:text-gray-400">R-Multiple</dt>
+            <dd class="mt-0.5 font-semibold" :class="metricClass(chartData.trade.r_value)">{{ formatR(chartData.trade.r_value) }}</dd>
+          </div>
         </dl>
       </div>
     </div>
@@ -87,7 +95,8 @@
 
 <script setup>
 import { pnlClass } from '@/utils/metricTone'
-import { formatDecimal } from '@/utils/formatters'
+import { formatDecimal, formatQuantity } from '@/utils/formatters'
+import { formatR } from '@/utils/rFormat'
 import { computed, h, markRaw, onMounted, ref, shallowRef, watch } from 'vue'
 import { PresentationChartLineIcon } from '@heroicons/vue/24/outline'
 import api from '@/services/api'
@@ -213,6 +222,23 @@ const exitLabel = computed(() => {
   return formatTradePrice(chartData.value.trade, 'exit_price')
 })
 
+const positionLabel = computed(() => {
+  const trade = chartData.value?.trade
+  const quantity = Math.abs(Number(trade?.quantity))
+  if (!trade || !Number.isFinite(quantity) || quantity === 0) return null
+  const side = String(trade.side || '').toLowerCase() === 'short' ? 'Short' : 'Long'
+  const instrument = String(trade.instrumentType ?? trade.instrument_type ?? '').toLowerCase()
+  let unit = ''
+  if (instrument === 'option' || instrument === 'future') unit = quantity === 1 ? ' contract' : ' contracts'
+  else if (instrument === '' || instrument === 'stock') unit = ' sh'
+  return `${side} ${formatQuantity(quantity)}${unit}`
+})
+
+const hasRValue = computed(() => {
+  const value = chartData.value?.trade?.r_value
+  return value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value))
+})
+
 // Surface a degraded chart instead of quietly rendering fallback data: a
 // permanently failing primary provider otherwise looks identical to a healthy
 // one, since a chart still appears either way.
@@ -323,7 +349,12 @@ function restoredResolution() {
 
 function restoreChart() {
   const resolution = restoredResolution()
-  if (!resolution || requiresProUpgrade.value) return
+  if (!resolution || requiresProUpgrade.value) {
+    // Nothing is fetched until the user clicks Load Chart, so don't leave the
+    // initial-load spinner running under the prompt.
+    initialLoading.value = false
+    return
+  }
   selectedResolution.value = resolution
   showChart.value = true
   fetchChartData()

@@ -50,9 +50,20 @@ async function measureQueryCount(handler, req) {
 // The real in-memory cache module is shared across tests in this file, so
 // every test uses a distinct user id to guarantee a cold cache key.
 describe('analytics single-flight coalescing', () => {
+  // getOverview takes its headline numbers from the Dashboard computation;
+  // stub it so the query counts below measure the overview's own queries.
+  const TradeQueries = require('../../src/services/tradeQueries');
+  let dashboardAnalytics;
+
   beforeEach(() => {
     db.query.mockReset();
+    dashboardAnalytics = jest.spyOn(TradeQueries, 'getAnalytics').mockImplementation(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      return { summary: { totalTrades: 0, totalPnL: 0, tradingDays: 0 } };
+    });
   });
+
+  afterEach(() => dashboardAnalytics.mockRestore());
 
   const cases = [
     ['getOverview', analyticsController.getOverview],

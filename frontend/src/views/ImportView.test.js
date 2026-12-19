@@ -3,6 +3,15 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
+  notify: {
+    notification: { value: null },
+    showSuccess: vi.fn(),
+    showError: vi.fn(),
+    showImportantWarning: vi.fn(),
+    showSuccessModal: vi.fn(),
+    clearModalAlert: vi.fn(),
+    clearNotification: vi.fn()
+  },
   authStore: {
     user: { tier: 'pro', role: 'user' },
     onboardingStep: 0,
@@ -26,13 +35,7 @@ vi.mock('@/stores/auth', () => ({ useAuthStore: () => mocks.authStore }))
 vi.mock('@/stores/trades', () => ({ useTradesStore: () => mocks.tradesStore }))
 
 vi.mock('@/composables/useNotification', () => ({
-  useNotification: () => ({
-    showSuccess: vi.fn(),
-    showError: vi.fn(),
-    showImportantWarning: vi.fn(),
-    showSuccessModal: vi.fn(),
-    clearModalAlert: vi.fn()
-  })
+  useNotification: () => mocks.notify
 }))
 
 vi.mock('@/composables/useUserTimezone', () => ({
@@ -151,6 +154,221 @@ describe('ImportView remembered import preferences', () => {
     mocks.api.get.mockImplementation(apiGet)
     parseCSVHeaders.mockResolvedValue(['Date', 'Time', 'Type', 'Ref #', 'Description'])
     parseCSVSampleRows.mockResolvedValue({})
+    mocks.api.post.mockReset()
+    mocks.api.post.mockImplementation(() => Promise.resolve({ data: {} }))
+    Object.values(mocks.notify).forEach(spy => spy.mockReset?.())
+    mocks.notify.notification.value = null
+    // Behave like the real single-slot toast so tests can see what is showing.
+    mocks.notify.showSuccess.mockImplementation((title, message) => {
+      mocks.notify.notification.value = { type: 'success', title, message }
+    })
+    mocks.notify.clearNotification.mockImplementation(() => {
+      mocks.notify.notification.value = null
+    })
+    mocks.authStore.user = { tier: 'pro', role: 'user' }
+  })
+
+  // Header row of Tradovate's paired trades ("Position History") export.
+  const TRADOVATE_PAIRED_HEADERS = [
+    'Position ID', 'Timestamp', 'Trade Date', 'Net Pos', 'Net Price', 'Bought', 'Avg. Buy', 'Sold',
+    'Avg. Sell', 'Account', 'Contract', 'Product', 'Product Description', '_priceFormat',
+    '_priceFormatType', '_tickSize', 'Pair ID', 'Buy Fill ID', 'Sell Fill ID', 'Paired Qty',
+    'Buy Price', 'Sell Price', 'P/L', 'Currency', 'Bought Timestamp', 'Sold Timestamp'
+  ]
+
+  function formatCheckCard(wrapper) {
+    return wrapper.findAll('.card').find(card => card.text().startsWith('Format check'))
+  }
+
+  it('auto-detects a Tradovate paired trades export and imports without the column mapper', async () => {
+    parseCSVHeaders.mockResolvedValue(TRADOVATE_PAIRED_HEADERS)
+    mocks.tradesStore.importTrades.mockResolvedValue({ importId: 'imp-tradovate' })
+
+    const wrapper = mountView()
+    await flushPromises()
+    await attachCsv(wrapper, TRADOVATE_PAIRED_HEADERS.join(',') + '\n1,2,3')
+
+    await vi.waitFor(() => expect(formatCheckCard(wrapper)?.text()).toContain('Recognized'))
+    expect(formatCheckCard(wrapper).text()).toContain('Tradovate')
+
+    await wrapper.get('form').trigger('submit')
+    await vi.waitFor(() => expect(mocks.tradesStore.importTrades).toHaveBeenCalled())
+    expect(mocks.tradesStore.importTrades.mock.calls.at(-1)[1]).toBe('auto')
+    expect(mocks.notify.showError).not.toHaveBeenCalledWith('Format Not Recognized', expect.anything())
+    wrapper.unmount()
+  })
+
+  it('says a file is recognized when the server parser knows headers the page does not', async () => {
+    parseCSVHeaders.mockResolvedValue(['Run Date', 'Action', 'Security', 'Units', 'Amount ($)'])
+    mocks.api.post.mockImplementation((url) => Promise.resolve({
+      data: url === '/trades/import/validate' ? { detectedBroker: 'fidelity', mismatch: false } : {}
+    }))
+    mocks.tradesStore.importTrades.mockResolvedValue({ importId: 'imp-fidelity' })
+
+    const wrapper = mountView()
+    await flushPromises()
+    await attachCsv(wrapper, 'Run Date,Action,Security,Units,Amount ($)\n1,2,3,4,5')
+
+    await vi.waitFor(() => expect(formatCheckCard(wrapper)?.text()).toContain('Recognized'))
+    expect(mocks.api.post).toHaveBeenCalledWith('/trades/import/validate', expect.any(FormData), expect.anything())
+    expect(formatCheckCard(wrapper).text()).toContain('Fidelity')
+
+    await wrapper.get('form').trigger('submit')
+    await vi.waitFor(() => expect(mocks.tradesStore.importTrades).toHaveBeenCalled())
+    // The analysis already asked the server; the import does not upload twice to ask again.
+    expect(mocks.api.post.mock.calls.filter(([url]) => url === '/trades/import/validate')).toHaveLength(1)
+    expect(mocks.notify.showError).not.toHaveBeenCalledWith('Format Not Recognized', expect.anything())
+    wrapper.unmount()
+  })
+
+  it('opens the column mapper when neither the page nor the server recognizes the file', async () => {
+    parseCSVHeaders.mockResolvedValue(['Foo', 'Bar'])
+
+    const wrapper = mountView()
+    await flushPromises()
+    await attachCsv(wrapper, 'Foo,Bar\n1,2')
+    await vi.waitFor(() => expect(formatCheckCard(wrapper)?.text()).toContain('Needs review'))
+
+    await wrapper.get('form').trigger('submit')
+    await vi.waitFor(() => expect(mocks.notify.showError).toHaveBeenCalledWith('Format Not Recognized', expect.any(String)))
+    expect(mocks.tradesStore.importTrades).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('does not show a queued toast or the import ID when the results are already on screen', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      mocks.tradesStore.importTrades.mockResolvedValue({ importId: '3f1c9a52-7f0e-4c58-9a1e-2b8d1c0e4f11' })
+
+      const wrapper = mountView()
+      await flushPromises()
+      await attachCsv(wrapper)
+      await wrapper.get('form').trigger('submit')
+      await vi.waitFor(() => expect(mocks.api.get).toHaveBeenCalledWith('/trades/import/status/3f1c9a52-7f0e-4c58-9a1e-2b8d1c0e4f11'))
+      await flushPromises()
+      await vi.advanceTimersByTimeAsync(5000)
+
+      const toastTitles = mocks.notify.showSuccess.mock.calls.map(([title]) => title)
+      expect(toastTitles.some(title => /import started/i.test(title))).toBe(false)
+      const everything = JSON.stringify(mocks.notify.showSuccess.mock.calls)
+      expect(everything).not.toContain('3f1c9a52')
+      wrapper.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('dismisses the started toast when a slow import finishes', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      mocks.tradesStore.importTrades.mockResolvedValue({ importId: 'imp-slow' })
+      let polls = 0
+      mocks.api.get.mockImplementation((url) => {
+        if (url === '/trades/import/status/imp-slow') {
+          polls += 1
+          // Still processing for the first two polls (~2s), done on the third.
+          return Promise.resolve({
+            data: {
+              importLog: polls < 3
+                ? { status: 'processing' }
+                : { status: 'completed', trades_imported: 5, error_details: {} }
+            }
+          })
+        }
+        return apiGet(url)
+      })
+
+      const wrapper = mountView()
+      await flushPromises()
+      await attachCsv(wrapper)
+      await wrapper.get('form').trigger('submit')
+      await vi.waitFor(() => expect(mocks.tradesStore.importTrades).toHaveBeenCalled())
+      await vi.advanceTimersByTimeAsync(8000)
+
+      expect(polls).toBeGreaterThanOrEqual(3)
+      // It was shown while the import ran, and is gone now the results are up.
+      expect(mocks.notify.showSuccess).toHaveBeenCalledWith('Import started', expect.any(String))
+      expect(mocks.notify.clearNotification).toHaveBeenCalled()
+      expect(mocks.notify.notification.value?.title).not.toBe('Import started')
+      wrapper.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('tells the user a slow import is running, without the import ID', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      mocks.tradesStore.importTrades.mockResolvedValue({ importId: '3f1c9a52-7f0e-4c58-9a1e-2b8d1c0e4f11' })
+      mocks.api.get.mockImplementation((url) => {
+        if (typeof url === 'string' && url.startsWith('/trades/import/status/')) {
+          return Promise.resolve({ data: { importLog: { status: 'processing' } } })
+        }
+        return apiGet(url)
+      })
+
+      const wrapper = mountView()
+      await flushPromises()
+      await attachCsv(wrapper)
+      await wrapper.get('form').trigger('submit')
+      await vi.waitFor(() => expect(mocks.tradesStore.importTrades).toHaveBeenCalled())
+      await vi.advanceTimersByTimeAsync(3500)
+
+      const call = mocks.notify.showSuccess.mock.calls.find(([title]) => /import started/i.test(title))
+      expect(call).toBeTruthy()
+      expect(JSON.stringify(call)).not.toContain('3f1c9a52')
+      wrapper.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('tells free users about the per-file import limit', async () => {
+    mocks.authStore.user = { tier: 'free', role: 'user', billingEnabled: true }
+
+    const wrapper = mountView()
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="free-tier-import-limit"]').text()).toContain('Free plan: up to 100 trades per file.')
+    wrapper.unmount()
+  })
+
+  it('mentions the unlimited first file only when the server grants it', async () => {
+    mocks.authStore.user = { tier: 'free', role: 'user', billingEnabled: true }
+    mocks.api.get.mockImplementation((url) => {
+      if (url === '/trades/import/requirements') {
+        return Promise.resolve({ data: { requiresAccountSelection: false, accounts: [], importAllowance: { firstImportUnlimited: true } } })
+      }
+      return apiGet(url)
+    })
+
+    const wrapper = mountView()
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="free-tier-import-limit"]').text())
+      .toContain('your first file can be any size, then up to 100 trades per file')
+    wrapper.unmount()
+  })
+
+  it.each([
+    ['a Pro user', { tier: 'pro', role: 'user', billingEnabled: true }],
+    ['a self-hosted instance without billing', { tier: 'free', role: 'user', billingEnabled: false }]
+  ])('does not show the import limit to %s', async (_label, user) => {
+    mocks.authStore.user = user
+
+    const wrapper = mountView()
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="free-tier-import-limit"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('labels transaction file rows without promising a round-trip count', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+    await attachCsv(wrapper, 'Date,Time,Type,Ref #,Description' + '\n1,2,3,4,5'.repeat(60))
+    await vi.waitFor(() => expect(wrapper.get('button[type="submit"]').text()).toBe('Import 60 Rows'))
+    wrapper.unmount()
   })
 
   it('defaults to automatic classification with notes off', async () => {

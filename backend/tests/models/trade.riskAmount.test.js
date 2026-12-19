@@ -78,3 +78,72 @@ describe('Trade.calculateRValue', () => {
     })).toBe(2);
   });
 });
+
+describe('entry defaults for creates and edits', () => {
+  const trade = { symbol: 'XYZ', entry_price: '100', quantity: '2' };
+  const settings = { default_stop_loss_type: 'lod', default_stop_loss_percent: '2.5' };
+  afterEach(() => jest.restoreAllMocks());
+
+  test.each([
+    ['long', 95, 95], ['short', 105, 105], ['short', 99, 100.01], ['long', 101, 99.99],
+    ['long', null, 97.5], ['short', null, 102.5], ['short', 'error', 102.5]
+  ])('%s day extreme %s gives %s', async (side, price, expected) => {
+    const fetch = jest.spyOn(Trade, side === 'long' ? 'getLowOfDayAtEntry' : 'getHighOfDayAtEntry');
+    if (price === 'error') fetch.mockRejectedValue(new Error('no quote'));
+    else fetch.mockResolvedValue(price);
+    expect(await Trade.resolveDefaultStop({ ...trade, side }, settings, 1)).toBe(expected);
+  });
+
+  test.each([
+    [{ side: 'short' }, 150], [{ side: 'short', instrument_type: 'option', contract_size: 10 }, 105],
+    [{ side: 'long', instrument_type: 'future', symbol: 'MES' }, 90],
+    [{ side: 'long', instrument_type: 'future', symbol: 'ESZ26' }, 99],
+    [{ side: 'long', instrument_type: 'future', symbol: 'UNKNOWN' }, null]
+  ])('fixed $100 risk for %j', async (fields, expected) => {
+    expect(await Trade.resolveDefaultStop({ ...trade, ...fields }, {
+      default_stop_loss_type: 'dollar', default_stop_loss_dollars: '100'
+    }, 1)).toBe(expected);
+  });
+});
+
+describe('historical candle boundaries', () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  test.each([['2026-01-09T00:30:00Z', '2026-01-08T09:00:00Z'], ['2026-07-08T14:30:00Z', '2026-07-08T08:00:00Z']])(
+    'only completed same-session bars set stops at %s', async (entry, start) => {
+      const end = Date.parse(entry) / 1000;
+      const first = Date.parse(start) / 1000;
+      const fetch = jest.spyOn(require('../../src/utils/priceFallbackManager'), 'getCandlesWithFallback')
+        .mockResolvedValue({ data: [
+          { time: first - 300, low: 1, high: 1000 }, { time: first, low: '95', high: '105' },
+          { time: end - 300, low: 96, high: 106 }, { time: end - 60, low: 5, high: 500 }
+        ] });
+      expect(await Trade.getLowOfDayAtEntry('ABC', entry)).toBe(95);
+      expect(await Trade.getHighOfDayAtEntry('ABC', entry)).toBe(106);
+      expect(fetch.mock.calls[0].slice(0, 4)).toEqual(['ABC', '5', first, end]);
+    });
+
+  test('analysis uses second timestamps and a signed move with a valid entry', async () => {
+    const feed = require('../../src/utils/finnhub');
+    const cache = require('../../src/utils/cache');
+    jest.spyOn(cache, 'get').mockResolvedValue(null);
+    jest.spyOn(cache, 'set').mockResolvedValue();
+    jest.spyOn(feed, 'isConfigured').mockReturnValue(true);
+    const quote = jest.spyOn(feed, 'getCandles').mockResolvedValue(null);
+    const trade = { symbol: 'ABC', entry_time: '2026-01-08T15:00Z', exit_time: '2026-01-08T15:30Z',
+      entry_price: 100, exit_price: 93, quantity: 1, instrument_type: 'option', side: 'short', hold_time_minutes: 30 };
+    const start = Date.parse(trade.entry_time) / 1000;
+    const end = start + 1800;
+    await Trade.classifyTradeStrategyWithAnalysis(trade);
+    expect(quote.mock.calls[0].slice(0, 4)).toEqual(['ABC', '60', start - 43200, end + 21600]);
+    expect(Trade.analyzeTradeCharacteristics({ trade }).priceMove).toBe(7);
+    expect(Trade.analyzeTradeCharacteristics({ trade: { ...trade, entry_price: 0 } }).priceMove).toBeNull();
+    const indicator = jest.spyOn(feed, 'getTechnicalIndicator').mockImplementation(async (_, interval, from, to, name) => {
+      if (name === 'bbands' && interval === '60') throw new Error('422');
+      return { from, to };
+    });
+    const result = await Trade.getTechnicalIndicators('ABC', start, end);
+    expect(indicator).toHaveBeenCalled();
+    expect(result.bbands).toEqual({ from: Date.parse('2025-12-09') / 1000, to: Date.parse('2026-01-11') / 1000 });
+  });
+});

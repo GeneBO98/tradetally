@@ -1,15 +1,17 @@
 <template>
     <Teleport to="body">
         <!-- Modal Overlay -->
+        <!-- Above every other modal (z-50) and dropdown list (z-60), below toasts (z-70): a question
+             asked from inside a modal has to show on top of it. -->
         <div
             v-if="modalAlert"
-            class="modal-overlay overflow-y-auto"
+            class="modal-overlay z-[65] overflow-y-auto"
         >
             <div
                 class="flex min-h-full items-center justify-center p-4"
                 @click="handleOverlayClick"
             >
-            <div role="dialog" aria-modal="true"
+            <div ref="panel" role="dialog" aria-modal="true"
                 class="modal-panel w-full max-w-md p-6"
             >
                 <div class="mt-3">
@@ -52,6 +54,17 @@
                         >
                             {{ modalAlert.message }}
                         </p>
+                        <input
+                            v-if="modalAlert.input"
+                            v-model="modalAlert.input.value"
+                            type="text"
+                            class="input mb-6"
+                            data-modal-input
+                            :aria-label="modalAlert.input.label"
+                            :placeholder="modalAlert.input.placeholder"
+                            :maxlength="modalAlert.input.maxLength"
+                            @keydown.enter.prevent="handleConfirm"
+                        />
                         <label
                             v-if="modalAlert.checkboxLabel"
                             class="flex items-start gap-2 text-left text-sm text-gray-600 dark:text-gray-300 mb-6"
@@ -71,6 +84,8 @@
                         <!-- Cancel/Secondary Button -->
                         <button
                             v-if="modalAlert.cancelText"
+                            type="button"
+                            data-modal-cancel
                             @click="handleCancel"
                             :disabled="modalAlert.isSubmitting"
                             class="btn-secondary w-full sm:w-auto"
@@ -91,6 +106,8 @@
 
                         <!-- Primary/Confirm Button -->
                         <button
+                            type="button"
+                            data-modal-confirm
                             @click="handleConfirm"
                             :disabled="modalAlert.isSubmitting"
                             class="btn w-full justify-center text-white sm:w-auto"
@@ -107,7 +124,7 @@
 </template>
 
 <script setup>
-import { computed, watch, onBeforeUnmount } from "vue";
+import { computed, nextTick, ref, watch, onBeforeUnmount } from "vue";
 import { useNotification } from "@/composables/useNotification";
 import {
     ExclamationTriangleIcon,
@@ -117,6 +134,8 @@ import {
 } from "@heroicons/vue/24/outline";
 
 const { modalAlert, clearModalAlert } = useNotification();
+const panel = ref(null);
+let returnFocusTo = null;
 
 const iconBgClass = computed(() => {
     switch (modalAlert.value?.type) {
@@ -187,21 +206,46 @@ function handleOverlayClick(event) {
     }
 }
 
+// Captured at the window so Escape closes only this dialog, not a modal
+// underneath that is also listening for it.
 function handleEscape(event) {
     if (event.key === "Escape" && modalAlert.value) {
+        event.stopPropagation();
         handleCancel();
     }
 }
 
-watch(modalAlert, (newVal) => {
+// Move focus into the dialog, as a browser confirm dialog would: the text field
+// when there is one, Cancel for a destructive action, otherwise the main
+// button. Focus returns to where it was when the dialog closes.
+function focusDialog() {
+    const root = panel.value;
+    if (!root) return;
+    const input = root.querySelector("[data-modal-input]");
+    if (input) {
+        input.focus();
+        input.select();
+        return;
+    }
+    const cancel = root.querySelector("[data-modal-cancel]");
+    const target = modalAlert.value?.type === "error" && cancel ? cancel : root.querySelector("[data-modal-confirm]");
+    target?.focus();
+}
+
+watch(modalAlert, (newVal, oldVal) => {
     if (newVal) {
-        window.addEventListener("keydown", handleEscape);
+        if (!oldVal) returnFocusTo = document.activeElement;
+        window.addEventListener("keydown", handleEscape, true);
+        nextTick(focusDialog);
     } else {
-        window.removeEventListener("keydown", handleEscape);
+        window.removeEventListener("keydown", handleEscape, true);
+        const previous = returnFocusTo;
+        returnFocusTo = null;
+        if (previous && document.contains(previous)) previous.focus?.({ preventScroll: true });
     }
 });
 
 onBeforeUnmount(() => {
-    window.removeEventListener("keydown", handleEscape);
+    window.removeEventListener("keydown", handleEscape, true);
 });
 </script>

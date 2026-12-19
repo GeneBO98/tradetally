@@ -140,8 +140,9 @@
                                 performance
                             </li>
                             <li>
-                                Sending important notifications about your
-                                account
+                                Sending essential service and account
+                                notifications (such as security alerts
+                                and broker sync alerts)
                             </li>
                             <li>
                                 Improving our service and developing new
@@ -398,7 +399,7 @@
                             </li>
                         </ul>
                         <p class="text-gray-700 dark:text-gray-300 mb-4">
-                            You can opt out of marketing emails at any time using the unsubscribe link included in every email. Transactional emails (password resets, security alerts) are not affected by your marketing preferences.
+                            You can opt out of marketing emails at any time using the unsubscribe link included in every marketing email or in your account settings. Even if you opt out, we will still send essential service and account notifications (such as security alerts, password resets, support replies, and broker sync alerts).
                         </p>
                         <p class="text-gray-700 dark:text-gray-300">
                             If you did not consent to marketing during registration, we will not store your IP address or user agent in activity logs. You can update your marketing consent preference in your account settings at any time.
@@ -461,7 +462,7 @@
 import { computed, onMounted } from "vue";
 
 const lastUpdated = computed(() => {
-    const date = new Date("2026-03-25");
+    const date = new Date("2026-12-07T12:00:00");
     return date.toLocaleDateString("en-US", {
         year: "numeric",
         month: "long",

@@ -1,3 +1,4 @@
+const { normalizePositionQuantity, addQuantity, quantitiesMatch } = require('../tradeQuantity');
 const { getFuturesPointValue, extractUnderlyingFromFuturesSymbol } = require('../futuresUtils');
 
 const MONTH_NAME_NUMBERS = {
@@ -401,30 +402,19 @@ function parseTimeOnly(timeStr) {
 function extractDateFromFilename(fileName) {
   if (!fileName || typeof fileName !== 'string') return null;
 
+  // Underscores delimit dates, but digits inside account IDs are not dates.
   const patterns = [
-    /\b(20\d{2})[-_](\d{1,2})[-_](\d{1,2})\b/,
-    /\b(\d{1,2})[-_](\d{1,2})[-_](20\d{2})\b/,
-    /\b(20\d{2})(\d{2})(\d{2})\b/
+    /(?<![A-Za-z0-9])(20\d{2})[-_](\d{1,2})[-_](\d{1,2})(?![A-Za-z0-9])/g,
+    /(?<![A-Za-z0-9])(\d{1,2})[-_](\d{1,2})[-_](20\d{2})(?![A-Za-z0-9])/g,
+    /(?<![A-Za-z0-9])(20\d{2})(\d{2})(\d{2})(?![A-Za-z0-9])/g
   ];
 
   for (let index = 0; index < patterns.length; index++) {
-    const match = fileName.match(patterns[index]);
-    if (!match) continue;
-
-    let candidate;
-    if (index === 0) {
-      const [, year, month, day] = match;
-      candidate = `${year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`;
-    } else if (index === 1) {
-      const [, month, day, year] = match;
-      candidate = `${year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`;
-    } else {
-      const [, year, month, day] = match;
-      candidate = `${year}-${month}-${day}`;
-    }
-
-    if (parseDate(candidate)) {
-      return candidate;
+    for (const [, first, second, third] of fileName.matchAll(patterns[index])) {
+      const candidate = index === 1
+        ? formatValidatedDate(third, first, second)
+        : formatValidatedDate(first, second, third);
+      if (candidate) return candidate;
     }
   }
 
@@ -628,11 +618,11 @@ function parseDateTime(dateTimeStr, options = {}) {
     // Check if just a date is provided (no time component)
     const dateOnlyMatch = dateTimeBody.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
     if (dateOnlyMatch) {
-      const [, month, day, year] = dateOnlyMatch;
-      const monthPadded = month.padStart(2, '0');
-      const dayPadded = day.padStart(2, '0');
+      // Same day/month order and calendar check as parseDate, so the entry
+      // time agrees with the trade date (25/03/2026 is not month 25).
+      const parsedDateOnly = parseDate(dateTimeBody, options);
       // Default to 09:30 (market open) if no time provided
-      return withTrailingTimezone(`${year}-${monthPadded}-${dayPadded}T09:30:00`);
+      return parsedDateOnly ? withTrailingTimezone(`${parsedDateOnly}T09:30:00`) : null;
     }
 
     // ISO date-only YYYY-MM-DD (CapTrader Transaction History exports a Date column without time)
@@ -768,6 +758,8 @@ function parseSide(sideStr) {
   const normalized = sideStr.toString().trim().toLowerCase();
   if (
     normalized === 's' ||
+    normalized === 'ss' ||
+    normalized === 'sld' ||
     normalized === 'short' ||
     normalized === 'sell' ||
     normalized === 'sold' ||
@@ -779,11 +771,8 @@ function parseSide(sideStr) {
   return 'long';
 }
 
-const POSITION_CLOSE_TOLERANCE = 1e-8;
-
-function normalizePositionQuantity(quantity) {
-  const numericQuantity = Number(quantity || 0);
-  return Math.abs(numericQuantity) <= POSITION_CLOSE_TOLERANCE ? 0 : numericQuantity;
+function parseQuantity(value) {
+  return normalizePositionQuantity(parseNumeric(value));
 }
 
 function parseTradervueSide(sideStr) {
@@ -942,26 +931,6 @@ function parseInstrumentData(symbol) {
     };
   }
 
-  // Standard compact options format: "AAPL230120C00150000" (6-char underlying + YYMMDD + C/P + 8-digit strike)
-  // Also handles format with spaces like "Cl 251024C00322500" by using symbolNoSpaces
-  const compactOptionMatch = symbolNoSpaces.match(/^([A-Z]{1,6})(\d{6})([CP])(\d{8})$/);
-  if (compactOptionMatch) {
-    const [, underlying, expiry, type, strikeStr] = compactOptionMatch;
-    const year = 2000 + parseInt(expiry.substr(0, 2));
-    const month = parseInt(expiry.substr(2, 2));
-    const day = parseInt(expiry.substr(4, 2));
-    const strike = parseInt(strikeStr) / 1000;
-
-    return {
-      instrumentType: 'option',
-      underlyingSymbol: underlying,
-      strikePrice: strike,
-      expirationDate: `${year}-${month.toString().padStart(2, '0')}-${day.toString().padStart(2, '0')}`,
-      optionType: type.toLowerCase() === 'c' ? 'call' : 'put',
-      contractSize: 100
-    };
-  }
-
   // Futures format detection: "ESM4", "NQU24", "CLZ23", "NYMEX_MINI:QG1!", etc.
   // Base symbol may contain digits (e.g. M2K = Micro Russell 2000), so allow
   // alphanumerics after a required leading letter rather than letters only.
@@ -983,8 +952,12 @@ function parseInstrumentData(symbol) {
       if (pattern.source.includes(':')) {
         // TradingView format
         const [, , contractSymbol] = match;
-        const standardTvMatch = contractSymbol.match(/^([A-Z0-9]+?)([FGHJKMNQUVXZ])(\d{1,4})$/);
-        const continuousTvMatch = contractSymbol.match(/^([A-Z]+)\d+$/);
+        // A trailing "!" marks a continuous contract (MNQ1!, 6E1!). Its root may end
+        // in a month-code letter (MNQ, ZN, YM) or hold digits (6E, M2K), so read it
+        // before trying the dated-contract pattern.
+        const isContinuous = normalizedSymbol.endsWith('!');
+        const standardTvMatch = isContinuous ? null : contractSymbol.match(/^([A-Z0-9]+?)([FGHJKMNQUVXZ])(\d{1,4})$/);
+        const continuousTvMatch = contractSymbol.match(isContinuous ? /^([A-Z0-9]*[A-Z])\d+$/ : /^([A-Z]+)\d+$/);
 
         if (standardTvMatch) {
           [, underlying, monthCode, year] = standardTvMatch;
@@ -1085,7 +1058,9 @@ function parseInstrumentData(symbol) {
 function parseNumeric(value, defaultValue = 0) {
   if (value === null || value === undefined || value === '') return defaultValue;
 
-  let cleanValue = value.toString().trim();
+  // Swedish, Norwegian, Finnish and other locales write negatives with
+  // U+2212 MINUS SIGN ("−1 234,50"); read it as "-" before stripping symbols.
+  let cleanValue = value.toString().trim().replace(/\u2212/g, '-');
   if (cleanValue === '') return defaultValue;
 
   // Strip currency symbols/codes, units and price prefixes (USD$3.20, €12,50,
@@ -1168,8 +1143,10 @@ module.exports = {
   compareCanonicalDateTimes,
   getExecutionTimeBounds,
   parseSide,
-  POSITION_CLOSE_TOLERANCE,
+  parseQuantity,
   normalizePositionQuantity,
+  addQuantity,
+  quantitiesMatch,
   parseTradervueSide,
   cleanString,
   parseTagList,

@@ -1,7 +1,7 @@
 const { getFuturesPointValue, extractUnderlyingFromFuturesSymbol } = require('../../futuresUtils');
 const { isExecutionDuplicateMultiKey, executionIdentityMatches } = require('../dedup');
 const { extractAccountFromRecord } = require('../detect');
-const { parseDate, parseDateTime, getExecutionTimeBounds, cleanString, parseInstrumentData, parseNumeric } = require('../shared');
+const { normalizePositionQuantity, addQuantity, parseDate, parseDateTime, getExecutionTimeBounds, cleanString, parseInstrumentData, parseNumeric } = require('../shared');
 
 function normalizeIBKRFieldName(value) {
   return String(value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -42,6 +42,13 @@ function parseIBKRAction(explicitAction, quantity) {
 }
 
 
+const IBKR_CFD_ASSET_CLASSES = new Set(['CFD', 'CFDS']);
+
+// Must match buildPositionKey in trade.controller.js and ibkrService.js.
+function ibkrCfdPositionKey(symbol) {
+  return `${symbol}__cfd`;
+}
+
 // IBKR writes futures expiries as YYYYMMDD or YYYYMM, alone in the Expiry
 // column or inside a symbol such as "FESX 20261218 M".
 function parseIBKRFuturesExpiry(value) {
@@ -60,6 +67,28 @@ function parseIBKRTradeConfirmationInstrumentData(record, fallbackSymbol = '') {
   const assetClass = cleanString(read('AssetClass', 'Asset Class', 'AssetCategory', 'Asset Category')).toUpperCase();
   const multiplier = parseNumeric(read('Multiplier'), NaN);
   const parsedSymbolData = parseInstrumentData(symbol);
+
+  // IBKR forex (asset class CASH) arrives as "EUR.USD": quantity in the base
+  // currency, price and P&L in the quote currency.
+  if (assetClass === 'CASH') {
+    const pair = symbol.toUpperCase().match(/^([A-Z]{3})[./]?([A-Z]{3})$/);
+    if (!pair) return { instrumentType: 'unknown_forex' };
+    const [, baseCurrency, quoteCurrency] = pair;
+    return {
+      instrumentType: 'forex',
+      underlyingAsset: baseCurrency,
+      underlyingSymbol: baseCurrency,
+      quoteCurrency,
+      originalCurrency: quoteCurrency,
+      currencyConversionRequired: quoteCurrency !== 'USD'
+    };
+  }
+
+  // IBKR CFDs trade 1:1 with the underlying price. Keep them out of the
+  // stock/futures symbol heuristics so a ticker never turns into a contract.
+  if (IBKR_CFD_ASSET_CLASSES.has(assetClass)) {
+    return { instrumentType: 'cfd', contractSize: Number.isFinite(multiplier) && multiplier > 0 ? multiplier : 1 };
+  }
 
   if (underlyingSymbol && Number.isFinite(strike) && expiry && putCall) {
     const expirationDate = `${expiry.substring(0, 4)}-${expiry.substring(4, 6)}-${expiry.substring(6, 8)}`;
@@ -164,9 +193,10 @@ async function parseIBKRTransactions(records, existingPositions = {}, tradeGroup
   const transactions = [];
   const completedTrades = [];
   const diagnostics = context.diagnostics;
-  const noteSkippedRow = (row, reason) => {
+  const noteSkippedRow = (row, reason, expected = false) => {
     if (!diagnostics) return;
     diagnostics.skippedRows += 1;
+    if (expected) diagnostics.expected_skipped_rows = (diagnostics.expected_skipped_rows || 0) + 1;
     diagnostics.skippedReasons.push({ row, reason });
   };
 
@@ -191,7 +221,7 @@ async function parseIBKRTransactions(records, existingPositions = {}, tradeGroup
       // separate history windows may not use the same spelling or casing.
       const symbol = cleanString(read('Symbol'));
       const quantity = parseNumeric(read('Quantity'), NaN);
-      const absQuantity = Math.abs(quantity);
+      const absQuantity = normalizePositionQuantity(Math.abs(quantity));
       const price = parseNumeric(read('Price', 'TradePrice', 'Trade Price', 'T. Price', 'T.Price'), NaN);
       // IBKR commission: negative = fee paid, positive = rebate received.
       const commission = -(parseNumeric(read('Commission', 'IBCommission', 'IB Commission', 'Comm/Fee', 'Execution fee') || 0, 0)) || 0;
@@ -236,9 +266,22 @@ async function parseIBKRTransactions(records, existingPositions = {}, tradeGroup
 
       const assetClass = cleanString(read('AssetClass', 'Asset Class', 'AssetCategory', 'Asset Category')).toUpperCase();
       const optionAssetClasses = ['OPT', 'OPTION', 'OPTIONS', 'EQUITY AND INDEX OPTIONS'];
-      const supportedAssetClasses = new Set(['', 'STK', 'STOCK', 'STOCKS', ...optionAssetClasses, 'FUT', 'FUTURE', 'FUTURES']);
+      const supportedAssetClasses = new Set(['', 'STK', 'STOCK', 'STOCKS', ...optionAssetClasses, 'FUT', 'FUTURE', 'FUTURES', ...IBKR_CFD_ASSET_CLASSES, 'CASH']);
       if (!supportedAssetClasses.has(assetClass)) {
-        noteSkippedRow(rowIndex, `Unsupported IBKR asset class: ${assetClass}`);
+        if (/^\d+$/.test(assetClass)) {
+          // A contract id where AssetClass belongs: the row comes from a later
+          // Flex Query section (positions, instrument info) with other columns.
+          noteSkippedRow(rowIndex, 'Row belongs to another Flex Query section (not a trade execution)', true);
+        } else {
+          noteSkippedRow(rowIndex, `Unsupported IBKR asset class: ${assetClass}`);
+        }
+        continue;
+      }
+
+      // IBKR tags the currency conversions it makes for you (buying a
+      // EUR stock from a USD account) with "AFx". Those aren't trades.
+      if (assetClass === 'CASH' && String(rawCode || '').split(/[;,\s]+/).some(token => token.toUpperCase() === 'AFX')) {
+        noteSkippedRow(rowIndex, 'Automatic currency conversion (IBKR code AFx) - not a forex trade', true);
         continue;
       }
 
@@ -270,9 +313,13 @@ async function parseIBKRTransactions(records, existingPositions = {}, tradeGroup
 
       // For options, IBKR Activity Statement already reports quantity in contracts
       let processedQuantity = absQuantity;
-      const instrumentData = isOptionAssetClass
+      const instrumentData = isOptionAssetClass || IBKR_CFD_ASSET_CLASSES.has(assetClass) || assetClass === 'CASH'
         ? parseIBKRTradeConfirmationInstrumentData(record, symbol)
         : parseInstrumentData(symbol);
+      if (instrumentData.instrumentType === 'unknown_forex') {
+        noteSkippedRow(rowIndex, `Forex pair could not be identified from symbol "${symbol}"; expected a pair such as EUR.USD.`);
+        continue;
+      }
       if (isOptionAssetClass && instrumentData.instrumentType !== 'option') {
         noteSkippedRow(rowIndex, 'Option contract could not be identified; export Symbol, UnderlyingSymbol, Strike, Expiry, Put/Call, and Multiplier.');
         continue;
@@ -334,6 +381,7 @@ async function parseIBKRTransactions(records, existingPositions = {}, tradeGroup
         multiplier: multiplierFromCSV, // Contract multiplier from CSV (if available)
         description: isExpirationTx ? `IBKR option expiration/assignment` : `IBKR transaction`,
         raw: record,
+        isCfd: instrumentData.instrumentType === 'cfd',
         accountIdentifier
       });
 
@@ -388,7 +436,9 @@ async function parseIBKRTransactions(records, existingPositions = {}, tradeGroup
   const transactionsByGroupKey = {};
   for (const transaction of transactions) {
     // Use Conid as primary grouping key for options, fall back to symbol
-    const groupKey = `${transaction.accountIdentifier || ''}|${transaction.conid || transaction.symbol}`;
+    // A CFD and a stock can share a ticker; keep them apart without a Conid.
+    const instrumentKey = transaction.isCfd ? ibkrCfdPositionKey(transaction.symbol) : transaction.symbol;
+    const groupKey = `${transaction.accountIdentifier || ''}|${transaction.conid || instrumentKey}`;
     if (!transactionsByGroupKey[groupKey]) {
       transactionsByGroupKey[groupKey] = [];
     }
@@ -498,8 +548,10 @@ async function parseIBKRTransactions(records, existingPositions = {}, tradeGroup
       console.log(`  → Looking up option position with key: ${positionLookupKey}`);
       existingPosition = existingPositions[positionLookupKey];
     } else {
-      // For stocks/futures or options without full metadata, use symbol directly
-      existingPosition = existingPositions[symbol];
+      // For stocks/futures or options without full metadata, use symbol directly.
+      // CFD positions are keyed separately so they never continue a stock.
+      positionLookupKey = instrumentData.instrumentType === 'cfd' ? ibkrCfdPositionKey(symbol) : symbol;
+      existingPosition = existingPositions[positionLookupKey];
     }
 
     if (!existingPosition) {
@@ -511,8 +563,8 @@ async function parseIBKRTransactions(records, existingPositions = {}, tradeGroup
       }
     }
 
-    let currentPosition = existingPosition ?
-      (existingPosition.side === 'long' ? existingPosition.quantity : -existingPosition.quantity) : 0;
+    let currentPosition = normalizePositionQuantity(existingPosition ?
+      (existingPosition.side === 'long' ? Number(existingPosition.quantity) : -existingPosition.quantity) : 0);
 
     // When loading an existing position, we need to recalculate entry/exit values from executions
     // This is critical for partial closes - the stored quantity is the REMAINING, not total
@@ -541,19 +593,19 @@ async function parseIBKRTransactions(records, existingPositions = {}, tradeGroup
         if (existingPosition.side === 'long') {
           // For long positions: buy = entry, sell = exit
           if (execAction === 'buy') {
-            recalcEntryQty += execQty;
+            recalcEntryQty = addQuantity(recalcEntryQty, execQty);
             recalcEntryValue += execQty * execPrice * valueMultiplier;
           } else if (execAction === 'sell') {
-            recalcExitQty += execQty;
+            recalcExitQty = addQuantity(recalcExitQty, execQty);
             recalcExitValue += execQty * execPrice * valueMultiplier;
           }
         } else {
           // For short positions: sell = entry, buy = exit
           if (execAction === 'sell') {
-            recalcEntryQty += execQty;
+            recalcEntryQty = addQuantity(recalcEntryQty, execQty);
             recalcEntryValue += execQty * execPrice * valueMultiplier;
           } else if (execAction === 'buy') {
-            recalcExitQty += execQty;
+            recalcExitQty = addQuantity(recalcExitQty, execQty);
             recalcExitValue += execQty * execPrice * valueMultiplier;
           }
         }
@@ -816,11 +868,11 @@ async function parseIBKRTransactions(records, existingPositions = {}, tradeGroup
 
       // Update position and values (only for non-duplicate transactions)
       if (transaction.action === 'buy') {
-        currentPosition += qty;
+        currentPosition = addQuantity(currentPosition, qty);
 
         if (currentTrade && currentTrade.side === 'long') {
           currentTrade.entryValue += qty * transaction.price * valueMultiplier;
-          currentTrade.totalQuantity += qty;
+          currentTrade.totalQuantity = addQuantity(currentTrade.totalQuantity, qty);
         } else if (currentTrade && currentTrade.side === 'short') {
           currentTrade.exitValue += qty * transaction.price * valueMultiplier;
 
@@ -837,13 +889,13 @@ async function parseIBKRTransactions(records, existingPositions = {}, tradeGroup
           }
         }
       } else if (transaction.action === 'sell') {
-        currentPosition -= qty;
+        currentPosition = addQuantity(currentPosition, -qty);
 
         if (currentTrade && currentTrade.side === 'short') {
           // For short positions, entry value is what we receive from selling
           const saleProceeds = qty * transaction.price * valueMultiplier;
           currentTrade.entryValue += saleProceeds;
-          currentTrade.totalQuantity += qty;
+          currentTrade.totalQuantity = addQuantity(currentTrade.totalQuantity, qty);
 
           // For short options, log detailed information about proceeds and commission rebates
           if (instrumentData.instrumentType === 'option') {

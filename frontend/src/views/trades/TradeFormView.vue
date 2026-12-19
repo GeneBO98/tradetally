@@ -19,7 +19,7 @@
             </svg>
           </div>
           <div class="ml-3 flex-1">
-            <h3 class="heading-card text-red-800 dark:text-red-400">Revenge Trading Alert</h3>
+            <h3 class="heading-card text-red-800 dark:text-red-400">Revenge trade</h3>
             <p class="text-red-700 dark:text-red-300 mt-1">{{ behavioralAlert.message }}</p>
             <div v-if="behavioralAlert.recommendation" class="mt-2">
               <p class="text-sm text-red-600 dark:text-red-400">
@@ -109,17 +109,31 @@
           </div>
 
           <div v-if="!hasGroupedExecutions" class="grid grid-cols-1 gap-6 sm:grid-cols-2 mt-6">
-            <div>
-              <label for="stopLoss" class="label">Stop Loss</label>
-              <input
-                id="stopLoss"
-                v-model="form.stopLoss"
-                type="number"
-                step="any"
-                min="0"
-                class="input"
-                placeholder="0"
-              />
+            <div class="space-y-4">
+              <div>
+                <label for="stopLoss" class="label">Stop Loss</label>
+                <input
+                  id="stopLoss"
+                  v-model="form.stopLoss"
+                  type="number"
+                  step="any"
+                  min="0"
+                  class="input"
+                  placeholder="0"
+                />
+              </div>
+              <!-- Always rendered so typing a stop or target never pushes the
+                   form down under the cursor. -->
+              <div data-target-hit-first>
+                <label for="manualTargetHitFirst" class="label" title="Which level price reached first, used for R-multiple analysis">Target Hit First</label>
+                <BaseSelect
+                  id="manualTargetHitFirst"
+                  v-model="form.manualTargetHitFirst"
+                  :disabled="!hasStopLossForTargetHit"
+                  :searchable="false"
+                  :options="targetHitFirstOptions"
+                />
+              </div>
             </div>
 
             <!-- All Take Profit targets in one column using CSS grid for alignment -->
@@ -201,26 +215,31 @@
                 </svg>
                 Add TP Target
               </button>
+              <!-- Height reserved so the note never shifts the form while typing. -->
+              <p data-tp-qty-warning class="min-h-[1rem] text-xs text-yellow-700 dark:text-yellow-300">
+                {{ topLevelTakeProfitWarning }}
+              </p>
             </div>
           </div>
 
-          <!-- Target Hit First (only shown when stop loss is set) -->
-          <div v-if="!hasGroupedExecutions && form.stopLoss" class="mt-6">
-            <label for="manualTargetHitFirst" class="label">Target Hit First</label>
-            <p class="text-xs text-gray-500 dark:text-gray-400 mb-2">
-              Manually specify which target was hit first (for R-Multiple analysis)
-            </p>
-            <BaseSelect
-              v-model="form.manualTargetHitFirst"
-              :options="[{ value: null, label: '-- Auto-detect (requires API) --' }, { value: 'take_profit', label: 'Take Profit Hit First' }, { value: 'stop_loss', label: 'Stop Loss Hit First' }]"
-            />
-          </div>
-
-          <!-- Info message when fields are hidden -->
-          <div v-if="hasGroupedExecutions" class="callout-info mt-6">
-            <p class="text-sm text-primary-800 dark:text-primary-200">
-              <span class="font-medium">Note:</span> Side, Stop Loss, and Take Profit are configured per execution below since this trade contains grouped complete trades.
-            </p>
+          <!-- Grouped trades keep side, stop and targets on each execution;
+               which level was hit first stays a trade-level choice. -->
+          <div v-if="hasGroupedExecutions" class="grid grid-cols-1 gap-6 sm:grid-cols-2 mt-6">
+            <div class="callout-info">
+              <p class="text-sm text-primary-800 dark:text-primary-200">
+                Side, Stop Loss, and Take Profit are set on each execution below.
+              </p>
+            </div>
+            <div data-target-hit-first>
+              <label for="manualTargetHitFirst" class="label" title="Which level price reached first, used for R-multiple analysis">Target Hit First</label>
+              <BaseSelect
+                id="manualTargetHitFirst"
+                v-model="form.manualTargetHitFirst"
+                :disabled="!hasStopLossForTargetHit"
+                :searchable="false"
+                :options="targetHitFirstOptions"
+              />
+            </div>
           </div>
         </div>
 
@@ -251,23 +270,27 @@
             </div>
           </div>
 
-          <!-- Live P&L Preview -->
-          <div v-if="computedPnlPreview?.hasValidData" class="mb-4 p-4 rounded-lg border"
-               :class="computedPnlPreview.value >= 0
-                 ? 'bg-green-50 dark:bg-green-900/20 border-green-200 dark:border-green-800'
-                 : 'bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-800'">
+          <!-- Live P&L Preview: the row is always reserved so the executions
+               below never jump while prices are typed. -->
+          <div data-pnl-preview class="mb-4 p-4 rounded-lg border"
+               :class="!hasPnlPreview
+                 ? 'bg-gray-50 dark:bg-gray-800 border-gray-200 dark:border-gray-700'
+                 : computedPnlPreview.value >= 0
+                   ? 'bg-green-50 dark:bg-green-900/20 border-green-200 dark:border-green-800'
+                   : 'bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-800'">
             <div class="flex items-center justify-between">
               <div>
                 <p class="text-sm font-medium text-gray-700 dark:text-gray-300">Estimated P&L</p>
-                <p class="text-xs text-gray-500 dark:text-gray-400" v-if="computedPnlPreview.instrumentType === 'future'">
-                  Point Value: ${{ form.pointValue || 1 }}
+                <p class="min-h-[1rem] text-xs text-gray-500 dark:text-gray-400">
+                  <template v-if="!hasPnlPreview">Shown once side, quantity, entry and exit are set</template>
+                  <template v-else-if="computedPnlPreview.instrumentType === 'future'">Point Value: ${{ form.pointValue || 1 }}</template>
                 </p>
               </div>
               <div class="text-right">
-                <p class="stat-value"
-                   :class="pnlClass(computedPnlPreview.value)">
+                <p v-if="hasPnlPreview" class="stat-value" :class="pnlClass(computedPnlPreview.value)">
                   {{ formatSignedCurrency(computedPnlPreview.value, { currency: form.originalCurrency || 'USD' }) }}
                 </p>
+                <p v-else class="stat-value text-gray-500 dark:text-gray-400" aria-label="Not available yet">—</p>
               </div>
             </div>
           </div>
@@ -360,7 +383,7 @@
                       :id="`exec-entry-time-${index}`"
                       v-model="execution.entryTime"
                       type="datetime-local"
-                      step="1"
+                      :step="datetimeInputStep(execution.entryTime)"
                       required
                       class="input"
                     />
@@ -374,7 +397,7 @@
                       :id="`exec-exit-time-${index}`"
                       v-model="execution.exitTime"
                       type="datetime-local"
-                      step="1"
+                      :step="datetimeInputStep(execution.exitTime)"
                       class="input"
                     />
                   </div>
@@ -501,6 +524,9 @@
                       </svg>
                       Add TP Target
                     </button>
+                    <p :data-tp-qty-warning="index" class="min-h-[1rem] text-xs text-yellow-700 dark:text-yellow-300">
+                      {{ takeProfitQuantityWarning(execution, execution.quantity) }}
+                    </p>
                   </div>
                 </div>
               </div>
@@ -515,7 +541,7 @@
                     :id="`exec-datetime-${index}`"
                     v-model="execution.datetime"
                     type="datetime-local"
-                    step="1"
+                    :step="datetimeInputStep(execution.datetime)"
                     required
                     class="input"
                   />
@@ -597,8 +623,16 @@
             type="button"
             @click="showAdditionalFields = !showAdditionalFields"
             class="flex items-center justify-between w-full text-left mb-4"
+            :aria-expanded="showAdditionalFields"
           >
-            <h2 class="heading-card">Additional Fields</h2>
+            <span class="min-w-0">
+              <h2 class="heading-card">Additional Fields</h2>
+              <!-- Collapsed: still show where the trade is filed so account
+                   and broker are never a hidden surprise. -->
+              <span v-if="!showAdditionalFields" data-additional-fields-summary class="mt-1 block truncate text-sm text-gray-500 dark:text-gray-400">
+                {{ additionalFieldsSummary }}
+              </span>
+            </span>
             <svg
               class="h-5 w-5 text-gray-500 dark:text-gray-400 transition-transform duration-200"
               :class="{ 'rotate-180': showAdditionalFields }"
@@ -614,11 +648,11 @@
 
           <div class="sm:col-span-2">
             <label for="excursion_unit" class="label">MAE/MFE units</label>
-            <select id="excursion_unit" :value="active_excursion_unit" class="input sm:w-auto" @change="changeExcursionUnit">
-              <option value="dollars">{{ form.originalCurrency || 'USD' }}</option>
-              <option value="points" :disabled="!can_enter_points">Points</option>
-              <option value="r" :disabled="!can_enter_r">R multiples</option>
-            </select>
+            <BaseSelect id="excursion_unit" :model-value="active_excursion_unit" class="sm:w-auto" auto-width :searchable="false" :options="[
+              { value: 'dollars', label: form.originalCurrency || 'USD' },
+              { value: 'points', label: 'Points', disabled: !can_enter_points },
+              { value: 'r', label: 'R multiples', disabled: !can_enter_r }
+            ]" @update:model-value="changeExcursionUnit" />
             <p class="mt-2 text-xs text-gray-500 dark:text-gray-400">
               Points measure price movement per share or contract. R divides the excursion by risk to the current stop. Values are saved in the trade's currency.
             </p>
@@ -763,36 +797,36 @@
 
           <!-- Confidence Level -->
           <div class="sm:col-span-2">
-            <label for="confidence" class="label">Confidence Level (1-10)</label>
-            <div class="mt-2">
-              <div class="flex items-center space-x-4">
-                <span class="text-sm text-gray-500 dark:text-gray-400">1</span>
-                <div class="flex-1 relative">
-                  <input
-                    id="confidence"
-                    v-model="form.confidence"
-                    type="range"
-                    min="1"
-                    max="10"
-                    step="1"
-                    class="w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer dark:bg-gray-700 slider"
-                    :style="{ background: `linear-gradient(to right, var(--color-primary-500) 0%, var(--color-primary-500) ${(form.confidence - 1) * 11.11}%, #e5e7eb ${(form.confidence - 1) * 11.11}%, #e5e7eb 100%)` }"
-                  />
-                  <div class="flex justify-between text-xs text-gray-400 mt-1">
-                    <span v-for="i in 10" :key="i" class="w-4 text-center">{{ i }}</span>
-                  </div>
-                </div>
-                <span class="text-sm text-gray-500 dark:text-gray-400">10</span>
+            <span id="confidence-label" class="label">Confidence Level (1-10)</span>
+            <!-- Unset until the trader picks a value, so an unrated trade is
+                 never stored or analyzed as a middling 5. -->
+            <div class="mt-2 flex flex-wrap items-center gap-3">
+              <div id="confidence" class="segmented" role="group" aria-labelledby="confidence-label">
+                <button
+                  v-for="level in 10"
+                  :key="level"
+                  type="button"
+                  class="segment min-w-[2rem] justify-center"
+                  :class="{ 'segment-active': form.confidence === level }"
+                  :aria-pressed="form.confidence === level"
+                  :data-confidence="level"
+                  @click="form.confidence = level"
+                >{{ level }}</button>
               </div>
-              <div class="mt-2 text-center">
-                <span class="badge bg-primary-100 text-primary-800 dark:bg-primary-900/20 dark:text-primary-300">
-                  Confidence: {{ form.confidence }}/10
-                </span>
-              </div>
-              <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
-                Rate your confidence level in this trade setup from 1 (very low) to 10 (very high)
-              </p>
+              <span data-confidence-status class="text-sm text-gray-600 dark:text-gray-400">
+                {{ form.confidence ? `Confidence: ${form.confidence}/10` : 'Not rated' }}
+              </span>
+              <button
+                v-if="form.confidence"
+                type="button"
+                class="btn-link"
+                data-confidence-clear
+                @click="form.confidence = null"
+              >Clear</button>
             </div>
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+              Optional. Rate your confidence in this setup from 1 (very low) to 10 (very high).
+            </p>
           </div>
 
           </div>
@@ -889,13 +923,10 @@
 
           <div>
             <label for="expirationDate" class="label">Expiration Date *</label>
-            <input
+            <BaseDatePicker
               id="expirationDate"
               v-model="form.expirationDate"
-              type="date"
-              :required="form.instrumentType === 'option'"
-              class="input"
-            />
+              :required="form.instrumentType === 'option'" />
           </div>
 
           <div>
@@ -1462,6 +1493,7 @@
 </template>
 
 <script setup>
+import BaseDatePicker from '@/components/common/BaseDatePicker.vue'
 import { getExcursionScale, normalizeExcursionDollars, getExcursionFormSource } from '@/utils/excursionUnits'
 import { pnlClass } from '@/utils/metricTone'
 import { ref, computed, onMounted, watch, nextTick } from 'vue'
@@ -1487,6 +1519,13 @@ import { useStrategyOrder } from '@/composables/useStrategyOrder'
 import { useSetupOrder } from '@/composables/useSetupOrder'
 import { CURRENCY_OPTIONS, useCurrencyFormatter } from '@/composables/useCurrencyFormatter'
 import { parseNullableNumber } from '@/utils/numbers'
+import {
+  datetimeInputStep,
+  toMinutePrecision,
+  normalizeConfidence,
+  takeProfitQuantityErrors,
+  takeProfitQuantityWarning
+} from '@/utils/tradeFormFields'
 
 const { formatSignedCurrency } = useCurrencyFormatter()
 
@@ -1530,9 +1569,16 @@ const showMoreOptions = computed({
     saveSectionPreferences()
   }
 })
+// New trades open with Additional Fields collapsed; the saved preference
+// still drives the edit form, where these fields usually hold values.
+const newTradeAdditionalFieldsOpen = ref(false)
 const showAdditionalFields = computed({
-  get: () => sectionPrefs.value.additionalFields,
+  get: () => isEdit.value ? sectionPrefs.value.additionalFields : newTradeAdditionalFieldsOpen.value,
   set: (val) => {
+    if (!isEdit.value) {
+      newTradeAdditionalFieldsOpen.value = val
+      return
+    }
     sectionPrefs.value.additionalFields = val
     saveSectionPreferences()
   }
@@ -1630,15 +1676,12 @@ const excursion_scale = computed(() => getExcursionScale(excursion_form_source.v
 const can_enter_points = computed(() => getExcursionScale(excursion_form_source.value, 'points') != null)
 const can_enter_r = computed(() => getExcursionScale(excursion_form_source.value, 'r') != null)
 
-function changeExcursionUnit(event) {
-  const next_unit = event.target.value
+function changeExcursionUnit(next_unit) {
   const previous_scale = excursion_scale.value
   const next_scale = getExcursionScale(excursion_form_source.value, next_unit)
   const has_values = ['mae', 'mfe', 'postExitMae', 'postExitMfe'].some(field => form.value[field] != null && form.value[field] !== '')
-  if (next_scale == null || (previous_scale == null && has_values)) {
-    event.target.value = active_excursion_unit.value
-    return
-  }
+  // The picker is driven by active_excursion_unit, so returning here keeps the old unit selected.
+  if (next_scale == null || (previous_scale == null && has_values)) return
   for (const field of ['mae', 'mfe', 'postExitMae', 'postExitMfe']) {
     const value = form.value[field]
     if (value !== null && value !== undefined && value !== '') {
@@ -1677,6 +1720,41 @@ const hasGroupedExecutions = computed(() => {
       exec.exitPrice !== undefined ||
       exec.entryTime !== undefined
     )
+})
+
+// Target Hit First only means something once a stop exists, either on the
+// trade (simple mode) or on any grouped execution.
+const hasStopLossForTargetHit = computed(() => {
+  if (hasGroupedExecutions.value) {
+    return form.value.executions.some(exec => exec.stopLoss !== null && exec.stopLoss !== undefined && exec.stopLoss !== '')
+  }
+  return form.value.stopLoss !== null && form.value.stopLoss !== undefined && form.value.stopLoss !== ''
+})
+
+const targetHitFirstOptions = computed(() => [
+  { value: null, label: hasStopLossForTargetHit.value ? 'Detect automatically from market data' : 'Set a stop loss first' },
+  { value: 'take_profit', label: 'Take Profit Hit First' },
+  { value: 'stop_loss', label: 'Stop Loss Hit First' }
+])
+
+// Quantity the top-level take profit targets apply to, for the
+// "targets exceed position" note.
+const topLevelPositionQuantity = computed(() => {
+  const executions = form.value.executions || []
+  if (executions.length === 0) return parseFloat(form.value.quantity) || 0
+  const entryAction = form.value.side === 'short' ? 'sell' : 'buy'
+  return executions
+    .filter(exec => exec.action === entryAction)
+    .reduce((sum, exec) => sum + (parseFloat(exec.quantity) || 0), 0)
+})
+
+const topLevelTakeProfitWarning = computed(() => takeProfitQuantityWarning(form.value, topLevelPositionQuantity.value))
+
+const additionalFieldsSummary = computed(() => {
+  const account = form.value.account_identifier?.trim() || 'None'
+  const broker = form.value.broker?.trim() || 'Not set'
+  const confidence = form.value.confidence ? `${form.value.confidence}/10` : 'Not rated'
+  return `Account: ${account} · Broker: ${broker} · Confidence: ${confidence}`
 })
 
 // Live P&L preview calculation
@@ -1773,6 +1851,8 @@ const computedPnlPreview = computed(() => {
   }
 })
 
+const hasPnlPreview = computed(() => !!computedPnlPreview.value?.hasValidData)
+
 const form = ref({
   symbol: '',
   entryTime: '',
@@ -1800,7 +1880,7 @@ const form = ref({
   setup: '',
   notes: '',
   isPublic: false,
-  confidence: 5,
+  confidence: null,
   // Risk management fields
   stopLoss: null,
   takeProfit: null,
@@ -2059,7 +2139,7 @@ async function loadTrade() {
       setup: tradeData.setup || '',
       notes: tradeData.notes || '',
       isPublic: tradeData.is_public || false,
-      confidence: tradeData.confidence || 5,
+      confidence: normalizeConfidence(tradeData.confidence),
       // Options-specific fields
       underlyingSymbol: tradeData.underlying_symbol || '',
       optionType: tradeData.option_type || '',
@@ -2309,6 +2389,15 @@ async function handleSubmit(opts = {}) {
   if (!hasGroupedExecutions.value && !form.value.side) {
     errors.push('Side is required (Long or Short)')
   }
+  // Take profit quantities are never dropped silently: anything that would be
+  // truncated or discarded on save is reported instead.
+  if (hasGroupedExecutions.value) {
+    form.value.executions.forEach((exec, index) => {
+      errors.push(...takeProfitQuantityErrors(exec, `Execution ${index + 1}`))
+    })
+  } else {
+    errors.push(...takeProfitQuantityErrors(form.value))
+  }
   if (errors.length > 0) {
     error.value = 'Please fix the following issues:'
     validationErrors.value = errors
@@ -2447,16 +2536,23 @@ async function handleSubmit(opts = {}) {
         const executionsWithStopLoss = processedExecutions.filter(e => e.stopLoss !== null && e.stopLoss !== undefined);
         const executionsWithTakeProfit = processedExecutions.filter(e => e.takeProfit !== null && e.takeProfit !== undefined);
 
+        // The executions are the only visible stop/target inputs in grouped
+        // mode, so a value cleared there is cleared on the trade as well
+        // instead of falling back to a hidden top-level copy.
         if (executionsWithStopLoss.length > 0) {
           const totalQty = executionsWithStopLoss.reduce((sum, e) => sum + e.quantity, 0);
           const weightedStopLoss = executionsWithStopLoss.reduce((sum, e) => sum + (e.stopLoss * e.quantity), 0) / totalQty;
           form.value.stopLoss = weightedStopLoss;
+        } else {
+          form.value.stopLoss = null;
         }
 
         if (executionsWithTakeProfit.length > 0) {
           const totalQty = executionsWithTakeProfit.reduce((sum, e) => sum + e.quantity, 0);
           const weightedTakeProfit = executionsWithTakeProfit.reduce((sum, e) => sum + (e.takeProfit * e.quantity), 0) / totalQty;
           form.value.takeProfit = weightedTakeProfit;
+        } else {
+          form.value.takeProfit = null;
         }
 
         // Handle grouped executions (round-trip sub-trades)
@@ -2582,7 +2678,7 @@ async function handleSubmit(opts = {}) {
       postExitMae: excursionInputToDollars(form.value.postExitMae, excursion_source),
       postExitMfe: excursionInputToDollars(form.value.postExitMfe, excursion_source),
       postExitWindowOverrideMinutes: form.value.postExitWindowOverrideMinutes ? parseInt(form.value.postExitWindowOverrideMinutes, 10) : null,
-      confidence: parseInt(form.value.confidence) || 5,
+      confidence: normalizeConfidence(form.value.confidence),
       broker: form.value.broker || '',
       account_identifier: form.value.account_identifier || '',
       strategy: form.value.strategy || '',
@@ -2594,26 +2690,23 @@ async function handleSubmit(opts = {}) {
       stopLoss: form.value.stopLoss && form.value.stopLoss !== '' ? parseFloat(form.value.stopLoss) : null,
       takeProfit: form.value.takeProfit && form.value.takeProfit !== '' ? parseFloat(form.value.takeProfit) : null,
       takeProfitTargets: (() => {
-        const execs = form.value.executions || [];
-        // When there's exactly one grouped execution, use its TP data for trade-level so payload has full set (user edits execution card)
-        if (execs.length === 1 && (execs[0].entryPrice !== undefined || execs[0].entryTime !== undefined)) {
-          const e = execs[0];
-          const targets = [];
-          if (e.takeProfit != null && e.takeProfit !== '') {
-            targets.push({
-              price: parseFloat(e.takeProfit),
-              shares: e.takeProfitQty ? parseInt(e.takeProfitQty) : null
+        // Grouped executions are the only visible target inputs, so the
+        // trade-level set is built from them (deduplicated by price and
+        // quantity, as the server does when it aggregates on update).
+        if (hasGroupedExecutions.value && processedExecutions) {
+          const seen = new Set();
+          const targets = processedExecutions
+            .flatMap(e => e.takeProfitTargets || [])
+            .filter(t => {
+              const key = `${t.price}-${t.shares}`;
+              if (seen.has(key)) return false;
+              seen.add(key);
+              return true;
             });
-          }
-          const additional = (e.takeProfitTargets || []).filter(t => t.price != null && t.price !== '').map(t => ({
-            price: parseFloat(t.price),
-            shares: t.shares ? parseInt(t.shares) : null
-          }));
-          targets.push(...additional);
-          console.log('[TRADE FORM] Submitting takeProfitTargets from single execution:', targets);
+          console.log('[TRADE FORM] Submitting takeProfitTargets from grouped executions:', targets);
           return targets;
         }
-        // Default: form-level (no executions or multiple executions)
+        // Default: form-level (no executions or individual fills)
         const targets = [];
         if (form.value.takeProfit && form.value.takeProfit !== '') {
           targets.push({
@@ -2702,7 +2795,7 @@ async function handleSubmit(opts = {}) {
     } else {
       // Analyze for revenge trading before creating (non-blocking)
       if (hasProAccess.value) {
-        analyzeForRevengeTrading(tradeData).catch(err => {
+        analyzeForRevengeTrading(tradeData, { record: true }).catch(err => {
           console.warn('Revenge trading analysis failed, continuing with trade creation:', err)
         })
       }
@@ -2900,10 +2993,13 @@ async function checkTradeBlocking() {
 }
 
 // Analyze trade for revenge trading patterns
-async function analyzeForRevengeTrading(tradeData) {
+// record: true only on submit, so the server stores one alert per save and
+// never while the entry time is being edited.
+async function analyzeForRevengeTrading(tradeData, { record = false } = {}) {
   try {
     const response = await api.post('/behavioral-analytics/analyze-trade', {
-      trade: tradeData
+      trade: tradeData,
+      record
     })
     
     const analysis = response.data.data
@@ -2946,8 +3042,11 @@ watch(() => form.value.entryTime, async (newTime) => {
 
     // Only analyze if we have enough data to calculate patterns
     if (form.value.symbol && form.value.entryPrice && form.value.quantity && form.value.side) {
+      // The input holds local time in the user's timezone; send the same UTC
+      // instant the submit path sends.
       const tradeData = {
         ...form.value,
+        entryTime: toUTC(newTime),
         entryPrice: parseFloat(form.value.entryPrice),
         quantity: parseInt(form.value.quantity)
       }
@@ -3187,12 +3286,29 @@ function removeExecutionTakeProfitTarget(executionIndex, targetIndex) {
   form.value.executions[executionIndex].takeProfitTargets.splice(targetIndex, 1)
 }
 
+// New rows default to the current minute; seconds only stay when they came
+// from stored data (see datetimeInputStep).
+function currentMinuteLocal() {
+  return toMinutePrecision(getCurrentTimeLocal())
+}
+
+function hasFieldValue(value) {
+  return value !== null && value !== undefined && value !== ''
+}
+
+function hasTopLevelRiskValues() {
+  return hasFieldValue(form.value.stopLoss) ||
+    hasFieldValue(form.value.takeProfit) ||
+    hasFieldValue(form.value.takeProfitQty) ||
+    (form.value.takeProfitTargets || []).length > 0
+}
+
 function addExecution() {
   form.value.executions.push({
     action: '',
     quantity: '',
     price: '',
-    datetime: getCurrentTimeLocal(),
+    datetime: currentMinuteLocal(),
     commission: 0,
     fees: 0,
     stopLoss: null,
@@ -3203,12 +3319,12 @@ function addExecution() {
 }
 
 function addGroupedExecution() {
-  form.value.executions.push({
+  const execution = {
     side: form.value.side || '',
     quantity: '',
     entryPrice: '',
     exitPrice: null,
-    entryTime: getCurrentTimeLocal(),
+    entryTime: currentMinuteLocal(),
     exitTime: null,
     commission: 0,
     fees: 0,
@@ -3216,11 +3332,38 @@ function addGroupedExecution() {
     takeProfit: null,
     takeProfitQty: null,
     takeProfitTargets: []
-  })
+  }
+
+  // The first complete trade replaces the top-level Side/Stop/Target fields,
+  // so move what was typed there into the execution the user now sees.
+  // Clearing the hidden copies keeps what is saved equal to what is shown.
+  if (!hasGroupedExecutions.value && hasTopLevelRiskValues()) {
+    execution.stopLoss = form.value.stopLoss
+    execution.takeProfit = form.value.takeProfit
+    execution.takeProfitQty = form.value.takeProfitQty
+    execution.takeProfitTargets = (form.value.takeProfitTargets || []).map(target => ({ ...target }))
+    form.value.stopLoss = null
+    form.value.takeProfit = null
+    form.value.takeProfitQty = null
+    form.value.takeProfitTargets = []
+  }
+
+  form.value.executions.push(execution)
 }
 
 function removeExecution(index) {
-  form.value.executions.splice(index, 1)
+  const [removed] = form.value.executions.splice(index, 1)
+
+  // Removing the last complete trade brings the top-level fields back; give
+  // them the stop and targets that were on it instead of blank inputs.
+  const wasGrouped = removed && (removed.entryPrice !== undefined || removed.exitPrice !== undefined || removed.entryTime !== undefined)
+  if (wasGrouped && !hasGroupedExecutions.value && !hasTopLevelRiskValues()) {
+    form.value.stopLoss = removed.stopLoss ?? null
+    form.value.takeProfit = removed.takeProfit ?? null
+    form.value.takeProfitQty = removed.takeProfitQty ?? null
+    form.value.takeProfitTargets = (removed.takeProfitTargets || []).map(target => ({ ...target }))
+    if (!form.value.side && removed.side) form.value.side = removed.side
+  }
 }
 
 // Instrument Template Functions
@@ -3354,7 +3497,7 @@ onMounted(async () => {
     loadTrade()
   } else {
     // Set default entry time in user's timezone
-    form.value.entryTime = getCurrentTimeLocal()
+    form.value.entryTime = currentMinuteLocal()
 
     // Check for trade blocking on new trades
     if (hasProAccess.value) {

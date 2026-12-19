@@ -19,8 +19,15 @@ async function choose(view, index, label) {
 }
 
 describe('practice screens', () => {
+  it('waits for a closed session before offering a playbook starter', async () => {
+    api.get.mockResolvedValue({ data: { profile: null, sessions: [] } })
+    const view = mount(PlaybookStarter, options)
+    await flushPromises()
+    expect(view.find('details').exists()).toBe(false)
+    view.unmount()
+  })
   it('previews both paths without automatically calling AI or saving',async () => {
-    api.get.mockResolvedValue({data:{profile}})
+    api.get.mockResolvedValue({data:{profile,sessions:[{day:'2026-12-12',trades:1}]}})
     const view = mount(PlaybookStarter,options)
     await flushPromises()
     expect(view.text()).toContain('event risk')
@@ -68,6 +75,19 @@ describe('practice screens', () => {
     expect(view.text()).not.toContain('$565.44')
     await choose(view,0,'May 10, 2026')
     expect(view.text()).not.toContain('vs ')
+    view.unmount()
+  })
+  it('renders the last review for this tab at once and keeps an auto-opened setup behind higher prompts',async () => {
+    const sessions = [{day:'2026-12-12',net:12,trades:2,wins:1,stops:2,kept:null}]
+    sessionStorage.setItem('practice-review-u1', JSON.stringify({profile:null,sessions}))
+    api.get.mockReturnValue(new Promise(() => {}))
+    const view = mount(PracticeReview,{...options,props:{first:true,userId:'u1',suppressSetup:true}})
+    expect(view.emitted('setup-prompt').at(-1)).toEqual([true])
+    expect(view.text()).toBe('')
+    await view.setProps({suppressSetup:false})
+    expect(view.text()).toContain('Set your review focus')
+    await view.setProps({hidden:true})
+    expect(view.text()).toBe('')
     view.unmount()
   })
 })

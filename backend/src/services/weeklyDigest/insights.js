@@ -1,5 +1,7 @@
 const db = require('../../config/database');
 const { fxUsd } = require('../../utils/tradeFx');
+const { tradeDaySql } = require('../../utils/tradeDay');
+const { reportingAccountSql } = require('../../utils/reportingAccounts');
 
 const THRESHOLDS = {
   // Fraction of total losses concentrated in a single symbol to call it "dominant".
@@ -12,10 +14,27 @@ const THRESHOLDS = {
   SCALPING_MIN_TRADES: 10,
 };
 
+// Window predicate shared with aiRecap: a trade is in the week when its final
+// exit day in the trader's timezone (`tzExpr`) falls between $startParam and
+// $endParam, the same day the Dashboard and Calendar show it on. The exit_time
+// bounds only let Postgres use the exit_time index; they are wider than any
+// timezone offset.
+function weekWindowSql(tzExpr, startParam = '$1', endParam = '$2') {
+  return `(
+        (t.exit_time >= (${startParam}::date - 2)::timestamptz AND t.exit_time < (${endParam}::date + 2)::timestamptz)
+        OR (t.exit_time IS NULL AND t.trade_date >= ${startParam}::date AND t.trade_date <= ${endParam}::date)
+      )
+      AND ${tradeDaySql('t', tzExpr)} >= ${startParam}::date
+      AND ${tradeDaySql('t', tzExpr)} <= ${endParam}::date`;
+}
+
 async function fetchWeeklyAggregates(startDate, endDate, { bypassMarketingConsent = false } = {}) {
   const consentFilter = bypassMarketingConsent ? '' : 'AND u.marketing_consent = true';
   const query = `
-    WITH weekly_trades AS (
+    WITH valid_timezones AS (
+      SELECT DISTINCT name FROM pg_timezone_names
+    ),
+    weekly_trades AS (
       SELECT
         t.user_id,
         t.symbol,
@@ -32,11 +51,13 @@ async function fetchWeeklyAggregates(startDate, endDate, { bypassMarketingConsen
         ON u.id = t.user_id
        AND u.is_active = true
        ${consentFilter}
-      WHERE t.trade_date >= $1::date
-        AND t.trade_date <= $2::date
+      -- An unknown stored zone would fail the whole batch; report it in UTC.
+      LEFT JOIN valid_timezones vtz ON vtz.name = u.timezone
+      WHERE ${weekWindowSql("COALESCE(vtz.name, 'UTC')")}
         AND t.exit_price IS NOT NULL
         AND t.pnl IS NOT NULL
         AND NOT COALESCE('sample' = ANY(t.tags), false)
+        AND ${reportingAccountSql('t')}
     ),
     per_user AS (
       SELECT
@@ -234,6 +255,7 @@ function pickHighlight(agg, { startDate, endDate, frontendUrl }) {
 
 module.exports = {
   THRESHOLDS,
+  weekWindowSql,
   fetchWeeklyAggregates,
   pickHighlight,
 };

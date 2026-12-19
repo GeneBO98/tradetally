@@ -97,11 +97,18 @@ describe('TradeQueries.getAnalytics characterization', () => {
     db.query.mockResolvedValue(defaultDbResponse());
   });
 
+  test('materializes per-trade currency conversions once before aggregating summary metrics', async () => {
+    await TradeQueries.getAnalytics('user-1', {});
+    expect(db.query.mock.calls[1][0]).toContain('completed_trades AS MATERIALIZED (');
+  });
+
   test('summary costs include both commission and fees with null-safe arithmetic', async () => {
     await TradeQueries.getAnalytics('user-1', {});
 
     const analyticsSql = db.query.mock.calls[1][0];
-    expect(analyticsSql).toContain('(COALESCE(trade_amount_usd(t.commission, t.original_currency, t.exchange_rate, t.original_entry_price_currency), 0) + COALESCE(trade_amount_usd(t.fees, t.original_currency, t.exchange_rate, t.original_entry_price_currency), 0)) as trade_costs');
+    const cost = column =>
+      `COALESCE(CASE WHEN t.original_currency = 'USD' THEN t.${column} ELSE trade_amount_usd(t.${column}, t.original_currency, t.exchange_rate, t.original_entry_price_currency) END, 0)`;
+    expect(analyticsSql).toContain(`(${cost('commission')} + ${cost('fees')}) as trade_costs`);
   });
 
   test('summary sums realized R independently of completed trades', async () => {
@@ -569,6 +576,7 @@ describe('TradeQueries.getAnalytics characterization', () => {
       await TradeQueries.getAnalytics('user-1', {});
       expect(sqlAt(2)).not.toContain(GROUP_KEY_PREFIX);
       expect(sqlAt(3)).toContain('t.id AS trade_id');
+      expect(sqlAt(3)).not.toContain(GROUP_KEY_PREFIX);
       expect(sqlAt(3)).toContain('t.executions');
       expect(sqlAt(4)).not.toContain(GROUP_KEY_PREFIX);
       expect(sqlAt(4)).toContain('FROM trades t');

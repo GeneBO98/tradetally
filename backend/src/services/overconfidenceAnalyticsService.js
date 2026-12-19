@@ -1,3 +1,5 @@
+const tradeMultiplierSql = require('../utils/tradeMultiplierSql');
+const { resolveMultiplier } = require('../utils/excursionMetrics');
 const db = require('../config/database');
 const { fxUsd } = require('../utils/tradeFx');
 const TierService = require('./tierService');
@@ -5,7 +7,17 @@ const aiService = require('../utils/aiService');
 const adminSettingsService = require('./adminSettings');
 const AnalyticsCache = require('./analyticsCache');
 const BehavioralAnalysisPositionService = require('./behavioralAnalysisPositionService');
-const MAEEstimator = require('../utils/maeEstimator');
+const { EVIDENCE_RULES } = require('../utils/aiEvidenceRules');
+const { checkedText } = require('../utils/aiTextChecks');
+
+// Stored AI recommendations from an older prompt are regenerated, since the
+// older prompt asked for psychology tips and invented thresholds.
+const RECOMMENDATION_PROMPT_VERSION = 2;
+const FALLBACK_RECOMMENDATIONS = [
+  'Compare your position size after winning runs with your normal size.',
+  'Review the trade that followed this run against your plan.',
+  'Stop After a Big Win in the What-If Simulator shows what ending the day after a large win would have changed.'
+];
 
 const OVERCONFIDENCE_CALCULATION_VERSION = '2026-07-risk-v3';
 
@@ -76,7 +88,7 @@ class OverconfidenceAnalyticsService {
     const entryPrice = parseFloat(trade.entry_price);
     if (!Number.isFinite(quantity) || !Number.isFinite(entryPrice)) return 0;
 
-    return Math.abs(quantity) * entryPrice * MAEEstimator.resolveMultiplier(trade);
+    return Math.abs(quantity) * entryPrice * (resolveMultiplier(trade) ?? 0);
   }
 
   static riskBasisForPosition(position) {
@@ -281,14 +293,15 @@ class OverconfidenceAnalyticsService {
     
     // Calculate position sizes during the streak
     const positionSizes = winStreak.map(trade => this.calculateMonetaryPositionSize(trade));
-    const peakPositionSize = Math.max(...positionSizes);
+    const peakPositionSize = positionSizes.reduce((peak, size) => Math.max(peak, size), 0);
     const peakIndex = positionSizes.indexOf(peakPositionSize);
     const totalStreakProfit = winStreak.reduce((sum, trade) => sum + parseFloat(trade.pnl || 0), 0);
     
     // If no baseline, use average of first 3 trades in streak
-    const effectiveBaseline = baselinePositionSize || 
+    const effectiveBaseline = baselinePositionSize > 0 ? Number(baselinePositionSize) :
       (positionSizes.slice(0, 3).reduce((a, b) => a + b, 0) / 3);
     
+    if (!(effectiveBaseline > 0) || !(peakPositionSize > 0)) return null;
     let positionIncreasePercent = ((peakPositionSize - effectiveBaseline) / effectiveBaseline) * 100;
     
     // Cap the percentage to prevent database overflow (max 9999.99%)
@@ -372,7 +385,8 @@ class OverconfidenceAnalyticsService {
       // Get outcome trade details
       const tradeQuery = `
         SELECT id, symbol, entry_time, exit_time, entry_price, exit_price,
-               quantity, side, pnl, stop_loss, commission, fees
+               quantity, side, pnl, stop_loss, commission, fees,
+               instrument_type, point_value, contract_size, underlying_asset
         FROM trades
         WHERE id = $1 AND user_id = $2
       `;
@@ -397,7 +411,8 @@ class OverconfidenceAnalyticsService {
         new Date(trade.entry_time),
         trade.side,
         parseFloat(trade.exit_price),
-        holdTimeMinutes
+        holdTimeMinutes,
+        trade
       ).catch(err => {
         console.warn(`[OVERCONFIDENCE] Entry analysis failed for ${trade.symbol}: ${err.message}`);
         return null;
@@ -461,7 +476,7 @@ class OverconfidenceAnalyticsService {
     const entryPrice = parseFloat(trade.entry_price);
     const exitPrice = parseFloat(trade.exit_price);
     const side = trade.side;
-    const actualStopLoss = trade.stop_loss ? parseFloat(trade.stop_loss) : null;
+    const actualStopLoss = trade.stop_loss != null ? parseFloat(trade.stop_loss) : null;
 
     // Calculate where stop loss should have been
     let recommendedStopLoss = null;
@@ -478,7 +493,7 @@ class OverconfidenceAnalyticsService {
     let heldPastStopLoss = false;
     let additionalLoss = 0;
 
-    if (recommendedStopLoss) {
+    if (recommendedStopLoss != null) {
       if (side === 'long' || side === 'buy') {
         // For longs, check if exit price went below stop loss
         shouldHaveExited = exitPrice < recommendedStopLoss;
@@ -504,8 +519,9 @@ class OverconfidenceAnalyticsService {
       defaultStopLossPercent,
       heldPastStopLoss,
       shouldHaveExited,
-      additionalLoss: Math.abs(additionalLoss),
-      adherenceRating: heldPastStopLoss ? 'poor' : (actualStopLoss ? 'good' : 'none')
+      additionalLoss: heldPastStopLoss && resolveMultiplier(trade) == null
+        ? null : Math.abs(additionalLoss) * (resolveMultiplier(trade) ?? 0),
+      adherenceRating: heldPastStopLoss ? 'poor' : (actualStopLoss != null ? 'good' : 'none')
     };
   }
 
@@ -529,7 +545,9 @@ class OverconfidenceAnalyticsService {
     // Stop loss adherence
     if (stopLossAnalysis && stopLossAnalysis.heldPastStopLoss) {
       overconfidenceScore += 3;
-      reasons.push(`Held past recommended stop loss: Additional loss of $${stopLossAnalysis.additionalLoss.toFixed(2)}`);
+      reasons.push(stopLossAnalysis.additionalLoss == null
+        ? 'Held past recommended stop loss'
+        : `Held past recommended stop loss: Additional loss of $${stopLossAnalysis.additionalLoss.toFixed(2)}`);
     } else if (stopLossAnalysis && stopLossAnalysis.hadStopLoss) {
       positiveFactors.push('Respected stop loss discipline');
     }
@@ -727,11 +745,7 @@ class OverconfidenceAnalyticsService {
 
     // Process AI recommendations in batches to respect rate limits
     const batchSize = 3; // Process max 3 events at a time
-    const fallbackRecommendations = [
-      'Consider implementing position sizing rules to limit increases during win streaks',
-      'Set a maximum position size relative to your account',
-      'Take partial profits during extended win streaks'
-    ];
+    const fallbackRecommendations = FALLBACK_RECOMMENDATIONS;
 
     console.log(`[OVERCONFIDENCE AI] Processing ${eventsResult.rows.length} events for AI recommendations`);
 
@@ -827,11 +841,7 @@ class OverconfidenceAnalyticsService {
           SELECT 
             id, symbol, entry_time, exit_time, entry_price, exit_price, 
             quantity, side, pnl, commission, fees, instrument_type,
-            CASE
-              WHEN instrument_type = 'option' THEN ABS(quantity) * entry_price * COALESCE(NULLIF(contract_size, 0), 100)
-              WHEN instrument_type = 'future' THEN ABS(quantity) * entry_price * COALESCE(NULLIF(point_value, 0), 1)
-              ELSE ABS(quantity) * entry_price
-            END as position_size
+            ABS(quantity * entry_price) * ${tradeMultiplierSql('trades')} as position_size
           FROM trades 
           WHERE id = $1
         `;
@@ -1044,24 +1054,24 @@ class OverconfidenceAnalyticsService {
     if (updatedStreak.streak_type === 'win' && 
         updatedStreak.current_length >= (userSettings.min_streak_length || 3)) {
       
+      if (!(updatedStreak.baseline_position_size > 0) || !(updatedStreak.max_position_size > 0)) return null;
       const positionIncreasePercent = ((updatedStreak.max_position_size - updatedStreak.baseline_position_size) / updatedStreak.baseline_position_size) * 100;
       
       if (positionIncreasePercent >= (userSettings.position_increase_threshold || 25)) {
         // Calculate additional risk metrics for day trading context
-        const avgPositionSize = updatedStreak.total_pnl / updatedStreak.current_length; // Rough average
         const profitMargin = updatedStreak.total_pnl / (updatedStreak.max_position_size * updatedStreak.current_length);
         
         // Determine severity based on position size increase and profit efficiency
         let severity = 'medium';
-        let alertMessage = `Overconfidence Alert: Your position sizes have increased ${positionIncreasePercent.toFixed(1)}% during this ${updatedStreak.current_length}-trade win streak`;
+        let alertMessage = `Position size alert: your position size is up ${positionIncreasePercent.toFixed(1)}% during this ${updatedStreak.current_length}-trade winning run`;
         
         // High severity for large position increases or poor profit margins
         if (positionIncreasePercent > 100 || (positionIncreasePercent > 50 && profitMargin < 0.02)) {
           severity = 'high';
-          alertMessage += '. Consider reducing position size to manage risk.';
+          alertMessage += '. Check that this size is deliberate and that your stop scaled with it.';
         } else if (positionIncreasePercent > 75) {
           severity = 'medium';
-          alertMessage += '. Monitor your position sizing carefully.';
+          alertMessage += '. Check that this size is deliberate.';
         }
         
         return {
@@ -1072,7 +1082,7 @@ class OverconfidenceAnalyticsService {
           positionIncrease: positionIncreasePercent,
           totalProfit: updatedStreak.total_pnl,
           profitMargin: profitMargin,
-          recommendation: positionIncreasePercent > 75 ? 'Consider taking a break or reducing position size' : 'Monitor position sizing closely'
+          recommendation: 'Compare this size with your normal size before the next entry.'
         };
       }
     }
@@ -1253,6 +1263,7 @@ class OverconfidenceAnalyticsService {
       
       // Create a comprehensive prompt for the AI
       console.log(`[AI REC] Building prompt for event ${event.id}`);
+      const facts = this.overconfidenceFacts(event, userContext);
       const prompt = this.buildOverconfidencePrompt(event, userContext);
       console.log(`[AI REC] Prompt length: ${prompt.length} characters`);
 
@@ -1271,8 +1282,20 @@ class OverconfidenceAnalyticsService {
       console.log(`[AI REC] Received response from ${aiSettings.provider}, length: ${JSON.stringify(response).length}`);
 
       // Parse the AI response into an array of recommendations
-      const recommendations = this.parseAIRecommendations(response);
-      console.log(`[AI REC] Parsed ${recommendations?.length || 0} recommendations from AI response`);
+      // Each line must keep to the facts and the evidence rules; lines that
+      // fail are dropped, and the static checks show if none survive.
+      const recommendations = this.parseAIRecommendations(response)
+        .map(line => checkedText(line, facts, { maxLength: 300 }))
+        .filter(Boolean)
+        .slice(0, 3);
+      console.log(`[AI REC] Kept ${recommendations.length} recommendations from AI response`);
+      if (recommendations.length === 0) {
+        // Store the static checks so this event does not call the provider
+        // again on every page view.
+        await this.storeAIRecommendations(event.id, FALLBACK_RECOMMENDATIONS, 'fallback');
+        await this.updateAIRateLimit(aiSettings.provider);
+        return FALLBACK_RECOMMENDATIONS;
+      }
 
       // Store the AI recommendations for future use and caching with event data for similarity hashing
       await this.storeAIRecommendations(event.id, recommendations, aiSettings.provider, event);
@@ -1303,53 +1326,58 @@ class OverconfidenceAnalyticsService {
       SELECT 
         COUNT(*) as total_trades,
         AVG(${fxUsd('pnl', '')}) as avg_pnl,
-        (COUNT(*) FILTER (WHERE pnl > 0))::float / COUNT(*) as win_rate,
-        AVG(quantity * ${fxUsd('entry_price', '')}) as avg_position_size,
+        COALESCE((COUNT(*) FILTER (WHERE pnl > 0))::float / NULLIF(COUNT(*), 0), 0) as win_rate,
+        AVG(ABS(quantity * ${fxUsd('entry_price', '')}) * ${tradeMultiplierSql('trades')}) as avg_position_size,
         COUNT(DISTINCT symbol) as symbols_traded,
         EXTRACT(DAYS FROM (MAX(entry_time) - MIN(entry_time))) as trading_days
       FROM trades 
-      WHERE user_id = $1 AND exit_price IS NOT NULL
+      WHERE user_id = $1 AND exit_price IS NOT NULL AND pnl IS NOT NULL
     `;
     
     const result = await db.query(contextQuery, [userId]);
     return result.rows[0];
   }
 
-  // Build a comprehensive prompt for overconfidence analysis
-  static buildOverconfidencePrompt(event, userContext) {
-    return `You are an expert trading psychology consultant analyzing overconfidence behavior. A trader has exhibited the following overconfidence pattern:
+  // The data the model may use, and the only words and numbers its lines may
+  // repeat. It names the detector by what it measures, so "overconfidence"
+  // is not a word the model can hand back as a description of the trader.
+  static overconfidenceFacts(event, userContext) {
+    const after = event.outcome_after_streak || 'not yet known';
+    const usd = value => {
+      const n = parseFloat(value) || 0;
+      return `${n < 0 ? '-' : ''}$${Math.abs(n).toFixed(2)}`;
+    };
+    return `FLAGGED EPISODE (one episode; on its own it cannot show a habit):
+- Winning trades in a row before the size increase: ${event.win_streak_length}
+- Position size compared with the trader's baseline: up ${event.position_size_increase_percent}%
+- P&L of the winning run: ${usd(event.total_streak_profit)}
+- Severity TradeTally assigned: ${event.severity}
+- Result of the trade after the run: ${after} (${usd(event.outcome_amount)})
 
-OVERCONFIDENCE EVENT DETAILS:
-- Win streak length: ${event.win_streak_length} consecutive profitable trades
-- Position size increase: ${event.position_size_increase_percent}% above baseline
-- Total profit from streak: $${event.total_streak_profit || 0}
-- Severity level: ${event.severity}
-- Confidence score: ${event.confidence_score}
-- Outcome after streak: ${event.outcome_after_streak || 'ongoing'}
-- Subsequent trade result: $${event.outcome_amount || 0}
-
-TRADER'S OVERALL PROFILE:
-- Total trades: ${userContext.total_trades || 0}
-- Average P&L per trade: $${parseFloat(userContext.avg_pnl || 0).toFixed(2)}
+TRADER'S RECORD:
+- Closed trades: ${userContext.total_trades || 0}
+- Average P&L per trade: ${usd(userContext.avg_pnl)}
 - Win rate: ${(parseFloat(userContext.win_rate || 0) * 100).toFixed(1)}%
-- Average position size: $${parseFloat(userContext.avg_position_size || 0).toFixed(2)}
-- Symbols traded: ${userContext.symbols_traded || 0}
-- Trading experience: ${Math.max(1, Math.floor(userContext.trading_days / 30) || 1)} months
+- Average position size: ${usd(userContext.avg_position_size)}
+- Symbols traded: ${userContext.symbols_traded || 0}`;
+  }
 
-Based on this overconfidence event and the trader's profile, provide 3-4 specific, actionable recommendations to help prevent future overconfidence episodes. Focus on:
+  static buildOverconfidencePrompt(event, userContext) {
+    return `You are helping a trader review one episode that TradeTally flagged: their position size went up after a run of winning trades. The detector measures timing and size only; it does not show why the size went up.
 
-1. Position sizing discipline
-2. Risk management techniques  
-3. Psychological awareness strategies
-4. Practical implementation steps
+${this.overconfidenceFacts(event, userContext)}
 
-Format your response as a simple list where each recommendation is on a new line and starts with a dash (-). Keep each recommendation concise (1-2 sentences) but specific to this trader's situation.
+Write 2 or 3 short checks or tests the trader could use for this episode or the next one like it. Each should name something to look at in their own trades, a comparison to make (such as their size after winning runs against their normal size), or one of these What-If Simulator rules, described only as it works:
+- Stop After a Big Win: stops trading for the rest of the day after one unusually large win.
+- Max Loss Per Trade: limits how much any single trade can lose.
+- Max Trades Per Day: stops opening trades after a set number in a day.
+The simulator has no rule that limits position size; do not suggest one.
 
-Example format:
-- Implement a maximum position size rule of 2x your baseline to prevent emotional scaling
-- Set profit-taking targets at 3 consecutive wins to lock in gains before overconfidence peaks
-- Use a trading journal to track emotional state during win streaks
-- Consider reducing position size by 25% after any 4-trade win streak`;
+${EVIDENCE_RULES}
+- Do not invent thresholds, percentages or targets; use only numbers that appear above.
+- Do not tell the trader to buy, sell, hold or exit any position.
+
+Format: one per line, each starting with "- ", one or two sentences each, no headings or other text.`;
   }
 
   // Parse AI response into an array of recommendations
@@ -1396,7 +1424,7 @@ Example format:
       return sentences.length > 0 ? sentences : [];
     }
     
-    return lines.slice(0, 4); // Max 4 recommendations
+    return lines.slice(0, 6); // the caller checks these and keeps up to 3
   }
 
   // Store AI recommendations for analysis and improvement
@@ -1414,11 +1442,15 @@ Example format:
           recommendations: Array.isArray(recommendations) ? recommendations : [recommendations],
           similarity_hash: similarityHash,
           generated_at: new Date().toISOString(),
-          source: 'ai_generated'
+          source: 'ai_generated',
+          prompt_version: RECOMMENDATION_PROMPT_VERSION
         };
-      } else if (!Array.isArray(recommendations)) {
-        // Ensure recommendations is always in a consistent format
-        recommendationsData = Array.isArray(recommendations) ? recommendations : [recommendations];
+      } else {
+        recommendationsData = {
+          recommendations: Array.isArray(recommendations) ? recommendations : [recommendations],
+          source: aiProvider,
+          prompt_version: RECOMMENDATION_PROMPT_VERSION
+        };
       }
       
       const query = `
@@ -1445,6 +1477,10 @@ Example format:
       const result = await db.query(query, [eventId]);
       if (result.rows.length > 0 && result.rows[0].ai_recommendations) {
         let recommendationsData = result.rows[0].ai_recommendations;
+        if (typeof recommendationsData === 'string') {
+          try { recommendationsData = JSON.parse(recommendationsData); } catch { return null; }
+        }
+        if (recommendationsData?.prompt_version !== RECOMMENDATION_PROMPT_VERSION) return null;
         
         // If it's already an object (database returned parsed JSON), use it directly
         if (typeof recommendationsData === 'object' && recommendationsData !== null) {
@@ -1587,6 +1623,7 @@ Example format:
           AND ABS(win_streak_length - $4) <= $5
           AND ABS(position_size_increase_percent - $6) <= $7
           AND ai_generated_at >= NOW() - INTERVAL '30 days'
+          AND (ai_recommendations->>'prompt_version') = '${RECOMMENDATION_PROMPT_VERSION}'
         ORDER BY ai_generated_at DESC
         LIMIT 1
       `;
@@ -1661,6 +1698,7 @@ Example format:
           AND ai_recommendations IS NOT NULL
           AND ai_provider != 'cached_similar'
           AND ai_generated_at >= NOW() - INTERVAL '30 days'
+          AND (ai_recommendations->>'prompt_version') = '${RECOMMENDATION_PROMPT_VERSION}'
           AND (ai_recommendations->>'similarity_hash') = $2
         ORDER BY ai_generated_at DESC
         LIMIT 1

@@ -26,6 +26,7 @@
  * in `fees` (as the Delta crypto CSV parser does). Fees an exchange charges in
  * the base asset reduce the received quantity instead (see hyperliquidService).
  */
+const { addQuantity } = require('../../utils/tradeQuantity');
 const OAuthBrokerBase = require('./oauthBrokerBase');
 const BrokerConnection = require('../../models/BrokerConnection');
 const { dateInTimezone } = require('../pnlEngine');
@@ -126,7 +127,7 @@ class CryptoExchangeBase extends OAuthBrokerBase {
     return {
       symbol: cycle.symbol,
       side: cycle.side,
-      quantity: sigfig(entries.reduce((sum, fill) => sum + fill.quantity, 0)),
+      quantity: entries.reduce((sum, fill) => addQuantity(sum, fill.quantity), 0),
       entryPrice: weightedAverage(entries),
       exitPrice: cycle.closedAt ? weightedAverage(exits) : null,
       entryTime,

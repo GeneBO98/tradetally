@@ -3,8 +3,7 @@ const Trade = require('../models/Trade');
 const Diary = require('../models/Diary');
 const Account = require('../models/Account');
 
-const SAMPLE_DIARY_TITLE = 'Sample Journal Entry';
-const SAMPLE_DIARY_CONTENT_START = 'This is an example journal entry to show you how the trading journal works.';
+const { SAMPLE_DIARY_TITLE, SAMPLE_DIARY_CONTENT_START } = require('../utils/sampleDataSql');
 const SAMPLE_ACCOUNT_IDENTIFIER = 'SAMPLE';
 const SAMPLE_ACCOUNT_NAME = 'Sample Account';
 
@@ -217,7 +216,7 @@ class SampleDataService {
           broker: 'Sample',
           tags: ['sample'],
           account_identifier: SAMPLE_ACCOUNT_IDENTIFIER,
-        }, { skipApiCalls: true });
+        }, { skipApiCalls: true, skipAchievements: true });
         saved.push({ ...trade, id: record?.id });
       } catch (err) {
         console.log(`[SAMPLE-DATA] Failed to create trade ${trade.symbol}: ${err.message}`);
@@ -269,6 +268,7 @@ class SampleDataService {
       console.log(`[SAMPLE-DATA] Failed to create sample account: ${err.message}`);
     }
 
+    await this.invalidateDashboard(userId);
     console.log(`[SAMPLE-DATA] Sample data creation complete for user ${userId}`);
   }
 
@@ -340,12 +340,20 @@ class SampleDataService {
     }
   }
 
+  static async invalidateDashboard(userId) {
+    const AnalyticsCache = require('./analyticsCache');
+    try {
+      await AnalyticsCache.invalidate(userId);
+    } catch (err) {
+      console.log(`[SAMPLE-DATA] Cache invalidation warning: ${err.message}`);
+    }
+  }
+
   /**
    * Remove all sample data for a user
    */
   static async removeForUser(userId) {
     const db = require('../config/database');
-    const AnalyticsCache = require('./analyticsCache');
     const OptionStrategyGroupingService = require('./optionStrategyGroupingService');
 
     console.log(`[SAMPLE-DATA] Removing sample data for user ${userId}`);
@@ -389,11 +397,7 @@ class SampleDataService {
     );
     console.log(`[SAMPLE-DATA] Deleted ${accountResult.rowCount} sample accounts`);
 
-    try {
-      await AnalyticsCache.invalidate(userId);
-    } catch (err) {
-      console.log(`[SAMPLE-DATA] Cache invalidation warning: ${err.message}`);
-    }
+    await this.invalidateDashboard(userId);
 
     return {
       trades_deleted: tradeResult.rowCount,

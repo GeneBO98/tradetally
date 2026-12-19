@@ -70,6 +70,19 @@ describe('Trade Management dollar-risk defaults', () => {
     });
   });
 
+  test('saves fractional target sizes and includes the separate primary target in net R', async () => {
+    const { expected, ...trade } = calculationContracts.fractional_targets;
+    const req = { user: { id: 'user-1' }, params: { tradeId: 'abc' }, query: {},
+      body: { take_profit_targets: trade.take_profit_targets } };
+    const res = { status: jest.fn().mockReturnThis(), json: jest.fn() };
+    db.query.mockResolvedValue({ rows: [trade] });
+    await controller.updateTradeLevels(req, res);
+    expect(res.status).not.toHaveBeenCalled();
+    expect(JSON.parse(db.query.mock.calls[1][1][0])[0].shares).toBe(0.5);
+    await controller.getRMultipleAnalysis(req, res);
+    expect(res.json.mock.calls.at(-1)[0].analysis).toMatchObject(expected);
+  });
+
   test('valid stops take precedence while an invalid trailed stop uses the dollar fallback', async () => {
     const rows = [
       row(1, { stop_loss: 95, exit_price: 110, pnl: 1000 }),   // proper stop: +2R

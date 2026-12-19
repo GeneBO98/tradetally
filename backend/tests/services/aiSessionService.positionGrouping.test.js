@@ -178,6 +178,14 @@ describe('AISessionService.buildAnalysisPrompt position grouping note', () => {
     expect(prompt).toContain('SNOW: bull put spread (2 legs), net P&L: $70.00');
   });
 
+  test('asks only for supported points, with counts, and leaves thin sections short', () => {
+    const prompt = AISessionService.buildAnalysisPrompt(summaryFixture(false));
+    expect(prompt).toContain('EVIDENCE RULES');
+    expect(prompt).toContain('Up to 3 points the data supports');
+    expect(prompt).toContain('Leave out any with too few trades to compare');
+    expect(prompt).not.toMatch(/5-7 specific|\*\*STRENGTHS\*\*|\*\*WEAKNESSES\*\*/);
+  });
+
   test('omits the grouping note when disabled', () => {
     const prompt = AISessionService.buildAnalysisPrompt(summaryFixture(false));
 

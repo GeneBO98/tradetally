@@ -1,9 +1,11 @@
+const pagination = require('../utils/pagination');
 const { sendAIUnavailable } = require('../utils/aiErrorResponse');
 const Diary = require('../models/Diary');
 const { validate, schemas } = require('../middleware/validation');
 const upload = require('../middleware/upload');
 const multer = require('multer');
 const aiService = require('../utils/aiService');
+const { EVIDENCE_RULES } = require('../utils/aiEvidenceRules');
 const ensureString = require('../utils/ensureString');
 const db = require('../config/database');
 const imageProcessor = require('../utils/imageProcessor');
@@ -12,7 +14,8 @@ const fs = require('fs').promises;
 const { verifyJwtToken, TOKEN_PURPOSES } = require('../middleware/auth');
 const User = require('../models/User');
 const { isTokenSessionValid } = require('../middleware/auth');
-const { getUserTimezone, getDateInTimezone } = require('../utils/timezone');
+const { getDateInTimezone } = require('../utils/timezone');
+const { tradeDaySql, getReportTimezone } = require('../utils/tradeDay');
 const { fxUsd } = require('../utils/tradeFx');
 
 
@@ -21,8 +24,6 @@ const getEntries = async (req, res) => {
   try {
     const userId = req.user.id;
     const {
-      page = 1,
-      limit = 50,
       entryType,
       startDate,
       endDate,
@@ -31,9 +32,9 @@ const getEntries = async (req, res) => {
       search
     } = req.query;
 
-    const offset = (parseInt(page) - 1) * parseInt(limit);
+    const { page, limit, offset } = pagination(req.query, 50);
     const filters = {
-      limit: parseInt(limit),
+      limit,
       offset,
       entryType,
       startDate,
@@ -52,10 +53,10 @@ const getEntries = async (req, res) => {
     res.json({
       entries: result.entries,
       pagination: {
-        page: parseInt(page),
-        limit: parseInt(limit),
+        page,
+        limit,
         total: result.total,
-        pages: Math.ceil(result.total / parseInt(limit))
+        pages: Math.ceil(result.total / limit)
       }
     });
   } catch (error) {
@@ -560,8 +561,6 @@ const searchEntries = async (req, res) => {
     const userId = req.user.id;
     const {
       q: search,
-      page = 1,
-      limit = 20,
       entryType,
       marketBias,
       tags
@@ -572,10 +571,10 @@ const searchEntries = async (req, res) => {
       return res.status(400).json({ error: 'Search query must be at least 2 characters' });
     }
 
-    const offset = (parseInt(page) - 1) * parseInt(limit);
+    const { page, limit, offset } = pagination(req.query, 20);
     const filters = {
       search: searchStr.trim(),
-      limit: parseInt(limit),
+      limit,
       offset,
       entryType,
       marketBias
@@ -591,10 +590,10 @@ const searchEntries = async (req, res) => {
     res.json({
       entries: result.entries,
       pagination: {
-        page: parseInt(page),
-        limit: parseInt(limit),
+        page,
+        limit,
         total: result.total,
-        pages: Math.ceil(result.total / parseInt(limit))
+        pages: Math.ceil(result.total / limit)
       }
     });
   } catch (error) {
@@ -832,28 +831,32 @@ ${entry.tags && entry.tags.length > 0 ? `Tags: ${entry.tags.join(', ')}` : ''}
     ? `${dossierText}\n\n${AITraderContext.focusGuidelines()}\n\n`
     : '';
 
-  return `You are an experienced trading mentor analyzing a trader's journal entries. Please provide a comprehensive analysis and actionable recommendations.
+  return `You are an experienced trading mentor analyzing a trader's journal entries. Give an analysis and practical suggestions grounded in what the entries actually say.
 
-${dossierSection}JOURNAL ENTRIES (${startDate} to ${endDate}):
+${dossierSection}JOURNAL ENTRIES (${startDate} to ${endDate}, ${journalData.length} ${journalData.length === 1 ? 'entry' : 'entries'}):
 ${entriesText}
 
-Please analyze these journal entries and provide:
+${EVIDENCE_RULES}
+- Treat something as a pattern only when it shows up in several entries, and say how many. With only a few entries, say the period is too short to show patterns.
+- Feelings and motives belong to the trader: describe them only as the trader wrote them, quoting or paraphrasing their words. Do not diagnose them.
 
-1. **SUMMARY**: A brief overview of the trading period and overall patterns observed
+Please analyze these journal entries and provide the sections below. Keep a section to one line when the entries support nothing more:
 
-2. **STRENGTHS**: What the trader is doing well based on their entries
+1. **SUMMARY**: A brief overview of the period and of patterns that recur across entries
 
-3. **AREAS FOR IMPROVEMENT**: Specific weaknesses or patterns that need attention
+2. **WHAT IS WORKING**: Up to 3 things the entries show the trader doing well, with how many entries show each
 
-4. **KEY INSIGHTS**: Important observations about their trading psychology, discipline, and decision-making
+3. **WHAT TO REVIEW**: Up to 3 recurring issues, with how many entries show each
 
-5. **ACTIONABLE RECOMMENDATIONS**: 3-5 specific, practical steps the trader should take to improve their performance
+4. **KEY OBSERVATIONS**: What the entries say about discipline and decision-making, in the trader's own terms
 
-6. **RISK MANAGEMENT ASSESSMENT**: Analysis of their risk management approach based on journal entries
+5. **SUGGESTIONS**: Up to 3 specific things to try or check
 
-7. **EMOTIONAL DISCIPLINE**: Assessment of emotional control and psychological factors
+6. **RISK MANAGEMENT**: What the entries say about risk management
 
-Please be specific, constructive, and focus on actionable advice. Where the journal entries confirm or contradict the trader's dossier (their goals, known tendencies, playbook rules), say so explicitly. Use a professional but encouraging tone. Format your response clearly with the sections above.`;
+7. **EMOTIONS AND DISCIPLINE**: What the trader wrote about their emotions and plan-following, in their words, without judging their character
+
+Please be specific, constructive, and focus on actionable advice. Where the journal entries confirm or contradict the trader's dossier (their goals, flagged patterns, playbook rules), say so explicitly. Use a professional but encouraging tone. Format your response clearly with the sections above.`;
 };
 
 // General Notes functions
@@ -980,8 +983,10 @@ const getSessionSummary = async (req, res) => {
         return res.status(400).json({ error: 'Invalid date format. Use a valid YYYY-MM-DD calendar date' });
       }
     }
+    // The session's trades are the ones that closed on this day in the
+    // user's timezone, the day the Dashboard and Calendar show them on.
+    const tz = await getReportTimezone(userId);
     if (!sessionDate) {
-      const tz = await getUserTimezone(userId);
       sessionDate = getDateInTimezone(new Date(), tz, false) || new Date().toISOString().slice(0, 10);
     }
 
@@ -996,13 +1001,13 @@ const getSessionSummary = async (req, res) => {
             ${fxUsd('pnl', 't')} AS pnl
           FROM trades t
           WHERE t.user_id = $1
-            AND t.trade_date = $2::date
+            AND ${tradeDaySql('t', '$3')} = $2::date
             AND t.exit_price IS NOT NULL
             AND t.pnl IS NOT NULL
             AND NOT COALESCE('sample' = ANY(t.tags), false)
           ORDER BY COALESCE(t.exit_time, t.entry_time) ASC, t.id ASC
         `,
-        [userId, sessionDate]
+        [userId, sessionDate, tz]
       ),
       db.query(
         `
@@ -1027,41 +1032,18 @@ const getSessionSummary = async (req, res) => {
     const trades = tradesResult.rows.map(row => ({
       id: row.id,
       symbol: String(row.symbol || '').trim().toUpperCase(),
-      pnl: Number(row.pnl) || 0,
-      entryMs: row.entry_time ? new Date(row.entry_time).getTime() : null,
-      exitMs: row.exit_time ? new Date(row.exit_time).getTime() : null
+      pnl: Number(row.pnl) || 0
     }));
 
-    // Collect losing-trade exits sorted by exitMs so overlapping trades still
-    // compare their entry time against the most recent losing exit <= entryMs.
-    const lossExits = trades
-      .filter(t => t.pnl < 0 && Number.isFinite(t.exitMs))
-      .map(t => ({ id: t.id, exitMs: t.exitMs }))
-      .sort((a, b) => a.exitMs - b.exitMs);
-
-    const hasRecentPriorLoss = (trade) => {
-      if (!Number.isFinite(trade.entryMs) || lossExits.length === 0) return false;
-      const windowMs = 30 * 60 * 1000;
-      let lo = 0;
-      let hi = lossExits.length - 1;
-      let idx = -1;
-      while (lo <= hi) {
-        const mid = (lo + hi) >> 1;
-        if (lossExits[mid].exitMs <= trade.entryMs) {
-          idx = mid;
-          lo = mid + 1;
-        } else {
-          hi = mid - 1;
-        }
-      }
-      while (idx >= 0) {
-        const delta = trade.entryMs - lossExits[idx].exitMs;
-        if (delta > windowMs) return false;
-        if (lossExits[idx].id !== trade.id) return true;
-        idx -= 1;
-      }
-      return false;
-    };
+    // Revenge trades under the shared rule (revengeRule.js), detected over the
+    // full history so a loss late yesterday still counts as a trigger.
+    let revenge = null;
+    try {
+      const RevengeDetectionService = require('../services/revengeDetectionService');
+      revenge = await RevengeDetectionService.revengeTradesFor(userId, trades.map(t => t.id));
+    } catch (error) {
+      console.warn('[DIARY] Revenge trade count unavailable:', error.message);
+    }
 
     let netPnl = 0;
     let wins = 0;
@@ -1069,7 +1051,6 @@ const getSessionSummary = async (req, res) => {
     let breakeven = 0;
     let bestTrade = null;
     let worstTrade = null;
-    let postLossReentries = 0;
     const symbolSet = new Set();
 
     for (const t of trades) {
@@ -1088,10 +1069,6 @@ const getSessionSummary = async (req, res) => {
       } else {
         breakeven += 1;
       }
-
-      if (hasRecentPriorLoss(t)) {
-        postLossReentries += 1;
-      }
     }
 
     const tradeCount = trades.length;
@@ -1109,7 +1086,8 @@ const getSessionSummary = async (req, res) => {
       worstTrade,
       symbols: Array.from(symbolSet).slice(0, 25),
       linkedTradeIds: trades.slice(0, 500).map(t => t.id),
-      postLossReentries,
+      revengeTrades: revenge ? revenge.count : 0,
+      revengeRule: revenge ? revenge.description.short : null,
       existingEntry: existingEntry
         ? {
             id: existingEntry.id,

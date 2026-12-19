@@ -23,7 +23,7 @@
 
 const { computeTradePnl } = require('../../../services/pnlEngine');
 const { getFuturesPointValue } = require('../../futuresUtils');
-const { parseInstrumentData, parseNumeric, cleanString } = require('../shared');
+const { addQuantity, parseQuantity, parseInstrumentData, parseNumeric, cleanString } = require('../shared');
 
 const RECORD_TERMINATOR = 199;
 const VERSION_FIELD = 1;
@@ -200,7 +200,7 @@ function appendExecution(trade, transaction, quantity) {
     Math.abs(Number(previous.price) - Number(transaction.price)) < 1e-9;
 
   if (canAggregate) {
-    previous.quantity += quantity;
+    previous.quantity = addQuantity(previous.quantity, quantity);
     previous.execution_ids = [
       ...(previous.execution_ids || [previous.execution_id].filter(Boolean)),
       transaction.executionId
@@ -283,7 +283,7 @@ function parseSierraChartTransactions(records, context = {}, options = {}) {
     const action = cleanString(getField(record, 'BuySell')).toLowerCase();
     const rawPrice = parseNumeric(getField(record, 'FillPrice'), NaN);
     const price = pricesAreScaled ? rawPrice / PRICE_SCALE : rawPrice;
-    const quantity = Math.abs(parseNumeric(getField(record, 'Quantity', 'FilledQuantity'), 0));
+    const quantity = Math.abs(parseQuantity(getField(record, 'Quantity', 'FilledQuantity')));
     const datetime = parseUtcTimestamp(getField(record, 'DateTime', 'TransDateTime'));
 
     if (!symbol || !['buy', 'sell'].includes(action) || !Number.isFinite(price) || price <= 0 || quantity <= 0 || !datetime) {
@@ -345,7 +345,7 @@ function parseSierraChartTransactions(records, context = {}, options = {}) {
 
       if (Math.sign(state.position) === direction) {
         appendExecution(state.trade, transaction, remaining);
-        state.position += direction * remaining;
+        state.position = addQuantity(state.position, direction * remaining);
         state.trade.openQuantity = Math.abs(state.position);
         state.trade.maxQuantity = Math.max(state.trade.maxQuantity, Math.abs(state.position));
         remaining = 0;
@@ -354,11 +354,11 @@ function parseSierraChartTransactions(records, context = {}, options = {}) {
 
       const closingQuantity = Math.min(Math.abs(state.position), remaining);
       appendExecution(state.trade, transaction, closingQuantity);
-      state.position += direction * closingQuantity;
+      state.position = addQuantity(state.position, direction * closingQuantity);
       state.trade.openQuantity = Math.abs(state.position);
-      remaining -= closingQuantity;
+      remaining = addQuantity(remaining, -closingQuantity);
 
-      if (Math.abs(state.position) < 1e-9) {
+      if (state.position === 0) {
         completedTrades.push(finalizeTrade(state.trade, instrumentData, context.userTimezone));
         state.position = 0;
         state.trade = null;

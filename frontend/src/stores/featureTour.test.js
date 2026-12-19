@@ -41,9 +41,27 @@ describe('feature tour store', () => {
     setUser()
   })
 
+  it('keeps every unseen tour queued during activation', () => {
+    authState.value.showOnboardingModal = true
+    expect(useFeatureTourStore().pendingTour).toBeNull()
+    expect(authState.value.user.feature_tours).toEqual({})
+    authState.value.showOnboardingModal = false
+    setActivePinia(createPinia())
+    expect(useFeatureTourStore().pendingTour.id).toBe('tour-a')
+  })
+
   it('offers the oldest live unseen tour', () => {
     const store = useFeatureTourStore()
     expect(store.pendingTour.id).toBe('tour-a')
+  })
+
+  it('does not announce releases to accounts created on or after the release', () => {
+    setUser({ created_at: '2026-01-15T10:00:00Z' })
+    // tour-a (Jan 1) predates the account; tour-b (Feb 1) is news to it.
+    expect(useFeatureTourStore().pendingTour.id).toBe('tour-b')
+    setActivePinia(createPinia())
+    setUser({ created_at: new Date().toISOString() })
+    expect(useFeatureTourStore().pendingTour).toBeNull()
   })
 
   it('shows nothing while tour state is unknown', () => {

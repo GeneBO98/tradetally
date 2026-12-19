@@ -1,3 +1,4 @@
+const { realTradeSql } = require('../utils/sampleDataSql');
 const db = require('../config/database');
 const Trade = require('../models/Trade');
 const AnalyticsCache = require('./analyticsCache');
@@ -230,7 +231,7 @@ async function hasExistingReviewedExecution(userId, reviewItem) {
   const result = await db.query(
     `SELECT id
      FROM trades
-     WHERE user_id = $1
+     WHERE ${realTradeSql()} AND user_id = $1
        AND UPPER(symbol) = UPPER($2)
        AND EXISTS (
          SELECT 1

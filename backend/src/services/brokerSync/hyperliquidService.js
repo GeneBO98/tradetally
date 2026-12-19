@@ -30,8 +30,10 @@
  * Spot: `@n` coins resolve through spotMeta (cached). Spot fills are stored
  * as raw fills; a fee charged in the base token reduces the received size.
  */
+const Decimal = require('decimal.js');
+const { normalizePositionQuantity, addQuantity } = require('../../utils/tradeQuantity');
 const axios = require('axios');
-const { CryptoExchangeBase, settlementCurrency, safeError, sigfig } = require('./cryptoExchangeBase');
+const { CryptoExchangeBase, settlementCurrency, safeError } = require('./cryptoExchangeBase');
 
 const INFO_URL = 'https://api.hyperliquid.xyz/info';
 const ADDRESS_PATTERN = /^0x[0-9a-fA-F]{40}$/;
@@ -238,7 +240,7 @@ class HyperliquidService extends CryptoExchangeBase {
 
   mapFill(fill, spotMarkets, sequence = 0) {
     const price = Number(fill.px);
-    let quantity = Number(fill.sz);
+    let quantity = normalizePositionQuantity(fill.sz);
     const time = Number(fill.time);
     const action = fill.side === 'B' ? 'buy' : fill.side === 'A' ? 'sell' : null;
     if (!(price > 0) || !(quantity > 0) || !Number.isFinite(time) || !action) return null;
@@ -259,7 +261,7 @@ class HyperliquidService extends CryptoExchangeBase {
       if (!fee || feeToken === market.quote) fees = fee;
       else if (feeToken === market.base) {
         // Paid in the token bought: the account received sz - fee.
-        if (action === 'buy') quantity = sigfig(quantity - fee);
+        if (action === 'buy') quantity = normalizePositionQuantity(new Decimal(fill.sz).minus(fee));
         fees = fee * price;
       } else unknownFeeToken = true;
       if (!(quantity > 0)) return null;
@@ -306,7 +308,7 @@ class HyperliquidService extends CryptoExchangeBase {
     let openFees = 0;
     for (const fill of cycle.fills) {
       if (fill.action === opening) {
-        openQuantity += fill.quantity;
+        openQuantity = addQuantity(openQuantity, fill.quantity);
         openCost += fill.quantity * fill.price;
         openFees += fill.fees;
         continue;
@@ -332,7 +334,7 @@ class HyperliquidService extends CryptoExchangeBase {
       });
       openCost -= openCost * share;
       openFees -= allocatedFees;
-      openQuantity = sigfig(openQuantity - quantity);
+      openQuantity = addQuantity(openQuantity, -quantity);
     }
     if (openQuantity > 0 && !cycle.closedAt) {
       legs.push({

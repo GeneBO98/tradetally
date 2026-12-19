@@ -168,6 +168,17 @@ describe('priceMonitoringService real-time stream', () => {
     }
   });
 
+  test.each([
+    [{ c: '90', pc: '120', d: null, dp: null }, [90, 120, -30, -25]],
+    [{ c: 101, pc: 100, d: 0, dp: 0 }, [101, 100, 0, 0]],
+    [{ c: 90 }, [90, 0, 0, 0]]
+  ])('normalizes day change without a fabricated zero-price baseline for %j', async (data, expected) => {
+    priceFallbackManager.getQuoteWithFallback = jest.fn(async () => ({ data, source: 'finnhub' }));
+    await expect(service.updateSymbolPrice('AAPL')).resolves.toBe(true);
+    const insert = db.query.mock.calls.find(([sql]) => sql.includes('INSERT INTO price_monitoring'));
+    expect(insert[1].slice(1, 5)).toEqual(expected);
+  });
+
   test('a REST quote records the baseline used by the stream', async () => {
     priceFallbackManager.getQuoteWithFallback = jest.fn(async () => ({
       data: { c: 105, pc: 100, d: 5, dp: 5, h: 106, l: 99, o: 100 },
@@ -194,4 +205,15 @@ describe('priceMonitoringService real-time stream', () => {
     expect(run).toHaveBeenCalledTimes(2); // the first, plus one rerun for the queued requests
     run.mockRestore();
   });
+});
+
+test('repeat alerts wait a full hour and compare absolute percentage moves', () => {
+  const now = jest.spyOn(Date, 'now').mockReturnValue(1700000000000);
+  try {
+    const alert = { repeat_enabled: true, alert_type: 'change_percent', change_percent: '5', percent_change: '-5' };
+    expect(service.shouldTriggerAlert({ ...alert, triggered_at: new Date(Date.now() - 3599999) })).toBe(false);
+    expect(service.shouldTriggerAlert({ ...alert, triggered_at: new Date(Date.now() - 3600000) })).toBe(true);
+  } finally {
+    now.mockRestore();
+  }
 });

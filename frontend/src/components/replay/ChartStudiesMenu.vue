@@ -48,21 +48,24 @@
         </div>
       </div>
     </div>
-    <select
-      class="input input-sm w-auto"
+    <BaseSelect
+      size="sm"
+      auto-width
       aria-label="Add indicator"
       :disabled="atLimit"
       :title="atLimit ? `Maximum of ${MAX_STUDIES} indicators reached` : 'Add indicator'"
-      :value="''"
-      @change="addStudy($event)"
-    >
-      <option value="">{{ atLimit ? `Max ${MAX_STUDIES} indicators` : 'Add indicator...' }}</option>
-      <option v-for="type in addableTypes" :key="type" :value="type">{{ STUDY_TYPES[type].label }}</option>
-    </select>
+      model-value=""
+      :placeholder="atLimit ? `Max ${MAX_STUDIES} indicators` : 'Add indicator...'"
+      :clearable="false"
+      noun="indicators"
+      :options="addableTypes.map(type => ({ value: type, label: STUDY_TYPES[type].label }))"
+      @update:model-value="addStudy"
+    />
   </div>
 </template>
 
 <script setup>
+import BaseSelect from '@/components/common/BaseSelect.vue'
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { MAX_STUDIES, STUDY_TYPES, STUDY_TYPE_KEYS, createStudy, studyLabel } from '@/utils/chartIndicators'
 
@@ -112,9 +115,7 @@ function removeStudy(study) {
   emit('update:modelValue', props.modelValue.filter((s) => s.id !== study.id))
 }
 
-function addStudy(event) {
-  const type = event.target.value
-  event.target.value = ''
+function addStudy(type) {
   if (!type || atLimit.value) return
   const study = createStudy(type, {}, props.modelValue)
   if (!study) return

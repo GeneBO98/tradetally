@@ -428,30 +428,41 @@ describe('PropFirmService CRUD', () => {
     expect(params).toEqual(['profile-1', 'user-1']);
   });
 
-  it('getStatusForProfile aggregates daily P&L with one query scoped to account and start date', async () => {
-    db.query.mockResolvedValue({
-      rows: [
-        { trade_date: '2026-06-01', daily_pnl: '500.00' },
-        { trade_date: '2026-06-02', daily_pnl: '-200.00' }
-      ]
-    });
+  it('getStatusForProfile reads the account realized series and the user timezone', async () => {
+    const TradeQueries = require('../../src/services/tradeQueries');
+    const series = jest.spyOn(TradeQueries, 'getRealizedPnlSeries').mockResolvedValue([
+      { trade_date: '2026-06-01', daily_pnl: 500 },
+      { trade_date: '2026-06-02', daily_pnl: -200 }
+    ]);
+    db.query.mockResolvedValue({ rows: [{ timezone: 'America/New_York' }] });
 
     const status = await PropFirmService.getStatusForProfile(
       'user-1',
       profile({ account_identifier: 'APEX-50K-1', start_date: '2026-06-01' })
     );
 
-    expect(db.query).toHaveBeenCalledTimes(1);
-    const [sql, params] = db.query.mock.calls[0];
-    // Daily P&L drives the drawdown rules, so mixed-currency rows are
-    // normalized before they are summed.
-    expect(sql).toContain('SUM(trade_amount_usd(pnl, original_currency, exchange_rate, original_entry_price_currency)) AS daily_pnl');
-    expect(sql).toContain('GROUP BY trade_date');
-    expect(sql).toContain('pnl IS NOT NULL');
-    expect(params).toEqual(['user-1', 'APEX-50K-1', '2026-06-01']);
-
+    // Same series as the Dashboard and Calendar: realized P&L (partial exits
+    // included) per local exit day, for this account even if it is excluded
+    // from reports.
+    expect(series).toHaveBeenCalledWith('user-1', {
+      accounts: ['APEX-50K-1'],
+      startDate: '2026-06-01',
+      includeArchived: true
+    });
     expect(status.total_pnl).toBe(300);
     expect(status.current_equity).toBe(50300);
     expect(status.trading_days).toBe(2);
+    series.mockRestore();
+  });
+
+  it('computeStatus resolves "today" in the user timezone', () => {
+    const rows = [{ trade_date: '2026-06-02', daily_pnl: -300 }];
+    // 02:00 UTC on 06-03 is still 06-02 in New York.
+    const now = new Date('2026-06-03T02:00:00Z');
+    const p = profile({ max_daily_loss: 1000 });
+
+    expect(PropFirmService.computeStatus(p, rows, now, 'America/New_York').today_pnl).toBe(-300);
+    expect(PropFirmService.computeStatus(p, rows, now, 'America/New_York').daily_loss_remaining).toBe(700);
+    expect(PropFirmService.computeStatus(p, rows, now, 'UTC').today_pnl).toBe(0);
   });
 });

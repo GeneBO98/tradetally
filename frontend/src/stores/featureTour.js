@@ -1,8 +1,8 @@
 import { defineStore } from 'pinia'
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import api from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
-import { FEATURE_TOURS, findFeatureTour, isTourLive, localDateKey } from '@/constants/featureTours'
+import { FEATURE_TOURS, findFeatureTour, isTourForAccount, isTourLive, localDateKey } from '@/constants/featureTours'
 
 const ACTIVE_KEY = 'tt-feature-tour-active'
 const DEMO_ACCOUNT_EMAIL = 'demo@example.com'
@@ -47,6 +47,11 @@ export const useFeatureTourStore = defineStore('featureTour', () => {
   // hidden even if the save request fails.
   const localStatus = ref({})
   const active = ref(readActive())
+  watch(() => authStore.user?.id, () => {
+    localStatus.value = {}
+    active.value = null
+    writeActive(null)
+  }, { flush: 'sync' })
 
   const isDemoAccount = computed(() =>
     String(authStore.user?.email || '').toLowerCase() === DEMO_ACCOUNT_EMAIL
@@ -66,10 +71,11 @@ export const useFeatureTourStore = defineStore('featureTour', () => {
   const pendingTour = computed(() => {
     if (!authStore.user || !serverStatus.value || isDemoAccount.value) return null
     if (active.value) return null
-    if (isOnboardingTourInProgress(authStore.onboardingStep)) return null
+    if (authStore.showOnboardingModal || isOnboardingTourInProgress(authStore.onboardingStep)) return null
     const today = localDateKey()
+    const createdAt = authStore.user.created_at ?? authStore.user.createdAt
     const queue = FEATURE_TOURS
-      .filter(tour => isTourLive(tour, today) && !statusOf(tour.id))
+      .filter(tour => isTourLive(tour, today) && isTourForAccount(tour, createdAt) && !statusOf(tour.id))
       .sort((a, b) => String(a.releasedAt).localeCompare(String(b.releasedAt)))
     return queue[0] || null
   })

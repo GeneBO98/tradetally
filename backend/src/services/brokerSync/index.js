@@ -1,3 +1,4 @@
+const { close_expired_options } = require('../expiredOptionService');
 /**
  * Broker Sync Service - Main Orchestrator
  * Coordinates syncing trades from connected brokers
@@ -5,8 +6,6 @@
 
 const BrokerConnection = require('../../models/BrokerConnection');
 const db = require('../../config/database');
-const AnalyticsCache = require('../analyticsCache');
-const OptionStrategyGroupingService = require('../optionStrategyGroupingService');
 const ibkrService = require('./ibkrService');
 const BrokerReauthNotificationService = require('./brokerReauthNotificationService');
 const schwabService = require('./schwabService');
@@ -572,103 +571,12 @@ class BrokerSyncService {
    * This is broker-agnostic and runs after every sync.
    */
   async closeExpiredOptions(userId) {
-    let closed = 0;
-
     try {
-      const findQuery = `
-        SELECT id, symbol, side, quantity, entry_price, commission, fees, expiration_date,
-               contract_size, executions
-        FROM trades
-        WHERE user_id = $1
-          AND instrument_type = 'option'
-          AND expiration_date IS NOT NULL
-          AND expiration_date < CURRENT_DATE
-          AND exit_price IS NULL
-          AND exit_time IS NULL
-      `;
-      const result = await db.query(findQuery, [userId]);
-
-      if (result.rows.length === 0) {
-        return 0;
-      }
-
-      console.log(`[BROKER-SYNC] Found ${result.rows.length} expired option(s) to auto-close`);
-
-      const now = new Date();
-
-      for (const trade of result.rows) {
-        try {
-          const expDate = trade.expiration_date instanceof Date
-            ? trade.expiration_date.toISOString().split('T')[0]
-            : String(trade.expiration_date).split('T')[0];
-          const exitTime = `${expDate}T16:00:00`;
-
-          // Parse existing executions
-          let executions = [];
-          if (trade.executions) {
-            try {
-              executions = typeof trade.executions === 'string'
-                ? JSON.parse(trade.executions)
-                : trade.executions;
-            } catch (e) {
-              executions = [];
-            }
-          }
-
-          // Add expiration execution
-          const closingAction = trade.side === 'long' ? 'sell' : 'buy';
-          executions.push({
-            action: closingAction,
-            quantity: parseInt(trade.quantity),
-            price: 0,
-            datetime: exitTime,
-            fees: 0,
-            note: 'Option expired worthless (auto-closed by broker sync)'
-          });
-
-          const quantity = parseInt(trade.quantity);
-          const entryPrice = parseFloat(trade.entry_price);
-          const contractSize = trade.contract_size || 100;
-
-          console.log(`[BROKER-SYNC] Auto-closing expired ${trade.side} option: ${trade.symbol} (exp: ${expDate}), ${quantity} contracts @ $${entryPrice}`);
-
-          // Direct SQL UPDATE - avoids Trade.update() complex side effects
-          const updateQuery = `
-            UPDATE trades
-            SET exit_time = $1,
-                exit_price = 0,
-                pnl = CASE
-                  WHEN side = 'long' THEN (0 - entry_price) * quantity * COALESCE(contract_size, 100)
-                  WHEN side = 'short' THEN (entry_price - 0) * quantity * COALESCE(contract_size, 100)
-                END,
-                pnl_percent = CASE
-                  WHEN side = 'long' THEN -100.0
-                  WHEN side = 'short' THEN 100.0
-                END,
-                auto_closed = true,
-                auto_close_reason = 'Option expired worthless (broker sync)',
-                executions = $2::jsonb,
-                updated_at = $3
-            WHERE id = $4 AND user_id = $5
-          `;
-
-          await db.query(updateQuery, [exitTime, JSON.stringify(executions), now, trade.id, userId]);
-          closed++;
-        } catch (error) {
-          console.error(`[BROKER-SYNC] Failed to auto-close expired option ${trade.id}:`, error.message);
-        }
-      }
-
-      if (closed > 0) {
-        console.log(`[BROKER-SYNC] Auto-closed ${closed} expired option(s)`);
-        await OptionStrategyGroupingService.rebuildUserGroupsSafe(userId, 'expired option auto-close');
-        await AnalyticsCache.invalidate(userId);
-      }
+      return (await close_expired_options('broker', userId)).length;
     } catch (error) {
       console.error('[BROKER-SYNC] Error checking for expired options:', error.message);
+      return 0;
     }
-
-    return closed;
   }
 
   /**

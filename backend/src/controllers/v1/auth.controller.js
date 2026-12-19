@@ -62,7 +62,7 @@ const authV1Controller = {
    */
   async register(req, res, next) {
     try {
-      const { email, username: providedUsername, password, fullName, deviceInfo } = req.body;
+      const { email, username: providedUsername, password, fullName, deviceInfo, timezone } = req.body;
 
       // A fresh instance always accepts its first account (the admin).
       const registrationMode = getRegistrationMode();
@@ -125,7 +125,10 @@ const authV1Controller = {
         verificationExpires,
         role: isFirstUser ? 'admin' : 'user',
         isVerified,
-        adminApproved
+        adminApproved,
+        // Device zone when the client sends it (validated in User.create,
+        // UTC otherwise).
+        timezone
       });
       
       await User.createSettings(user.id);

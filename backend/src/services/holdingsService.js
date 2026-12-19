@@ -1,3 +1,5 @@
+const openLongTradesSql = require('../utils/openLongTradesSql');
+const { resolveMultiplier } = require('../utils/excursionMetrics');
 /**
  * Holdings Service
  * Manages long-term investment portfolio positions, lots, and dividends
@@ -31,70 +33,15 @@ class HoldingsService {
     // Get open trades (no exit price) grouped by symbol
     // Calculate both net position (shares held) and total shares traded from executions
     const openTradesQuery = `
-      WITH trade_executions AS (
-        SELECT
-          t.id as trade_id,
-          t.symbol,
-          t.side,
-          t.quantity as trade_quantity,
-          t.entry_price,
-          t.entry_time,
-          t.broker,
-          t.executions,
-          t.instrument_type,
-          t.contract_size,
-          t.point_value,
-          -- Calculate cost multiplier based on instrument type
-          CASE
-            WHEN t.instrument_type = 'future' THEN COALESCE(t.point_value, 1)
-            WHEN t.instrument_type = 'option' THEN COALESCE(t.contract_size, 100)
-            ELSE 1
-          END as cost_multiplier,
-          -- Calculate net position from executions (buys - sells)
-          -- Handles both grouped executions (entryPrice/exitPrice/entryTime) and individual fills (action)
-          COALESCE(
-            (SELECT SUM(
-              CASE
-                -- Grouped executions: check for entryPrice, exitPrice, or entryTime
-                WHEN exec->>'entryPrice' IS NOT NULL OR exec->>'exitPrice' IS NOT NULL OR exec->>'entryTime' IS NOT NULL THEN
-                  -- For grouped executions with no exitPrice, it's an open position
-                  -- For grouped executions with exitPrice, it's closed (net 0)
-                  CASE
-                    WHEN exec->>'exitPrice' IS NULL THEN
-                      -- Open position: use trade side
-                      CASE WHEN t.side = 'long' THEN (exec->>'quantity')::numeric ELSE -(exec->>'quantity')::numeric END
-                    ELSE 0  -- Closed round-trip
-                  END
-                -- Individual fills: use action field
-                WHEN COALESCE(exec->>'action', exec->>'side', '') IN ('buy', 'long') THEN (exec->>'quantity')::numeric
-                WHEN COALESCE(exec->>'action', exec->>'side', '') IN ('sell', 'short') THEN -(exec->>'quantity')::numeric
-                ELSE 0
-              END
-            )
-            FROM jsonb_array_elements(COALESCE(t.executions, '[]'::jsonb)) AS exec
-            WHERE exec->>'quantity' IS NOT NULL),
-            t.quantity  -- Fallback to trade quantity if no executions
-          ) as net_position,
-          -- Calculate total shares traded (sum of all quantities)
-          COALESCE(
-            (SELECT SUM(ABS((exec->>'quantity')::numeric))
-            FROM jsonb_array_elements(COALESCE(t.executions, '[]'::jsonb)) AS exec
-            WHERE exec->>'quantity' IS NOT NULL),
-            t.quantity  -- Fallback to trade quantity if no executions
-          ) as shares_traded
-        FROM trades t
-        WHERE t.user_id = $1
-          AND t.exit_price IS NULL
-          AND t.side = 'long'
-      )
+      ${openLongTradesSql()}
       SELECT
         symbol,
         SUM(net_position) as net_shares_held,
         SUM(shares_traded) as total_shares_traded,
         SUM(trade_quantity) as total_shares,
-        SUM(trade_quantity * entry_price) / NULLIF(SUM(trade_quantity), 0) as average_cost_basis,
+        SUM(net_position * entry_price) / NULLIF(SUM(net_position), 0) as average_cost_basis,
         -- Apply contract multiplier to total_cost_basis (options * 100, futures * point_value)
-        COALESCE(SUM(net_position * COALESCE(entry_price, 0) * cost_multiplier), 0) as total_cost_basis,
+        CASE WHEN BOOL_AND(cost_multiplier IS NOT NULL) THEN SUM(net_position * entry_price * cost_multiplier) END as total_cost_basis,
         COUNT(*) as trade_count,
         MIN(entry_time) as first_entry,
         MAX(entry_time) as last_entry,
@@ -102,10 +49,11 @@ class HoldingsService {
         -- Carry instrument info through for value calculations
         MAX(instrument_type) as instrument_type,
         MAX(contract_size) as contract_size,
-        MAX(point_value) as point_value
+        MAX(cost_multiplier) FILTER (WHERE instrument_type IN ('future', 'futures')
+          OR (COALESCE(instrument_type, 'stock') = 'stock' AND cost_multiplier <> 1)) as point_value
       FROM trade_executions
+      WHERE net_position > 0
       GROUP BY symbol
-      HAVING SUM(net_position) > 0
     `;
     const openTradesResult = await db.query(openTradesQuery, [userId]);
 
@@ -116,8 +64,8 @@ class HoldingsService {
       symbol: row.symbol,
       totalShares: parseFloat(row.net_shares_held) || 0,  // Net position (shares actually held)
       totalSharesTraded: parseFloat(row.total_shares_traded) || 0,  // Total volume traded
-      averageCostBasis: parseFloat(row.average_cost_basis) || null,
-      totalCostBasis: parseFloat(row.total_cost_basis) || 0,
+      averageCostBasis: row.average_cost_basis == null ? null : Number(row.average_cost_basis),
+      totalCostBasis: row.total_cost_basis == null ? null : Number(row.total_cost_basis),
       currentPrice: null, // Will be refreshed
       currentValue: null,
       unrealizedPnl: null,
@@ -134,9 +82,9 @@ class HoldingsService {
       updatedAt: row.last_entry,
       source: 'trades', // Mark as coming from trades
       brokers: row.brokers,
-      instrumentType: row.instrument_type || 'stock',
+      instrumentType: row.point_value != null ? 'future' : (row.instrument_type || 'stock'),
       contractSize: row.instrument_type === 'option' ? (parseFloat(row.contract_size) || 100) : 1,
-      pointValue: row.instrument_type === 'future' ? (parseFloat(row.point_value) || 1) : null
+      pointValue: row.point_value == null ? null : Number(row.point_value)
     }));
 
     // Fetch dividend totals for trade-based holdings
@@ -542,13 +490,14 @@ class HoldingsService {
     const totals = holdings.reduce((acc, h) => {
       acc.totalValue += h.currentValue || 0;
       acc.totalCost += h.totalCostBasis || 0;
+      if (h.currentValue != null) acc.pricedCost += h.totalCostBasis || 0;
       acc.totalDividends += h.totalDividendsReceived || 0;
       return acc;
-    }, { totalValue: 0, totalCost: 0, totalDividends: 0 });
+    }, { totalValue: 0, totalCost: 0, pricedCost: 0, totalDividends: 0 });
 
-    const unrealizedPnL = totals.totalValue - totals.totalCost;
-    const unrealizedPnLPercent = totals.totalCost > 0
-      ? (unrealizedPnL / totals.totalCost) * 100
+    const unrealizedPnL = totals.totalValue - totals.pricedCost;
+    const unrealizedPnLPercent = totals.pricedCost > 0
+      ? (unrealizedPnL / totals.pricedCost) * 100
       : 0;
 
     // Calculate allocation by symbol
@@ -655,11 +604,11 @@ class HoldingsService {
    * Apply a price to a holding and compute derived values
    */
   static _applyPriceToHolding(holding, currentPrice) {
-    let valueMultiplier = 1;
-    if (holding.instrumentType === 'future') {
-      valueMultiplier = holding.pointValue || 1;
-    } else if (holding.instrumentType === 'option') {
-      valueMultiplier = holding.contractSize || 100;
+    const valueMultiplier = resolveMultiplier(holding);
+    if (valueMultiplier == null || holding.totalCostBasis == null) {
+      holding.currentPrice = currentPrice;
+      holding.currentValue = holding.unrealizedPnl = holding.unrealizedPnlPercent = null;
+      return;
     }
     const currentValue = holding.totalShares * currentPrice * valueMultiplier;
     const unrealizedPnl = currentValue - holding.totalCostBasis;

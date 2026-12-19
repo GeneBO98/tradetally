@@ -7,7 +7,6 @@ const cache = require('./cache');
 
 class SymbolCategoryManager {
   constructor() {
-    this.batchSize = 10; // Process symbols in batches
     this.updateInterval = 24 * 60 * 60 * 1000; // Update categories older than 24 hours
     this.inFlightLookups = new Map();
   }
@@ -72,33 +71,22 @@ class SymbolCategoryManager {
   /**
    * Get category for a single symbol from permanent storage or fetch if needed
    */
-  async getSymbolCategory(symbol) {
+  async getSymbolCategory(symbol, storedCategory) {
     const symbolUpper = symbol.toUpperCase();
     if (this.inFlightLookups.has(symbolUpper)) {
       return this.inFlightLookups.get(symbolUpper);
     }
 
     const lookupPromise = (async () => {
-      let storedCategory = null;
-
       try {
-      // First check permanent storage
-        const query = `
-        SELECT * FROM symbol_categories 
-        WHERE symbol = $1
-      `;
-        const result = await db.query(query, [symbolUpper]);
-      
-        if (result.rows.length > 0) {
-          storedCategory = this.normalizeCategory(symbolUpper, result.rows[0]);
-
-          if (this.shouldReuseStoredCategory(storedCategory)) {
-          console.log(`[SUCCESS] Found category for ${symbol} in permanent storage`);
-            return storedCategory;
-          }
+        // A successful batch read passes either its row or an explicit miss.
+        if (storedCategory === undefined) {
+          const { rows } = await db.query('SELECT * FROM symbol_categories WHERE symbol = $1', [symbolUpper]);
+          storedCategory = rows.length ? this.normalizeCategory(symbolUpper, rows[0]) : null;
         }
-      
-      // If not found or stale, fetch from API
+        if (this.shouldReuseStoredCategory(storedCategory)) return storedCategory;
+
+        // If not found or stale, fetch from API
         console.log(`[CHECK] Fetching category for ${symbol} from API...`);
         // A plan restriction throws rather than returning empty.
         let profile = null;
@@ -216,67 +204,39 @@ class SymbolCategoryManager {
   async getSymbolCategories(symbols) {
     const uniqueSymbols = [...new Set(symbols.map(s => s.toUpperCase()))];
     const results = new Map();
-    const storedCategories = new Map();
-    
-    // First, get all categories from permanent storage
-    if (uniqueSymbols.length > 0) {
+    if (!uniqueSymbols.length) return results;
+
+    let storedCategories;
+    try {
+      const { rows } = await db.query(
+        'SELECT * FROM symbol_categories WHERE symbol = ANY($1::text[])',
+        [uniqueSymbols]
+      );
+      storedCategories = new Map(rows.map(row => {
+        const category = this.normalizeCategory(row.symbol, row);
+        return [category.symbol, category];
+      }));
+    } catch (error) {
+      // Leave storedCategories undefined to retry individually.
+      console.error('Error fetching stored categories:', error.message);
+    }
+
+    // Finnhub and FMP already schedule their requests against provider limits.
+    // Keep fallback lookups sequential without sleeping on cache hits or misses.
+    for (const symbol of uniqueSymbols) {
+      const stored = storedCategories ? storedCategories.get(symbol) ?? null : undefined;
+      if (this.shouldReuseStoredCategory(stored)) {
+        results.set(symbol, stored);
+        continue;
+      }
       try {
-        const query = `
-          SELECT * FROM symbol_categories 
-          WHERE symbol = ANY($1::text[])
-        `;
-        const storedResult = await db.query(query, [uniqueSymbols]);
-        
-        for (const row of storedResult.rows) {
-          const normalized = this.normalizeCategory(row.symbol, row);
-          storedCategories.set(normalized.symbol, normalized);
-          if (this.shouldReuseStoredCategory(normalized)) {
-            results.set(normalized.symbol, normalized);
-          }
-        }
-        
-        console.log(`[STATS] Found ${storedCategories.size} categories in permanent storage`);
+        const category = await this.getSymbolCategory(symbol, stored);
+        if (category) results.set(symbol, category);
       } catch (error) {
-        console.error('Error fetching stored categories:', error.message);
+        console.warn(`Failed to get category for ${symbol}:`, error.message);
       }
     }
-    
-    // Find symbols that need to be fetched
-    const symbolsToFetch = uniqueSymbols.filter(symbol => !results.has(symbol));
-    
-    if (symbolsToFetch.length > 0) {
-      console.log(`[PROCESS] Need to fetch ${symbolsToFetch.length} categories from API`);
-      
-      // Process in batches to respect rate limits
-      for (let i = 0; i < symbolsToFetch.length; i += this.batchSize) {
-        const batch = symbolsToFetch.slice(i, i + this.batchSize);
-        
-        for (const symbol of batch) {
-          try {
-            const category = await this.getSymbolCategory(symbol);
-            if (category) {
-              results.set(symbol, this.normalizeCategory(symbol, category));
-            } else if (storedCategories.has(symbol) && this.hasStoredMetadata(storedCategories.get(symbol))) {
-              results.set(symbol, storedCategories.get(symbol));
-            }
-            
-            // Add delay between API calls
-            if (batch.indexOf(symbol) < batch.length - 1) {
-              await new Promise(resolve => setTimeout(resolve, 2100));
-            }
-          } catch (error) {
-            console.warn(`Failed to get category for ${symbol}:`, error.message);
-          }
-        }
-        
-        // Longer delay between batches
-        if (i + this.batchSize < symbolsToFetch.length) {
-          console.log(`⏳ Waiting before next batch...`);
-          await new Promise(resolve => setTimeout(resolve, 5000));
-        }
-      }
-    }
-    
+
     return results;
   }
 

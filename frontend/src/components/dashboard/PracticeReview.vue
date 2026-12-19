@@ -1,5 +1,5 @@
 <template>
-  <section v-if="ready" class="card mb-6 ph-no-capture ph-mask">
+  <section v-if="visible" class="card mb-6 ph-no-capture ph-mask">
     <header class="flex flex-wrap items-center justify-between gap-3 px-4 pt-4 sm:px-6">
       <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
         <h2 class="heading-card">{{ editing ? 'Set your review focus' : day ? 'Session debrief' : 'Your first review' }}</h2>
@@ -63,7 +63,7 @@
         </div>
         <div class="flex flex-wrap items-center gap-4">
           <router-link class="btn-link text-sm" to="/analysis/playbooks?starter=1">Build a playbook →</router-link>
-          <button class="btn-secondary text-sm" :disabled="pending" @click="editing = true">
+          <button class="btn-secondary text-sm" :disabled="pending" @click="openSetup">
             {{ profile ? 'Change focus' : 'Choose a focus' }}
           </button>
         </div>
@@ -73,18 +73,28 @@
   </section>
 </template>
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import { LightBulbIcon } from '@heroicons/vue/24/outline'
 import BaseSelect from '../common/BaseSelect.vue'
 import api from '@/services/api'
 import { useAnalytics } from '@/composables/useAnalytics'
 import { focuses, progress } from '@/utils/practice'
 import PracticeSetup from '../onboarding/PracticeSetup.vue'
-const props = defineProps({ first: Boolean, userId: String })
+// hidden: another dashboard prompt owns the screen right now.
+// suppressSetup: a higher-priority banner is showing, so the unprompted
+// first-time setup waits (a setup the user opened stays open).
+const props = defineProps({ first: Boolean, userId: String, hidden: Boolean, suppressSetup: Boolean })
+const emit = defineEmits(['setup-prompt'])
 const skipKey = () => 'practice-skipped-' + props.userId
+const cacheKey = () => props.userId ? 'practice-review-' + props.userId : null
 function skip() {
   editing.value = false
+  autoSetup.value = false
   try { sessionStorage.setItem(skipKey(), '1') } catch { /* Storage may be disabled. */ }
+}
+function openSetup() {
+  autoSetup.value = false
+  editing.value = true
 }
 const { track } = useAnalytics()
 const profile = ref(null)
@@ -134,19 +144,69 @@ const metrics = computed(() => {
 })
 const ready = ref(false)
 const editing = ref(false)
+// True while the setup opened by itself (first visit), not by the user.
+const autoSetup = ref(false)
 const pending = ref(false)
 const error = ref('')
+const setupPrompt = computed(() => ready.value && editing.value && autoSetup.value)
+const visible = computed(() => ready.value && !props.hidden && !(setupPrompt.value && props.suppressSetup))
+watch(setupPrompt, value => emit('setup-prompt', value), { immediate: true })
+// Counted once, when the card is actually on screen.
+let viewed = false
+watch(visible, shown => {
+  if (!shown || viewed) return
+  viewed = true
+  track('practice_viewed', { has_sessions: sessions.value.length > 0 })
+})
+
+function writeCache() {
+  const key = cacheKey()
+  if (!key) return
+  try {
+    sessionStorage.setItem(key, JSON.stringify({ profile: profile.value, sessions: sessions.value }))
+  } catch { /* Storage may be disabled or full. */ }
+}
+
+function apply(data) {
+  if (!Array.isArray(data?.sessions) || !data.sessions.length) {
+    ready.value = false
+    return false
+  }
+  sessions.value = data.sessions
+  profile.value = data.profile
+  editing.value = props.first && !data.profile
+  try { if (sessionStorage.getItem(skipKey())) editing.value = false } catch { /* Private browsing */ }
+  autoSetup.value = editing.value
+  index.value = Math.min(index.value, data.sessions.length - 1)
+  ready.value = true
+  return true
+}
+
+// Last response for this tab, applied before the first render so the card is
+// laid out on first paint instead of pushing the dashboard down later.
+try {
+  const key = cacheKey()
+  const cached = key ? JSON.parse(sessionStorage.getItem(key) || 'null') : null
+  if (cached) apply(cached)
+} catch { /* Corrupt or unavailable cache: wait for the request. */ }
+
 onMounted(async () => {
+  // Watch only after the cached state is applied, so only user input counts.
+  let touched = false
+  const stopTouch = watch([index, editing, pending], () => { touched = true })
   try {
     const {data} = await api.get('/playbooks/practice')
-    if (!Array.isArray(data?.sessions)) return
-    sessions.value = data.sessions
-    profile.value = data.profile
-    editing.value = props.first && !data.profile
-    try { if (sessionStorage.getItem(skipKey())) editing.value = false } catch { /* Private browsing */ }
-    ready.value = true
-    track('practice_viewed', { has_sessions: !!data.sessions.length })
+    stopTouch()
+    // Do not reset a card the user is already working in.
+    if (touched && ready.value) return
+    if (!apply(data)) {
+      const key = cacheKey()
+      if (key) try { sessionStorage.removeItem(key) } catch { /* ignore */ }
+      return
+    }
+    writeCache()
   } catch { /* Leave the existing dashboard available. */ }
+  finally { stopTouch() }
 })
 async function save(choice) {
   pending.value = true
@@ -154,6 +214,8 @@ async function save(choice) {
   try {
     profile.value = (await api.put('/playbooks/practice', choice)).data
     editing.value = false
+    autoSetup.value = false
+    writeCache()
     track('practice_focus_saved')
   } catch { error.value = 'Could not save your focus. Please retry.' }
   finally { pending.value = false }
@@ -166,6 +228,7 @@ async function mark(kept) {
   try {
     await api.put('/playbooks/practice/review', { day:session.day, kept, focus })
     Object.assign(session, { kept, focus })
+    writeCache()
     track('practice_review_saved')
   } catch { error.value = 'Could not save this review. Refresh and try again.' }
   finally { pending.value = false }

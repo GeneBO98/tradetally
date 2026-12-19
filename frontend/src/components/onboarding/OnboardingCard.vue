@@ -1,5 +1,6 @@
 <template>
   <div
+    v-if="!closed"
     class="card border-primary-200 dark:border-primary-800 bg-primary-50/50 dark:bg-primary-900/20 mb-6"
     role="region"
     aria-labelledby="onboarding-card-title"
@@ -32,6 +33,7 @@
               v-if="ctaRoute"
               type="button"
               class="btn-primary"
+              :disabled="busy"
               @click="goToRoute"
             >
               {{ ctaLabel }}
@@ -40,6 +42,7 @@
               v-else
               type="button"
               class="btn-primary"
+              :disabled="busy"
               @click="handleDone"
             >
               {{ ctaLabel }}
@@ -47,6 +50,7 @@
             <button
               type="button"
               class="btn-ghost btn-sm"
+              :disabled="busy"
               @click="handleSkip"
             >
               Skip tour
@@ -57,6 +61,7 @@
           type="button"
           class="btn-icon p-1"
           aria-label="Dismiss"
+          :disabled="busy"
           @click="handleSkip"
         >
           <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -69,8 +74,10 @@
 </template>
 
 <script setup>
+import { ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
+import { useNotification } from '@/composables/useNotification'
 
 const props = defineProps({
   title: { type: String, required: true },
@@ -85,26 +92,66 @@ const props = defineProps({
 
 const router = useRouter()
 const authStore = useAuthStore()
+const { showSuccess } = useNotification()
+
+// One click per action: the buttons lock while the step is saved, and Skip
+// hides the card at once instead of waiting for the request.
+const busy = ref(false)
+const closed = ref(false)
+
+const finishesTour = () => !!(props.nextStep && props.totalSteps && props.nextStep > props.totalSteps)
+
+function showWrapUp() {
+  showSuccess("You're set up", 'Next: import the rest of your history so every stat reflects all of your trading.', {
+    duration: 15000,
+    actions: [
+      { label: 'Import trades', style: 'primary', onClick: () => router.push({ name: 'import' }) },
+      { label: 'Connect a broker', onClick: () => router.push({ name: 'broker-sync' }) }
+    ]
+  })
+}
 
 async function goToRoute() {
-  // Advance to next step before navigating
-  if (props.nextStep) {
-    await authStore.advanceOnboardingStep(props.nextStep, props.tourType)
-  }
-  if (props.ctaRoute) {
-    router.push({ name: props.ctaRoute })
+  if (busy.value) return
+  busy.value = true
+  try {
+    // Advance to next step before navigating
+    if (props.nextStep) {
+      await authStore.advanceOnboardingStep(props.nextStep, props.tourType)
+    }
+    if (props.ctaRoute) {
+      await router.push({ name: props.ctaRoute })
+    }
+    // The last step lands on another page; close the tour with a next step.
+    if (finishesTour() && props.tourType === 'free') showWrapUp()
+  } finally {
+    busy.value = false
   }
 }
 
 async function handleDone() {
-  if (props.nextStep) {
-    await authStore.advanceOnboardingStep(props.nextStep, props.tourType)
-  } else {
-    await authStore.skipOnboarding(props.tourType)
+  if (busy.value) return
+  busy.value = true
+  try {
+    if (props.nextStep) {
+      await authStore.advanceOnboardingStep(props.nextStep, props.tourType)
+      if (finishesTour() && props.tourType === 'free') showWrapUp()
+    } else {
+      await authStore.skipOnboarding(props.tourType)
+    }
+  } finally {
+    busy.value = false
   }
 }
 
 async function handleSkip() {
-  await authStore.skipOnboarding(props.tourType)
+  if (busy.value) return
+  busy.value = true
+  closed.value = true
+  try {
+    await authStore.skipOnboarding(props.tourType)
+  } finally {
+    busy.value = false
+  }
 }
 </script>

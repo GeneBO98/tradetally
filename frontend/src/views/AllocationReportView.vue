@@ -43,10 +43,7 @@
         <div class="flex justify-end">
           <div class="w-full sm:w-64">
             <label for="allocation-report-group" class="label">Allocation group</label>
-            <select id="allocation-report-group" v-model="selectedGroupId" class="input">
-              <option value="">All groups</option>
-              <option v-for="group in groups" :key="group.id" :value="group.id">{{ group.name }}</option>
-            </select>
+            <BaseSelect id="allocation-report-group" v-model="selectedGroupId" :options="groups" value-key="id" label-key="name" placeholder="All groups" noun="groups" />
           </div>
         </div>
 
@@ -146,6 +143,7 @@
 </template>
 
 <script setup>
+import BaseSelect from '@/components/common/BaseSelect.vue'
 import { pnlClass } from '@/utils/metricTone'
 import { computed, onMounted, ref, watch } from 'vue'
 import api from '@/services/api'

@@ -34,6 +34,9 @@ describe('chart display currency contracts', () => {
         expect(out.trade.native_prices.entry_price).toBe(fixture.expected.native_entry_price);
         expect(out.trade.pnl).toBeCloseTo(fixture.expected.pnl);
       }
+      if (fixture.expected.native_original_stop != null) {
+        expect(out.trade.native_prices.risk_level_history[0].old_value).toBeCloseTo(fixture.expected.native_original_stop);
+      }
       expect(out.price_scale).toBe(fixture.expected.price_scale);
     }
     expect(JSON.stringify(fixture.chart_data)).toBe(before);

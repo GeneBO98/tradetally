@@ -533,7 +533,7 @@ const navItems = computed(() => {
       activeRoutes: ['diary-create', 'diary-edit']
     },
     { name: 'Calendar', icon: CalendarIcon, to: '/calendar', route: 'calendar' },
-    { name: 'AI Chat', icon: ChatBubbleLeftRightIcon, to: '/ai-chat', route: 'ai-chat', badge: 'pro' },
+    { name: 'AI Chat', icon: ChatBubbleLeftRightIcon, to: '/ai-chat', route: 'ai-chat' },
     {
       name: 'Reports',
       icon: PresentationChartLineIcon,
