@@ -1054,7 +1054,7 @@ function plannedPosition() {
   }
 }
 
-function addLevelsOverlay(position) {
+function addLevelsOverlay() {
   if (!chart) return
   chart.removeOverlay({ groupId: LEVELS_GROUP })
   if (!levelsEnabled.value) return
@@ -1093,9 +1093,8 @@ function toggleLevels() {
   } catch {
     // Private mode: the toggle still works for this page.
   }
-  const position = addPositionOverlay()
-  if (position) checkExitPrice(position)
-  addLevelsOverlay(position)
+  addPositionOverlay()
+  addLevelsOverlay()
 }
 
 function addPositionOverlay() {
@@ -1133,28 +1132,6 @@ function addPositionOverlay() {
   })
 
   return position
-}
-
-// With a planned position the box stands in for the execution markers; still
-// flag an exit price that lies outside its candle.
-function checkExitPrice(position) {
-  if (!chart || !position) return
-  chart.removeOverlay({ groupId: EXECUTION_GROUP })
-  hasPriceMismatch.value = false
-
-  const trade = props.chartData?.trade || {}
-  const exitTimestamp = parseExecutionTimestamp(trade.exitTime ?? trade.exitDate)
-  const exitPrice = Number(trade.exitPrice ?? trade.exit_price)
-  if (exitTimestamp === null || !Number.isFinite(exitPrice)) return
-
-  const exitBar = closestBar(exitTimestamp)
-  if (!exitBar) return
-
-  const candleTolerance = Math.max(
-    Math.abs(exitPrice) * 0.001,
-    Math.abs(exitBar.high - exitBar.low) * 0.1
-  )
-  hasPriceMismatch.value = exitPrice < exitBar.low - candleTolerance || exitPrice > exitBar.high + candleTolerance
 }
 
 function addExecutionMarkers() {
@@ -1354,10 +1331,9 @@ async function createChart() {
   if (maEnabled.value) addMovingAverages()
   if (volumeEnabled.value) volumeIndicatorId = chart.createIndicator('VOL')
 
-  const position = addPositionOverlay()
-  if (position) checkExitPrice(position)
-  else addExecutionMarkers()
-  addLevelsOverlay(position)
+  addPositionOverlay()
+  addExecutionMarkers()
+  addLevelsOverlay()
   restoreDrawings()
   requestAnimationFrame(focusTradeView)
 

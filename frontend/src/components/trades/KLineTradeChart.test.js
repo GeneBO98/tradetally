@@ -423,7 +423,7 @@ describe('KLineTradeChart', () => {
     wrapper.unmount()
   })
 
-  it('adds a planned long-position overlay and leaves the exit to the level lines', async () => {
+  it('adds a planned long-position overlay and keeps the entry and exit markers', async () => {
     const wrapper = mount(KLineTradeChart, {
       props: {
         chartData: {
@@ -464,7 +464,10 @@ describe('KLineTradeChart', () => {
       { timestamp: 1_700_086_400_000, value: 107 },
       { timestamp: 1_700_086_400_000, value: 98 },
     ])
-    expect(executions).toEqual([])
+    expect(executions.map((overlay) => [overlay.name, overlay.extendData.kind])).toEqual([
+      ['tradeExecutionMarker', 'entry'],
+      ['tradeExecutionMarker', 'exit'],
+    ])
 
     wrapper.unmount()
   })
