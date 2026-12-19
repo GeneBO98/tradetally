@@ -10,6 +10,8 @@
 
 const db = require('../config/database');
 const { fxUsd } = require('../utils/tradeFx');
+const { EVIDENCE_RULES } = require('../utils/aiEvidenceRules');
+const { checkedText } = require('../utils/aiTextChecks');
 const TradeQueries = require('./tradeQueries');
 const AIService = require('../utils/aiService');
 const EmailService = require('./emailService');
@@ -414,7 +416,9 @@ class EdgeReportService {
     const dossierSection = dossierText
       ? `Trader dossier (who they are, their goals, and patterns TradeTally has flagged - use it to make the summary personal, but take the week's numbers only from the report):\n${dossierText}\n\n`
       : '';
-    return `You are a calm, direct trading coach. Using ONLY the structured weekly report below${dossierText ? ' and the trader dossier' : ''}, write a short plain-text coaching summary for the trader. Max 200 words. No emojis. No hype. No markdown, no bullet points, no headings. Do not give financial advice or predict markets. Mention the week's results, the edge (if any), the leak (if any), tie a point back to the trader's goals or a flagged pattern when it is relevant, and end by reinforcing the action item. One week is a small sample: call the edge and the leak what this week showed, not settled traits, and do not guess at the trader's emotions or motives.
+    return `You are a calm, direct trading coach. Using ONLY the structured weekly report below${dossierText ? ' and the trader dossier' : ''}, write a short plain-text coaching summary for the trader. Max 200 words. No emojis. No hype. No markdown, no bullet points, no headings. Do not give financial advice or predict markets. Mention the week's results, the best result ("edge" in the report, if any) and the biggest drag ("leak" in the report, if any), tie a point back to the trader's goals when it is relevant, and end with the action item. One week is a small sample: describe the best result and the biggest drag as what this week showed, not as an edge, a leak or a habit. When the week has fewer than 10 trades, say that is too few to judge anything beyond this week.
+
+${EVIDENCE_RULES}
 
 ${dossierSection}Weekly report (JSON):
 ${JSON.stringify(report, null, 2)}
@@ -473,7 +477,10 @@ Write the coaching summary now.`;
       if (typeof text !== 'string' || !text.trim()) {
         return fallback;
       }
-      return text.trim();
+      // Same checks as the other AI text: a narrative that adds a number,
+      // a motive, certainty, a promise or a cause gives way to the fallback.
+      const facts = `${JSON.stringify(report)} ${dossierText || ''} ${fallback}`;
+      return checkedText(text, facts, { minLength: 40, maxLength: 1600, grading: true }) || fallback;
     } catch (error) {
       console.warn('[EDGE-REPORT] AI narrative failed, using fallback:', error.message);
       return fallback;

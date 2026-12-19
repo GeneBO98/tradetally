@@ -329,11 +329,31 @@ describe('EdgeReportService', () => {
     it('uses the AI narrative when generation succeeds', async () => {
       AIService.getUserSettings.mockResolvedValue({ provider: 'claude', apiKey: 'key' });
       AIService.isProviderConfigured.mockReturnValue(true);
-      AIService.generateResponse.mockResolvedValue('  Solid week with a clear AAPL edge.  ');
+      AIService.generateResponse.mockResolvedValue('  You closed 5 trades for $100.00. AAPL was the best result this week across 3 trades.  ');
 
       const narrative = await EdgeReportService.generateNarrative('user-1', report);
 
-      expect(narrative).toBe('Solid week with a clear AAPL edge.');
+      expect(narrative).toBe('You closed 5 trades for $100.00. AAPL was the best result this week across 3 trades.');
+    });
+
+    it.each([
+      ['a motive', 'You closed 5 trades for $100.00, but fear crept into your TSLA entries.'],
+      ['an invented number', 'You closed 5 trades for $100.00. Cut TSLA risk by 40% next week.'],
+      ['a settled trait', 'You closed 5 trades for $100.00. AAPL is clearly where your strong edge lives.']
+    ])('falls back when the AI narrative adds %s', async (_, text) => {
+      AIService.getUserSettings.mockResolvedValue({ provider: 'claude', apiKey: 'key' });
+      AIService.isProviderConfigured.mockReturnValue(true);
+      AIService.generateResponse.mockResolvedValue(text);
+
+      const narrative = await EdgeReportService.generateNarrative('user-1', report);
+
+      expect(narrative).toContain('Best result this week: AAPL (symbol)');
+    });
+
+    it('asks for what the week showed, not an edge or a leak', () => {
+      const prompt = EdgeReportService.buildNarrativePrompt(report);
+      expect(prompt).toContain('not as an edge, a leak or a habit');
+      expect(prompt).toContain('EVIDENCE RULES');
     });
 
     it('never calls the AI provider for free users', async () => {
