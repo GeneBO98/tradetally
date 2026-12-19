@@ -629,11 +629,11 @@ function parseDateTime(dateTimeStr, options = {}) {
     // Check if just a date is provided (no time component)
     const dateOnlyMatch = dateTimeBody.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
     if (dateOnlyMatch) {
-      const [, month, day, year] = dateOnlyMatch;
-      const monthPadded = month.padStart(2, '0');
-      const dayPadded = day.padStart(2, '0');
+      // Same day/month order and calendar check as parseDate, so the entry
+      // time agrees with the trade date (25/03/2026 is not month 25).
+      const parsedDateOnly = parseDate(dateTimeBody, options);
       // Default to 09:30 (market open) if no time provided
-      return withTrailingTimezone(`${year}-${monthPadded}-${dayPadded}T09:30:00`);
+      return parsedDateOnly ? withTrailingTimezone(`${parsedDateOnly}T09:30:00`) : null;
     }
 
     // ISO date-only YYYY-MM-DD (CapTrader Transaction History exports a Date column without time)
