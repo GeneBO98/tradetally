@@ -472,7 +472,7 @@ import { useNotification } from '@/composables/useNotification'
 
 const route = useRoute()
 const store = useWebMentionsStore()
-const { showError, showSuccess, showWarning } = useNotification()
+const { showError, showSuccess, showWarning, askConfirmation } = useNotification()
 const rules = computed(() => store.rules)
 const mentions = computed(() => store.mentions)
 const sources = computed(() => store.sources)
@@ -645,7 +645,7 @@ function editRule(rule) {
 }
 
 async function removeRule(rule) {
-  if (!window.confirm(`Delete Web Mention rule "${rule.name}"?`)) return
+  if (!(await askConfirmation('Delete Web Mention rule?', `"${rule.name}" will be removed.`, { danger: true }))) return
   try {
     await store.deleteRule(rule.id)
     if (selectedRule.value?.id === rule.id) {

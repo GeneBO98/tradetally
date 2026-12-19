@@ -115,6 +115,9 @@ import CollapseToggle from '@/components/common/CollapseToggle.vue'
 import { useCollapsibleSection } from '@/composables/useCollapsibleSection'
 import { computed, onMounted, reactive, ref } from 'vue'
 import api from '@/services/api'
+import { useNotification } from '@/composables/useNotification'
+
+const { askConfirmation } = useNotification()
 
 const { open, toggle } = useCollapsibleSection('integrations.wearables')
 
@@ -208,7 +211,8 @@ async function syncNow(provider) {
 }
 
 async function disconnect(provider) {
-  if (!window.confirm(`Disconnect ${provider.name}? Data already imported stays in TradeTally.`)) return
+  const confirmed = await askConfirmation(`Disconnect ${provider.name}?`, 'Data already imported stays in TradeTally.', { danger: true, confirmText: 'Disconnect' })
+  if (!confirmed) return
   error.value = ''
   notice.value = ''
   busy[provider.id] = 'disconnect'

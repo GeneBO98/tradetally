@@ -373,6 +373,7 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
 import { useDiaryTemplateStore } from '@/stores/diaryTemplate'
+import { useNotification } from '@/composables/useNotification'
 import {
   PlusIcon,
   PencilIcon,
@@ -381,6 +382,8 @@ import {
   DocumentTextIcon
 } from '@heroicons/vue/24/outline'
 import BaseSelect from '@/components/common/BaseSelect.vue'
+
+const { showError, askText } = useNotification()
 
 const emit = defineEmits(['apply-template', 'template-created'])
 
@@ -522,14 +525,17 @@ const handleDelete = async () => {
 
 const duplicateTemplate = async (template) => {
   try {
-    const newName = prompt('Enter a name for the duplicated template:', `${template.name} (Copy)`)
+    const newName = await askText('Duplicate template', 'Enter a name for the copy.', {
+      defaultValue: `${template.name} (Copy)`,
+      confirmText: 'Duplicate'
+    })
     if (newName && newName.trim()) {
       await templateStore.duplicateTemplate(template.id, newName.trim())
       await loadTemplates()
     }
   } catch (error) {
     console.error('Failed to duplicate template:', error)
-    alert('Failed to duplicate template. Please try again.')
+    showError('Template not duplicated', 'Failed to duplicate template. Please try again.')
   }
 }
 

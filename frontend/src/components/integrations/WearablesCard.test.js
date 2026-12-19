@@ -12,6 +12,7 @@ const { apiMock } = vi.hoisted(() => ({
 vi.mock('@/services/api', () => ({ default: apiMock }))
 
 import WearablesCard from './WearablesCard.vue'
+import { cancelModal, confirmModal, openModal, resetModal } from '@/test/modalAlert'
 
 const mountCard = () =>
   mount(WearablesCard, {
@@ -39,6 +40,7 @@ describe('WearablesCard', () => {
   })
 
   afterEach(() => {
+    resetModal()
     Object.defineProperty(window, 'location', { configurable: true, value: originalLocation })
   })
 
@@ -114,7 +116,6 @@ describe('WearablesCard', () => {
   })
 
   it('disconnects after confirmation', async () => {
-    vi.spyOn(window, 'confirm').mockReturnValue(true)
     apiMock.get.mockResolvedValue({ data: connectedStatus })
     apiMock.delete.mockResolvedValue({ data: { success: true, revoked: true } })
     const wrapper = mountCard()
@@ -124,7 +125,24 @@ describe('WearablesCard', () => {
     await button.trigger('click')
     await flushPromises()
 
+    expect(openModal()).toMatchObject({ title: 'Disconnect WHOOP?', confirmText: 'Disconnect' })
+    expect(apiMock.delete).not.toHaveBeenCalled()
+    await confirmModal()
+
     expect(apiMock.delete).toHaveBeenCalledWith('/wearables/whoop')
+  })
+
+  it('keeps the connection when the disconnect prompt is cancelled', async () => {
+    apiMock.get.mockResolvedValue({ data: connectedStatus })
+    const wrapper = mountCard()
+    await flushPromises()
+
+    const button = wrapper.get('[data-provider="whoop"]').findAll('button').find((b) => b.text() === 'Disconnect')
+    await button.trigger('click')
+    await cancelModal()
+
+    expect(openModal()).toBeNull()
+    expect(apiMock.delete).not.toHaveBeenCalled()
   })
 
   it('offers a reconnect when access expired', async () => {
@@ -160,7 +178,6 @@ describe('WearablesCard', () => {
   })
 
   it('lets a lapsed Pro user see and disconnect an existing connection, nothing else', async () => {
-    vi.spyOn(window, 'confirm').mockReturnValue(true)
     apiMock.get.mockResolvedValue({ data: { enabled: true, allowed: false, providers: connectedStatus.providers } })
     apiMock.delete.mockResolvedValue({ data: { success: true, revoked: true } })
     const wrapper = mountCard()
@@ -173,6 +190,7 @@ describe('WearablesCard', () => {
 
     await row.get('button').trigger('click')
     await flushPromises()
+    await confirmModal()
     expect(apiMock.delete).toHaveBeenCalledWith('/wearables/whoop')
   })
 })

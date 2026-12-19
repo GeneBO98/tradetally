@@ -9,11 +9,12 @@ function walk(dir, out = []) {
   for (const name of readdirSync(dir)) {
     const full = join(dir, name)
     if (statSync(full).isDirectory()) walk(full, out)
-    else if (name.endsWith('.vue')) out.push(full)
+    else if (/\.(vue|js)$/.test(name) && !/\.test\.js$/.test(name)) out.push(full)
   }
   return out
 }
-const files = walk(ROOT).map(f => ({ path: relative(ROOT, f), text: readFileSync(f, 'utf8') }))
+const sources = walk(ROOT).map(f => ({ path: relative(ROOT, f), text: readFileSync(f, 'utf8') }))
+const files = sources.filter(f => f.path.endsWith('.vue'))
 const offenders = pred => files.filter(pred).map(f => f.path)
 
 describe('themed form controls', () => {
@@ -31,5 +32,13 @@ describe('themed form controls', () => {
       return !/\bsr-only\b/.test(cls) && /\b(?:accent-|appearance-)/.test(cls)
     }))
     expect(bad).toEqual([])
+  })
+
+  it('uses the shared modal instead of browser alert, confirm or prompt', () => {
+    // Browser dialogs ignore the theme and block the page. useNotification()
+    // has showError for failures, askConfirmation for yes/no and askText for
+    // a typed answer.
+    const re = /(?<![.\w$])(?:window\.)?(?:alert|confirm|prompt)\(/
+    expect(sources.filter(f => re.test(f.text)).map(f => f.path)).toEqual([])
   })
 })

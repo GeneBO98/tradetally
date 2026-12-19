@@ -336,6 +336,7 @@
 import { ref, computed, onMounted } from 'vue'
 import { useAuthStore } from '@/stores/auth'
 import api from '@/services/api'
+import { useNotification } from '@/composables/useNotification'
 import { useUserTimezone } from '@/composables/useUserTimezone'
 import AdminNav from '@/components/admin/AdminNav.vue'
 
@@ -347,6 +348,8 @@ import {
   KeyIcon,
   CheckCircleIcon
 } from '@heroicons/vue/24/outline'
+
+const { showError } = useNotification()
 
 const authStore = useAuthStore()
 
@@ -407,7 +410,7 @@ const createClient = async () => {
       .filter(uri => uri.length > 0)
 
     if (redirectUris.length === 0) {
-      alert('Please provide at least one redirect URI')
+      showError('Redirect URI required', 'Please provide at least one redirect URI')
       return
     }
 
@@ -426,7 +429,7 @@ const createClient = async () => {
     await loadClients()
   } catch (error) {
     console.error('Error creating OAuth client:', error)
-    alert(error.response?.data?.error || 'Failed to create OAuth client')
+    showError('Client not created', error.response?.data?.error || 'Failed to create OAuth client')
   } finally {
     creating.value = false
   }
@@ -444,7 +447,7 @@ const deleteClient = async () => {
     await loadClients()
   } catch (error) {
     console.error('Error deleting OAuth client:', error)
-    alert(error.response?.data?.error || 'Failed to delete OAuth client')
+    showError('Client not deleted', error.response?.data?.error || 'Failed to delete OAuth client')
   } finally {
     deleting.value = false
   }
