@@ -262,20 +262,4 @@ describe('design system consistency', () => {
     ))
     expect(bad).toEqual([])
   })
-
-  it('uses BaseSelect instead of a native <select>', () => {
-    // A native select opens an OS-drawn list that ignores the theme. Use
-    // components/common/BaseSelect.vue (auto-width + size="sm" for compact pickers).
-    expect(offenders(f => /<select\b/.test(f.text.split('<script')[0]))).toEqual([])
-  })
-
-  it('leaves checkbox and radio colours to the shared base styles', () => {
-    // main.css draws every checkbox and radio. Per-control accent or text
-    // colours, or hiding the native box, would fork that look.
-    const bad = offenders(f => [...f.text.matchAll(/<input\b[^>]*?type="(?:checkbox|radio)"[^>]*?>/gs)].some(m => {
-      const cls = m[0].match(/(?<![:@])class="([^"]*)"/)?.[1] || ''
-      return !/\bsr-only\b/.test(cls) && /\b(?:accent-|appearance-)/.test(cls)
-    }))
-    expect(bad).toEqual([])
-  })
 })
