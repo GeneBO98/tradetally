@@ -322,12 +322,15 @@ function registerExecutionOverlay() {
 
       const data = overlay.extendData || {}
       const isEntry = data.kind === 'entry'
-      const color = data.price_mismatch ? '#ca8a04' : (isEntry ? '#15803d' : '#dc2626')
+      // Buys sit below the candle (green, arrow up), sells above it (red, arrow down),
+      // so a short's entry is drawn as a sell and its cover as a buy.
+      const isBuy = data.action ? data.action === 'buy' : isEntry
+      const color = data.price_mismatch ? '#ca8a04' : (isBuy ? '#15803d' : '#dc2626')
       const stackIndex = Math.max(0, Number(data.stack_index) || 0)
-      const direction = isEntry ? 1 : -1
+      const direction = isBuy ? 1 : -1
       const laneOffset = stackIndex * 24
-      const tipY = point.y + (isEntry ? 3 : -3)
-      const baseY = point.y + (isEntry ? 12 : -12)
+      const tipY = point.y + (isBuy ? 3 : -3)
+      const baseY = point.y + (isBuy ? 12 : -12)
       const stemY = point.y + direction * (23 + laneOffset)
       const textY = point.y + direction * (28 + laneOffset)
 
@@ -357,7 +360,7 @@ function registerExecutionOverlay() {
             y: textY,
             text: data.label || (isEntry ? 'ENTRY' : 'EXIT'),
             align: 'center',
-            baseline: isEntry ? 'top' : 'bottom',
+            baseline: isBuy ? 'top' : 'bottom',
           },
           styles: {
             style: 'fill',
@@ -764,6 +767,9 @@ function chartStyles() {
         noChangeWickColor: '#6b7280',
       },
       priceMark: {
+        // The last-price line would show the close of the last loaded candle, which is
+        // usually hours after the trade and easily mistaken for a trade level.
+        last: { show: false },
         high: { color: dark ? '#9ca3af' : '#4b5563' },
         low: { color: dark ? '#9ca3af' : '#4b5563' },
       },
@@ -986,6 +992,12 @@ function isEntryAction(action, side) {
     : ['buy', 'long'].includes(normalizedAction)
 }
 
+// A long opens with a buy and closes with a sell; a short is the other way round.
+function tradeAction(kind, side) {
+  const isShort = String(side || '').toLowerCase() === 'short'
+  return (kind === 'entry') === !isShort ? 'buy' : 'sell'
+}
+
 function executionEvents() {
   if (currency_mismatch.value) return []
   const trade = props.chartData?.trade || {}
@@ -1012,7 +1024,7 @@ function executionEvents() {
       ? (String(trade.side).toLowerCase() === 'short' ? `SHORT${quantity}` : `BUY${quantity}`)
       : (String(trade.side).toLowerCase() === 'short' ? `COVER${quantity}` : `SELL${quantity}`)) + priceLabel
 
-    events.push({ kind, timestamp, label, price: Number.isFinite(price) ? price : null })
+    events.push({ kind, action: tradeAction(kind, trade.side), timestamp, label, price: Number.isFinite(price) ? price : null })
   }
 
   if (events.length > 0) return events
@@ -1026,6 +1038,7 @@ function executionEvents() {
   if (entryTimestamp !== null) {
     events.push({
       kind: 'entry',
+      action: tradeAction('entry', trade.side),
       timestamp: entryTimestamp,
       label: `ENTRY${entryPriceLabel}`,
       price: Number.isFinite(entryPrice) ? entryPrice : null,
@@ -1034,6 +1047,7 @@ function executionEvents() {
   if (exitTimestamp !== null) {
     events.push({
       kind: 'exit',
+      action: tradeAction('exit', trade.side),
       timestamp: exitTimestamp,
       label: `EXIT${exitPriceLabel}`,
       price: Number.isFinite(exitPrice) ? exitPrice : null,
@@ -1232,7 +1246,7 @@ function addExecutionMarkers() {
   for (const event of executionEvents()) {
     const bar = closestBar(event.timestamp)
     if (!bar) continue
-    const laneKey = `${event.kind}:${bar.timestamp}`
+    const laneKey = `${event.action}:${bar.timestamp}`
     const stackIndex = laneCounts.get(laneKey) || 0
     laneCounts.set(laneKey, stackIndex + 1)
     const instrumentType = String(
@@ -1254,7 +1268,7 @@ function addExecutionMarkers() {
       lock: true,
       points: [{
         timestamp: bar.timestamp,
-        value: event.kind === 'entry' ? bar.low : bar.high,
+        value: event.action === 'buy' ? bar.low : bar.high,
       }],
       extendData: {
         ...event,

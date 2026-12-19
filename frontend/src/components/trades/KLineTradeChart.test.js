@@ -750,4 +750,97 @@ describe('KLineTradeChart', () => {
 
     wrapper.unmount()
   })
+  it('marks a short entry as a sell above the candle and its cover as a buy below', async () => {
+    const wrapper = mount(KLineTradeChart, {
+      props: {
+        chartData: {
+          ...chartData,
+          trade: {
+            ...chartData.trade,
+            side: 'short',
+            entryPrice: 104,
+            exitPrice: 104,
+            executions: [
+              { action: 'sell', quantity: 50, price: 104, execution_time: '2023-11-14T22:13:20.000Z' },
+              { action: 'buy', quantity: 50, price: 104, execution_time: '2023-11-15T22:13:20.000Z' },
+            ],
+          },
+        },
+      },
+    })
+
+    await vi.waitFor(() => expect(chartMock.setDataLoader).toHaveBeenCalledOnce())
+
+    const markers = chartMock.createOverlay.mock.calls
+      .map(([overlay]) => overlay)
+      .filter((overlay) => overlay.groupId === 'trade-executions')
+
+    expect(markers).toHaveLength(2)
+    expect(markers[0]).toMatchObject({
+      points: [{ timestamp: 1_700_000_000_000, value: 105 }],
+      extendData: expect.objectContaining({ kind: 'entry', action: 'sell', label: 'SHORT 50 @ 104.00' }),
+    })
+    expect(markers[1]).toMatchObject({
+      points: [{ timestamp: 1_700_086_400_000, value: 103 }],
+      extendData: expect.objectContaining({ kind: 'exit', action: 'buy', label: 'COVER 50 @ 104.00' }),
+    })
+
+    wrapper.unmount()
+  })
+
+  it('places a short trade without executions by side too', async () => {
+    const wrapper = mount(KLineTradeChart, {
+      props: {
+        chartData: {
+          ...chartData,
+          trade: { ...chartData.trade, side: 'short', entryPrice: 104, exitPrice: 104 },
+        },
+      },
+    })
+
+    await vi.waitFor(() => expect(chartMock.setDataLoader).toHaveBeenCalledOnce())
+
+    const markers = chartMock.createOverlay.mock.calls
+      .map(([overlay]) => overlay)
+      .filter((overlay) => overlay.groupId === 'trade-executions')
+
+    expect(markers.map((overlay) => [overlay.extendData.action, overlay.points[0].value])).toEqual([
+      ['sell', 105],
+      ['buy', 103],
+    ])
+
+    wrapper.unmount()
+  })
+
+  it('draws buys green below the candle and sells red above it', () => {
+    const template = registeredOverlays.get('tradeExecutionMarker')
+    const render = (extendData) => template.createPointFigures({
+      coordinates: [{ x: 100, y: 200 }],
+      overlay: { extendData },
+    })
+
+    const sell = render({ kind: 'entry', action: 'sell', label: 'SHORT 50' })
+    expect(sell[0].styles.color).toBe('#dc2626')
+    expect(sell[0].attrs.coordinates[0].y).toBeLessThan(200)
+    expect(sell[2].attrs).toMatchObject({ baseline: 'bottom', text: 'SHORT 50' })
+    expect(sell[2].attrs.y).toBeLessThan(200)
+
+    const buy = render({ kind: 'exit', action: 'buy', label: 'COVER 50' })
+    expect(buy[0].styles.color).toBe('#15803d')
+    expect(buy[0].attrs.coordinates[0].y).toBeGreaterThan(200)
+    expect(buy[2].attrs).toMatchObject({ baseline: 'top', text: 'COVER 50' })
+    expect(buy[2].attrs.y).toBeGreaterThan(200)
+  })
+
+  it('hides the last-price line, which only reflects the last loaded candle', async () => {
+    const { init } = await import('klinecharts')
+    const wrapper = mount(KLineTradeChart, { props: { chartData } })
+
+    await vi.waitFor(() => expect(chartMock.setDataLoader).toHaveBeenCalledOnce())
+
+    const options = init.mock.calls.at(-1)[1]
+    expect(options.styles.candle.priceMark.last).toMatchObject({ show: false })
+
+    wrapper.unmount()
+  })
 })
