@@ -222,6 +222,23 @@ describe('DisciplineSimulator', () => {
     expect(current().exitStrategy).toBe('none')
   })
 
+  it('keeps an active exit visible and removable when the new range has no peak-profit data', async () => {
+    api.get.mockResolvedValue(response(upgraded))
+    const wrapper = await render()
+    await applyExit(wrapper, 'Fixed target')
+    await flushPromises()
+    api.get.mockResolvedValue(response({ ...upgraded, exit_comparison: { available: false, mfe_covered_trades: 0, total_trades: 12, models: [] } }))
+    await wrapper.get('[aria-label="Max Loss Per Trade"]').setValue(false)
+    await flushPromises()
+    expect(wrapper.text()).toContain('Fixed target at 2R')
+    expect(wrapper.text()).not.toContain('No recorded peak profits')
+    await wrapper.findAll('button').find(b => b.text() === 'Use recorded exits').trigger('click')
+    await flushPromises()
+    expect(current().exitStrategy).toBe('none')
+    expect(wrapper.text()).toContain('No recorded peak profits for stocks or futures.')
+    expect(wrapper.findAll('button').some(b => b.text() === 'Use recorded exits')).toBe(false)
+  })
+
   it('previews thresholds per row, applies once per action and keeps the comparison mounted during replays', async () => {
     api.get.mockResolvedValue(response(upgraded))
     const wrapper = await render()

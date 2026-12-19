@@ -209,12 +209,10 @@
             </span>
             <ChevronDownIcon class="h-5 w-5 shrink-0 group-open:rotate-180" aria-hidden="true" />
           </summary>
-          <template v-if="exitComparison.mfe_covered_trades">
-            <p class="text-data-secondary mt-3">{{ riskBasis }} {{ exitModel.describe(exitChoice.param) }}</p>
-            <p v-if="exitActive && !exitRows.length" class="mt-2">
-              <button type="button" class="btn-link min-h-11 md:min-h-8" @click="changeExit('none')">Use recorded exits</button>
-            </p>
-          </template>
+          <p v-if="exitComparison.mfe_covered_trades" class="text-data-secondary mt-3">{{ riskBasis }} {{ exitModel.describe(exitChoice.param) }}</p>
+          <p v-if="exitActive && !exitRows.length" class="mt-2">
+            <button type="button" class="btn-link min-h-11 md:min-h-8" @click="changeExit('none')">Use recorded exits</button>
+          </p>
           <template v-if="exitRows.length">
             <p class="text-data-secondary my-2">
               {{ exitComparison.mfe_covered_trades }}/{{ exitComparison.total_trades }} trades have peak profit data<template v-if="!exitComparison.available">, too few for a reliable comparison</template>.
@@ -905,10 +903,10 @@ const exitRows = computed(() => {
 })
 const hasExitChanges = computed(() => exitComparison.value?.models?.some(model => model.trades_modified))
 const exitFinding = computed(() => {
-  if (!exitComparison.value.mfe_covered_trades) return 'No recorded peak profits for stocks or futures.'
   if (exitActive.value) {
     return `${exitModel.value.label} ${thresholdLabel(exitChoice.value.strategy, exitChoice.value.param)}`
   }
+  if (!exitComparison.value.mfe_covered_trades) return 'No recorded peak profits for stocks or futures.'
   return hasExitChanges.value ? 'Using recorded exits' : 'None of the tested exits changed a trade.'
 })
 
