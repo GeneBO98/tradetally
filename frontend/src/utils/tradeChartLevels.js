@@ -6,6 +6,7 @@ const LEVEL_COLORS = Object.freeze({
   neutral: '#6b7280',
   profit: '#15803d',
   loss: '#dc2626',
+  original_stop: '#ea580c',
 })
 
 function finite(value) {
@@ -33,6 +34,23 @@ function formatSignedPercent(value) {
   if (rounded > 0) return `+${rounded.toFixed(2)}%`
   if (rounded < 0) return `${rounded.toFixed(2)}%`
   return '0.00%'
+}
+
+/**
+ * The stop the trade started with, from its stop history (the oldest stop
+ * change's old value, as the trade management R analysis reads it), or null
+ * when the stop was never moved.
+ */
+export function originalStopFromHistory(history) {
+  let entries = history
+  if (typeof entries === 'string') {
+    try { entries = JSON.parse(entries) } catch { return null }
+  }
+  if (!Array.isArray(entries)) return null
+  const first = entries
+    .filter((entry) => entry?.type === 'stop_loss' && finite(entry.old_value) !== null)
+    .sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp))[0]
+  return first ? finite(first.old_value) : null
 }
 
 /**
@@ -65,6 +83,17 @@ export function buildTradeLevels(trade, { price_comparable = true } = {}) {
 
   if (entry_price !== null) {
     levels.push({ id: 'entry', name: 'Entry', price: entry_price, color: entry_color, label: 'Entry' })
+  }
+
+  const original_stop = originalStopFromHistory(trade.risk_level_history)
+  if (original_stop !== null && original_stop > 0 && original_stop !== stop_loss) {
+    levels.push({
+      id: 'original_stop',
+      name: 'Original stop',
+      price: original_stop,
+      color: LEVEL_COLORS.original_stop,
+      label: label('Original stop', original_stop),
+    })
   }
 
   if (stop_loss !== null && stop_loss > 0) {

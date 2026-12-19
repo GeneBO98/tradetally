@@ -4435,6 +4435,8 @@ const tradeController = {
         take_profit: trade.take_profit,
         // Stored net R-multiple, the same value the trade detail page shows.
         r_value: trade.r_value,
+        // Stop and target changes, so the chart can show the original stop.
+        risk_level_history: trade.risk_level_history || null,
         // Options-specific fields
         instrumentType: trade.instrument_type,
         strikePrice: trade.strike_price,
