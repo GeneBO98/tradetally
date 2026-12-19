@@ -48,7 +48,8 @@
             <SparklesIcon class="h-4 w-4" />
             <span>{{ showAIPanel ? 'Hide Analysis' : 'Analyze Trade' }}</span>
             <span
-              v-if="showProLock"
+              v-if="aiAnalysisLocked"
+              data-ai-pro-badge
               class="badge bg-white/20"
             >Pro</span>
           </button>
@@ -239,7 +240,7 @@
                   </span>
                   <span>{{ analysis.response_count }} response{{ analysis.response_count === 1 ? '' : 's' }}</span>
                   <button
-                    v-if="isProUser"
+                    v-if="hasAITradeAccess"
                     @click="continueStoredAIAnalysis(analysis)"
                     class="btn-ghost btn-sm gap-1"
                     :disabled="aiStore.generating"
@@ -322,13 +323,14 @@
         </div>
       </div>
 
-      <!-- AI Single Trade Analysis -->
+      <!-- AI Single Trade Analysis. Access follows /ai/credits: accounts whose
+           tier includes AI credits can run it without Pro. -->
       <ProUpgradePrompt
-        v-if="showAIPanel && showProLock"
+        v-if="showAIPanel && aiAnalysisLocked"
         variant="card"
         description="Get an AI review of this trade's executions, setup, news, and charts with TradeTally Pro."
       />
-      <div v-else-if="showAIPanel && isProUser" ref="aiPanelRef" class="card">
+      <div v-else-if="showAIPanel && hasAITradeAccess" ref="aiPanelRef" class="card">
         <AIConversationPanel
           :trade-id="trade.id"
           title="AI Trade Analysis"
@@ -1638,6 +1640,7 @@ import ProUpgradePrompt from '@/components/ProUpgradePrompt.vue'
 import { useProAccess } from '@/composables/useProAccess'
 import BaseSelect from '@/components/common/BaseSelect.vue'
 import { useAIStore } from '@/stores/ai'
+import { isAITierRestricted } from '@/utils/aiAccess'
 import { getTradeDateOnlyParts } from '@/utils/date'
 import {
   consumeReloadScrollPosition,
@@ -2040,6 +2043,30 @@ function toggleCommentsSection() {
   commentsSectionCollapsed.value = !commentsSectionCollapsed.value
   localStorage.setItem('tradeDetail_commentsCollapsed', commentsSectionCollapsed.value.toString())
 }
+
+// Non-Pro accounts may still have a monthly AI credit allowance, so the
+// Pro badge and upgrade prompt wait for /ai/credits instead of assuming
+// AI is Pro only.
+const aiCreditsChecked = ref(false)
+const aiAnalysisLocked = computed(() =>
+  showProLock.value && aiCreditsChecked.value && isAITierRestricted(aiStore.credits)
+)
+const hasAITradeAccess = computed(() =>
+  isProUser.value || (showProLock.value && aiCreditsChecked.value && !aiAnalysisLocked.value)
+)
+let aiCreditsRequested = false
+watch(showProLock, async locked => {
+  if (!locked || aiCreditsRequested) return
+  aiCreditsRequested = true
+  try {
+    await aiStore.fetchCredits()
+  } catch (error) {
+    // The panel reports its own credit errors; don't lock the user out here.
+    console.error('[TRADE DETAIL] Failed to load AI credits:', error)
+  } finally {
+    aiCreditsChecked.value = true
+  }
+}, { immediate: true })
 
 function toggleAIPanel() {
   showAIPanel.value = !showAIPanel.value
