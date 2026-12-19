@@ -1,5 +1,5 @@
 const { getFuturesPointValue, resolveFuturesRoot } = require('./futuresUtils');
-const { computeTradePnl } = require('../services/pnlEngine');
+const { computeTradePnl, dateInTimezone } = require('../services/pnlEngine');
 
 function parseNumericValue(value) {
   if (value === null || value === undefined || value === '') return null;
@@ -11,27 +11,8 @@ function parseNumericValue(value) {
 // Used for the legacy fallback when a trade has no annotated executions.
 function getExecutionDateString(timezone, ...candidates) {
   for (const candidate of candidates) {
-    if (!candidate) continue;
-
-    const str = String(candidate);
-    const dateOnly = str.match(/^(\d{4}-\d{2}-\d{2})$/);
-    if (dateOnly) return dateOnly[1];
-
-    const parsed = new Date(str);
-    if (Number.isNaN(parsed.getTime())) continue;
-
-    try {
-      const parts = new Intl.DateTimeFormat('en-CA', {
-        timeZone: timezone || 'UTC',
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit'
-      }).formatToParts(parsed);
-      const part = (type) => parts.find((item) => item.type === type)?.value || '';
-      return `${part('year').padStart(4, '0')}-${part('month')}-${part('day')}`;
-    } catch {
-      return parsed.toISOString().split('T')[0];
-    }
+    const date = dateInTimezone(candidate, timezone);
+    if (date) return date;
   }
 
   return null;
@@ -54,6 +35,16 @@ function getTradeValueMultiplier(trade) {
 }
 
 function legacyExitEventFromExecution(execution, trade, timezone) {
+  const exitPrice = parseNumericValue(execution.exitPrice ?? execution.exit_price);
+  const entryPrice = parseNumericValue(execution.entryPrice ?? execution.entry_price);
+  const quantity = Math.abs(parseNumericValue(execution.quantity) || 0);
+  const commission = parseNumericValue(execution.commission) || 0;
+  const fees = parseNumericValue(execution.fees ?? execution.fee) || 0;
+  const stored = parseNumericValue(execution.pnl ?? execution.p_l ?? execution.profit_loss);
+  const hasPrices = exitPrice != null && entryPrice != null && quantity > 0;
+  // Opening fills usually have a timestamp but no realized P&L to attribute.
+  if (stored == null && !hasPrices) return null;
+
   const date = getExecutionDateString(
     timezone,
     execution.exitTime,
@@ -62,15 +53,8 @@ function legacyExitEventFromExecution(execution, trade, timezone) {
   );
   if (!date) return null;
 
-  const exitPrice = parseNumericValue(execution.exitPrice ?? execution.exit_price);
-  const entryPrice = parseNumericValue(execution.entryPrice ?? execution.entry_price);
-  const quantity = Math.abs(parseNumericValue(execution.quantity) || 0);
-  const commission = parseNumericValue(execution.commission) || 0;
-  const fees = parseNumericValue(execution.fees ?? execution.fee) || 0;
-  const stored = parseNumericValue(execution.pnl ?? execution.p_l ?? execution.profit_loss);
   let grossPnl = null;
-
-  if (exitPrice != null && entryPrice != null && quantity > 0) {
+  if (hasPrices) {
     const multiplier = getTradeValueMultiplier(trade);
     if (multiplier == null) return stored == null ? null : { date, pnl: stored, gross_pnl: stored + commission + fees };
     const side = execution.side || trade.side;

@@ -11,6 +11,8 @@ const { normalizePositionQuantity, addQuantity } = require('../utils/tradeQuanti
  * Pure / stateless — no DB access, no I/O. Timezone is passed in.
  */
 
+const { getDateFormatter } = require('../utils/dateFormatter');
+
 function parseNumeric(value) {
   if (value === null || value === undefined || value === '') return null;
   const parsed = Number(value);
@@ -85,32 +87,22 @@ function toEpochMs(value) {
   return ms;
 }
 
-// Imports commonly stamp thousands of exits in one timezone. Retain
-// just the last formatter so the cache stays bounded across users.
-let last_formatter;
-let last_timezone;
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 function dateInTimezone(value, timezone) {
   if (!value) return null;
   const str = String(value);
-  if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
+  if (ISO_DATE.test(str)) return str;
   const parsed = new Date(str);
   if (Number.isNaN(parsed.getTime())) return null;
   try {
-    // Intl's year:'numeric' does NOT zero-pad, so a low year (e.g. a corrupt
-    // year-24 timestamp) would format as "24-03-12" — an out-of-range date when
-    // cast to a DB date column. Build the parts and pad the year to 4 digits.
-    const zone = timezone || 'UTC';
-    if (zone !== last_timezone) {
-      last_formatter = new Intl.DateTimeFormat('en-CA', {
-        timeZone: zone,
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit'
-      });
-      last_timezone = zone;
-    }
-    const parts = last_formatter.formatToParts(parsed);
+    const formatter = getDateFormatter(timezone || 'UTC');
+    const formatted = formatter.format(parsed);
+    if (ISO_DATE.test(formatted)) return formatted;
+
+    // Other ICU layouts and short years need explicit parts. An unpadded
+    // year like "24-03-12" can fail when cast to a database date.
+    const parts = formatter.formatToParts(parsed);
     const part = (type) => parts.find((p) => p.type === type)?.value || '';
     const year = part('year').padStart(4, '0');
     return `${year}-${part('month')}-${part('day')}`;

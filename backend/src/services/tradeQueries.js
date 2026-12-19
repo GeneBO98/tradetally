@@ -618,7 +618,7 @@ class TradeQueries {
           t.exchange_rate,
           t.original_entry_price_currency,
           ${derivedRValue} AS derived_r_value,
-          (${POSITION_GROUP_KEY}) AS position_key
+          ${groupByPosition ? `(${POSITION_GROUP_KEY})` : 'NULL'} AS position_key
         FROM trades t
         ${dailyWhereClause}
         ${dailyCandidateDateClause}
@@ -814,6 +814,11 @@ class TradeQueries {
 
     const daily_query = await this.prepareDailyQuery(userId, filters, userTimezone, groupByPosition, dollarRisk, breakevenConfig);
 
+    // The SQL conversion function looks up FX rates and cannot be inlined.
+    // Avoid three function calls per USD trade in the full-history summary.
+    const summaryAmount = column =>
+      `CASE WHEN t.original_currency = 'USD' THEN t.${column} ELSE ${fxUsd(column)} END`;
+
     // Per-leg vs per-position completed_trades. The grouped form sums legs that
     // share account + underlying/symbol + entry_time into one synthetic trade.
     // Only columns referenced downstream are projected; the grouped beCte above
@@ -823,14 +828,10 @@ class TradeQueries {
       ? `completed_trades AS (
         SELECT
           MIN(symbol) as symbol,
-          MIN(id::text) as trade_group,
-          SUM(${fxUsd('pnl')}) as trade_pnl,
-          SUM(COALESCE(${fxUsd('commission')}, 0) + COALESCE(${fxUsd('fees')}, 0)) as trade_costs,
-          COUNT(*) as execution_count,
+          SUM(${summaryAmount('pnl')}) as trade_pnl,
+          SUM(COALESCE(${summaryAmount('commission')}, 0) + COALESCE(${summaryAmount('fees')}, 0)) as trade_costs,
           AVG(pnl_percent) as avg_return_pct,
           MIN(trade_date) as first_trade_date,
-          MIN(entry_time) as first_entry,
-          MAX(COALESCE(exit_time, entry_time)) as last_exit,
           SUM(${derivedRValue}) as r_value
         FROM trades t
         ${whereClause}
@@ -838,21 +839,19 @@ class TradeQueries {
           AND pnl IS NOT NULL
         GROUP BY ${POSITION_GROUP_KEY}
       )`
-      : `completed_trades AS (
+      // Without MATERIALIZED, PostgreSQL inlines this CTE and repeats the
+      // currency conversions for each aggregate and breakeven predicate.
+      : `completed_trades AS MATERIALIZED (
         SELECT
           symbol,
-          id as trade_group,
-          ${fxUsd('pnl')} as trade_pnl,
-          (COALESCE(${fxUsd('commission')}, 0) + COALESCE(${fxUsd('fees')}, 0)) as trade_costs,
+          ${summaryAmount('pnl')} as trade_pnl,
+          (COALESCE(${summaryAmount('commission')}, 0) + COALESCE(${summaryAmount('fees')}, 0)) as trade_costs,
           tick_size,
           point_value,
           quantity,
           underlying_asset,
-          1 as execution_count,
           pnl_percent as avg_return_pct,
           trade_date as first_trade_date,
-          entry_time as first_entry,
-          COALESCE(exit_time, entry_time) as last_exit,
           ${derivedRValue} as r_value
         FROM trades t
         ${whereClause}

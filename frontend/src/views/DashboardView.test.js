@@ -443,6 +443,7 @@ describe('DashboardView loading and advanced filter wiring', () => {
   it('keeps the initial loader visible until uncached dashboard data settles', async () => {
     let resolveAnalytics
     let resolveOpenPositions
+    apiMock.get.mockClear()
 
     apiMock.get.mockImplementation((url) => {
       if (typeof url === 'string' && url.startsWith('/trades/analytics')) {
@@ -481,13 +482,50 @@ describe('DashboardView loading and advanced filter wiring', () => {
     resolveOpenPositions({ data: { positions: [] } })
     await flushPromises()
 
-    // fetchOpenTrades performs a fast request followed by the quote request.
-    resolveOpenPositions({ data: { positions: [] } })
-    await flushPromises()
+    expect(apiMock.get.mock.calls.filter(([url]) => url === '/trades/open-positions-quotes')).toHaveLength(1)
 
     expect(wrapper.find('.spinner.spinner-lg').exists()).toBe(false)
     expect(wrapper.findComponent({ name: 'draggable' }).exists()).toBe(true)
     expect(wrapper.findAll('pre')).toHaveLength(0)
+  })
+
+  it('renders positions while live quotes are pending and applies prices when they arrive', async () => {
+    const position = {
+      symbol: 'PLTR', side: 'long', instrumentType: 'stock',
+      totalQuantity: 1, totalCost: 100, currentPrice: null, unrealizedPnL: null,
+      trades: [{ id: 'trade-1', quantity: 1, entry_price: 100 }]
+    }
+    let resolveQuotes
+    apiMock.get.mockImplementation((url, config) => {
+      if (url !== '/trades/open-positions-quotes') return defaultGetImplementation(url)
+      if (config.params.skipQuotes) return Promise.resolve({ data: { positions: [position] } })
+      return new Promise(resolve => { resolveQuotes = resolve })
+    })
+
+    wrapper = await mountDashboard()
+    expect(wrapper.find('.spinner.spinner-lg').exists()).toBe(false)
+    expect(wrapper.text()).toContain('PLTR')
+    expect(wrapper.vm.quotesLoading).toBe(true)
+
+    resolveQuotes({ data: { positions: [{ ...position, currentPrice: 105, unrealizedPnL: 5 }] } })
+    await flushPromises()
+    expect(wrapper.vm.openTrades[0].currentPrice).toBe(105)
+    expect(wrapper.vm.quotesLoading).toBe(false)
+  })
+
+  it('waits for the full positions response if the fast request fails validation', async () => {
+    let resolveQuotes
+    apiMock.get.mockImplementation((url, config) => {
+      if (url !== '/trades/open-positions-quotes') return defaultGetImplementation(url)
+      if (config.params.skipQuotes) return Promise.resolve({ data: { positions: null } })
+      return new Promise(resolve => { resolveQuotes = resolve })
+    })
+
+    wrapper = await mountDashboard()
+    expect(wrapper.find('.spinner.spinner-lg').exists()).toBe(true)
+    resolveQuotes({ data: { positions: [] } })
+    await flushPromises()
+    expect(wrapper.find('.spinner.spinner-lg').exists()).toBe(false)
   })
 
   it.each([null, { summary: {} }, { summary: {}, topTrades: { best: null } }])('ignores incomplete cached analytics while fresh data loads: %j', async cached_data => {
@@ -528,8 +566,6 @@ describe('DashboardView loading and advanced filter wiring', () => {
     })
     wrapper = await mountDashboard()
     expect(wrapper.find('.spinner.spinner-lg').exists()).toBe(true)
-    resolve_positions({ data: { positions: [] } })
-    await flushPromises()
     resolve_positions({ data: { positions: [] } })
     await flushPromises()
     expect(wrapper.findAll('pre')).toHaveLength(0)
