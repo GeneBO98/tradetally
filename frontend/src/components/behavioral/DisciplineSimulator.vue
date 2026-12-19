@@ -108,10 +108,9 @@
                     :class="{ 'segment-active': stopCapMode === mode }"
                     :aria-pressed="stopCapMode === mode" @click="changeStopMode(mode)">{{ label }}</button>
                 </div>
-                <select v-model="limits[rule.limitKey || rule.key]" @change="trackRuleChange(rule.limitKey || rule.key)"
-                  :aria-label="rule.label + ' limit'" class="input input-sm !w-auto min-w-0 max-w-full" :disabled="!enabled[rule.key]">
-                  <option v-for="value in rule.values" :key="value" :value="value">{{ optionLabel(rule, value) }}</option>
-                </select>
+                <BaseSelect v-model="limits[rule.limitKey || rule.key]" :options="rule.values.map(value => ({ value, label: optionLabel(rule, value) }))"
+                  size="sm" auto-width :searchable="false" class="min-w-0" :aria-label="rule.label + ' limit'" :disabled="!enabled[rule.key]"
+                  @change="trackRuleChange(rule.limitKey || rule.key)" />
               </div>
               <label v-if="rule.key === 'stopCapMultiplier' && hasMaeCoverage && enabled.stopCapMultiplier"
                 class="col-span-full mt-1 flex cursor-pointer items-center gap-2 text-xs">
@@ -255,12 +254,11 @@
                     <th scope="row" class="table-th min-w-0 py-2 text-left md:px-3">
                       <span class="flex flex-wrap items-center gap-x-2 gap-y-1">
                         <span class="break-words">{{ exitOptions[row.strategy].label }}<span v-if="row.model.path_caveat">*</span></span>
-                        <select
-                          class="input input-sm !w-auto py-0.5 normal-case" :aria-label="`${exitOptions[row.strategy].label} threshold`"
-                          :value="row.model.param" @change="pickThreshold(row.strategy, Number($event.target.value))"
-                        >
-                          <option v-for="option in row.options" :key="option.param" :value="option.param">{{ thresholdLabel(row.strategy, option.param) }}</option>
-                        </select>
+                        <BaseSelect
+                          size="sm" auto-width :searchable="false" class="normal-case" :aria-label="`${exitOptions[row.strategy].label} threshold`"
+                          :model-value="row.model.param" :options="row.options.map(option => ({ value: option.param, label: thresholdLabel(row.strategy, option.param) }))"
+                          @update:model-value="pickThreshold(row.strategy, $event)"
+                        />
                       </span>
                     </th>
                     <td class="order-last col-span-3 text-left text-xs md:px-3 md:py-2 md:text-right md:text-sm"><span class="md:hidden">Trades changed </span>{{ row.model.trades_modified }}</td>
@@ -488,6 +486,7 @@
 </template>
 
 <script setup>
+import BaseSelect from '@/components/common/BaseSelect.vue'
 import { computed, reactive, ref, watch } from 'vue'
 import { ChevronDownIcon } from '@heroicons/vue/20/solid'
 import { Line } from 'vue-chartjs'

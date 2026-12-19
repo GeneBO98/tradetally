@@ -1,5 +1,5 @@
 <template>
-  <div class="relative" :data-base-select="uid" v-bind="wrapperAttrs">
+  <div class="relative" :class="{ 'inline-block max-w-full align-middle': autoWidth }" :data-base-select="uid" v-bind="wrapperAttrs">
     <button
       ref="buttonRef"
       type="button"
@@ -14,8 +14,8 @@
       @keydown="onTriggerKeydown"
       @keyup.space.prevent
       @focusout="onFocusOut"
-      class="input w-full text-left flex items-center justify-between"
-      :class="[ { 'opacity-60 cursor-not-allowed': disabled }, size === 'sm' ? 'input-sm' : '' ]"
+      class="input text-left flex items-center justify-between"
+      :class="[ { 'opacity-60 cursor-not-allowed': disabled }, size === 'sm' ? 'input-sm' : '', autoWidth ? '!w-auto max-w-full' : 'w-full' ]"
     >
       <span class="truncate" :class="(selectedOption || hasValue) ? '' : 'text-gray-400 dark:text-gray-500'">
         {{ displayLabel }}
@@ -70,7 +70,7 @@
           @mousedown.prevent
         >
           <div
-            v-if="placeholder"
+            v-if="hasClearRow"
             :id="optionId(0)"
             role="option"
             :aria-selected="!selectedOption && !hasValue ? 'true' : 'false'"
@@ -165,6 +165,12 @@ const props = defineProps({
   labelKey: { type: String, default: 'label' },
   // When set, renders a leading "empty" row that clears the selection.
   placeholder: { type: String, default: '' },
+  // false keeps the placeholder as trigger text only, like a disabled first
+  // <option>: once a value is chosen it cannot be cleared from the list.
+  clearable: { type: Boolean, default: true },
+  // Size the trigger to its label and let the panel grow to its longest
+  // option, for compact inline pickers.
+  autoWidth: { type: Boolean, default: false },
   disabled: { type: Boolean, default: false },
   // 'sm' renders a 32px control for dense lists; 'md' keeps the 44px touch target.
   size: { type: String, default: 'md' },
@@ -249,13 +255,15 @@ const displayLabel = computed(() => {
   return props.placeholder
 })
 
+const hasClearRow = computed(() => !!props.placeholder && props.clearable)
+
 const showSearch = computed(() => props.searchable && flatOptions.value.length > 7)
 
 // Each visible option carries its position in `navOptions`, the list the
 // keyboard moves through. The placeholder row, when present, is position 0.
 const filteredGroups = computed(() => {
   const q = search.value.trim().toLowerCase()
-  let index = props.placeholder ? 1 : 0
+  let index = hasClearRow.value ? 1 : 0
   return renderGroups.value
     .map(g => ({
       label: g.label,
@@ -268,7 +276,7 @@ const filteredGroups = computed(() => {
 const filteredOptions = computed(() => filteredGroups.value.flatMap(g => g.options))
 
 const navOptions = computed(() => [
-  ...(props.placeholder ? [{ value: null, label: props.placeholder, disabled: false, index: 0, clear: true }] : []),
+  ...(hasClearRow.value ? [{ value: null, label: props.placeholder, disabled: false, index: 0, clear: true }] : []),
   ...filteredOptions.value
 ])
 
@@ -306,7 +314,9 @@ function computePosition() {
   panelStyle.value = {
     position: 'fixed',
     left: `${rect.left}px`,
-    width: `${rect.width}px`,
+    ...(props.autoWidth
+      ? { minWidth: `${rect.width}px`, width: 'max-content', maxWidth: `${Math.max(rect.width, window.innerWidth - rect.left - 8)}px` }
+      : { width: `${rect.width}px` }),
     ...(openUp
       ? { bottom: `${window.innerHeight - rect.top + 4}px`, maxHeight: `${Math.min(panelMax, rect.top - 8)}px` }
       : { top: `${rect.bottom + 4}px`, maxHeight: `${Math.min(panelMax, spaceBelow - 8)}px` })

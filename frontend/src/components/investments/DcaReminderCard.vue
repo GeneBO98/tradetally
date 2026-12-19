@@ -26,15 +26,12 @@
             <label for="dca-cadence" class="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1.5">
               Cadence
             </label>
-            <select
+            <BaseSelect
               id="dca-cadence"
               v-model="form.cadence"
-              class="input w-full"
-            >
-              <option value="weekly">Weekly</option>
-              <option value="biweekly">Biweekly</option>
-              <option value="monthly">Monthly</option>
-            </select>
+              :options="cadenceOptions"
+              :searchable="false"
+            />
           </div>
           <div>
             <label for="dca-next-due-date" class="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1.5">
@@ -277,6 +274,7 @@
 </template>
 
 <script setup>
+import BaseSelect from '@/components/common/BaseSelect.vue'
 import { ref, computed } from 'vue'
 import { useInvestmentsStore } from '@/stores/investments'
 import { useNotification } from '@/composables/useNotification'
@@ -302,6 +300,12 @@ function getLocalTodayString() {
   const day = String(now.getDate()).padStart(2, '0')
   return `${year}-${month}-${day}`
 }
+
+const cadenceOptions = [
+  { value: 'weekly', label: 'Weekly' },
+  { value: 'biweekly', label: 'Biweekly' },
+  { value: 'monthly', label: 'Monthly' }
+]
 
 const form = ref({
   cadence: 'monthly',

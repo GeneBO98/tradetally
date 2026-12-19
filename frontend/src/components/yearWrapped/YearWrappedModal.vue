@@ -48,22 +48,21 @@
           <header class="relative z-20 flex items-center justify-between gap-4 px-4 sm:px-6 pt-4 pb-2">
             <!-- Year Selector (when multiple years exist) -->
             <div class="w-24 sm:w-32 flex items-center">
-              <select
-                v-if="availableYears.length > 1"
-                :value="yearWrappedStore.wrappedData.year"
-                @change="handleYearChange"
-                aria-label="Select year"
-                class="bg-white/10 hover:bg-white/15 text-white text-xs sm:text-sm font-medium rounded-lg px-2.5 py-1.5 border border-white/15 focus:outline-none focus:ring-2 focus:ring-primary-400 cursor-pointer"
-              >
-                <option
-                  v-for="y in availableYears"
-                  :key="y"
-                  :value="y"
-                  class="bg-gray-900 text-white"
+              <div v-if="availableYears.length > 1" class="flex items-center gap-1" role="group" aria-label="Select year">
+                <button
+                  type="button" aria-label="Previous year" :disabled="!adjacentYear(-1)" @click="changeYear(adjacentYear(-1))"
+                  class="rounded-lg border border-white/15 bg-white/10 px-1.5 py-1.5 text-white hover:bg-white/15 focus:outline-none focus:ring-2 focus:ring-primary-400 disabled:cursor-not-allowed disabled:opacity-40"
                 >
-                  {{ y }}
-                </option>
-              </select>
+                  <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7" /></svg>
+                </button>
+                <span class="min-w-[2.75rem] text-center text-xs font-semibold tabular-nums text-white sm:text-sm" aria-live="polite">{{ yearWrappedStore.wrappedData.year }}</span>
+                <button
+                  type="button" aria-label="Next year" :disabled="!adjacentYear(1)" @click="changeYear(adjacentYear(1))"
+                  class="rounded-lg border border-white/15 bg-white/10 px-1.5 py-1.5 text-white hover:bg-white/15 focus:outline-none focus:ring-2 focus:ring-primary-400 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" /></svg>
+                </button>
+              </div>
               <span v-else class="text-xs sm:text-sm font-semibold text-white/60 tabular-nums">
                 {{ yearWrappedStore.wrappedData.year }}
               </span>
@@ -394,9 +393,14 @@ function handleClose() {
   yearWrappedStore.closeModal()
 }
 
-async function handleYearChange(event) {
-  const nextYear = parseInt(event.target.value, 10)
-  if (!isNaN(nextYear) && nextYear !== data.value?.year) {
+// The year before (-1) or after (+1) the one on screen, among the years that have data.
+function adjacentYear(step) {
+  const years = [...availableYears.value].map(Number).sort((a, b) => a - b)
+  return years[years.indexOf(Number(data.value?.year)) + step] ?? null
+}
+
+async function changeYear(nextYear) {
+  if (nextYear != null && nextYear !== data.value?.year) {
     stopConfetti()
     await yearWrappedStore.fetchYearWrapped(nextYear)
   }

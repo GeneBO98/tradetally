@@ -1,6 +1,7 @@
 import { mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import BulkTradeEditModal from './BulkTradeEditModal.vue'
+import { selectHandle } from '@/test/baseSelect'
 
 const { bulkUpdateMetadata, fetchAccounts, invalidateAccounts, fetchGlobalAccounts, apiGet } = vi.hoisted(() => ({
   bulkUpdateMetadata: vi.fn(),
@@ -39,7 +40,7 @@ function findApplyButton(wrapper) {
 }
 
 function actionSelects(wrapper) {
-  return wrapper.findAll('select').filter(select => select.attributes('aria-label')?.endsWith('action'))
+  return [0, 1, 2].map(index => selectHandle(wrapper, '[aria-label$="action"]', index))
 }
 
 async function openModal() {
@@ -69,7 +70,7 @@ describe('BulkTradeEditModal', () => {
 
     const selects = actionSelects(wrapper)
     expect(selects).toHaveLength(3)
-    selects.forEach(select => expect(select.element.value).toBe('keep'))
+    selects.forEach(select => expect(select.value).toBe('keep'))
     expect(findApplyButton(wrapper).attributes('disabled')).toBeDefined()
     expect(wrapper.text()).not.toContain('Changes to apply')
 
@@ -83,7 +84,7 @@ describe('BulkTradeEditModal', () => {
 
     const selects = actionSelects(wrapper)
     await selects[0].setValue('set')
-    await wrapper.find('select[aria-label="Account value"]').setValue('ACC-1')
+    await selectHandle(wrapper, '[aria-label="Account value"]').setValue('ACC-1')
     await selects[1].setValue('clear')
     await selects[2].setValue('set')
     await wrapper.find('input[aria-label="Strategy value"]').setValue('Momentum')
@@ -116,7 +117,7 @@ describe('BulkTradeEditModal', () => {
     const wrapper = await openModal()
 
     await actionSelects(wrapper)[0].setValue('set')
-    const accountOptions = wrapper.find('select[aria-label="Account value"]').text()
+    const accountOptions = selectHandle(wrapper, '[aria-label="Account value"]').labels().join(' ')
     expect(accountOptions).toContain('Main (ACC-1)')
     expect(accountOptions).not.toContain('Old')
     expect(accountOptions).not.toContain('No ID')
@@ -213,7 +214,7 @@ describe('BulkTradeEditModal', () => {
     const wrapper = await openModal()
 
     await actionSelects(wrapper)[0].setValue('set')
-    await wrapper.find('select[aria-label="Account value"]').setValue('ACC-1')
+    await selectHandle(wrapper, '[aria-label="Account value"]').setValue('ACC-1')
     await findApplyButton(wrapper).trigger('click')
     await Promise.resolve()
     await Promise.resolve()

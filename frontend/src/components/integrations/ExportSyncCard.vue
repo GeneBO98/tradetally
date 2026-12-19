@@ -113,23 +113,18 @@
               class="label"
             >Page to hold the TradeTally trades database</label>
             <div class="mt-1 flex flex-col gap-2 sm:flex-row">
-              <select
+              <BaseSelect
                 id="export-sync-notion-page"
                 v-model="selectedNotionPage"
-                class="input"
                 :disabled="notionPagesLoading"
-              >
-                <option value="" disabled>
-                  {{ notionPagesLoading ? 'Loading pages…' : (notionPages.length ? 'Choose a page' : 'No shared pages found') }}
-                </option>
-                <option
-                  v-for="page in notionPages"
-                  :key="page.id"
-                  :value="page.id"
-                >
-                  {{ page.title }}
-                </option>
-              </select>
+                :placeholder="notionPagesLoading ? 'Loading pages…' : (notionPages.length ? 'Choose a page' : 'No shared pages found')"
+                :clearable="false"
+                noun="pages"
+                empty-text="No shared pages found"
+                :options="notionPages"
+                value-key="id"
+                label-key="title"
+              />
               <button
                 type="button"
                 class="btn-primary"
@@ -154,6 +149,7 @@
 </template>
 
 <script setup>
+import BaseSelect from '@/components/common/BaseSelect.vue'
 import CollapseToggle from '@/components/common/CollapseToggle.vue'
 import { useCollapsibleSection } from '@/composables/useCollapsibleSection'
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'

@@ -4,6 +4,7 @@ import { createPinia } from 'pinia'
 import DiaryView from './DiaryView.vue'
 import PartialExitAnalyticsView from './PartialExitAnalyticsView.vue'
 import api from '@/services/api'
+import { pick, selectHandle, optionsOf, selectedValue } from '@/test/baseSelect'
 
 const { diary } = vi.hoisted(() => ({
   diary: {
@@ -61,7 +62,7 @@ describe('page filters', () => {
     await open()
     await wrapper.get('#diary-filter-search').setValue('#pu')
     await wrapper.get('.dropdown-menu button').trigger('click')
-    await wrapper.get('select').setValue('playbook')
+    await pick(wrapper, '[aria-label="Entry type"]', 'playbook')
     await wrapper.get('input[type="date"]').setValue('2026-03-01')
     expect(diary.fetchEntries).toHaveBeenCalledTimes(1)
     await wrapper.get('form').trigger('submit')
@@ -89,10 +90,9 @@ describe('page filters', () => {
     await render(PartialExitAnalyticsView)
     expect(wrapper.get('[role="dialog"]').isVisible()).toBe(false)
     await open()
-    const fields = wrapper.findAll('select')
-    await fields[0].setValue('2')
-    await fields[1].setValue('5')
-    await fields[2].setValue('10')
+    await pick(wrapper, '[aria-label="Min Partials"]', 2)
+    await pick(wrapper, '[aria-label="Max Partials"]', 5)
+    await pick(wrapper, '[aria-label="Min Eligible Trades"]', 10)
     expect(api.get).toHaveBeenCalledOnce()
     const tradeFilters = wrapper.getComponent({ name: 'TradeFilters' })
     tradeFilters.vm.$emit('filter', { symbol: 'ABC' })
@@ -103,10 +103,10 @@ describe('page filters', () => {
     expect(bar().text()).toContain('Partials: 2 to 5')
     expect(bar().text()).toContain('Min 10 trades per level')
     await open()
-    await wrapper.get('select').setValue('3')
+    await pick(wrapper, '[aria-label="Min Partials"]', 3)
     await close()
     await open()
-    expect(wrapper.get('select').element.value).toBe('2')
+    expect(selectedValue(wrapper, '[aria-label="Min Partials"]')).toBe(2)
     wrapper.getComponent({ name: 'TradeFilters' }).vm.$emit('reset')
     wrapper.getComponent({ name: 'TradeFilters' }).vm.$emit('filter', {})
     await flushPromises()
