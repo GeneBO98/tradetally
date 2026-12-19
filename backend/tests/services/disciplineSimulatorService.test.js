@@ -431,6 +431,96 @@ describe('discipline replay', () => {
   });
 });
 
+describe('rules ported from the Analytics what-if card', () => {
+  // Five closed trades in New York time: 09:35, 11:05, 12:10, 15:05 and 15:25.
+  const ny = [
+    { symbol: 'AAPL', entry: '2026-03-02T14:35:00Z', pnl: 200, tags: ['setup', 'sample'] },
+    { symbol: 'MSFT', entry: '2026-03-02T16:05:00Z', pnl: 200, tags: ['setup'] },
+    { symbol: 'NVDA', entry: '2026-03-02T17:10:00Z', pnl: -40, tags: ['fomo'] },
+    { symbol: 'tsla ', entry: '2026-03-03T20:05:00Z', pnl: -150, tags: ['fomo'], review_type: 'adherence', review_adherence_score: 55 },
+    { symbol: 'TSLA', entry: '2026-03-03T20:25:00Z', pnl: -450, tags: [], review_type: 'manual_grading', review_followed_plan: true }
+  ].map((t, i) => ({
+    id: i, trade_date: t.entry.slice(0, 10), symbol: t.symbol, pnl: t.pnl, tags: t.tags,
+    entry_time: t.entry, exit_time: t.entry.replace(/:(\d\d):00Z$/, (_, m) => `:${m}:30Z`),
+    review_type: t.review_type, review_adherence_score: t.review_adherence_score, review_followed_plan: t.review_followed_plan
+  }));
+  const run = (options = {}) => simulateTrades(ny, { timezone: 'America/New_York', ...off, ...options });
+
+  test('all default off, so callers without options get the plain replay', () => {
+    const { rules, summary } = run();
+    expect(rules).toMatchObject({
+      entry_cutoff_minute: 0, skip_tag: null, skip_broken_playbook: false, skip_worst_symbol: false, skip_worst_hour: false
+    });
+    expect(summary.trades_removed).toBe(0);
+  });
+
+  test('cuts entries at or after a time of day in the user time zone and offers half-hour steps', () => {
+    const result = run({ entryCutoffMinute: '660' });
+    expect(result.summary).toMatchObject({ trades_removed: 4, simulated_pnl: 200 });
+    // First entry 09:35, last 15:25: 10:00 through 15:00, and 11:00 is the default.
+    expect(result.individual_rules.entry_cutoff.values).toEqual(Array.from({ length: 11 }, (_, i) => 600 + i * 30));
+    expect(run().individual_rules.entry_cutoff).toMatchObject({ enabled_value: 660, trades_removed: 4, delta_pnl: 440 });
+    expect(run({ entryCutoffMinute: 15 * 60 + 10 }).summary.trades_removed).toBe(1);
+    // A trade without an entry time is never cut.
+    const noEntry = ny.map((row, i) => i === 4 ? { ...row, entry_time: null } : row);
+    expect(simulateTrades(noEntry, { timezone: 'America/New_York', ...off, entryCutoffMinute: 600 }).summary.trades_removed).toBe(3);
+  });
+
+  test('skips the worst symbol and worst entry hour with the old card’s definition', () => {
+    const { individual_rules: rules } = run();
+    // Symbols are trimmed and upper-cased; NVDA loses on a single trade, so it does not qualify.
+    expect(rules.skip_worst_symbol).toMatchObject({ symbol: 'TSLA', trade_count: 2, total_pnl: -600, delta_pnl: 600, trades_removed: 2 });
+    expect(rules.skip_worst_hour).toMatchObject({ hour: 15, trade_count: 2, total_pnl: -600, delta_pnl: 600, trades_removed: 2 });
+    expect(run({ skipWorstSymbol: 'true' }).summary).toMatchObject({ trades_removed: 2, simulated_pnl: 360 });
+    expect(run({ skipWorstHour: true }).summary).toMatchObject({ trades_removed: 2, simulated_pnl: 360 });
+    const winners = simulateTrades(ny.map(row => ({ ...row, pnl: Math.abs(row.pnl) })), { timezone: 'UTC' });
+    expect(winners.individual_rules).toMatchObject({ skip_worst_symbol: null, skip_worst_hour: null });
+  });
+
+  test('skipped trades do not count toward the daily trade cap', () => {
+    const symbols = ['TSLA', 'TSLA', 'AAPL', 'AAPL'];
+    const trades = [...rows([-100, -100, 50, 5]).map((row, i) => ({ ...row, symbol: symbols[i] })), ...rows([1], '2026-04-02')];
+    // The first AAPL trade is the day's first kept entry, so only the second one hits the cap.
+    expect(simulateTrades(trades, { ...off, skipWorstSymbol: true, maxTradesPerDay: 1 }).summary)
+      .toMatchObject({ trades_removed: 3, simulated_pnl: 51 });
+  });
+
+  test('skips one tag at a time and lists the most-used tags with their impact', () => {
+    const { individual_rules: { skip_tag: tag } } = run();
+    expect(tag.options).toEqual([
+      { tag: 'fomo', trade_count: 2, delta_pnl: 190 },
+      { tag: 'setup', trade_count: 2, delta_pnl: -400 }
+    ]);
+    expect(tag).toMatchObject({ enabled_value: 'fomo', delta_pnl: 190, trades_removed: 2 });
+    expect(run({ skipTag: 'setup' }).summary.trades_removed).toBe(2);
+    expect(run({ skipTag: 'sample' }).summary.trades_removed).toBe(0);
+    // An active tag stays selectable after the range drops it below two trades.
+    expect(run({ skipTag: 'rare' }).individual_rules.skip_tag.options.at(-1)).toEqual({ tag: 'rare', trade_count: 0, delta_pnl: 0 });
+  });
+
+  test('skips trades whose playbook review says the plan was broken', () => {
+    const { individual_rules: rules } = run();
+    expect(rules.skip_broken_playbook).toMatchObject({ reviewed_trades: 2, broken_trades: 1, score_threshold: 70, delta_pnl: 150 });
+    expect(run({ skipBrokenPlaybook: 'true' }).summary.trades_removed).toBe(1);
+    const unreviewed = simulateTrades(rows([1, 2, 3, 4, -5]), off);
+    expect(unreviewed.individual_rules.skip_broken_playbook).toBeNull();
+  });
+
+  test('keeps hindsight picks and data-derived rules out of the best plan search', () => {
+    const { best_plan: plan } = run();
+    for (const key of ['skip_worst_symbol', 'skip_worst_hour', 'entry_cutoff_minute', 'skip_tag', 'skip_broken_playbook']) {
+      expect(plan.rules[key]).toBeUndefined();
+    }
+  });
+
+  test('loads tags and one playbook review per trade', async () => {
+    db.query.mockResolvedValueOnce({ rows: [{ timezone: 'UTC' }] }).mockResolvedValueOnce({ rows: [] });
+    await Simulator.getDisciplineSimulator('me');
+    const [sql] = db.query.mock.calls.at(-1);
+    for (const part of ['t.tags', 'LEFT JOIN LATERAL', 'FROM trade_playbook_reviews r', 'LIMIT 1']) expect(sql).toContain(part);
+  });
+});
+
 describe('baseline diagnostics', () => {
   test('partitions every post-loss entry by all losing tickers in the current streak', () => {
     const symbols = ['AAPL', 'NVDA', 'AAPL', 'MSFT', 'NVDA', 'TSLA', 'NVDA'];

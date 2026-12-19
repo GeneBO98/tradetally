@@ -84,11 +84,12 @@ export const FEATURE_TOURS = [
       },
       {
         id: 'what-if-simulator',
-        route: { name: 'metrics' },
+        route: { name: 'behavioral-analytics', query: { tab: 'simulator' } },
         target: 'what-if-simulator',
-        title: 'What-If Mistake Simulator',
-        body: 'Test rules like a daily loss limit, a max number of trades per day or a time cutoff, or skip trades with your own mistake tags, and compare your equity curve with and without them.',
-        fallbackBody: 'On the Overview tab of this page, the What-If Mistake Simulator lets you test rules like a daily loss limit or a time cutoff against your own trades. Turn it on from the layout settings if you have hidden it.'
+        audience: 'pro',
+        title: 'What-If Simulator',
+        body: 'Replay your closed trades with rules like a daily loss lockout, a max number of trades per day, an entry cutoff time or skipping one of your tags, and compare your equity curve with and without them.',
+        fallbackBody: 'On the Behavioral page, the What-If Simulator tab replays your closed trades with rules like a daily loss lockout or an entry cutoff time. It needs at least 5 closed trades in the selected period.'
       },
       {
         id: 'csv-ai-mapping',

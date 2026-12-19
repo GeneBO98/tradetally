@@ -134,14 +134,107 @@ function rulesFor(options, medianLoss, medianWin) {
     stop_cap_amount: multiplier && medianLoss ? round(multiplier * medianLoss) : null,
     skip_same_symbol_after_loss: parseBool(options.skipSameSymbolAfterLoss, false),
     lock_in_big_win_multiplier: bigWin,
-    big_win_lock_amount: bigWin && medianWin ? round(bigWin * medianWin) : null
+    big_win_lock_amount: bigWin && medianWin ? round(bigWin * medianWin) : null,
+    // Minute of the day in the user's time zone; 0 turns the cutoff off.
+    entry_cutoff_minute: limit(options.entryCutoffMinute, 0, 1, 1439),
+    skip_tag: typeof options.skipTag === 'string' && options.skipTag.trim() ? options.skipTag.trim().slice(0, 100) : null,
+    skip_broken_playbook: parseBool(options.skipBrokenPlaybook, false),
+    // Hindsight rules: the symbol and hour are picked from these same trades.
+    skip_worst_symbol: parseBool(options.skipWorstSymbol, false),
+    skip_worst_hour: parseBool(options.skipWorstHour, false)
   };
 }
+
+const BROKEN_PLAYBOOK_SCORE = 70;
+const MAX_TAG_OPTIONS = 12;
+const CUTOFF_STEP_MINUTES = 30;
+const DEFAULT_CUTOFF_MINUTE = 11 * 60;
+
+// The playbook review says the plan was broken when the trader marked it as not
+// followed or an adherence review scored under a C (70). Null when unreviewed.
+function playbookStatus(row) {
+  if (!row.review_type) return null;
+  if (row.review_followed_plan === false) return 'broken';
+  const score = Number(row.review_adherence_score);
+  if (row.review_type === 'adherence' && Number.isFinite(score) && score < BROKEN_PLAYBOOK_SCORE) return 'broken';
+  return 'followed';
+}
+
+function tradeTags(tags) {
+  if (!Array.isArray(tags)) return [];
+  const unique = new Set();
+  for (const raw of tags) {
+    const tag = String(raw ?? '').trim();
+    if (tag && tag.toLowerCase() !== 'sample') unique.add(tag);
+  }
+  return [...unique];
+}
+
+// Entry minute of the day in the user's time zone, from the entry time only.
+function localMinute(value, clock) {
+  if (value == null) return null;
+  const time = new Date(value).getTime();
+  if (!Number.isFinite(time)) return null;
+  const [hour, minute] = clock.format(time).split(':').map(Number);
+  return Number.isFinite(hour) && Number.isFinite(minute) ? (hour % 24) * 60 + minute : null;
+}
+
+// The net-losing group with the most negative total over at least two trades,
+// the same definition the old Analytics card used for its hindsight patterns.
+function worstGroup(trades, keyOf) {
+  const groups = new Map();
+  for (const trade of trades) {
+    const key = keyOf(trade);
+    if (key === null || key === '') continue;
+    const group = groups.get(key) || { key, trades: 0, net: 0 };
+    group.trades++;
+    group.net += trade.pnl;
+    groups.set(key, group);
+  }
+  let worst = null;
+  for (const group of groups.values()) {
+    if (group.trades >= 2 && group.net < 0 && (!worst || group.net < worst.net)) worst = group;
+  }
+  return worst;
+}
+
+// Most-used tags first (not most-losing), so the list is not cherry-picked.
+function tagOptionsFor(trades) {
+  const counts = new Map();
+  for (const trade of trades) for (const tag of trade.tags) counts.set(tag, (counts.get(tag) || 0) + 1);
+  return [...counts.entries()]
+    .filter(([, count]) => count >= 2)
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, MAX_TAG_OPTIONS)
+    .map(([tag, count]) => ({ tag, trade_count: count }));
+}
+
+// Half-hour cutoffs after the first entry bucket through the last one, so every
+// choice skips something and none skips everything.
+function cutoffValues(trades) {
+  let earliest = null, latest = null;
+  for (const { entryMinute } of trades) {
+    if (entryMinute === null) continue;
+    earliest = earliest === null ? entryMinute : Math.min(earliest, entryMinute);
+    latest = latest === null ? entryMinute : Math.max(latest, entryMinute);
+  }
+  if (earliest === null) return [];
+  const values = [];
+  const start = Math.floor(earliest / CUTOFF_STEP_MINUTES) * CUTOFF_STEP_MINUTES + CUTOFF_STEP_MINUTES;
+  const end = Math.floor(latest / CUTOFF_STEP_MINUTES) * CUTOFF_STEP_MINUTES;
+  for (let minute = start; minute <= end && minute < 1440; minute += CUTOFF_STEP_MINUTES) values.push(minute);
+  return values;
+}
+
+const nearest = (values, target) => values.reduce((best, value) =>
+  Math.abs(value - target) < Math.abs(best - target) ? value : best, values[0]);
 
 // Build the baseline once. Entry order controls daily volume, but a loss cannot
 // trigger a lockout (or a streak) until the position has actually closed.
 function prepare(trades, userTimezone) {
   const timezone = safeTimezone(userTimezone);
+  const clock = new Intl.DateTimeFormat('en-US', { timeZone: timezone, hourCycle: 'h23', hour: '2-digit', minute: '2-digit' });
+  const all = [];
   const counts = { stock: 0, option: 0, future: 0, crypto: 0, forex: 0, other: 0 };
   const holds = [], wins = [];
   let shortOptions = 0, dominantCount = 0;
@@ -167,7 +260,14 @@ function prepare(trades, userTimezone) {
     if (instrument === 'option' && row.side === 'short') shortOptions++;
     const hold = row.entry_time != null ? (closed - opened) / 60000 : 0;
     if (hold > 0) holds.push(hold);
-    const trade = { row, pnl, opened, closed, exitEligible, validMae, validMfe, validPostExitMfe, notional, instrument, hold };
+    const trade = {
+      row, pnl, opened, closed, exitEligible, validMae, validMfe, validPostExitMfe, notional, instrument, hold,
+      entryMinute: localMinute(row.entry_time, clock),
+      symbolKey: String(row.symbol ?? '').trim().toUpperCase(),
+      tags: tradeTags(row.tags),
+      playbook: playbookStatus(row)
+    };
+    all.push(trade);
     if (!sessions.has(date)) sessions.set(date, []);
     sessions.get(date).push({ time: opened, trade, exit: false }, { time: closed, trade, exit: true });
     const symbolCount = (symbols.get(row.symbol) || 0) + 1;
@@ -186,9 +286,15 @@ function prepare(trades, userTimezone) {
       a.exit - b.exit);
     return { date, events };
   });
+  const reviewed = all.filter(trade => trade.playbook !== null);
   return {
     days, symbols, median: medianOf(losses), medianWin: medianOf(wins), totalWinners: wins.length, maeCoveredWinners, mfeCoveredTrades,
-    timezone, profile: profileFor(counts, trades.length, shortOptions, holds, dominantCount)
+    timezone, profile: profileFor(counts, trades.length, shortOptions, holds, dominantCount),
+    worstSymbol: worstGroup(all, trade => trade.symbolKey),
+    worstHour: worstGroup(all, trade => trade.entryMinute === null ? null : Math.floor(trade.entryMinute / 60)),
+    tagOptions: tagOptionsFor(all),
+    cutoffValues: cutoffValues(all),
+    playbook: { reviewed: reviewed.length, broken: reviewed.filter(trade => trade.playbook === 'broken').length }
   };
 }
 
@@ -273,7 +379,19 @@ function exitPnl({ pnl, validMfe }, unitR, { exit_strategy, exit_param }) {
   return target;
 }
 
-function replay({ days, symbols, median, medianWin, timezone }, rules = {}, capFor = null, withCurve = false, includeMaeStopouts = true) {
+// True when a rule that only looks at the trade itself keeps it out.
+function skippedUpFront(trade, rules, { symbols, worstSymbol, worstHour }) {
+  if (rules.exclude_one_off_tickers && symbols.get(trade.row.symbol) <= rules.max_one_off_count) return true;
+  const minute = trade.entryMinute;
+  if (rules.entry_cutoff_minute && minute !== null && minute >= rules.entry_cutoff_minute) return true;
+  if (rules.skip_tag && trade.tags.includes(rules.skip_tag)) return true;
+  if (rules.skip_broken_playbook && trade.playbook === 'broken') return true;
+  if (rules.skip_worst_symbol && worstSymbol && trade.symbolKey === worstSymbol.key) return true;
+  return Boolean(rules.skip_worst_hour && worstHour && minute !== null && Math.floor(minute / 60) === worstHour.key);
+}
+
+function replay(baseline, rules = {}, capFor = null, withCurve = false, includeMaeStopouts = true) {
+  const { days, median, medianWin, timezone } = baseline;
   const bigWin = rules.lock_in_big_win_multiplier && medianWin ? rules.lock_in_big_win_multiplier * medianWin : null;
   const { entry_start, entry_end, entry_side } = rules;
   const clock = entry_start && new Intl.DateTimeFormat('en-US', {
@@ -326,7 +444,7 @@ function replay({ days, symbols, median, medianWin, timezone }, rules = {}, capF
         if (!trade.row.signal_match) continue;
         coverage.matched++;
       }
-      if (rules.exclude_one_off_tickers && symbols.get(trade.row.symbol) <= rules.max_one_off_count) continue;
+      if (skippedUpFront(trade, rules, baseline)) continue;
       if (rules.max_trades_per_day && count >= rules.max_trades_per_day) continue;
       if (rules.lockout_losses && losses >= rules.lockout_losses) continue;
       if (bigWinLocked || consecutiveLossSymbols?.has(trade.row.symbol)) continue;
@@ -827,6 +945,40 @@ const exitModels = [
   strategy, param, label: label(param), default: param === exitLimits[strategy].initial
 })));
 
+// Rules ported from the old Analytics what-if card. Each is null when the
+// history has nothing for it to act on, and the page hides that row.
+function extraRules(baseline, rules, exclusion) {
+  const { cutoffValues: values, tagOptions, playbook, worstSymbol, worstHour } = baseline;
+  const cutoff = rules.entry_cutoff_minute || (values.length ? nearest(values, DEFAULT_CUTOFF_MINUTE) : 0);
+  // Keep an active setting selectable even when the new range has no such option.
+  const cutoffChoices = cutoff && !values.includes(cutoff) ? [...values, cutoff].sort((a, b) => a - b) : values;
+  const tags = rules.skip_tag && !tagOptions.some(option => option.tag === rules.skip_tag)
+    ? [...tagOptions, { tag: rules.skip_tag, trade_count: 0 }] : tagOptions;
+  const tag = rules.skip_tag || tags[0]?.tag;
+  return {
+    entry_cutoff: cutoffChoices.length ? {
+      enabled_value: cutoff, values: cutoffChoices, ...exclusion({ entry_cutoff_minute: cutoff })
+    } : null,
+    skip_tag: tags.length ? {
+      enabled_value: tag,
+      options: tags.map(option => ({ ...option, delta_pnl: exclusion({ skip_tag: option.tag }).delta_pnl })),
+      ...exclusion({ skip_tag: tag })
+    } : null,
+    skip_broken_playbook: playbook.reviewed ? {
+      reviewed_trades: playbook.reviewed, broken_trades: playbook.broken, score_threshold: BROKEN_PLAYBOOK_SCORE,
+      ...exclusion({ skip_broken_playbook: true })
+    } : null,
+    skip_worst_symbol: worstSymbol ? {
+      symbol: worstSymbol.key, trade_count: worstSymbol.trades, total_pnl: round(worstSymbol.net),
+      ...exclusion({ skip_worst_symbol: true })
+    } : null,
+    skip_worst_hour: worstHour ? {
+      hour: worstHour.key, trade_count: worstHour.trades, total_pnl: round(worstHour.net),
+      ...exclusion({ skip_worst_hour: true })
+    } : null
+  };
+}
+
 function simulateTrades(trades, options = {}) {
   const baseline = prepare(trades, options.timezone);
   const { median, symbols, totalWinners, maeCoveredWinners } = baseline;
@@ -948,7 +1100,8 @@ function simulateTrades(trades, options = {}) {
         threshold_amount: baseline.medianWin ? round(bigWinMult * baseline.medianWin) : null,
         ...exclusion({ lock_in_big_win_multiplier: bigWinMult })
       },
-      daily_trade_cap: { enabled_value: maxTrades, ...exclusion({ max_trades_per_day: maxTrades }) }
+      daily_trade_cap: { enabled_value: maxTrades, ...exclusion({ max_trades_per_day: maxTrades }) },
+      ...extraRules(baseline, rules, exclusion)
     },
     stop_sweep: stopSweep,
     diagnostics: diagnostics(baseline)
@@ -970,8 +1123,16 @@ class DisciplineSimulatorService {
         COALESCE(t.trade_date, (COALESCE(t.entry_time, t.exit_time) AT TIME ZONE $${values.length + 1})::date) AS session_date,
         ${fxUsd('pnl', 't')} AS pnl, ${fxUsd('entry_price', 't')} AS entry_price,
         ${fxUsd('mfe', 't')} AS mfe, ${fxUsd('mae', 't')} AS mae,
-        (t.notes IS NOT NULL AND length(trim(t.notes)) > 0) AS has_notes
+        (t.notes IS NOT NULL AND length(trim(t.notes)) > 0) AS has_notes,
+        t.tags, pr.review_type, pr.adherence_score AS review_adherence_score, pr.followed_plan AS review_followed_plan
       FROM trades t
+      LEFT JOIN LATERAL (
+        SELECT r.review_type, r.adherence_score, r.followed_plan
+        FROM trade_playbook_reviews r
+        WHERE r.trade_id = t.id AND r.user_id = t.user_id
+        ORDER BY (r.review_type = 'adherence') DESC, r.reviewed_at DESC NULLS LAST
+        LIMIT 1
+      ) pr ON true
       ${whereClause}
         AND ${realTrades}
         AND t.exit_time IS NOT NULL AND t.pnl IS NOT NULL

@@ -643,9 +643,69 @@ describe('DisciplineSimulator', () => {
     ])
   })
 
+  it('offers the rules ported from the Analytics card only when the history supports them and flags hindsight picks', async () => {
+    const plain = await render()
+    for (const label of ['Entry Cutoff', 'Skip Tagged Trades', 'Skip Broken-Playbook Trades', 'Skip Worst Symbol', 'Skip Worst Hour']) {
+      expect(plain.find(`[aria-label="${label}"]`).exists()).toBe(false)
+    }
+    plain.unmount()
+
+    api.get.mockResolvedValue(response({
+      ...result,
+      diagnostics: { ...result.diagnostics, session_windows: { timezone: 'America/New_York', windows: [] } },
+      individual_rules: {
+        ...result.individual_rules,
+        entry_cutoff: { enabled_value: 660, values: [600, 630, 660, 690], delta_pnl: 30, trades_removed: 4 },
+        skip_tag: {
+          enabled_value: 'fomo', delta_pnl: 190, trades_removed: 2,
+          options: [{ tag: 'fomo', trade_count: 2, delta_pnl: 190 }, { tag: 'setup', trade_count: 2, delta_pnl: -400 }]
+        },
+        skip_broken_playbook: { reviewed_trades: 2, broken_trades: 1, score_threshold: 70, delta_pnl: 150, trades_removed: 1 },
+        skip_worst_symbol: { symbol: 'TSLA', trade_count: 2, total_pnl: -600, delta_pnl: 600, trades_removed: 2 },
+        skip_worst_hour: { hour: 15, trade_count: 2, total_pnl: -600, delta_pnl: 600, trades_removed: 2 }
+      }
+    }))
+    track.mockClear()
+    const wrapper = await render()
+    expect(wrapper.get('[data-tour="what-if-simulator"]').attributes('data-tour-empty')).toBe('false')
+    expect(wrapper.text()).toContain('Skip entries from 15:00–16:00 (America/New York), your weakest entry hour (2 trades, -€600.00).')
+    expect(wrapper.findAll('.badge-warning').map(badge => badge.text())).toEqual(['Hindsight', 'Hindsight'])
+    // The hindsight picks gain the most by construction, so the top rule is the best real rule.
+    const top = wrapper.findAll('button').find(b => b.find('.badge-success').exists())
+    expect(top.attributes('aria-label')).toContain('Skip Tagged Trades')
+    expect(selectHandle(wrapper, '[aria-label="Entry Cutoff limit"]').labels()).toEqual(['10:00', '10:30', '11:00', '11:30'])
+    expect(selectHandle(wrapper, '[aria-label="Skip Tagged Trades limit"]').labels())
+      .toEqual(['#fomo · 2 trades · +€190.00', '#setup · 2 trades · -€400.00'])
+
+    expect(wrapper.find('[data-testid="hindsight-note"]').exists()).toBe(false)
+    await wrapper.get('[aria-label="Skip Worst Symbol"]').setValue(true)
+    await wrapper.get('[aria-label="Skip Worst Hour"]').setValue(true)
+    expect(verdict(wrapper).get('[data-testid="hindsight-note"]').text())
+      .toBe('Hindsight. Skip Worst Symbol and Skip Worst Hour are picked with hindsight on these same trades, so new trades will likely gain less.')
+    await wrapper.get('[aria-label="Entry Cutoff"]').setValue(true)
+    await wrapper.get('[aria-label="Skip Tagged Trades"]').setValue(true)
+    await selectHandle(wrapper, '[aria-label="Skip Tagged Trades limit"]').setValue('setup')
+    await wrapper.get('[aria-label="Skip Broken-Playbook Trades"]').setValue(true)
+    expect(current()).toMatchObject({
+      entryCutoffMinute: 660, skipTag: 'setup', skipBrokenPlaybook: true, skipWorstSymbol: true, skipWorstHour: true
+    })
+    const changes = track.mock.calls.filter(([name]) => name === 'discipline_simulator_rule_changed').map(([, payload]) => payload)
+    expect(changes.map(change => [change.rule, change.limit])).toEqual([
+      ['skipWorstSymbol', null], ['skipWorstHour', null], ['entryCutoffMinute', 660], ['skipTag', null], ['skipTag', null], ['skipBrokenPlaybook', null]
+    ])
+    expect(JSON.stringify(track.mock.calls)).not.toMatch(/TSLA|setup|fomo/)
+
+    await wrapper.findAll('button').find(b => b.text().trim() === 'All off').trigger('click')
+    expect(current()).toMatchObject({
+      entryCutoffMinute: 0, skipTag: null, skipBrokenPlaybook: false, skipWorstSymbol: false, skipWorstHour: false
+    })
+  })
+
   it('supports retry and a short history without rendering a chart', async () => {
     api.get.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(response({ ready: false, trade_count: 4 }))
     const wrapper = await render()
+    // The tour falls back to its text while there is nothing to spotlight.
+    expect(wrapper.get('[data-tour="what-if-simulator"]').attributes('data-tour-empty')).toBe('true')
     expect(track).not.toHaveBeenCalled()
     await wrapper.get('[role="alert"] button').trigger('click')
     await flushPromises()

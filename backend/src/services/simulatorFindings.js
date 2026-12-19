@@ -11,7 +11,7 @@
 const NEXT_STEPS = {
   after_losses: 'Daily Loss Lockout, a rule on this page, replays the history with trading stopped for the day after a set number of losses.',
   same_ticker_reentry: 'Skip Same Ticker After Loss, a rule on this page, replays the history without those re-entries.',
-  time_of_day: 'No rule on this page tests time of day. The useful comparison is whether the setups taken in that window are the same ones taken in the other windows.',
+  time_of_day: 'Entry Cutoff, a rule on this page, replays the history without entries after a chosen time of day. Skip Worst Hour drops the weakest entry hour, but that hour is picked with hindsight from the same trades.',
   later_trades: 'Max Trades Per Day, a rule on this page, replays the history with a cap on the number of trades in a day.',
   after_big_win: 'Stop After a Big Win, a rule on this page, replays the history with trading stopped for the day after a large win.',
   first_trade_result: 'No rule on this page tests this. The useful comparison is whether the later trades on those days were setups from the trading plan.',

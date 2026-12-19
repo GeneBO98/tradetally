@@ -169,9 +169,15 @@
               />
             </template>
 
-            <!-- What-If Mistake Simulator -->
+            <!-- The What-If Simulator lives on the Behavioral page. This slot keeps
+                 its place in saved layouts and points there. -->
             <template v-else-if="element.id === 'what-if-simulator'">
-              <WhatIfSimulatorCard :filter-params="whatIfFilterParams" />
+              <p v-if="isProUser || showProLock" class="text-sm text-gray-600 dark:text-gray-400" data-testid="what-if-simulator-link">
+                Test trading rules against your own history in the
+                <router-link :to="whatIfSimulatorRoute" class="font-medium text-primary-700 hover:text-primary-800 dark:text-primary-400">What-If Simulator</router-link>
+                on the Behavioral page.
+                <span v-if="showProLock" class="badge-primary ml-1">Pro</span>
+              </p>
             </template>
 
             <!-- Monte Carlo & Risk of Ruin -->
@@ -713,7 +719,6 @@ import ProUpgradePrompt from '@/components/ProUpgradePrompt.vue'
 import { useProAccess } from '@/composables/useProAccess'
 import OverviewStats from '@/components/analytics/OverviewStats.vue'
 import DetailedStats from '@/components/analytics/DetailedStats.vue'
-const WhatIfSimulatorCard = defineAsyncComponent(() => import('@/components/analytics/WhatIfSimulatorCard.vue'))
 const MonteCarloCard = defineAsyncComponent(() => import('@/components/analytics/MonteCarloCard.vue'))
 const TagPerformanceTable = defineAsyncComponent(() => import('@/components/analytics/TagPerformanceTable.vue'))
 const StrategyPerformanceTable = defineAsyncComponent(() => import('@/components/analytics/StrategyPerformanceTable.vue'))
@@ -936,7 +941,9 @@ const showCompletionMessage = ref(false)
 const chartDefinitions = [
   { id: 'overview', title: 'Overview Stats', defaultSize: 'full', category: 'stats', tab: 'overview' },
   { id: 'detailed-stats', title: 'Detailed Stats', defaultSize: 'full', category: 'stats', tab: 'overview' },
-  { id: 'what-if-simulator', title: 'What-If Mistake Simulator', defaultSize: 'full', category: 'charts', tab: 'overview' },
+  // Kept as a layout slot so saved layouts keep their order; it links to the
+  // What-If Simulator on the Behavioral page.
+  { id: 'what-if-simulator', title: 'What-If Simulator link', defaultSize: 'full', category: 'charts', tab: 'overview' },
   { id: 'monte-carlo', title: 'Monte Carlo & Risk of Ruin', defaultSize: 'full', category: 'charts', tab: 'overview' },
   { id: 'performance-chart', title: 'Performance Over Time', defaultSize: 'full', category: 'charts', tab: 'time' },
   { id: 'sector-performance', title: 'Sector Performance', defaultSize: 'full', category: 'charts', tab: 'symbol' },
@@ -2153,6 +2160,7 @@ function initializeAllCharts() {
 // Helper function to build filter params
 // IMPORTANT: Use filters.value directly, just like trades store does with ...filters.value
 const whatIfFilterParams = computed(() => buildFilterParams())
+const whatIfSimulatorRoute = { name: 'behavioral-analytics', query: { tab: 'simulator' } }
 
 function buildFilterParams(additionalParams = {}) {
   // Start with additional params, then spread filters.value directly

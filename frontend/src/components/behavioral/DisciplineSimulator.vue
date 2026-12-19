@@ -1,5 +1,6 @@
 <template>
-  <section class="ph-no-capture ph-mask space-y-4 text-sm text-gray-900 dark:text-gray-100 tabular-nums" aria-label="What-If Simulator">
+  <section class="ph-no-capture ph-mask space-y-4 text-sm text-gray-900 dark:text-gray-100 tabular-nums" aria-label="What-If Simulator"
+    data-tour="what-if-simulator" :data-tour-empty="!data?.ready">
     <section class="card-dense card-dense-body space-y-3" aria-label="Strategy">
       <StrategyImport :current="anyRuleActive ? portable : null" @apply="applyStrategy" />
       <a v-if="anyRuleActive" :href="downloadUrl" download="tradetally-strategy.json" class="btn-secondary btn-sm">
@@ -90,6 +91,10 @@
           </template>
           <span v-if="isUpperBound" :class="{ 'ml-1': isHindsightStop }">We can’t verify whether the exit triggered before the trade peaked.</span>
         </p>
+        <p v-if="hindsightRules.length" class="text-xs text-yellow-800 dark:text-yellow-300" data-testid="hindsight-note">
+          <strong class="mr-1">Hindsight.</strong>
+          {{ hindsightRules.join(' and ') }} {{ hindsightRules.length === 1 ? 'is' : 'are' }} picked with hindsight on these same trades, so new trades will likely gain less.
+        </p>
         <section v-if="bestPlan && (!bestPlan.available || !planApplied)" aria-labelledby="plan-title"
           class="flex flex-wrap items-center justify-between gap-2 border-t border-gray-200 pt-3 dark:border-gray-700">
           <div class="min-w-0 flex-1 basis-52">
@@ -140,12 +145,13 @@
                   :aria-label="rule.label" :aria-describedby="rule.key + '-help'" @change="trackRuleChange(rule.limitKey || rule.key)" />
                 <span aria-hidden="true" class="switch-track shrink-0"></span>
                 <span>{{ rule.label }}</span>
+                <span v-if="rule.hindsight" class="badge-warning">Hindsight</span>
               </label>
               <button v-if="impact" type="button" class="btn-link col-start-2 row-start-1 min-h-9 justify-end gap-1.5 text-right @lg:col-start-3"
                 :aria-label="'Test only ' + rule.label + ' ' + (impact.setting || '') + ', ' + signed(impact.delta)"
                 :title="[impact.setting, impact.impactNote].filter(Boolean).join(' · ')"
                 @click="isolateRule(rule.key)">
-                <span v-if="impact === impacts[0] && impact.delta > 0" class="badge-success hidden @sm:inline-flex">Top rule</span>
+                <span v-if="impact === topImpact" class="badge-success hidden @sm:inline-flex">Top rule</span>
                 <span class="underline decoration-dotted underline-offset-4" :class="tone(impact.delta) || 'text-gray-500 dark:text-gray-400'">{{ signed(impact.delta) }}</span>
               </button>
               <p :id="rule.key + '-help'" class="col-span-full text-xs text-gray-600 dark:text-gray-400"
@@ -610,11 +616,62 @@ const controls = [
     values: thresholds.lock_in_big_win_multiplier,
     describe: n => `${n}× typical win`,
     help: n => `Stop trading for the day after a win of ${n}× your typical win or more.`
+  },
+  // The rules below come from the history itself, so a row only shows when the
+  // replay returned something for it to act on.
+  {
+    key: 'entryCutoffMinute', result: 'entry_cutoff', optional: true,
+    label: 'Entry Cutoff',
+    get values() { return data.value?.individual_rules?.entry_cutoff?.values ?? [] },
+    describe: n => `No entries from ${clockLabel(n)}`,
+    help: n => n == null ? 'Skip trades entered after a chosen time of day.'
+      : `Skip trades entered at or after ${clockLabel(n)}${timezoneNote.value}.`
+  },
+  {
+    key: 'skipTag', result: 'skip_tag', optional: true,
+    label: 'Skip Tagged Trades',
+    get values() { return data.value?.individual_rules?.skip_tag?.options?.map(option => option.tag) ?? [] },
+    describe: tag => `#${tag}`,
+    help: tag => `Skip every trade tagged ${tag ? '#' + tag : 'with a chosen tag'}. Lists tags used on two or more trades, most used first.`
+  },
+  {
+    key: 'skipBrokenPlaybook', result: 'skip_broken_playbook', optional: true,
+    label: 'Skip Broken-Playbook Trades',
+    help: () => `Skip trades whose playbook review says the plan wasn’t followed or scored under ${data.value?.individual_rules?.skip_broken_playbook?.score_threshold ?? 70}.`
+  },
+  {
+    key: 'skipWorstSymbol', result: 'skip_worst_symbol', optional: true, hindsight: true,
+    label: 'Skip Worst Symbol',
+    help: () => {
+      const worst = data.value?.individual_rules?.skip_worst_symbol
+      return worst
+        ? `Skip ${worst.symbol}, your biggest net loser in this period (${counted(worst.trade_count, 'trade')}, ${signed(worst.total_pnl)}). Picked after seeing the results.`
+        : 'Skip the symbol with the biggest net loss in this period. Picked after seeing the results.'
+    }
+  },
+  {
+    key: 'skipWorstHour', result: 'skip_worst_hour', optional: true, hindsight: true,
+    label: 'Skip Worst Hour',
+    help: () => {
+      const worst = data.value?.individual_rules?.skip_worst_hour
+      return worst
+        ? `Skip entries from ${hourLabel(worst.hour)}${timezoneNote.value}, your weakest entry hour (${counted(worst.trade_count, 'trade')}, ${signed(worst.total_pnl)}). Picked after seeing the results.`
+        : 'Skip entries in the hour of the day with the biggest net loss. Picked after seeing the results.'
+    }
   }
 ]
+const ruleExtras = ['entryCutoffMinute', 'skipTag', 'skipBrokenPlaybook', 'skipWorstSymbol', 'skipWorstHour']
+const pad = n => String(n).padStart(2, '0')
+const clockLabel = minute => `${pad(Math.floor(minute / 60) % 24)}:${pad(minute % 60)}`
+const hourLabel = hour => `${clockLabel(hour * 60)}–${clockLabel(((hour + 1) % 24) * 60)}`
+const timezoneNote = computed(() => {
+  const zone = data.value?.diagnostics?.session_windows?.timezone
+  return zone ? ` (${zone.replace(/_/g, ' ')})` : ''
+})
 
 const defaults = { lockoutLosses: 2, stopCapMultiplier: 3, stopCapPercent: 3, maxTradesPerDay: 5, lockInBigWinMultiplier: 2 }
-const limits = reactive({ ...defaults })
+// The cutoff time and tag come from the trades, so they fill in once a replay arrives.
+const limits = reactive({ ...defaults, entryCutoffMinute: null, skipTag: null })
 const enabled = reactive({})
 const includeMaeStopouts = ref(true)
 const presets = { recommended: 'Loss limits', fomo: 'Skip one-offs', reset: 'All off' }
@@ -701,6 +758,7 @@ function setPreset(name) {
   enabled.excludeOneOffTickers = name === 'fomo'
   enabled.maxTradesPerDay = false
   enabled.skipSameSymbolAfterLoss = enabled.lockInBigWinMultiplier = false
+  for (const key of ruleExtras) enabled[key] = false
 }
 setPreset('recommended')
 
@@ -722,7 +780,8 @@ function trackRuleChange(rule) {
   track('discipline_simulator_rule_changed', {
     rule,
     enabled: rule === 'includeMaeStopouts' ? includeMaeStopouts.value : enabled[key],
-    limit: limits[stopChange ? stopLimitKey.value : rule] ?? null,
+    // Tag names are the trader's own words, so only the rule is sent.
+    limit: rule === 'skipTag' ? null : limits[stopChange ? stopLimitKey.value : rule] ?? null,
     ...(stopChange ? { mode: stopCapMode.value } : {}),
     include_mae_stopouts: includeMaeStopouts.value,
     active_rules_count: activeCount.value
@@ -799,7 +858,12 @@ const params = computed(() => {
     excludeOneOffTickers: enabled.excludeOneOffTickers,
     maxTradesPerDay: enabled.maxTradesPerDay ? limits.maxTradesPerDay : 0,
     skipSameSymbolAfterLoss: enabled.skipSameSymbolAfterLoss,
-    lockInBigWinMultiplier: enabled.lockInBigWinMultiplier ? limits.lockInBigWinMultiplier : 0
+    lockInBigWinMultiplier: enabled.lockInBigWinMultiplier ? limits.lockInBigWinMultiplier : 0,
+    entryCutoffMinute: enabled.entryCutoffMinute ? limits.entryCutoffMinute : 0,
+    skipTag: enabled.skipTag ? limits.skipTag : null,
+    skipBrokenPlaybook: Boolean(enabled.skipBrokenPlaybook),
+    skipWorstSymbol: Boolean(enabled.skipWorstSymbol),
+    skipWorstHour: Boolean(enabled.skipWorstHour)
   }
 })
 
@@ -864,6 +928,16 @@ watch(data, payload => {
   })
 }, { once: true })
 watch(params, load, { immediate: true })
+// Fill in, or move off, a cutoff time or tag that the new range does not offer.
+watch(data, payload => {
+  const rules = payload?.individual_rules
+  for (const [key, result, choices] of [
+    ['entryCutoffMinute', rules?.entry_cutoff, rules?.entry_cutoff?.values],
+    ['skipTag', rules?.skip_tag, rules?.skip_tag?.options?.map(option => option.tag)]
+  ]) {
+    if (result && !choices.includes(limits[key])) limits[key] = result.enabled_value
+  }
+})
 
 const { formatCurrency, formatSignedCurrency } = useCurrencyFormatter()
 const money = value => formatCurrency(value, { currency: currency.value })
@@ -873,6 +947,11 @@ const optionLabel = (rule, value) => {
   if (rule.key === 'stopCapMultiplier' && data.value?.ready && data.value?.summary?.median_loss > 0) {
     const cap = Math.round(value * data.value.summary.median_loss * 100) / 100
     return `${value}× (${money(cap)})`
+  }
+  if (rule.key === 'entryCutoffMinute') return clockLabel(value)
+  if (rule.key === 'skipTag') {
+    const option = data.value?.individual_rules?.skip_tag?.options?.find(item => item.tag === value)
+    return option ? `#${value} · ${counted(option.trade_count, 'trade')} · ${signed(option.delta_pnl)}` : `#${value}`
   }
   if (rule.key === 'lockInBigWinMultiplier') {
     const win = data.value?.individual_rules?.lock_in_big_wins
@@ -937,7 +1016,13 @@ const planSettings = computed(() => {
     excludeOneOffTickers: r.exclude_one_off_tickers,
     maxTradesPerDay: r.max_trades_per_day,
     skipSameSymbolAfterLoss: r.skip_same_symbol_after_loss,
-    lockInBigWinMultiplier: r.lock_in_big_win_multiplier
+    lockInBigWinMultiplier: r.lock_in_big_win_multiplier,
+    // The plan search leaves these out, so applying a plan turns them off.
+    entryCutoffMinute: r.entry_cutoff_minute || 0,
+    skipTag: r.skip_tag ?? null,
+    skipBrokenPlaybook: Boolean(r.skip_broken_playbook),
+    skipWorstSymbol: Boolean(r.skip_worst_symbol),
+    skipWorstHour: Boolean(r.skip_worst_hour)
   }
 })
 const planHasStop = computed(() => Boolean(planSettings.value.stopCapMultiplier || planSettings.value.stopCapPercent))
@@ -1044,17 +1129,27 @@ const impacts = computed(() => {
       setting = 'Until another trade closes flat or green'
     } else if (rule.key === 'lockInBigWinMultiplier') {
       setting = optionLabel(rule, result.enabled_value)
+    } else if (rule.key === 'skipBrokenPlaybook') {
+      setting = `${result.broken_trades} of ${counted(result.reviewed_trades, 'reviewed trade')}`
+    } else if (rule.key === 'skipWorstSymbol') {
+      setting = `${result.symbol} · ${counted(result.trade_count, 'trade')}`
+    } else if (rule.key === 'skipWorstHour') {
+      setting = `${hourLabel(result.hour)} · ${counted(result.trade_count, 'trade')}`
     }
-    rows.push({ key: rule.key, label: rule.label, setting, delta: result.delta_pnl, impactNote })
+    rows.push({ key: rule.key, label: rule.label, setting, delta: result.delta_pnl, impactNote, hindsight: Boolean(rule.hindsight) })
   }
   return rows.sort((a, b) => b.delta - a.delta)
 })
 
-// Keep switches in place while their standalone results change.
-const ruleRows = computed(() => visibleControls.value.map(rule => ({
-  rule, impact: impacts.value.find(item => item.key === rule.key)
-})))
-const bestNonStop = computed(() => impacts.value.find(item => item.key !== 'stopCapMultiplier' && item.delta > 0))
+// Keep switches in place while their standalone results change. A rule the
+// history gives nothing to act on stays hidden unless it is switched on.
+const ruleRows = computed(() => visibleControls.value
+  .map(rule => ({ rule, impact: impacts.value.find(item => item.key === rule.key) }))
+  .filter(({ rule, impact }) => !rule.optional || impact || enabled[rule.key]))
+// A hindsight pick always looks like a gain, so it never counts as the top rule.
+const topImpact = computed(() => impacts.value.find(item => !item.hindsight && item.delta > 0))
+const hindsightRules = computed(() => controls.filter(rule => rule.hindsight && enabled[rule.key]).map(rule => rule.label))
+const bestNonStop = computed(() => impacts.value.find(item => item.key !== 'stopCapMultiplier' && !item.hindsight && item.delta > 0))
 const capLabel = point => point.percent != null ? positionLabel(point.percent) : `${point.multiplier}× (${money(point.cap_amount)})`
 const stopFinding = computed(() => {
   const best = stopSweep.value.optimal_stop
