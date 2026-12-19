@@ -160,7 +160,7 @@ const brokerParsers = {
       'Quantity', 'Qty', 'Shares', 'No. of shares', 'Size', 'Volume', 'Amount',
       'Fill Qty', 'Filled Qty', 'Filled quantity', 'Quantity filled',
       'Closing Quantity', 'original_position_size', 'Lots', 'Fill Size',
-      'Fill Quantity', 'Filled Quantity', 'Exec Qty', 'Executed Qty',
+      'Fill Quantity', 'Filled Quantity', 'Qty Filled', 'Exec Qty', 'Executed Qty',
       'quantity_fp', 'Filled'
     ]).value));
 

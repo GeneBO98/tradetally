@@ -7,6 +7,7 @@ const { applyTradeGrouping } = require('./grouping');
 const { parseFirstradeTransactions } = require('./parsers/firstrade');
 const { parseGenericTransactions } = require('./parsers/generic');
 const { hasDeltaOrderHistoryHeaders, parseDeltaOrderHistory } = require('./parsers/delta');
+const { hasHyperliquidFillHeaders, parseHyperliquidFills } = require('./parsers/hyperliquid');
 const { parseIBKRTransactions } = require('./parsers/ibkr');
 const { parseLightspeedTransactions } = require('./parsers/lightspeed');
 const { parseMetaTrader5History } = require('./parsers/metatrader');
@@ -15,7 +16,7 @@ const { parseQuestradeTransactions } = require('./parsers/questrade');
 const { parseSchwabTrades } = require('./parsers/schwab');
 const { decodeSierraChartActivityData, hasSierraChartExportPriceScale, isSierraChartBinary, parseSierraChartTransactions } = require('./parsers/sierraChart');
 const { parseTastytradeTransactions } = require('./parsers/tastytrade');
-const { parseThinkorswimTransactions } = require('./parsers/thinkorswim');
+const { parseThinkorswimTransactions, extractTosTradeHistoryLegGroups } = require('./parsers/thinkorswim');
 const { parseTradeStationTransactions } = require('./parsers/tradestation');
 const { parseTradervueCompletedTrades } = require('./parsers/tradervue');
 const { hasTradingViewOrderHistoryHeaders, parseTradingViewTransactions, parseTradingViewPaperTrades } = require('./parsers/tradingview');
@@ -281,6 +282,18 @@ async function parseCSVForBroker(fileBuffer, broker = 'generic', context = {}) {
       const result = await parseDeltaOrderHistory(csvString, { ...context, diagnostics });
       return wrapResultWithDiagnostics(result, diagnostics, [], userTimezone);
     }
+    if (hasHyperliquidFillHeaders(firstHeaders)) {
+      // Hyperliquid fills are self-describing (coin, px/price, sz/size,
+      // closedPnl). Route them here whichever broker was picked; users often
+      // choose TradingView because they chart there.
+      if (!['generic', 'auto', 'hyperliquid'].includes(broker)) {
+        diagnostics.warnings.push(`Selected broker was ${broker}, but the CSV headers match Hyperliquid fills. TradeTally used the Hyperliquid parser for this import.`);
+      }
+      diagnostics.detectedBroker = 'hyperliquid';
+      diagnostics.headerAnalysis.recognizedAs = 'hyperliquid';
+      const result = await parseHyperliquidFills(csvString, { ...context, diagnostics });
+      return wrapResultWithDiagnostics(result, diagnostics, [], userTimezone);
+    }
     if (['projectx', 'tradingview'].includes(broker) && hasProjectXOrderHistoryHeaders(firstHeaders)) {
       if (broker === 'tradingview') {
         const warning = 'Selected broker was TradingView, but the CSV headers match ProjectX order history. TradeTally used the ProjectX parser for this import.';
@@ -544,6 +557,13 @@ async function parseCSVForBroker(fileBuffer, broker = 'generic', context = {}) {
           console.log(`[ACCOUNT] Found thinkorswim account number in header: ${tosAccountNumber}`);
           break;
         }
+      }
+
+      // Spread rows in the Cash Balance section only carry a net price. Keep the
+      // per-leg fills from Account Trade History so they can be split into legs.
+      context.tosTradeHistoryLegGroups = extractTosTradeHistoryLegGroups(lines);
+      if (context.tosTradeHistoryLegGroups.length > 0) {
+        console.log(`[TOS] Found ${context.tosTradeHistoryLegGroups.length} fills in Account Trade History`);
       }
 
       // Store the account number in context for use during parsing

@@ -5,6 +5,43 @@ const { buildGenericValidationReason } = require('../diagnostics');
 const { normalizePositionQuantity, addQuantity, parseQuantity, parseDate, parseDateTime, getExecutionTimeBounds, parseSide, parseInstrumentData, parseNumeric } = require('../shared');
 
 
+const ISIN_PATTERN = /^[A-Z]{2}[A-Z0-9]{9}\d$/;
+
+// Brokers such as Trading 212 list an ISIN for every security. A ticker like
+// "HNX3" looks like a futures contract (HN, November, 2023), but a row with an
+// ISIN is a listed security, so an unrecognized "future" there is really a stock.
+function recordHasIsin(record) {
+  for (const [key, value] of Object.entries(record || {})) {
+    if (String(key).trim().toLowerCase() === 'isin' && ISIN_PATTERN.test(String(value || '').trim().toUpperCase())) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function resolveGenericInstrumentData(symbol, securitySymbols) {
+  const instrumentData = parseInstrumentData(symbol);
+  if (
+    instrumentData.instrumentType === 'future' &&
+    !(instrumentData.pointValue > 0) &&
+    securitySymbols.has(String(symbol || '').toUpperCase())
+  ) {
+    return { instrumentType: 'stock' };
+  }
+  return instrumentData;
+}
+
+const UNFILLED_ORDER_STATUSES = new Set(['CANCELLED', 'CANCELED', 'REJECTED', 'EXPIRED', 'WORKING', 'PENDING', 'OPEN', 'FAILED']);
+
+function getUnfilledOrderStatus(record) {
+  for (const [key, value] of Object.entries(record || {})) {
+    if (!/^(order\s*)?status$/i.test(String(key).trim())) continue;
+    const status = String(value || '').trim().toUpperCase();
+    if (UNFILLED_ORDER_STATUSES.has(status)) return status;
+  }
+  return null;
+}
+
 function hasClockTime(value) {
   return /(?:^|[^\d])\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:[^\d]|$)/.test(String(value || ''));
 }
@@ -63,6 +100,7 @@ async function parseGenericTransactions(records, existingPositions = {}, customM
   const completedTrades = [];
   const lastTradeEndTime = {}; // Track last trade end time for each symbol
   const diagnostics = context.diagnostics;
+  const securitySymbols = new Set();
 
   // First, parse all records into transactions
   let rowIndex = 0;
@@ -125,6 +163,18 @@ async function parseGenericTransactions(records, existingPositions = {}, customM
         normalizePositionQuantity(trade.quantity) > 0
       );
 
+      // Order exports list cancelled and working orders next to fills. An
+      // unfilled order is expected noise, not a broken row.
+      const orderStatus = getUnfilledOrderStatus(record);
+      if (!hasGenericTransactionFields && orderStatus) {
+        if (diagnostics) {
+          diagnostics.skippedRows++;
+          diagnostics.expected_skipped_rows = (diagnostics.expected_skipped_rows || 0) + 1;
+          diagnostics.skippedReasons.push({ row: rowIndex, reason: `Order not filled (status: ${orderStatus})` });
+        }
+        continue;
+      }
+
       if (!hasGenericTransactionFields) {
         if (diagnostics) {
           diagnostics.invalidRows++;
@@ -180,7 +230,8 @@ async function parseGenericTransactions(records, existingPositions = {}, customM
           ? extractAccountFromRecord(record, context.accountColumnName)
           : null;
 
-      const instrumentData = parseInstrumentData(trade.symbol);
+      if (recordHasIsin(record)) securitySymbols.add(trade.symbol.toUpperCase());
+      const instrumentData = resolveGenericInstrumentData(trade.symbol, securitySymbols);
       if (instrumentData.instrumentType === 'future' && !(instrumentData.pointValue > 0)) {
         throw new Error(`Unknown futures point value for ${trade.symbol}. Supply the contract multiplier or contact support before importing.`);
       }
@@ -230,7 +281,7 @@ async function parseGenericTransactions(records, existingPositions = {}, customM
 
     // Apply contract values to gross P&L while prices stay quoted per unit.
     // Futures use their point value and options normally represent 100 shares.
-    const symbolInstrumentData = parseInstrumentData(symbol);
+    const symbolInstrumentData = resolveGenericInstrumentData(symbol, securitySymbols);
     const contractMultiplier = symbolInstrumentData.instrumentType === 'future'
       ? (symbolInstrumentData.pointValue || 1)
       : symbolInstrumentData.instrumentType === 'option'
@@ -505,6 +556,14 @@ async function parseGenericTransactions(records, existingPositions = {}, customM
   }
 
   console.log(`\n[SUCCESS] Created ${completedTrades.length} trades from ${transactions.length} transactions`);
+  // Tell later instrument normalization not to promote ISIN-identified
+  // securities to futures. Non-enumerable so it never reaches the database.
+  for (const trade of completedTrades) {
+    if (trade?.symbol && securitySymbols.has(String(trade.symbol).toUpperCase())) {
+      Object.defineProperty(trade, 'securityIdentifiedByIsin', { value: true, enumerable: false });
+    }
+  }
+
   return completedTrades;
 }
 

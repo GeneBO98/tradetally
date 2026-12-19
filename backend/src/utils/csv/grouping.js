@@ -448,7 +448,10 @@ function normalizeParsedTradeInstrumentData(trade) {
   // Only promote a stock to futures when we have the fields the DB requires
   // (contract_month, contract_year, underlying_asset). Promoting without them
   // would violate the check_futures_fields constraint and fail the import.
+  // Rows the generic parser identified by ISIN are listed securities, even
+  // when the ticker looks like a contract (Trading 212's "HNX3").
   const canPromoteToFuture = parsed.instrumentType === 'future' &&
+    !trade.securityIdentifiedByIsin &&
     parsed.underlyingAsset && parsed.contractMonth != null && parsed.contractYear != null;
   const canPromote = parsed.instrumentType === 'option' || canPromoteToFuture;
 
