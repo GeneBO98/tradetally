@@ -14,7 +14,8 @@ const fs = require('fs').promises;
 const { verifyJwtToken, TOKEN_PURPOSES } = require('../middleware/auth');
 const User = require('../models/User');
 const { isTokenSessionValid } = require('../middleware/auth');
-const { getUserTimezone, getDateInTimezone } = require('../utils/timezone');
+const { getDateInTimezone } = require('../utils/timezone');
+const { tradeDaySql, getReportTimezone } = require('../utils/tradeDay');
 const { fxUsd } = require('../utils/tradeFx');
 
 
@@ -982,8 +983,10 @@ const getSessionSummary = async (req, res) => {
         return res.status(400).json({ error: 'Invalid date format. Use a valid YYYY-MM-DD calendar date' });
       }
     }
+    // The session's trades are the ones that closed on this day in the
+    // user's timezone, the day the Dashboard and Calendar show them on.
+    const tz = await getReportTimezone(userId);
     if (!sessionDate) {
-      const tz = await getUserTimezone(userId);
       sessionDate = getDateInTimezone(new Date(), tz, false) || new Date().toISOString().slice(0, 10);
     }
 
@@ -998,13 +1001,13 @@ const getSessionSummary = async (req, res) => {
             ${fxUsd('pnl', 't')} AS pnl
           FROM trades t
           WHERE t.user_id = $1
-            AND t.trade_date = $2::date
+            AND ${tradeDaySql('t', '$3')} = $2::date
             AND t.exit_price IS NOT NULL
             AND t.pnl IS NOT NULL
             AND NOT COALESCE('sample' = ANY(t.tags), false)
           ORDER BY COALESCE(t.exit_time, t.entry_time) ASC, t.id ASC
         `,
-        [userId, sessionDate]
+        [userId, sessionDate, tz]
       ),
       db.query(
         `

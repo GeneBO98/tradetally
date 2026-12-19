@@ -1,8 +1,10 @@
 const db = require('../config/database');
 const { fxUsd } = require('../utils/tradeFx');
 const { getUserTimezone } = require('../utils/timezone');
+const { tradeDaySql } = require('../utils/tradeDay');
 
-const SCHEMA_VERSION = 3;
+// 4: trades belong to the year/month of their local exit day.
+const SCHEMA_VERSION = 4;
 // Incomplete imports may have an exit price without a realized result.
 const closedTradeSql = 'exit_price IS NOT NULL AND pnl IS NOT NULL';
 // Banner eligibility: a recap needs a real trading year behind it.
@@ -30,6 +32,15 @@ function sanitizeTimezone(tz) {
   } catch {
     return 'UTC';
   }
+}
+
+// Year Wrapped puts each trade in the year and month of its final exit day in
+// the user's timezone (utils/tradeDay), the day the Dashboard and Calendar show
+// it on. The zone is validated by sanitizeTimezone and quoted as a literal so
+// the many [userId, year] queries below keep their parameter lists.
+function tradeDayExpr(timezone) {
+  const tz = sanitizeTimezone(timezone).replace(/'/g, "''");
+  return tradeDaySql('', `'${tz}'`);
 }
 
 function buildBreakevenPredicate(config) {
@@ -213,7 +224,7 @@ class YearWrappedService {
             SELECT COUNT(*)
             FROM trades t
             WHERE t.user_id = u.id
-              AND EXTRACT(YEAR FROM t.trade_date) = $2
+              AND EXTRACT(YEAR FROM ${tradeDayExpr(timezone)}) = $2
               AND t.exit_price IS NOT NULL
               AND t.pnl IS NOT NULL
               AND (t.broker = 'Sample' AND 'sample' = ANY(t.tags)) IS NOT TRUE
@@ -277,9 +288,10 @@ class YearWrappedService {
   /**
    * List years where the user has closed trades (newest first)
    */
-  static async getAvailableYears(userId) {
+  static async getAvailableYears(userId, timezone = null) {
+    const day = tradeDayExpr(timezone || await getUserTimezone(userId));
     const result = await db.query(`
-      SELECT DISTINCT EXTRACT(YEAR FROM trade_date)::int AS year
+      SELECT DISTINCT EXTRACT(YEAR FROM ${day})::int AS year
       FROM trades
       WHERE user_id = $1
         AND ${closedTradeSql}
@@ -350,11 +362,11 @@ class YearWrappedService {
     console.log(`[YEAR_WRAPPED] Generating wrapped for user ${userId}, year ${year}`);
 
     const { getBreakevenToleranceConfig } = require('../utils/breakeven');
-    const [breakevenConfig, timezone, availableYears] = await Promise.all([
+    const [breakevenConfig, timezone] = await Promise.all([
       getBreakevenToleranceConfig(userId),
-      getUserTimezone(userId),
-      this.getAvailableYears(userId)
+      getUserTimezone(userId)
     ]);
+    const availableYears = await this.getAvailableYears(userId, timezone);
     const be = buildBreakevenPredicate(breakevenConfig);
 
     const [
@@ -368,15 +380,15 @@ class YearWrappedService {
       breakdown,
       journalAndDiscipline
     ] = await Promise.all([
-      this.getCoreMetrics(userId, year, be),
-      this.getTopTrades(userId, year),
-      this.getTopSymbol(userId, year, be),
+      this.getCoreMetrics(userId, year, be, timezone),
+      this.getTopTrades(userId, year, timezone),
+      this.getTopSymbol(userId, year, be, timezone),
       this.getTradingPatterns(userId, year, timezone),
       this.getStreaks(userId, year, be),
-      this.getYearOverYearComparison(userId, year, be),
-      this.getMonthlyBreakdown(userId, year, be),
-      this.getBreakdownMetrics(userId, year, be),
-      this.getJournalAndDiscipline(userId, year)
+      this.getYearOverYearComparison(userId, year, be, timezone),
+      this.getMonthlyBreakdown(userId, year, be, timezone),
+      this.getBreakdownMetrics(userId, year, be, timezone),
+      this.getJournalAndDiscipline(userId, year, timezone)
     ]);
 
     return {
@@ -438,7 +450,8 @@ class YearWrappedService {
   /**
    * Get core trading metrics for the year
    */
-  static async getCoreMetrics(userId, year, precomputedBe = null) {
+  static async getCoreMetrics(userId, year, precomputedBe = null, timezone = 'UTC') {
+    const day = tradeDayExpr(timezone);
     let be = precomputedBe;
     if (!be) {
       const { getBreakevenToleranceConfig } = require('../utils/breakeven');
@@ -476,19 +489,19 @@ class YearWrappedService {
           AVG(r_value) FILTER (WHERE r_value IS NOT NULL) as avg_r,
           MAX(r_value) FILTER (WHERE r_value IS NOT NULL) as best_r,
           COUNT(DISTINCT symbol) as unique_symbols,
-          COUNT(DISTINCT trade_date) as trading_days
+          COUNT(DISTINCT ${day}) as trading_days
         FROM trades
         WHERE user_id = $1
-          AND EXTRACT(YEAR FROM trade_date) = $2
+          AND EXTRACT(YEAR FROM ${day}) = $2
           AND ${closedTradeSql}
       `, [userId, year]),
       db.query(`
         SELECT ${usdPnl} as usd_pnl
         FROM trades
         WHERE user_id = $1
-          AND EXTRACT(YEAR FROM trade_date) = $2
+          AND EXTRACT(YEAR FROM ${day}) = $2
           AND ${closedTradeSql}
-        ORDER BY COALESCE(exit_time, trade_date::timestamp) ASC, id ASC
+        ORDER BY ${day} ASC, exit_time ASC NULLS LAST, id ASC
       `, [userId, year])
     ]);
 
@@ -542,7 +555,8 @@ class YearWrappedService {
   /**
    * Get best and worst trades of the year (FX-normalized to USD), plus best R-multiple trade
    */
-  static async getTopTrades(userId, year) {
+  static async getTopTrades(userId, year, timezone = 'UTC') {
+    const day = tradeDayExpr(timezone);
     const usdPnl = fxUsd('pnl', '');
 
     const result = await db.query(`
@@ -562,7 +576,7 @@ class YearWrappedService {
           ROW_NUMBER() OVER (ORDER BY r_value DESC NULLS LAST) as best_r_rank
         FROM trades
         WHERE user_id = $1
-          AND EXTRACT(YEAR FROM trade_date) = $2
+          AND EXTRACT(YEAR FROM ${day}) = $2
           AND ${closedTradeSql}
       )
       SELECT * FROM ranked_trades
@@ -603,7 +617,8 @@ class YearWrappedService {
   /**
    * Get the top symbol by total P&L
    */
-  static async getTopSymbol(userId, year, precomputedBe = null) {
+  static async getTopSymbol(userId, year, precomputedBe = null, timezone = 'UTC') {
+    const day = tradeDayExpr(timezone);
     let be = precomputedBe;
     if (!be) {
       const { getBreakevenToleranceConfig } = require('../utils/breakeven');
@@ -622,7 +637,7 @@ class YearWrappedService {
         END as win_rate
       FROM trades
       WHERE user_id = $1
-        AND EXTRACT(YEAR FROM trade_date) = $2
+        AND EXTRACT(YEAR FROM ${day}) = $2
         AND ${closedTradeSql}
       GROUP BY symbol
       ORDER BY total_pnl DESC
@@ -646,7 +661,8 @@ class YearWrappedService {
   /**
    * Get Long vs Short and Instrument Type breakdowns
    */
-  static async getBreakdownMetrics(userId, year, precomputedBe = null) {
+  static async getBreakdownMetrics(userId, year, precomputedBe = null, timezone = 'UTC') {
+    const day = tradeDayExpr(timezone);
     let be = precomputedBe;
     if (!be) {
       const { getBreakevenToleranceConfig } = require('../utils/breakeven');
@@ -668,7 +684,7 @@ class YearWrappedService {
           END as win_rate
         FROM trades
         WHERE user_id = $1
-          AND EXTRACT(YEAR FROM trade_date) = $2
+          AND EXTRACT(YEAR FROM ${day}) = $2
           AND ${closedTradeSql}
         GROUP BY LOWER(COALESCE(side, 'long'))
       `, [userId, year]),
@@ -684,7 +700,7 @@ class YearWrappedService {
           END as win_rate
         FROM trades
         WHERE user_id = $1
-          AND EXTRACT(YEAR FROM trade_date) = $2
+          AND EXTRACT(YEAR FROM ${day}) = $2
           AND ${closedTradeSql}
         GROUP BY LOWER(COALESCE(instrument_type, 'stock'))
         ORDER BY trade_count DESC
@@ -729,7 +745,8 @@ class YearWrappedService {
   /**
    * Get journaling, setup quality grades, and gamification achievements for the year
    */
-  static async getJournalAndDiscipline(userId, year) {
+  static async getJournalAndDiscipline(userId, year, timezone = 'UTC') {
+    const day = tradeDayExpr(timezone);
     const [diaryResult, gradeResult, achievementResult] = await Promise.all([
       db.query(`
         SELECT
@@ -748,7 +765,7 @@ class YearWrappedService {
           COUNT(*) as trade_count
         FROM trades
         WHERE user_id = $1
-          AND EXTRACT(YEAR FROM trade_date) = $2
+          AND EXTRACT(YEAR FROM ${day}) = $2
           AND ${closedTradeSql}
           AND quality_grade IS NOT NULL
           AND quality_grade != ''
@@ -802,6 +819,7 @@ class YearWrappedService {
    * Get trading patterns (day of week, time of day in user's timezone, strategy, setup, hold time)
    */
   static async getTradingPatterns(userId, year, timezone = 'UTC') {
+    const day = tradeDayExpr(timezone);
     const safeTz = sanitizeTimezone(timezone);
     const usdPnl = fxUsd('pnl', '');
 
@@ -809,12 +827,12 @@ class YearWrappedService {
       // Most traded day of week
       db.query(`
         SELECT
-          EXTRACT(DOW FROM trade_date) as day_of_week,
+          EXTRACT(DOW FROM ${day}) as day_of_week,
           COUNT(*) as trade_count,
           COALESCE(SUM(${usdPnl}), 0) as total_pnl
         FROM trades
         WHERE user_id = $1
-          AND EXTRACT(YEAR FROM trade_date) = $2
+          AND EXTRACT(YEAR FROM ${day}) = $2
           AND ${closedTradeSql}
         GROUP BY day_of_week
         ORDER BY trade_count DESC
@@ -823,12 +841,12 @@ class YearWrappedService {
       // Most profitable day of week
       db.query(`
         SELECT
-          EXTRACT(DOW FROM trade_date) as day_of_week,
+          EXTRACT(DOW FROM ${day}) as day_of_week,
           COUNT(*) as trade_count,
           COALESCE(SUM(${usdPnl}), 0) as total_pnl
         FROM trades
         WHERE user_id = $1
-          AND EXTRACT(YEAR FROM trade_date) = $2
+          AND EXTRACT(YEAR FROM ${day}) = $2
           AND ${closedTradeSql}
         GROUP BY day_of_week
         ORDER BY total_pnl DESC
@@ -841,7 +859,7 @@ class YearWrappedService {
           COUNT(*) as trade_count
         FROM trades
         WHERE user_id = $1
-          AND EXTRACT(YEAR FROM trade_date) = $2
+          AND EXTRACT(YEAR FROM ${day}) = $2
           AND ${closedTradeSql}
           AND entry_time IS NOT NULL
         GROUP BY hour
@@ -856,7 +874,7 @@ class YearWrappedService {
           COALESCE(SUM(${usdPnl}), 0) as total_pnl
         FROM trades
         WHERE user_id = $1
-          AND EXTRACT(YEAR FROM trade_date) = $2
+          AND EXTRACT(YEAR FROM ${day}) = $2
           AND ${closedTradeSql}
           AND strategy IS NOT NULL
           AND strategy != ''
@@ -872,7 +890,7 @@ class YearWrappedService {
           COALESCE(SUM(${usdPnl}), 0) as total_pnl
         FROM trades
         WHERE user_id = $1
-          AND EXTRACT(YEAR FROM trade_date) = $2
+          AND EXTRACT(YEAR FROM ${day}) = $2
           AND ${closedTradeSql}
           AND setup IS NOT NULL
           AND setup != ''
@@ -886,7 +904,7 @@ class YearWrappedService {
           AVG(EXTRACT(EPOCH FROM (exit_time - entry_time)) / 3600) as avg_hold_hours
         FROM trades
         WHERE user_id = $1
-          AND EXTRACT(YEAR FROM trade_date) = $2
+          AND EXTRACT(YEAR FROM ${day}) = $2
           AND ${closedTradeSql}
           AND entry_time IS NOT NULL
           AND exit_time IS NOT NULL
@@ -1199,7 +1217,8 @@ class YearWrappedService {
   /**
    * Get year-over-year comparison
    */
-  static async getYearOverYearComparison(userId, year, precomputedBe = null) {
+  static async getYearOverYearComparison(userId, year, precomputedBe = null, timezone = 'UTC') {
+    const day = tradeDayExpr(timezone);
     const prevYear = year - 1;
     let be = precomputedBe;
     if (!be) {
@@ -1209,7 +1228,7 @@ class YearWrappedService {
 
     const result = await db.query(`
       SELECT
-        EXTRACT(YEAR FROM trade_date) as year,
+        EXTRACT(YEAR FROM ${day}) as year,
         COUNT(*) as total_trades,
         COALESCE(SUM(${fxUsd('pnl', '')}), 0) as total_pnl,
         CASE WHEN COUNT(*) > 0
@@ -1218,7 +1237,7 @@ class YearWrappedService {
         END as win_rate
       FROM trades
       WHERE user_id = $1
-        AND EXTRACT(YEAR FROM trade_date) IN ($2, $3)
+        AND EXTRACT(YEAR FROM ${day}) IN ($2, $3)
         AND ${closedTradeSql}
       GROUP BY year
       ORDER BY year
@@ -1272,7 +1291,8 @@ class YearWrappedService {
   /**
    * Get monthly breakdown for the year
    */
-  static async getMonthlyBreakdown(userId, year, precomputedBe = null) {
+  static async getMonthlyBreakdown(userId, year, precomputedBe = null, timezone = 'UTC') {
+    const day = tradeDayExpr(timezone);
     let be = precomputedBe;
     if (!be) {
       const { getBreakevenToleranceConfig } = require('../utils/breakeven');
@@ -1281,7 +1301,7 @@ class YearWrappedService {
 
     const result = await db.query(`
       SELECT
-        EXTRACT(MONTH FROM trade_date) as month,
+        EXTRACT(MONTH FROM ${day}) as month,
         COUNT(*) as total_trades,
         COUNT(*) FILTER (WHERE ${be.isNot} AND pnl > 0) as wins,
         COUNT(*) FILTER (WHERE ${be.isNot} AND pnl < 0) as losses,
@@ -1295,7 +1315,7 @@ class YearWrappedService {
         END as win_rate
       FROM trades
       WHERE user_id = $1
-        AND EXTRACT(YEAR FROM trade_date) = $2
+        AND EXTRACT(YEAR FROM ${day}) = $2
         AND ${closedTradeSql}
       GROUP BY month
       ORDER BY month

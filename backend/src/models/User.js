@@ -164,6 +164,13 @@ class User {
     const result = await db.query(query, values);
     if (updates.timezone !== undefined) {
       invalidateUserTimezoneCache(id);
+      // Every day-grouped report (Dashboard, Calendar, Performance) buckets
+      // trades by local exit day, so cached results are stale now.
+      try {
+        await require('../services/analyticsCache').invalidate(id);
+      } catch (error) {
+        console.warn(`Could not invalidate analytics cache after timezone change for user ${id}:`, error.message);
+      }
     }
     return result.rows[0];
   }

@@ -3198,7 +3198,9 @@ class Trade {
 
     const timezone = (await getUserTimezone(userId)) || 'UTC';
     params.push(timezone);
-    const close_day = `COALESCE((exit_time AT TIME ZONE $${params.length})::date, trade_date)`;
+    const close_day = require('../utils/tradeDay').tradeDaySql('', `$${params.length}`);
+    // Grouped mode reads position_trades, whose trade_date column is the
+    // position's last local exit day (MAX(close_day)), not the entry date.
     const month_day = groupByPosition ? 'trade_date' : close_day;
     const whereBody = `
         WHERE user_id = $1

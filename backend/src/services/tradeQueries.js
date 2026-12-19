@@ -14,6 +14,8 @@ const { realTradeSql } = require('../utils/sampleDataSql');
 const db = require('../config/database');
 const Trade = require('../models/Trade');
 const { getUserTimezone } = require('../utils/timezone');
+const { tradeDaySql, getReportTimezone } = require('../utils/tradeDay');
+const { reportingAccountSql } = require('../utils/reportingAccounts');
 const { buildTradeDateRangeClause } = require('../utils/tradeDateFilter');
 const { buildExecutionDailyPnlRows } = require('../utils/executionPnlByDate');
 const { fxUsd } = require('../utils/tradeFx');
@@ -154,15 +156,7 @@ class TradeQueries {
     // explicitly for history, but do not affect default lists, metrics, or
     // charts. Unmanaged/unsorted trades remain part of the default population.
     if (filters.includeArchived !== true) {
-      whereClause += ` AND NOT EXISTS (
-        SELECT 1
-        FROM user_accounts reporting_account
-        WHERE reporting_account.user_id = t.user_id
-          AND reporting_account.account_identifier IS NOT NULL
-          AND reporting_account.account_identifier != ''
-          AND reporting_account.account_identifier = t.account_identifier
-          AND reporting_account.include_in_reports = false
-      )`;
+      whereClause += ` AND ${reportingAccountSql('t')}`;
     }
 
     if (filters.excludeSample === true) {
@@ -206,7 +200,7 @@ class TradeQueries {
     if (report_timezone && dateRange.clause) {
       // Trade search matches either endpoint. Completed-position statistics
       // belong to the local final exit day, including overnight positions.
-      const day = `COALESCE((t.exit_time AT TIME ZONE $${paramCount++})::date, t.trade_date)`;
+      const day = tradeDaySql('t', `$${paramCount++}`);
       values.push(report_timezone);
       if (filters.startDate) {
         whereClause += ` AND ${day} >= $${paramCount++}::date`;
@@ -531,7 +525,7 @@ class TradeQueries {
 
   // Prepare the row query separately so dashboard queries can run in parallel
   // and the yearly report can reuse the exact same attribution and FX logic.
-  static async prepareDailyQuery(userId, filters, userTimezone, groupByPosition, dollarRisk, breakevenConfig) {
+  static async prepareDailyQuery(userId, filters, userTimezone, groupByPosition, dollarRisk, breakevenConfig, { bucket = null } = {}) {
     const { POSITION_GROUP_KEY } = require('../utils/positionGrouping');
     const derivedRValue = dollarRisk
       ? derivedRValueWithDollarFallbackSql('t', dollarRisk)
@@ -579,10 +573,10 @@ class TradeQueries {
       if (endParam) rangeConditions.push(`event_date <= TO_CHAR($${endParam}::date + 1, 'YYYY-MM-DD')`);
       const exitRangeConditions = [];
       if (startParam) {
-        exitRangeConditions.push(`COALESCE((t.exit_time AT TIME ZONE $${timezoneParam})::date, t.trade_date) >= $${startParam}::date`);
+        exitRangeConditions.push(`${tradeDaySql('t', `$${timezoneParam}`)} >= $${startParam}::date`);
       }
       if (endParam) {
-        exitRangeConditions.push(`COALESCE((t.exit_time AT TIME ZONE $${timezoneParam})::date, t.trade_date) <= $${endParam}::date`);
+        exitRangeConditions.push(`${tradeDaySql('t', `$${timezoneParam}`)} <= $${endParam}::date`);
       }
 
       dailyCandidateDateClause = ` AND (
@@ -642,47 +636,96 @@ class TradeQueries {
         {
           startDate: filters.startDate,
           endDate: filters.endDate,
-          groupByPosition
+          groupByPosition,
+          bucket
         }
       );
     };
+  }
+
+  // User settings that shape every analytics number. Shared by getAnalytics
+  // and getRealizedPnlSeries so the Dashboard and Reports > Performance can
+  // never resolve them differently.
+  static async _analyticsSettings(userId) {
+    const User = require('../models/User');
+    const { configFromSettings } = require('../utils/breakeven');
+    const settings = {
+      useMedian: false,
+      // Whole-trade win rate (issue #339): when the profile setting is on, the
+      // completed_trades CTE collapses multi-leg positions opened together into
+      // a single trade so the headline win rate / counts / profit factor are
+      // measured per position. Total P&L is unchanged.
+      groupByPosition: false,
+      breakevenConfig: { mode: 'ticks', default: 0, byUnderlying: {} },
+      // Dollar-based defaults are available as a fallback when a current stop
+      // cannot define positive risk. Valid stops remain trade-specific.
+      dollarRisk: null,
+      userTimezone: 'UTC'
+    };
+    try {
+      const userSettings = await User.getSettings(userId);
+      settings.useMedian = userSettings?.statistics_calculation === 'median';
+      settings.groupByPosition = userSettings?.analytics_position_grouping === true;
+      settings.breakevenConfig = configFromSettings(userSettings);
+      const stopLossDollars = parseFloat(userSettings?.default_stop_loss_dollars);
+      if (userSettings?.default_stop_loss_type === 'dollar' && isFinite(stopLossDollars) && stopLossDollars > 0) {
+        settings.dollarRisk = stopLossDollars;
+      }
+    } catch (error) {
+      console.warn('Could not fetch user settings for analytics, using default (average):', error.message);
+    }
+    settings.userTimezone = await getReportTimezone(userId);
+    return settings;
+  }
+
+  // The Dashboard's realized P&L series (partial exits included, each exit on
+  // its local day) rolled up by `bucket`. Reports > Performance charts read
+  // this so their totals and drawdown match the Dashboard tiles exactly.
+  static async getRealizedPnlSeries(userId, filters = {}, { bucket = null } = {}) {
+    const { groupByPosition, dollarRisk, breakevenConfig, userTimezone } = await this._analyticsSettings(userId);
+    const query = await this.prepareDailyQuery(
+      userId, filters, userTimezone, groupByPosition, dollarRisk, breakevenConfig, { bucket }
+    );
+    return query();
+  }
+
+  // Max drawdown over a realized series, peak starting at zero. Shared by the
+  // Dashboard tile and the Performance drawdown chart.
+  static drawdownSeries(rows) {
+    let peak = 0;
+    let peakR = 0;
+    let maxDrawdown = 0;
+    const series = rows.map((row) => {
+      peak = Math.max(peak, row.cumulative_pnl);
+      peakR = Math.max(peakR, row.cumulative_r_value);
+      const drawdown = row.cumulative_pnl - peak;
+      maxDrawdown = Math.min(maxDrawdown, drawdown);
+      return {
+        trade_date: row.trade_date,
+        daily_pnl: row.daily_pnl,
+        cumulative_pnl: row.cumulative_pnl,
+        running_max_pnl: peak,
+        drawdown,
+        r_trade_count: row.r_trade_count,
+        r_value_drawdown: row.cumulative_r_value - peakR
+      };
+    });
+    return { series, maxDrawdown };
   }
 
   static async getAnalytics(userId, filters = {}) {
     const analyticsStartedAt = Date.now();
     console.log('Getting analytics for user:', userId, 'with filters:', filters);
 
-    const User = require('../models/User');
-    const { configFromSettings, breakevenPredicate, groupedBreakevenPredicate } = require('../utils/breakeven');
+    const { breakevenPredicate, groupedBreakevenPredicate } = require('../utils/breakeven');
     const { POSITION_GROUP_KEY } = require('../utils/positionGrouping');
-    let useMedian = false;
-    let breakevenConfig = { mode: 'ticks', default: 0, byUnderlying: {} };
-    let userTimezone = 'UTC';
-    // Whole-trade win rate (issue #339): when the profile setting is on, the
-    // completed_trades CTE collapses multi-leg positions opened together into a
-    // single trade so the headline win rate / counts / profit factor are
-    // measured per position. Total P&L is unchanged.
-    let groupByPosition = false;
-    // Dollar-based defaults are available as a fallback when a current stop
-    // cannot define positive risk. Valid stops remain trade-specific.
-    let dollarRisk = null;
-    try {
-      const userSettings = await User.getSettings(userId);
-      useMedian = userSettings?.statistics_calculation === 'median';
-      groupByPosition = userSettings?.analytics_position_grouping === true;
-      breakevenConfig = configFromSettings(userSettings);
-      const stopLossDollars = parseFloat(userSettings?.default_stop_loss_dollars);
-      if (userSettings?.default_stop_loss_type === 'dollar' && isFinite(stopLossDollars) && stopLossDollars > 0) {
-        dollarRisk = stopLossDollars;
-      }
-    } catch (error) {
-      console.warn('Could not fetch user settings for analytics, using default (average):', error.message);
-    }
-    try {
-      userTimezone = (await getUserTimezone(userId)) || 'UTC';
-    } catch (error) {
-      console.warn('Could not fetch user timezone for daily analytics, using UTC:', error.message);
-    }
+    const {
+      useMedian,
+      groupByPosition,
+      breakevenConfig,
+      dollarRisk,
+      userTimezone
+    } = await this._analyticsSettings(userId);
 
     // Pass the config we just fetched into the WHERE builder so it doesn't
     // re-query user settings for the pnlType filter.
@@ -690,7 +733,7 @@ class TradeQueries {
       ...filters,
       breakevenToleranceConfig: breakevenConfig
     }, userTimezone);
-    const close_day = `COALESCE((t.exit_time AT TIME ZONE $${values.length + 1})::date, t.trade_date)`;
+    const close_day = tradeDaySql('t', `$${values.length + 1}`);
 
     // Breakeven predicates: one over the completed_trades CTE aliases
     // (trade_pnl / trade_costs), one over the raw columns used by the daily query.
@@ -1116,19 +1159,20 @@ class TradeQueries {
     const totalTrades = parseInt(analytics.total_trades) || 0;
     // Period totals include partial exits. Per-trade averages and win/loss
     // statistics describe only positions completed during the period.
-    let peak = 0;
-    let max_drawdown = 0;
+    const max_drawdown = this.drawdownSeries(dailyPnlRows).maxDrawdown;
     let totalGrossPnL = 0;
     for (const day of dailyPnlRows) {
-      peak = Math.max(peak, day.cumulative_pnl);
-      max_drawdown = Math.min(max_drawdown, day.cumulative_pnl - peak);
       totalGrossPnL += day.daily_gross_pnl;
     }
     const last_day = dailyPnlRows.at(-1);
     const totalNetPnL = last_day?.cumulative_pnl ?? 0;
     const totalCosts = totalGrossPnL - totalNetPnL;
     const closed_net = Number(analytics.total_pnl) || 0;
-    const avgNetPnL = totalTrades > 0 ? closed_net / totalTrades : 0;
+    // In median mode the Dashboard labels this "Median net avg", so it must be
+    // the median (the same avg_pnl Reports > Performance shows), not the mean.
+    const avgNetPnL = useMedian
+      ? (parseFloat(analytics.avg_pnl) || 0)
+      : (totalTrades > 0 ? closed_net / totalTrades : 0);
     const avgGrossPnL = totalTrades > 0 ? (closed_net + (Number(analytics.total_costs) || 0)) / totalTrades : 0;
 
     return {

@@ -114,3 +114,20 @@ describe('DetailedStats win/loss rows', () => {
     expect(pf.attributes('title')).toBe('No losing trades')
   })
 })
+
+describe('DetailedStats profit factor', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+  })
+
+  it('shows a no-loss profit factor as infinity, like the Dashboard', () => {
+    const wrapper = mountStats({ overview: { ...overview, profit_factor: '999.99' }, isFreeTier: true })
+    expect(wrapper.text()).toContain('∞')
+    expect(wrapper.text()).not.toContain('999.99')
+  })
+
+  it('shows a normal profit factor as a number', () => {
+    const wrapper = mountStats({ overview: { ...overview, profit_factor: '4.20' }, isFreeTier: true })
+    expect(wrapper.text()).toContain('4.2')
+  })
+})

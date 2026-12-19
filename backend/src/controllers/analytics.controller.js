@@ -20,6 +20,7 @@ const { sendV1NotImplemented } = require('../utils/apiResponse');
 const ensureString = require('../utils/ensureString');
 const { getUserTimezone, getDateInTimezone } = require('../utils/timezone');
 const { openTradesSql } = require('../utils/openLongTradesSql');
+const { getReportTimezone, tradeDaySql, weekStartOf, monthStartOf } = require('../utils/tradeDay');
 const { POSITION_GROUP_KEY, isPositionGroupingEnabled } = require('../utils/positionGrouping');
 const { convertForDisplay } = require('../utils/displayCurrency');
 const tradeMultiplierSql = require('../utils/tradeMultiplierSql');
@@ -354,11 +355,56 @@ function convertQueryToTradeFilters(query) {
 // of `AND ...` conditions referencing the trades table via alias `t`, with
 // placeholders starting at $2 ($1 is the user id at every call site). Any
 // query embedding the fragment MUST alias its trades table as `t`.
+//
+// Date ranges match the trade's final exit day in the user's timezone, the
+// same rule TradeQueries.getAnalytics (the Dashboard) applies, so a trade that
+// closes after midnight UTC lands in the same range on both pages.
 async function buildFilterConditions(query, userId) {
   const filters = convertQueryToTradeFilters(query);
-  const { whereClause, values } = await TradeQueries._buildWhereClause(userId, filters);
+  // The timezone only shapes the date-range predicate; skip the lookup when
+  // there is no range.
+  const timezone = (filters.startDate || filters.endDate) ? await getReportTimezone(userId) : null;
+  const { whereClause, values } = await TradeQueries._buildWhereClause(userId, filters, timezone);
   const filterConditions = whereClause.replace(/^WHERE t\.user_id = \$1/, '');
   return { filterConditions, params: values.slice(1) };
+}
+
+// The Dashboard's analytics (GET /trades/analytics) for the same filters.
+// Reports > Performance takes its headline numbers from here instead of a
+// second SQL path, so the two pages cannot disagree. Reuses a cached result
+// when the Dashboard already computed the same filter set.
+async function loadDashboardAnalytics(userId, query) {
+  const { restrictFiltersToTier } = require('../utils/tradeFilters');
+  const filters = await restrictFiltersToTier(userId, convertQueryToTradeFilters(query));
+  const cacheKey = TradeQueries.cacheKey(userId, filters);
+  const cached = cache.get(cacheKey);
+  if (cached) return cached;
+  return coalesceInFlight(`dashboard_analytics:${cacheKey}`, () => TradeQueries.getAnalytics(userId, filters));
+}
+
+// Overlays the Dashboard's headline numbers onto an /analytics/overview row.
+// Total P&L includes partial exits on still-open positions (realized per local
+// exit day); counts, win rate, averages and profit factor describe trades
+// completed in the range. Profit factor with no losing trades is 999.99, the
+// value the Dashboard has always returned.
+function applyDashboardHeadline(overview, summary) {
+  const num = (value) => Number(value) || 0;
+  overview.total_pnl = num(summary.totalNetPnL ?? summary.totalPnL);
+  overview.total_trades = parseInt(summary.totalTrades) || 0;
+  overview.winning_trades = parseInt(summary.winningTrades) || 0;
+  overview.losing_trades = parseInt(summary.losingTrades) || 0;
+  overview.breakeven_trades = parseInt(summary.breakevenTrades) || 0;
+  overview.avg_pnl = num(summary.avgPnL);
+  overview.avg_win = num(summary.avgWin);
+  overview.avg_loss = num(summary.avgLoss);
+  overview.best_trade = num(summary.bestTrade);
+  overview.worst_trade = num(summary.worstTrade);
+  overview.win_rate = num(summary.winRate).toFixed(2);
+  overview.win_rate_excluding_breakeven = num(summary.winRateExcludingBreakeven).toFixed(2);
+  overview.profit_factor = num(summary.profitFactor).toFixed(2);
+  overview.total_r_value = num(summary.totalRValue);
+  overview.max_drawdown = num(summary.maxDrawdown);
+  return overview;
 }
 
 
@@ -424,7 +470,9 @@ function buildCalendarDayContributions(trades, dateStr, timezone) {
       } else if (
         totalExitCount === 0 &&
         exactTradePnl != null &&
-        getExecutionDateString(timezone, trade.exit_time) === dateStr
+        // Same day the calendar overview uses: local exit day, else trade_date
+        // for a closed trade stored without an exit timestamp.
+        getExecutionDateString(timezone, trade.exit_time, trade.exit_price != null ? trade.trade_date : null) === dateStr
       ) {
         pnl = exactTradePnl;
         grossPnl = exactTradePnl
@@ -826,7 +874,10 @@ const analyticsController = {
         const maeTimeout = new Promise((_, reject) =>
           setTimeout(() => reject(new Error('MAE/MFE calculation timeout')), 5000)
         );
-        const [equityOutcome, maeOutcome, streakOutcome] = await Promise.all([
+        // The Dashboard computation (loadDashboardAnalytics) supplies the
+        // headline numbers; see applyDashboardHeadline.
+        const [dashboard, equityOutcome, maeOutcome, streakOutcome] = await Promise.all([
+          loadDashboardAnalytics(req.user.id, req.query),
           db.query(equityQuery, [req.user.id]).catch((error) => {
             console.error('K-Ratio calculation error:', error);
             return null;
@@ -865,9 +916,16 @@ const analyticsController = {
         overview.avg_hold_win_minutes = parseFloat(overview.avg_hold_win_minutes) || 0;
         overview.avg_hold_loss_minutes = parseFloat(overview.avg_hold_loss_minutes) || 0;
         overview.avg_hold_scratch_minutes = parseFloat(overview.avg_hold_scratch_minutes) || 0;
+        // Per-share P&L divides closed-trade P&L by closed-trade volume, so it
+        // is taken before the headline total (which adds partial exits).
         overview.avg_per_share_pnl = overview.total_volume > 0
           ? overview.total_pnl / overview.total_volume
           : 0;
+
+        // Total P&L, counts, win rate, averages, best/worst, profit factor,
+        // total R and max drawdown: the Dashboard's numbers, not a second
+        // computation. SQN, Kelly and the daily averages below derive from them.
+        applyDashboardHeadline(overview, dashboard.summary);
 
         // Trade-based max consecutive wins/losses (a scratch/breakeven breaks a run)
         {
@@ -882,24 +940,10 @@ const analyticsController = {
           overview.max_consecutive_losses = maxL;
         }
 
-        overview.win_rate = overview.total_trades > 0
-          ? (overview.winning_trades / overview.total_trades * 100).toFixed(2)
-          : 0;
-
-        // Win rate excluding breakeven trades (denominator = wins + losses only).
-        // The issue reporter asked for both figures since breakeven-heavy
-        // strategies skew the standard win rate.
-        const decisiveTrades = overview.winning_trades + overview.losing_trades;
-        overview.win_rate_excluding_breakeven = decisiveTrades > 0
-          ? (overview.winning_trades / decisiveTrades * 100).toFixed(2)
-          : 0;
+        // Win rate (with and without breakevens) and profit factor were set by
+        // applyDashboardHeadline above.
 
         // Calculate advanced trading metrics
-
-        // 1. Profit Factor (ratio) - Total gross wins divided by total gross losses
-        overview.profit_factor = overview.total_gross_losses > 0
-          ? (overview.total_gross_wins / overview.total_gross_losses).toFixed(2)
-          : overview.total_gross_wins > 0 ? 'Infinite' : '0.00';
 
         // 2. System Quality Number (ratio) - Measures trading system quality
         // SQN = (Average Trade / Standard Deviation) * sqrt(Number of Trades)
@@ -999,7 +1043,9 @@ const analyticsController = {
           overview.worst_loss_streak = 0;
         }
 
-        // Daily averages depend on trading_days resolved by the streak query above
+        // Daily averages use the Dashboard's trading days: days with realized
+        // P&L in the user's timezone, matching the headline total.
+        overview.trading_days = parseInt(dashboard.summary.tradingDays) || 0;
         overview.avg_daily_pnl = overview.trading_days > 0
           ? overview.total_pnl / overview.trading_days
           : 0;
@@ -1256,27 +1302,15 @@ const analyticsController = {
     try {
       const { period = 'daily' } = req.query;
 
-      // Whitelist allowed periods to prevent SQL injection
       const allowedPeriods = ['daily', 'weekly', 'monthly'];
       const sanitizedPeriod = allowedPeriods.includes(period) ? period : 'daily';
+      const bucket = sanitizedPeriod === 'weekly'
+        ? weekStartOf
+        : sanitizedPeriod === 'monthly' ? monthStartOf : null;
 
-      let groupBy;
-      switch (sanitizedPeriod) {
-        case 'weekly':
-          groupBy = "DATE_TRUNC('week', trade_date)";
-          break;
-        case 'monthly':
-          groupBy = "DATE_TRUNC('month', trade_date)";
-          break;
-        default:
-          groupBy = 'trade_date';
-      }
-
-      const { filterConditions, params: filterParams } = await buildFilterConditions(req.query, req.user.id);
-      const params = [req.user.id, ...filterParams];
-
-      // Whole-trade win rate (issue #339): P&L and r-value sums are identical
-      // either way; only the trade/position counts change when grouping is on.
+      const filters = convertQueryToTradeFilters(req.query);
+      // Whole-trade win rate (issue #339): P&L sums are identical either way;
+      // only the trade/position counts change when grouping is on.
       const groupByPosition = await isPositionGroupingEnabled(req.user.id);
 
       return await sendCachedAnalytics(req, res, 'performance', {
@@ -1284,47 +1318,21 @@ const analyticsController = {
         period: sanitizedPeriod,
         grp: groupByPosition
       }, async () => {
-
-        const performanceQuery = groupByPosition ? `
-          WITH positions AS (
-            SELECT
-              MIN(trade_date) as trade_date,
-              SUM(${fxUsd('pnl', 't')}) as pnl,
-              SUM(r_value) FILTER (WHERE stop_loss IS NOT NULL) as r_value,
-              BOOL_OR(stop_loss IS NOT NULL) as has_stop
-            FROM trades t
-            WHERE t.user_id = $1 ${filterConditions}
-            GROUP BY ${POSITION_GROUP_KEY}
-          )
-          SELECT
-            ${groupBy} as period,
-            COUNT(*) as trades,
-            COALESCE(SUM(pnl), 0) as pnl,
-            COALESCE(SUM(SUM(pnl)) OVER (ORDER BY ${groupBy}), 0) as cumulative_pnl,
-            COALESCE(SUM(r_value) FILTER (WHERE has_stop), 0) as r_value,
-            COALESCE(SUM(SUM(r_value) FILTER (WHERE has_stop)) OVER (ORDER BY ${groupBy}), 0) as cumulative_r_value,
-            COUNT(CASE WHEN has_stop THEN 1 END) as trades_with_r
-          FROM positions
-          GROUP BY ${groupBy}
-          ORDER BY period
-        ` : `
-          SELECT
-            ${groupBy} as period,
-            COUNT(*) as trades,
-            COALESCE(SUM(${fxUsd('pnl', 't')}), 0) as pnl,
-            COALESCE(SUM(SUM(${fxUsd('pnl', 't')})) OVER (ORDER BY ${groupBy}), 0) as cumulative_pnl,
-            COALESCE(SUM(r_value) FILTER (WHERE stop_loss IS NOT NULL), 0) as r_value,
-            COALESCE(SUM(SUM(r_value) FILTER (WHERE stop_loss IS NOT NULL)) OVER (ORDER BY ${groupBy}), 0) as cumulative_r_value,
-            COUNT(CASE WHEN stop_loss IS NOT NULL THEN 1 END) as trades_with_r
-          FROM trades t
-          WHERE t.user_id = $1 ${filterConditions}
-          GROUP BY ${groupBy}
-          ORDER BY period
-        `;
-
-        const result = await db.query(performanceQuery, params);
-
-        return { performance: result.rows };
+        // Built from the Dashboard's realized series: each exit's P&L (partial
+        // exits included) on its local exit day, rolled up to Monday weeks or
+        // calendar months. The last cumulative value equals the Dashboard total.
+        const rows = await TradeQueries.getRealizedPnlSeries(req.user.id, filters, { bucket });
+        return {
+          performance: rows.map(row => ({
+            period: row.trade_date,
+            trades: row.trade_count,
+            pnl: row.daily_pnl,
+            cumulative_pnl: row.cumulative_pnl,
+            r_value: row.r_value,
+            cumulative_r_value: row.cumulative_r_value,
+            trades_with_r: row.r_trade_count
+          }))
+        };
       });
     } catch (error) {
       next(error);
@@ -1683,7 +1691,7 @@ const analyticsController = {
 
       // Bucket trades by the user's configured timezone so cross-midnight UTC
       // trades land on the correct calendar day from the user's perspective.
-      const userTz = await getUserTimezone(req.user.id);
+      const userTz = await getReportTimezone(req.user.id);
 
       // Build filter conditions without date range - dates are handled explicitly in each CTE
       // Using req.query directly avoids adding trade_date filters that exclude trades whose
@@ -1702,6 +1710,9 @@ const analyticsController = {
         // trades stay consistent even when stored trade P&L is stale.
         const paramOffset = params.length;
         const tableAlias = 't';
+        // Local exit day, falling back to trade_date for closed trades stored
+        // without an exit timestamp (the Dashboard series does the same).
+        const tradeDay = tradeDaySql(tableAlias, `$${paramOffset + 3}`);
         // The canonical fragment already references the trades table as `t`,
         // which is this query's alias, so no rewriting is needed.
         const fc = filterConditions;
@@ -1726,6 +1737,8 @@ const analyticsController = {
             ${tableAlias}.point_value,
             ${tableAlias}.underlying_asset,
             ${tableAlias}.exit_time,
+            ${tableAlias}.exit_price,
+            ${tableAlias}.trade_date,
             ${tableAlias}.executions,
             ${tableAlias}.original_currency,
             ${tableAlias}.exchange_rate,
@@ -1735,8 +1748,8 @@ const analyticsController = {
             AND (
               (
                 ${tableAlias}.pnl IS NOT NULL
-                AND (${tableAlias}.exit_time AT TIME ZONE $${paramOffset + 3})::date >= $${paramOffset + 1}::date
-                AND (${tableAlias}.exit_time AT TIME ZONE $${paramOffset + 3})::date <= $${paramOffset + 2}::date
+                AND ${tradeDay} >= $${paramOffset + 1}::date
+                AND ${tradeDay} <= $${paramOffset + 2}::date
               )
               OR EXISTS (
                 SELECT 1
@@ -1773,7 +1786,7 @@ const analyticsController = {
 
         const riskMetricsQuery = `
           SELECT
-            (${tableAlias}.exit_time AT TIME ZONE $${paramOffset + 3})::date::text AS trade_date,
+            ${tradeDay}::text AS trade_date,
             ${tableAlias}.r_value,
             ${tableAlias}.entry_price,
             ${tableAlias}.stop_loss,
@@ -1789,9 +1802,9 @@ const analyticsController = {
             ${tableAlias}.original_entry_price_currency
           FROM trades ${tableAlias}
           WHERE ${tableAlias}.user_id = $1
-            AND ${tableAlias}.exit_time IS NOT NULL
-            AND (${tableAlias}.exit_time AT TIME ZONE $${paramOffset + 3})::date >= $${paramOffset + 1}::date
-            AND (${tableAlias}.exit_time AT TIME ZONE $${paramOffset + 3})::date <= $${paramOffset + 2}::date
+            AND (${tableAlias}.exit_time IS NOT NULL OR ${tableAlias}.exit_price IS NOT NULL)
+            AND ${tradeDay} >= $${paramOffset + 1}::date
+            AND ${tradeDay} <= $${paramOffset + 2}::date
             ${fc}
         `;
 
@@ -1852,7 +1865,7 @@ const analyticsController = {
 
       // Bucket trades by the user's configured timezone so the day modal matches
       // the calendar overview's cross-midnight handling.
-      const userTz = await getUserTimezone(req.user.id);
+      const userTz = await getReportTimezone(req.user.id);
       const { filterConditions, params: filterParams } = await buildFilterConditions(req.query, req.user.id);
       const params = [req.user.id, ...filterParams, dateStr, userTz];
       const dateParam = params.length - 1;
@@ -1881,6 +1894,8 @@ const analyticsController = {
           t.point_value,
           t.underlying_asset,
           t.exit_time,
+          t.exit_price,
+          t.trade_date,
           t.executions,
           t.original_currency,
           t.exchange_rate,
@@ -1888,7 +1903,7 @@ const analyticsController = {
         FROM trades t
         WHERE t.user_id = $1
           AND (
-            (t.pnl IS NOT NULL AND (t.exit_time AT TIME ZONE $${tzParam})::date = $${dateParam}::date)
+            (t.pnl IS NOT NULL AND ${tradeDaySql('t', `$${tzParam}`)} = $${dateParam}::date)
             OR EXISTS (
               SELECT 1
               FROM jsonb_array_elements(COALESCE(t.executions, '[]'::jsonb)) AS arr(exec)
@@ -2475,61 +2490,18 @@ const analyticsController = {
 
   async getDrawdownAnalysis(req, res, next) {
     try {
-      const { filterConditions, params: filterParams } = await buildFilterConditions(req.query, req.user.id);
-      const params = [req.user.id, ...filterParams];
+      const filters = convertQueryToTradeFilters(req.query);
+      const groupByPosition = await isPositionGroupingEnabled(req.user.id);
 
-      return await sendCachedAnalytics(req, res, 'drawdown_r', {
-        query: req.query
+      return await sendCachedAnalytics(req, res, 'drawdown_realized', {
+        query: req.query,
+        grp: groupByPosition
       }, async () => {
-
-        const drawdownQuery = `
-          WITH daily_pnl AS (
-            SELECT
-              trade_date,
-              COALESCE(SUM(${fxUsd('pnl', 't')}), 0) as daily_pnl,
-              -- Same R basis as total_r_value: trades with a stop loss only.
-              COALESCE(SUM(t.r_value) FILTER (WHERE t.r_value IS NOT NULL AND t.stop_loss IS NOT NULL), 0) as daily_r_value,
-              COUNT(*) FILTER (WHERE t.r_value IS NOT NULL AND t.stop_loss IS NOT NULL) as r_trade_count
-            FROM trades t
-            WHERE t.user_id = $1 ${filterConditions}
-            GROUP BY trade_date
-            ORDER BY trade_date
-          ),
-          cumulative_pnl AS (
-            SELECT
-              trade_date,
-              daily_pnl,
-              r_trade_count,
-              SUM(daily_pnl) OVER (ORDER BY trade_date) as cumulative_pnl,
-              SUM(daily_r_value) OVER (ORDER BY trade_date) as cumulative_r_value
-            FROM daily_pnl
-          ),
-          running_max AS (
-            SELECT
-              trade_date,
-              daily_pnl,
-              cumulative_pnl,
-              r_trade_count,
-              cumulative_r_value,
-              MAX(cumulative_pnl) OVER (ORDER BY trade_date) as running_max_pnl,
-              MAX(cumulative_r_value) OVER (ORDER BY trade_date) as running_max_r_value
-            FROM cumulative_pnl
-          )
-          SELECT
-            trade_date,
-            daily_pnl,
-            cumulative_pnl,
-            running_max_pnl,
-            cumulative_pnl - running_max_pnl as drawdown,
-            r_trade_count,
-            cumulative_r_value - running_max_r_value as r_value_drawdown
-          FROM running_max
-          ORDER BY trade_date
-        `;
-
-        const result = await db.query(drawdownQuery, params);
-
-        return { drawdown: result.rows };
+        // Same realized-by-local-exit-day series and peak-from-zero rule as the
+        // Dashboard's Max Drawdown tile, which links here.
+        const rows = await TradeQueries.getRealizedPnlSeries(req.user.id, filters);
+        const { series, maxDrawdown } = TradeQueries.drawdownSeries(rows);
+        return { drawdown: series, max_drawdown: maxDrawdown };
       });
     } catch (error) {
       next(error);
@@ -2588,62 +2560,17 @@ const analyticsController = {
       const groupByPosition = await isPositionGroupingEnabled(req.user.id);
       const be = await analyticsBreakevenPredicate(req.user.id, groupByPosition);
 
-      // Get overview metrics
+      // Overview metrics: the same headline numbers as the Dashboard and the
+      // Performance page (closed trades only for win rate and averages, USD
+      // normalized, partial exits in total P&L, real profit factor).
       console.log('[DATA] Fetching trade metrics...');
-      const overviewQuery = groupByPosition
-        ? `
-        WITH positions AS (
-          SELECT
-            SUM(${fxUsd('pnl', 't')}) as pnl,
-            SUM(${fxUsd('pnl', 't')} + COALESCE(${fxUsd('commission', 't')}, 0) + COALESCE(${fxUsd('fees', 't')}, 0)) as gross_pnl,
-            COALESCE(AVG(pnl_percent), 0) as pnl_percent,
-            SUM(${fxUsd('commission', 't')}) as commission,
-            SUM(${fxUsd('fees', 't')}) as fees
-          FROM trades t
-          WHERE t.user_id = $1 ${filterConditions}
-          GROUP BY ${POSITION_GROUP_KEY}
-        )
-        SELECT
-          COUNT(*) as total_trades,
-          COUNT(CASE WHEN ${be.isNot} AND pnl > 0 THEN 1 END) as winning_trades,
-          COALESCE(SUM(pnl), 0) as total_pnl,
-          COALESCE(AVG(pnl), 0) as avg_pnl,
-          COALESCE(SUM(pnl) FILTER (WHERE pnl > 0), 0) AS total_gross_wins,
-          COALESCE(ABS(SUM(pnl) FILTER (WHERE pnl < 0)), 0) AS total_gross_losses,
-          COALESCE(AVG(pnl) FILTER (WHERE ${be.isNot} AND pnl > 0), 0) AS avg_win,
-          COALESCE(AVG(pnl) FILTER (WHERE ${be.isNot} AND pnl < 0), 0) AS avg_loss,
-          COALESCE(MAX(pnl), 0) as best_trade,
-          COALESCE(MIN(pnl), 0) as worst_trade
-        FROM positions
-      `
-        : `
-        SELECT
-          COUNT(*) as total_trades,
-          COUNT(CASE WHEN ${be.isNot} AND pnl > 0 THEN 1 END) as winning_trades,
-          COALESCE(SUM(${fxUsd('pnl', 't')}), 0) as total_pnl,
-          COALESCE(AVG(${fxUsd('pnl', 't')}), 0) as avg_pnl,
-          COALESCE(SUM(${fxUsd('pnl', 't')}) FILTER (WHERE pnl > 0), 0) AS total_gross_wins,
-          COALESCE(ABS(SUM(${fxUsd('pnl', 't')}) FILTER (WHERE pnl < 0)), 0) AS total_gross_losses,
-          COALESCE(AVG(${fxUsd('pnl', 't')}) FILTER (WHERE ${be.isNot} AND pnl > 0), 0) AS avg_win,
-          COALESCE(AVG(${fxUsd('pnl', 't')}) FILTER (WHERE ${be.isNot} AND pnl < 0), 0) AS avg_loss,
-          COALESCE(MAX(${fxUsd('pnl', 't')}), 0) as best_trade,
-          COALESCE(MIN(${fxUsd('pnl', 't')}), 0) as worst_trade
-        FROM trades t
-        WHERE t.user_id = $1 ${filterConditions}
-      `;
-
-      const overviewResult = await db.query(overviewQuery, params);
-      const metrics = overviewResult.rows[0];
+      const dashboard = await loadDashboardAnalytics(req.user.id, req.query);
+      const metrics = applyDashboardHeadline({}, dashboard.summary);
+      // The prompt prints profit factor; don't hand the model 999.99 as data.
+      if (Number(metrics.profit_factor) >= 999.99) {
+        metrics.profit_factor = 'not defined (no losing trades)';
+      }
       console.log(`[INFO] Found ${metrics.total_trades} trades for analysis`);
-
-      // Calculate derived metrics
-      metrics.win_rate = metrics.total_trades > 0
-        ? (metrics.winning_trades / metrics.total_trades * 100).toFixed(2)
-        : 0;
-
-      metrics.profit_factor = metrics.total_gross_losses > 0
-        ? (metrics.total_gross_wins / metrics.total_gross_losses).toFixed(2)
-        : metrics.total_gross_wins > 0 ? 'Infinite' : '0.00';
 
       // Get recent trade data for pattern analysis
       const tradesQuery = `
