@@ -1,8 +1,8 @@
 <template>
   <div
     ref="chartRoot"
-    class="overflow-hidden rounded-lg border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-900"
-    :class="fullscreenFallback ? 'fixed inset-0 z-50 flex flex-col rounded-none border-0' : (isFullscreen ? 'flex flex-col rounded-none border-0' : '')"
+    class="overflow-hidden border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-900"
+    :class="[isFullscreen ? 'flex flex-col' : 'rounded-lg border', { 'fixed inset-0 z-50': fullscreenFallback }]"
   >
     <div class="flex items-center border-b border-gray-200 bg-gray-50 dark:border-gray-700 dark:bg-gray-800/80">
       <div class="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto px-2 py-2">
@@ -1280,9 +1280,22 @@ function toggleVolume() {
   }
 }
 
+async function exitChartFullscreen() {
+  if (!chartRoot.value || document.fullscreenElement !== chartRoot.value) return
+  try {
+    await document.exitFullscreen()
+  } catch {
+    // The browser may already be closing full screen via Escape.
+    onFullscreenChange()
+  }
+}
+
 function toggleFullscreen() {
-  if (isFullscreen.value) {
-    if (document.fullscreenElement) document.exitFullscreen?.()
+  if (isFullscreen.value && !fullscreenFallback.value) {
+    exitChartFullscreen()
+    return
+  }
+  if (fullscreenFallback.value) {
     fullscreenFallback.value = false
     isFullscreen.value = false
     return
@@ -1420,7 +1433,7 @@ onMounted(() => {
 onUnmounted(() => {
   document.removeEventListener('fullscreenchange', onFullscreenChange)
   window.removeEventListener('keydown', onFullscreenKeydown)
-  if (document.fullscreenElement && document.fullscreenElement === chartRoot.value) document.exitFullscreen?.()
+  exitChartFullscreen()
   resizeObserver?.disconnect()
   themeObserver?.disconnect()
   if (chartContainer.value) dispose(chartContainer.value)

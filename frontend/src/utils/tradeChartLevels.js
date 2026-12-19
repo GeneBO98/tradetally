@@ -49,9 +49,15 @@ export function originalStopFromHistory(history) {
     try { entries = JSON.parse(entries) } catch { return null }
   }
   if (!Array.isArray(entries)) return null
+  // Prefer dated changes, retaining input order for undated legacy history.
   const first = entries
-    .filter((entry) => entry?.type === 'stop_loss' && finite(entry.old_value) !== null)
-    .sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp))[0]
+    .filter((entry) => entry?.type === 'stop_loss' && finite(entry.old_value) > 0)
+    .sort((a, b) => {
+      const left = Date.parse(a.timestamp)
+      const right = Date.parse(b.timestamp)
+      if (!Number.isFinite(left)) return Number.isFinite(right) ? 1 : 0
+      return Number.isFinite(right) ? left - right : -1
+    })[0]
   return first ? finite(first.old_value) : null
 }
 
@@ -93,7 +99,7 @@ export function buildTradeLevels(trade, { price_comparable = true } = {}) {
       contract_size: trade.contractSize ?? trade.contract_size,
       point_value: trade.point_value ?? trade.pointValue,
     })
-    return measurement ? formatSignedChartCurrency(measurement.dollar_pnl, trade.currency || 'USD') : null
+    return measurement ? formatSignedChartCurrency(measurement.dollar_pnl, trade.effective_currency || trade.currency || 'USD') : null
   }
   const label = (name, price) => {
     const parts = [formatSignedPercent(percent(price)), dollars(price)].filter(Boolean)

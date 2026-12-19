@@ -22,6 +22,13 @@ describe('directionalPercentFromEntry', () => {
 })
 
 describe('buildTradeLevels', () => {
+  test('labels a native quote in the chart currency when the account uses euros', () => {
+    const levels = buildTradeLevels({
+      entry_price: 150, exit_price: 151, quantity: 1, currency: 'EUR', effective_currency: 'JPY',
+    })
+    expect(levels.find(level => level.id === 'exit').label).toContain('+¥1.00')
+  })
+
   const long_trade = {
     side: 'long',
     entryPrice: 50,
@@ -86,6 +93,8 @@ describe('buildTradeLevels', () => {
 
   test('adds the original stop from the stop history when the stop was moved', () => {
     const history = [
+      { type: 'stop_loss', old_value: 0, timestamp: '2025-12-31T00:00:00Z' },
+      { type: 'stop_loss', old_value: 42, timestamp: 'unknown' },
       { type: 'take_profit', old_value: 60, new_value: 58, timestamp: '2026-01-01T10:00:00Z' },
       { type: 'stop_loss', old_value: 49, new_value: 50.5, timestamp: '2026-01-01T11:00:00Z' },
       { type: 'stop_loss', old_value: 47, new_value: 49, timestamp: '2026-01-01T09:00:00Z' },

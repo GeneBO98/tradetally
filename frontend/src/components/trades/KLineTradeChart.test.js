@@ -623,6 +623,8 @@ describe('KLineTradeChart', () => {
     expect(button().attributes('title')).toBe('Exit full screen')
     expect(button().attributes('aria-pressed')).toBe('true')
     expect(wrapper.classes()).toEqual(expect.arrayContaining(['fixed', 'inset-0', 'flex', 'flex-col']))
+    expect(wrapper.classes()).not.toContain('rounded-lg')
+    expect(wrapper.classes()).not.toContain('border')
     expect(chartPane().classes()).toContain('flex-1')
     expect(chartPane().classes()).not.toContain('h-[480px]')
 
@@ -631,9 +633,17 @@ describe('KLineTradeChart', () => {
     expect(wrapper.classes()).not.toContain('fixed')
     expect(button().attributes('title')).toBe('Full screen')
 
-    await button().trigger('click')
-    await button().trigger('click')
-    expect(wrapper.classes()).not.toContain('fixed')
+    Object.defineProperty(document, 'fullscreenElement', { configurable: true, value: document.body })
+    document.exitFullscreen = vi.fn()
+    try {
+      await button().trigger('click')
+      await button().trigger('click')
+      expect(document.exitFullscreen).not.toHaveBeenCalled()
+      expect(wrapper.classes()).not.toContain('fixed')
+    } finally {
+      delete document.fullscreenElement
+      delete document.exitFullscreen
+    }
     wrapper.unmount()
   })
 
