@@ -10,6 +10,15 @@ function checkRange(quantity) {
   return quantity || 0;
 }
 
+// Call with the validated decimal token, before any lossy Number conversion.
+function parseExactQuantity(value) {
+  const rounded = new Decimal(value).toDecimalPlaces(SCALE, Decimal.ROUND_HALF_UP);
+  if (rounded.abs().gte(LIMIT)) throw new RangeError('Trade quantity exceeds storage range');
+  const quantity = rounded.toNumber();
+  if (!rounded.equals(quantity)) throw new RangeError('Trade quantity exceeds supported numeric precision');
+  return quantity;
+}
+
 function normalizePositionQuantity(value) {
   const quantity = Number(value);
   if (!Number.isFinite(quantity) || quantity === 0) return 0;
@@ -36,4 +45,4 @@ function quantitiesMatch(left, right) {
   return quantity !== 0 && quantity === normalizePositionQuantity(right);
 }
 
-module.exports = { normalizePositionQuantity, addQuantity, quantitiesMatch };
+module.exports = { parseExactQuantity, normalizePositionQuantity, addQuantity, quantitiesMatch };

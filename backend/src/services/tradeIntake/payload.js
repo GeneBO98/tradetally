@@ -23,9 +23,11 @@
  * The whole delivery is validated before anything is written: one bad item
  * rejects the request with every problem listed.
  */
-const { normalizePositionQuantity } = require('../../utils/tradeQuantity');
+const { parseExactQuantity } = require('../../utils/tradeQuantity');
 const crypto = require('crypto');
 
+const TRADE_QUANTITY_FIELDS = ['quantity', 'qty', 'contracts', 'size', 'shares'];
+const FILL_QUANTITY_FIELDS = [...TRADE_QUANTITY_FIELDS, 'volume'];
 const MAX_ITEMS = 50;
 const MAX_BODY_BYTES = 64 * 1024;
 const MAX_TAGS = 20;
@@ -117,17 +119,28 @@ class ItemReader {
     }
     if (hasPlaceholder(value)) return this.fail(field, placeholderMessage(field));
     let parsed;
+    let token = value;
     if (typeof value === 'number') {
       parsed = value;
     } else if (typeof value === 'string') {
-      const cleaned = value.trim().replace(/,/g, '');
-      parsed = /^[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$/.test(cleaned) ? Number(cleaned) : NaN;
+      token = value.trim().replace(/,/g, '');
+      parsed = /^[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$/.test(token) ? Number(token) : NaN;
     } else {
       parsed = NaN;
     }
     if (!Number.isFinite(parsed)) return this.fail(field, `${field} must be a number (received ${JSON.stringify(String(value)).slice(0, 40)})`);
     if (positive && !(parsed > 0)) return this.fail(field, `${field} must be greater than 0`);
     if (min !== undefined && parsed < min) return this.fail(field, `${field} must be at least ${min}`);
+    if (field === 'quantity') {
+      try {
+        const quantity = parseExactQuantity(token);
+        if (!quantity) return this.fail(field, 'Quantity must be at least 0.00000001 after rounding.');
+        return quantity;
+      } catch (error) {
+        if (error instanceof RangeError) return this.fail(field, error.message);
+        throw error;
+      }
+    }
     return parsed;
   }
 
@@ -349,7 +362,7 @@ function readExecution(reader, receivedAt) {
     type: 'execution',
     ...common,
     action: readAction(reader),
-    quantity: reader.number(['quantity', 'qty', 'contracts', 'size', 'shares', 'volume'], { required: true, positive: true, label: 'quantity' }),
+    quantity: reader.number(FILL_QUANTITY_FIELDS, { required: true, positive: true, label: 'quantity' }),
     price: reader.number(['price', 'fillPrice', 'fill_price', 'avgPrice', 'avg_price'], { required: true, positive: true, label: 'price' }),
     time: reader.time(['time', 'timestamp', 'datetime', 'executedAt', 'executed_at', 'timenow'], { label: 'time', fallback: receivedAt }),
     commission: reader.number(['commission', 'commissions'], {}) ?? 0,
@@ -365,7 +378,7 @@ function readTrade(reader) {
     type: 'trade',
     ...common,
     side: readSide(reader),
-    quantity: reader.number(['quantity', 'qty', 'contracts', 'size', 'shares'], { required: true, positive: true, label: 'quantity' }),
+    quantity: reader.number(TRADE_QUANTITY_FIELDS, { required: true, positive: true, label: 'quantity' }),
     entryPrice: reader.number(['entryPrice', 'entry_price'], { required: true, positive: true, label: 'entryPrice' }),
     exitPrice: reader.number(['exitPrice', 'exit_price'], { min: 0, label: 'exitPrice' }) ?? null,
     entryTime: reader.time(['entryTime', 'entry_time'], { required: true, label: 'entryTime' }),
@@ -428,11 +441,6 @@ function normalizeDelivery(body, { receivedAt = new Date().toISOString() } = {})
       errors.push(...reader.errors);
       return;
     }
-    item.quantity = normalizePositionQuantity(item.quantity);
-    if (item.quantity <= 0) {
-      errors.push({ index, field: 'quantity', message: 'Quantity must be at least 0.00000001 after rounding.' });
-      return;
-    }
     item.index = index;
     item.key = idempotencyKey(item);
     items.push(item);
@@ -453,7 +461,10 @@ function parseBody(text) {
     throw new IntakeValidationError('Request body is empty. Send a JSON object or array.');
   }
   try {
-    return JSON.parse(text);
+    // Node 24 exposes the original numeric literal even when JSON.parse
+    // has already rounded its value. Quoted quantities take the same path.
+    return JSON.parse(text, (key, value, context) =>
+      typeof value === 'number' && FILL_QUANTITY_FIELDS.includes(key) ? context.source : value);
   } catch (error) {
     const hint = /\{\{/.test(text) ? ' The body still contains {{placeholders}}; TradingView sends text/plain when the message is not valid JSON, so check quotes around placeholders.' : '';
     throw new IntakeValidationError(`Request body is not valid JSON.${hint}`, [{ index: null, field: null, message: error.message }]);
