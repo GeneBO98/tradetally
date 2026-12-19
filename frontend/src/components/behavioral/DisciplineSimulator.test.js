@@ -1,6 +1,7 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import api from '@/services/api'
+import { parseStrategy } from './strategyImport'
 import DisciplineSimulator from './DisciplineSimulator.vue'
 import { selectHandle } from '@/test/baseSelect'
 
@@ -961,4 +962,68 @@ describe('adaptive discipline simulator', () => {
     expect(wrapper.text()).toContain('Options breakdown')
     expect(wrapper.text()).not.toContain('Ran another +100% after exit')
   })
+})
+
+it('applies imports atomically, preserves scope and clears entry filters on reset', async () => {
+  api.get.mockResolvedValue(response(result))
+  const wrapper = await render()
+  const input = wrapper.get('textarea[aria-label="Strategy JSON"]')
+  const form = wrapper.get('form')
+  const previous = current()
+  const spec = { version: 1, name: 'Morning', entry_side: 'short', entry_start: '08:00', entry_end: '10:00', stop_cap_percent: 2 }
+  await input.setValue(JSON.stringify({ ...spec, script: 'unsupported' }))
+  await form.trigger('submit')
+  expect(wrapper.text()).toContain('Unsupported field')
+  expect(current()).toBe(previous)
+  await input.setValue(JSON.stringify(spec))
+  await form.trigger('submit')
+  await flushPromises()
+  expect(current()).toMatchObject({
+    entry_side: 'short', entry_start: '08:00', entry_end: '10:00', accounts: 'A,B',
+    startDate: '2026-01-01', stopCapMode: 'percent', stopCapPercent: 2, stopCapMultiplier: 0, lockoutLosses: 0
+  })
+  await wrapper.findAll('button').find(button => button.text() === 'All off').trigger('click')
+  expect(current().entry_side).toBeUndefined()
+  expect(current().stopCapPercent).toBe(0)
+})
+
+it('reads an example file locally and applies it only on submit', async () => {
+  api.get.mockResolvedValue(response(result))
+  const wrapper = await render()
+  const file = wrapper.get('input[type="file"]')
+  const previous = current()
+  const example = await import('./morning-longs.json?raw')
+  Object.defineProperty(file.element, 'files', { value: [{ size: 200, text: async () => example.default }] })
+  await file.trigger('change')
+  await flushPromises()
+  expect(current()).toBe(previous)
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+  expect(current()).toMatchObject({ entry_side: 'long', stopCapPercent: 2, maxTradesPerDay: 3, lockoutLosses: 2 })
+})
+
+it('compares exit order scenarios and preserves paired exits when clearing entry filters', async () => {
+  api.get.mockResolvedValue(response(result))
+  const wrapper = await render()
+  const counts = { evaluated: 6, unscored: 2, both: 1, stops: 2, targets: 1, changed: 3 }
+  api.get.mockResolvedValue(response({ ...result, exit_scenarios: {
+    stop_first: { ...counts, simulated_pnl: 50 }, target_first: { ...counts, simulated_pnl: 100 },
+    target_first_curve: [{ date: '2026-01-05', cumulative_pnl: 100 }]
+  } }))
+  const click = label => wrapper.findAll('button').find(button => button.text() === label).trigger('click')
+  await click('Try 1% stop and 2% target')
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+  expect(current()).toMatchObject({ stop_loss_percent: 1, take_profit_percent: 2, stopCapMultiplier: 0, stopCapPercent: 0 })
+  expect(wrapper.text()).toContain('Target first')
+  expect(wrapper.text()).toContain('Unevaluated trades')
+  expect(wrapper.find('[aria-label="Max Loss Per Trade"]').exists()).toBe(false)
+  const href = wrapper.get('a[download]').attributes('href')
+  const exported = parseStrategy(decodeURIComponent(href.split(',')[1]))
+  expect(exported).toEqual((await import('./paired-exits.json')).default)
+  await click('Remove entry filters')
+  expect(current().entry_side).toBeUndefined()
+  expect(current().take_profit_percent).toBe(2)
+  await click('All off')
+  expect(current().take_profit_percent).toBeUndefined()
 })

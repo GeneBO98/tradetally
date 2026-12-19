@@ -193,7 +193,18 @@ test('GET discipline-simulator requires Pro and converts only monetary fields at
     expect(exits.body.data.summary).toMatchObject({ exit_trades_modified: 6, exit_gains_added: 155, exit_upside_capped: 50 });
     expect(fixedAt(exits.body.data.exit_comparison.models, 2)).toMatchObject({ param: 2, trades_modified: 6, gains_added: 155, upside_capped: 50, exit_delta_pnl: 105 });
 
-    const percentOptions = { ...options, stopCapMode: 'percent', stopCapPercent: '3' };
+    await request(app).get(path).set('tier', 'pro').query({ entry_start: '25:00' }).expect(400);
+    await request(app).get(path).set('tier', 'pro').query({ entry_side: 'unknown' }).expect(400);
+    const pair = { stop_loss_percent: '1', take_profit_percent: '2', lockoutLosses: '0' };
+    await request(app).get(path).set('tier', 'pro').query({ stop_loss_percent: '1' }).expect(400);
+    await request(app).get(path).set('tier', 'pro').query({ ...pair, stopCapMultiplier: '3' }).expect(400);
+    const pairedTrades = trades.map(t => ({ ...t, side: 'long', mae: 10, mfe: 20 }));
+    run.mockResolvedValueOnce(service.simulateTrades(pairedTrades, pair));
+    const pairedResponse = await request(app).get(path).set('tier', 'pro').query(pair).expect(200);
+    expect(run).toHaveBeenLastCalledWith('me', expect.any(Object), expect.objectContaining(pair));
+    expect(pairedResponse.body.data.exit_scenarios.target_first).toMatchObject({ simulated_pnl: 60, both: 6 });
+    expect(pairedResponse.body.data.exit_scenarios.target_first_curve[0].cumulative_pnl).toBe(60);
+    const percentOptions = { ...options, entry_side: 'long', entry_start: '09:30', entry_end: '10:00', stopCapMode: 'percent', stopCapPercent: '3' };
     const percentSource = service.simulateTrades(trades, percentOptions);
     const percentExpected = JSON.parse(JSON.stringify(percentSource, (key, value) =>
       money.has(key) && typeof value === 'number' ? value / 2 : value));

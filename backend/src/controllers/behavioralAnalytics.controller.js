@@ -207,11 +207,31 @@ const behavioralAnalyticsController = {
 
   async getDisciplineSimulator(req, res, next) {
     try {
+      const { entry_side, entry_start, entry_end, stop_loss_percent, take_profit_percent } = req.query;
+      const signals = typeof req.query.signals === 'string' ? req.query.signals.split(',') : undefined;
+      const candle_replay = req.query.candle_replay === 'true';
+      if ((req.query.signals !== undefined && !require('../services/strategyCandles').validSignals(signals)) ||
+          (req.query.candle_replay !== undefined && (!candle_replay || !stop_loss_percent || !take_profit_percent))) {
+        return res.status(400).json({ error: 'Invalid indicator or candle settings' });
+      }
+      const paired = stop_loss_percent !== undefined || take_profit_percent !== undefined;
+      const validPercent = value => typeof value === 'string' && Number(value) >= 0.01 && Number(value) < 100;
+      if (paired && (!validPercent(stop_loss_percent) || !validPercent(take_profit_percent) ||
+          Number(req.query.stopCapPercent ?? 0) !== 0 || Number(req.query.stopCapMultiplier ?? 0) !== 0)) {
+        return res.status(400).json({ error: 'Use a paired stop and target from 0.01% to under 100% without another cap.' });
+      }
+      const validTime = value => typeof value === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
+      if ((entry_side !== undefined && !['long', 'short'].includes(entry_side)) ||
+          ((entry_start !== undefined || entry_end !== undefined) &&
+           (!validTime(entry_start) || !validTime(entry_end) || entry_start === entry_end))) {
+        return res.status(400).json({ error: 'Invalid strategy entry criteria' });
+      }
       const { lockoutLosses, stopCapMode, stopCapPercent, stopCapMultiplier, includeMaeStopouts, excludeOneOffTickers, maxTradesPerDay,
         skipSameSymbolAfterLoss, lockInBigWinMultiplier, exitStrategy, exitParam } = req.query;
       const data = await DisciplineSimulatorService.getDisciplineSimulator(req.user.id, parseDateFilter(req.query), {
         lockoutLosses, stopCapMode, stopCapPercent, stopCapMultiplier, includeMaeStopouts, excludeOneOffTickers, maxTradesPerDay,
-        skipSameSymbolAfterLoss, lockInBigWinMultiplier, exitStrategy, exitParam
+        skipSameSymbolAfterLoss, lockInBigWinMultiplier, exitStrategy, exitParam,
+        entry_side, entry_start, entry_end, stop_loss_percent, take_profit_percent, signals, candle_replay: candle_replay || undefined
       });
       const body = await inDisplayCurrency(req, { success: true, data });
       if (body.data.ready) {
