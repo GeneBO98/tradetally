@@ -737,6 +737,9 @@ function findBestPlan(baseline, actual) {
     mae_verified: Boolean(rules.stop_cap_multiplier || rules.stop_cap_percent) &&
       totalWinners > 0 && maeCoveredWinners === totalWinners,
     stop_excluded_for_low_mae: !allowStops,
+    // Rule combinations replayed in the search, not counting "no rules". The
+    // winner is picked on the same trades it is scored on, so the UI says so.
+    plans_tested: evaluated.size - 1,
     rules,
     simulated_pnl: result.net,
     delta_pnl: delta,

@@ -39,7 +39,7 @@
           class="flex flex-wrap items-center justify-between gap-2 border-t border-gray-200 pt-3 dark:border-gray-700">
           <div class="min-w-0 flex-1 basis-52">
             <div class="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-              <h3 id="plan-title" class="heading-sub">{{ bestPlan.available ? 'Best tested plan' : 'Plan comparison' }}</h3>
+              <h3 id="plan-title" class="heading-sub">{{ planTitle }}</h3>
               <template v-if="bestPlan.available">
                 <strong :class="tone(bestPlan.delta_pnl)">{{ signed(bestPlan.delta_pnl) }} vs. actual</strong>
                 <span class="text-data-secondary">{{ planLabels.join(' · ') }}</span>
@@ -49,6 +49,9 @@
               </template>
               <span v-else class="text-data-secondary">No tested plan beat your actual P&amp;L.</span>
             </div>
+            <p v-if="bestPlan.available" class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+              Picked with hindsight on these same trades, so new trades will likely gain less.
+            </p>
             <p v-if="bestPlan.available && exitActive" class="text-xs">Applying this plan restores your recorded exits.</p>
             <p v-if="bestPlan.stop_excluded_for_low_mae" class="mt-1 text-xs text-gray-500 dark:text-gray-400">
               Plan search excluded stops because fewer than 20% of your winners have intraday data.
@@ -397,7 +400,7 @@
 
                 <div v-if="green.available" class="rounded-lg bg-gray-50 p-3.5 dark:bg-gray-900/50">
                   <p class="font-medium">
-                    {{ green.went_green_count }} of {{ green.losing_trades_analyzed }} losing stock trades ({{ green.went_green_pct }}%) were profitable first
+                    {{ green.losing_trades_analyzed }} losing stock trades checked against intraday prices
                   </p>
                   <dl class="mt-2.5 space-y-1.5 text-sm">
                     <div v-for="step in funnel" :key="step.label" class="flex justify-between gap-2">
@@ -760,6 +763,11 @@ const tone = value => value > 0 ? gain : value < 0 ? loss : ''
 
 const summary = computed(() => data.value.summary)
 const bestPlan = computed(() => data.value?.ready && data.value.best_plan)
+const planTitle = computed(() => {
+  if (!bestPlan.value.available) return 'Plan comparison'
+  const tested = bestPlan.value.plans_tested
+  return tested > 1 ? `Best of ${tested} rule combinations tested` : 'Best tested plan'
+})
 const planSettings = computed(() => {
   const r = bestPlan.value.rules
   return {
@@ -1026,8 +1034,9 @@ const noteFinding = computed(() => {
 })
 const green = computed(() => diagnostics.value.green_to_red)
 const funnel = computed(() => [
-  { label: 'Reached any unrealized profit', count: green.value.went_green_count, pct: green.value.went_green_pct },
-  { label: 'Up at least 50% of eventual loss', count: green.value.reached_half_loss_count, pct: green.value.reached_half_loss_pct },
-  { label: 'Up at least 100% (+1R) before turning red', count: green.value.reached_full_r_count, pct: green.value.reached_full_r_pct }
+  // "Any unrealized profit" is left out: nearly every loser ticks above its
+  // entry at some point, so that count says nothing.
+  { label: 'Up by at least half the eventual loss first', count: green.value.reached_half_loss_count, pct: green.value.reached_half_loss_pct },
+  { label: 'Up by at least the full eventual loss (+1R) first', count: green.value.reached_full_r_count, pct: green.value.reached_full_r_pct }
 ])
 </script>
