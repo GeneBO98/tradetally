@@ -841,6 +841,21 @@ describe('adaptive discipline simulator', () => {
     expect(wrapper.text()).not.toMatch(/NaN|undefined|Stock · Intraday|single-symbol account/)
   })
 
+  it('offers the AI summary inside the patterns section, with only the date and account filters', async () => {
+    const wrapper = await render()
+    // No status from the server, nothing offered.
+    expect(wrapper.find('[data-tour="simulator-ai-summary"]').exists()).toBe(false)
+
+    api.get.mockResolvedValueOnce(response({
+      ...result, pattern_summary: { key: 'k1', findings: 1, available: true, reason: null, cost: 0, items: null, overall: null }
+    }))
+    const offered = await render()
+    const block = offered.get('[data-tour="simulator-ai-summary"]')
+    expect(block.element.closest('details').textContent).toContain('Patterns in your actual trades')
+    expect(block.text()).toContain('AI can explain the 1 pattern below that passed the evidence check and suggest what to test.')
+    expect(offered.getComponent({ name: 'PatternSummary' }).props('filters')).toEqual({ startDate: '2026-01-01', endDate: undefined, accounts: 'A,B' })
+  })
+
   it('warns about unreliable trade order for entries with identical timestamps', async () => {
     api.get.mockResolvedValueOnce(response({
       ...adaptive, diagnostics: {

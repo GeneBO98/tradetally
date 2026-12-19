@@ -7,6 +7,8 @@ const RevengeTradeDetector = require('../services/revengeTradeDetector');
 const TierService = require('../services/tierService');
 const TickDataService = require('../services/tickDataService');
 const DisciplineSimulatorService = require('../services/disciplineSimulatorService');
+const SimulatorPatternSummaryService = require('../services/simulatorPatternSummaryService');
+const { supportedFindings } = require('../services/simulatorFindings');
 const SessionTimelineService = require('../services/sessionTimelineService');
 const db = require('../config/database');
 const ensureString = require('../utils/ensureString');
@@ -54,15 +56,25 @@ const BEHAVIORAL_TEXT_KEYS = new Set(['message', 'reasons', 'recommendations', '
 
 // Send a behavioral response in the user's display currency. Payloads are
 // cloned first, so cached and stored analyses stay in USD.
-async function sendInDisplayCurrency(req, res, body) {
-  return res.json(await convertForDisplay(req, body, {
+function inDisplayCurrency(req, body) {
+  return convertForDisplay(req, body, {
     moneyKeys: BEHAVIORAL_MONEY_KEYS,
     moneyParentKeys: BEHAVIORAL_MONEY_PARENTS,
     // The generic _value suffix denotes money elsewhere. Here it is a rule threshold.
     excludeKey: key => key === 'enabled_value' || isBehavioralPriceKey(key),
     moneyTextKeys: BEHAVIORAL_TEXT_KEYS,
     moneyArrayKeys: new Set(['recent_trade_pnls'])
-  }));
+  });
+}
+async function sendInDisplayCurrency(req, res, body) {
+  return res.json(await inDisplayCurrency(req, body));
+}
+
+// The simulator's supported patterns, worded in the currency the user sees so
+// the AI summary quotes the same amounts as the page.
+function simulatorFindings(body) {
+  const { data } = body;
+  return data?.ready ? supportedFindings(data.diagnostics, { currency: body.display_currency, profile: data.profile }) : [];
 }
 
 /**
@@ -200,8 +212,32 @@ const behavioralAnalyticsController = {
         lockoutLosses, stopCapMode, stopCapPercent, stopCapMultiplier, includeMaeStopouts, excludeOneOffTickers, maxTradesPerDay,
         skipSameSymbolAfterLoss, lockInBigWinMultiplier, exitStrategy, exitParam
       });
-      await sendInDisplayCurrency(req, res, { success: true, data });
+      const body = await inDisplayCurrency(req, { success: true, data });
+      if (body.data.ready) {
+        try {
+          body.data.pattern_summary = await SimulatorPatternSummaryService.status(req.user.id, simulatorFindings(body));
+        } catch (error) {
+          console.warn('[SIMULATOR_SUMMARY] Status unavailable:', error.message);
+          body.data.pattern_summary = null;
+        }
+      }
+      res.json(body);
     } catch (error) {
+      return handleAnalyticsError(error, res, next);
+    }
+  },
+
+  // Write the AI summary of the simulator's supported patterns. The patterns
+  // are recomputed here from the user's trades; nothing the browser sends ends
+  // up in the prompt.
+  async createDisciplineSimulatorSummary(req, res, next) {
+    try {
+      const data = await DisciplineSimulatorService.getDisciplineSimulator(req.user.id, parseDateFilter(req.body || {}));
+      const body = await inDisplayCurrency(req, { success: true, data });
+      const summary = await SimulatorPatternSummaryService.generate(req.user.id, simulatorFindings(body));
+      res.json({ success: true, data: summary });
+    } catch (error) {
+      if (error.code && error.status) return res.status(error.status).json({ error: error.message, code: error.code });
       return handleAnalyticsError(error, res, next);
     }
   },
