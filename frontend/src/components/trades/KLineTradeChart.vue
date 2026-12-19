@@ -1,5 +1,9 @@
 <template>
-  <div class="overflow-hidden rounded-lg border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-900">
+  <div
+    ref="chartRoot"
+    class="overflow-hidden rounded-lg border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-900"
+    :class="fullscreenFallback ? 'fixed inset-0 z-50 flex flex-col rounded-none border-0' : (isFullscreen ? 'flex flex-col rounded-none border-0' : '')"
+  >
     <div class="flex items-center gap-1 overflow-x-auto border-b border-gray-200 bg-gray-50 px-2 py-2 dark:border-gray-700 dark:bg-gray-800/80">
       <div class="flex items-center gap-1" role="toolbar" aria-label="Chart drawing tools">
         <button
@@ -65,12 +69,28 @@
         <span>Clear</span>
       </button>
       <button type="button" class="chart-tool-button" title="Fit the available chart history" @click="resetView">
-        <ArrowsPointingOutIcon class="h-4 w-4" />
+        <ViewfinderCircleIcon class="h-4 w-4" />
         <span>Fit</span>
+      </button>
+      <button
+        type="button"
+        class="chart-tool-button"
+        :class="isFullscreen ? 'chart-tool-button-active' : ''"
+        :aria-pressed="isFullscreen"
+        :title="isFullscreen ? 'Exit full screen' : 'Full screen'"
+        @click="toggleFullscreen"
+      >
+        <component :is="isFullscreen ? ArrowsPointingInIcon : ArrowsPointingOutIcon" class="h-4 w-4" />
+        <span>{{ isFullscreen ? 'Exit' : 'Full screen' }}</span>
       </button>
     </div>
 
-    <div ref="chartContainer" class="h-[480px] w-full bg-white dark:bg-gray-900"></div>
+    <div
+      ref="chartContainer"
+      data-testid="kline-chart-pane"
+      class="w-full bg-white dark:bg-gray-900"
+      :class="isFullscreen ? 'min-h-0 flex-1' : 'h-[480px]'"
+    ></div>
 
     <div class="flex flex-wrap items-center gap-3 border-t border-gray-200 px-3 py-2 text-xs text-gray-500 dark:border-gray-700 dark:text-gray-400">
       <div class="min-w-0 flex-1">
@@ -120,6 +140,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
   ArrowTrendingUpIcon,
   ArrowUturnLeftIcon,
+  ArrowsPointingInIcon,
   ArrowsPointingOutIcon,
   ChartBarIcon,
   CurrencyDollarIcon,
@@ -130,6 +151,7 @@ import {
   SignalIcon,
   TagIcon,
   TrashIcon,
+  ViewfinderCircleIcon,
 } from '@heroicons/vue/24/outline'
 import { dispose, init, registerOverlay } from 'klinecharts'
 import {
@@ -577,7 +599,12 @@ function requestResolution(resolution) {
 }
 
 const chartContainer = ref(null)
+const chartRoot = ref(null)
 const activeTool = ref(null)
+// Full screen: the browser's Fullscreen API where it exists, otherwise (iPhone
+// Safari) the panel covers the page. The chart follows its container's size.
+const isFullscreen = ref(false)
+const fullscreenFallback = ref(false)
 const maEnabled = ref(false)
 const volumeEnabled = ref(false)
 const levelsEnabled = ref(readLevelsPreference())
@@ -1248,6 +1275,36 @@ function toggleVolume() {
   }
 }
 
+function toggleFullscreen() {
+  if (isFullscreen.value) {
+    if (document.fullscreenElement) document.exitFullscreen?.()
+    fullscreenFallback.value = false
+    isFullscreen.value = false
+    return
+  }
+  const openFallback = () => {
+    fullscreenFallback.value = true
+    isFullscreen.value = true
+  }
+  const root = chartRoot.value
+  if (document.fullscreenEnabled && root?.requestFullscreen) {
+    root.requestFullscreen().catch(openFallback)
+  } else {
+    openFallback()
+  }
+}
+
+function onFullscreenChange() {
+  if (fullscreenFallback.value) return
+  isFullscreen.value = Boolean(chartRoot.value) && document.fullscreenElement === chartRoot.value
+}
+
+function onFullscreenKeydown(event) {
+  // The browser closes its own full screen on Esc; the fallback needs this.
+  // Esc first cancels an active drawing tool.
+  if (event.key === 'Escape' && fullscreenFallback.value && !activeTool.value) toggleFullscreen()
+}
+
 function resetView() {
   if (!chart || normalizedBars.length === 0) return
   const availableWidth = Math.max(320, chartContainer.value?.clientWidth || 800) - 90
@@ -1348,12 +1405,17 @@ watch(
 )
 
 onMounted(() => {
+  document.addEventListener('fullscreenchange', onFullscreenChange)
+  window.addEventListener('keydown', onFullscreenKeydown)
   createChart()
   themeObserver = new MutationObserver(applyTheme)
   themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style'] })
 })
 
 onUnmounted(() => {
+  document.removeEventListener('fullscreenchange', onFullscreenChange)
+  window.removeEventListener('keydown', onFullscreenKeydown)
+  if (document.fullscreenElement && document.fullscreenElement === chartRoot.value) document.exitFullscreen?.()
   resizeObserver?.disconnect()
   themeObserver?.disconnect()
   if (chartContainer.value) dispose(chartContainer.value)

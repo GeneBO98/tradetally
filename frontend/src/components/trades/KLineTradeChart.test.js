@@ -609,6 +609,69 @@ describe('KLineTradeChart', () => {
     wrapper.unmount()
   })
 
+  it('fills the window with the chart and closes on the button or Esc', async () => {
+    const wrapper = mount(KLineTradeChart, { props: { chartData }, attachTo: document.body })
+    await vi.waitFor(() => expect(chartMock.setDataLoader).toHaveBeenCalledOnce())
+
+    const button = () => wrapper.get('button[title="Full screen"], button[title="Exit full screen"]')
+    const chartPane = () => wrapper.get('[data-testid="kline-chart-pane"]')
+    expect(button().attributes('aria-pressed')).toBe('false')
+    expect(chartPane().classes()).toContain('h-[480px]')
+
+    // jsdom has no Fullscreen API, so this is the page-covering fallback (iPhone Safari).
+    await button().trigger('click')
+    expect(button().attributes('title')).toBe('Exit full screen')
+    expect(button().attributes('aria-pressed')).toBe('true')
+    expect(wrapper.classes()).toEqual(expect.arrayContaining(['fixed', 'inset-0', 'flex', 'flex-col']))
+    expect(chartPane().classes()).toContain('flex-1')
+    expect(chartPane().classes()).not.toContain('h-[480px]')
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    await wrapper.vm.$nextTick()
+    expect(wrapper.classes()).not.toContain('fixed')
+    expect(button().attributes('title')).toBe('Full screen')
+
+    await button().trigger('click')
+    await button().trigger('click')
+    expect(wrapper.classes()).not.toContain('fixed')
+    wrapper.unmount()
+  })
+
+  it('uses the browser Fullscreen API where it exists', async () => {
+    const wrapper = mount(KLineTradeChart, { props: { chartData }, attachTo: document.body })
+    await vi.waitFor(() => expect(chartMock.setDataLoader).toHaveBeenCalledOnce())
+    const requestFullscreen = vi.fn(() => {
+      Object.defineProperty(document, 'fullscreenElement', { configurable: true, value: wrapper.element })
+      document.dispatchEvent(new Event('fullscreenchange'))
+      return Promise.resolve()
+    })
+    wrapper.element.requestFullscreen = requestFullscreen
+    Object.defineProperty(document, 'fullscreenEnabled', { configurable: true, value: true })
+    const exitFullscreen = vi.fn(() => {
+      Object.defineProperty(document, 'fullscreenElement', { configurable: true, value: null })
+      document.dispatchEvent(new Event('fullscreenchange'))
+      return Promise.resolve()
+    })
+    document.exitFullscreen = exitFullscreen
+
+    await wrapper.get('button[title="Full screen"]').trigger('click')
+    expect(requestFullscreen).toHaveBeenCalledOnce()
+    await wrapper.vm.$nextTick()
+    expect(wrapper.classes()).toEqual(expect.arrayContaining(['flex', 'flex-col']))
+    expect(wrapper.classes()).not.toContain('fixed')
+    expect(wrapper.get('[data-testid="kline-chart-pane"]').classes()).toContain('flex-1')
+
+    await wrapper.get('button[title="Exit full screen"]').trigger('click')
+    expect(exitFullscreen).toHaveBeenCalledOnce()
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get('button[title="Full screen"]').attributes('aria-pressed')).toBe('false')
+
+    delete document.fullscreenEnabled
+    delete document.exitFullscreen
+    delete document.fullscreenElement
+    wrapper.unmount()
+  })
+
   it('turns level labels off and remembers the choice', async () => {
     const wrapper = mount(KLineTradeChart, {
       props: {
