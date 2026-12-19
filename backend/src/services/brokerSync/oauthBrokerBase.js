@@ -546,7 +546,8 @@ class OAuthBrokerBase {
       const rowDate = toDateOnly(row.trade_date);
       if (rowDate !== trade.tradeDate && rowDate !== exitDate) continue;
       const near = (a, b) => Math.abs(Number(a || 0) - Number(b || 0)) < 0.0001;
-      if (quantitiesMatch(row.quantity, trade.quantity) && near(row.entry_price, trade.entryPrice) && near(row.exit_price, trade.exitPrice)) {
+      // Rows predating execution IDs may have been saved at lower precision.
+      if (near(row.quantity, trade.quantity) && near(row.entry_price, trade.entryPrice) && near(row.exit_price, trade.exitPrice)) {
         return { duplicate: true };
       }
     }

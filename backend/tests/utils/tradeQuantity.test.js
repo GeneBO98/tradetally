@@ -24,3 +24,7 @@ describe('import quantity precision', () => {
     expect(quantitiesMatch(null, 0)).toBe(false);
   });
 });
+
+test('rejects a balance that would silently lose a one-unit change', () => {
+  expect(() => addQuantity(1e9, -1e-8)).toThrow(RangeError);
+});

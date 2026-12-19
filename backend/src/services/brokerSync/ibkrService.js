@@ -1459,7 +1459,8 @@ class IBKRService {
       }
 
       if (Number.isFinite(summaryQuantity) && representedQuantity !== 0) {
-        if (normalizePositionQuantity(summaryQuantity) === normalizePositionQuantity(representedQuantity)) {
+        // The broker summary is independently rounded. Do not synthesize a fill for rounding drift.
+        if (Math.abs(addQuantity(summaryQuantity, -representedQuantity)) < 0.0001) {
           console.log(`[IBKR] Open Positions quantity for ${symbol} matches reconstructed executions`);
           return;
         }

@@ -14,7 +14,13 @@ function normalizePositionQuantity(value) {
 function addQuantity(balance, delta) {
   if (Number.isInteger(balance) && Number.isInteger(delta)) return balance + delta;
   const result = new Decimal(normalizePositionQuantity(balance)).plus(normalizePositionQuantity(delta));
-  return result.toNumber() || 0;
+  const quantity = result.toNumber();
+  // Existing trade objects carry Numbers. Never silently erase a small fill
+  // when a large balance cannot round-trip through that interface.
+  if (!result.equals(quantity)) {
+    throw new RangeError('Trade balance exceeds supported numeric precision');
+  }
+  return quantity || 0;
 }
 
 function quantitiesMatch(left, right) {

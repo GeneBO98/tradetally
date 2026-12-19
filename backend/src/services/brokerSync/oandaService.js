@@ -206,7 +206,8 @@ class OandaService {
       executions.push(leg);
       closed_units = addQuantity(closed_units, units);
     }
-    if (addQuantity(closed_units, remaining) !== quantity) throw new Error('OANDA closing history is incomplete');
+    // Validate the independent broker snapshot without using its tolerance to close lots.
+    if (Math.abs(addQuantity(addQuantity(closed_units, remaining), -quantity)) > 1e-7) throw new Error('OANDA closing history is incomplete');
     if (Math.abs(reported_total - number(snapshot.realizedPL, 'trade realized P&L')) > 0.00001) {
       throw new Error('OANDA closing P&L does not reconcile with the trade total');
     }

@@ -302,7 +302,7 @@ class KrakenService extends CryptoExchangeBase {
   }
 
   mapTrade(trade, pair, currency, sequence = 0) {
-    const quantity = Number(trade.vol);
+    const quantity = normalizePositionQuantity(trade.vol);
     const price = Number(trade.price);
     const seconds = Number(trade.time);
     const action = String(trade.type || '').toLowerCase();
@@ -315,7 +315,7 @@ class KrakenService extends CryptoExchangeBase {
       symbol: pair.base,
       currency,
       action,
-      quantity: normalizePositionQuantity(quantity),
+      quantity,
       price,
       time: new Date(Math.round(seconds * 1000)).toISOString(),
       fees: Number.isFinite(fee) ? fee : 0,

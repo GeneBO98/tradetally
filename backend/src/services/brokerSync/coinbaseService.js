@@ -222,7 +222,8 @@ class CoinbaseService extends CryptoExchangeBase {
     const time = toIso(fill.trade_time);
     const action = String(fill.side || '').toLowerCase();
     if (!(price > 0) || !(size > 0) || !time || !['buy', 'sell'].includes(action)) return null;
-    const quantity = fill.size_in_quote === true ? normalizePositionQuantity(size / price) : size;
+    const quantity = normalizePositionQuantity(fill.size_in_quote === true ? size / price : size);
+    if (!quantity) return null;
     const commission = Number(fill.commission ?? fill.commission_detail_total?.total_commission ?? 0);
 
     return {

@@ -23,6 +23,7 @@ function reader(record) {
 }
 function fillFromRecord(record, context = {}) {
   const read = reader(record);
+  const raw_quantity = parseNumeric(read('Quantity'), NaN);
   const raw_commission = read('IBCommission', 'Commission', 'Comm/Fee');
   const datetime = parseDateTime(read('DateTime', 'Date/Time', 'TradeDate'));
   const timezone = context.sourceTimezone || context.userTimezone || 'UTC';
@@ -38,7 +39,7 @@ function fillFromRecord(record, context = {}) {
     strike_price: instrument.strikePrice,
     expiration_date: instrument.expirationDate,
     option_type: instrument.optionType,
-    quantity: Math.abs(normalizePositionQuantity(parseNumeric(read('Quantity'), NaN))),
+    quantity: Number.isFinite(raw_quantity) ? Math.abs(normalizePositionQuantity(raw_quantity)) : NaN,
     price: parseNumeric(read('TradePrice', 'Price'), NaN),
     action: String(read('Buy/Sell', 'BuySell')).toLowerCase(),
     trade_date: parseDate(read('TradeDate', 'DateTime', 'Date/Time')),
