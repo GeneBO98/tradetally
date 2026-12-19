@@ -1298,7 +1298,7 @@ const tradesStore = useTradesStore()
 const authStore = useAuthStore()
 const uiPreferencesStore = useUiPreferencesStore()
 const router = useRouter()
-const { showSuccess, showError, showImportantWarning, showSuccessModal, clearModalAlert } = useNotification()
+const { showSuccess, showError, showImportantWarning, showSuccessModal, clearModalAlert, askConfirmation } = useNotification()
 const { suppressCelebrations } = usePriceAlertNotifications()
 const { track, trackImport } = useAnalytics()
 const { getFeatureValue } = useGrowthBook()
@@ -3378,7 +3378,7 @@ async function lookupCusip() {
 // All CUSIP management is now handled through the comprehensive modal
 
 async function deleteCusipMapping(cusip) {
-  if (!confirm(`Are you sure you want to delete the mapping for ${cusip}?`)) {
+  if (!(await askConfirmation('Delete CUSIP mapping?', `The mapping for ${cusip} will be removed.`, { danger: true }))) {
     return
   }
   

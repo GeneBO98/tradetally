@@ -113,8 +113,11 @@ import BaseSelect from '@/components/common/BaseSelect.vue'
 import { computed, ref, watch } from 'vue'
 import { PlusIcon, TrashIcon, XMarkIcon } from '@heroicons/vue/24/outline'
 import api from '@/services/api'
+import { useNotification } from '@/composables/useNotification'
 import { useTradesStore } from '@/stores/trades'
 import { formatPercent } from '@/utils/formatters'
+
+const { askConfirmation } = useNotification()
 
 const props = defineProps({
   open: { type: Boolean, default: false },
@@ -276,7 +279,8 @@ async function saveAllocation() {
 }
 
 async function clearAllocation() {
-  if (!window.confirm('Clear this trade allocation? The trade and its tags will not be changed.')) return
+  const confirmed = await askConfirmation('Clear this trade allocation?', 'The trade and its tags will not be changed.', { danger: true, confirmText: 'Clear allocation' })
+  if (!confirmed) return
   saving.value = true
   error.value = ''
   try {

@@ -1677,6 +1677,7 @@ import { useRouter } from 'vue-router'
 import { format } from 'date-fns'
 import { formatTradeDate, formatLocalDate } from '@/utils/date'
 import api from '@/services/api'
+import { useNotification } from '@/composables/useNotification'
 // Above-the-fold sections stay statically imported so they render on the
 // first paint without a chunk-fetch waterfall.
 import TodaysJournalEntry from '@/components/diary/TodaysJournalEntry.vue'
@@ -1738,6 +1739,8 @@ import {
 import { daily_position_pnl } from '@/utils/dailyPositionPnl'
 import { plan_bar, range_bar } from '@/utils/positionRangeBars'
 import draggable from 'vuedraggable'
+
+const { showError } = useNotification()
 
 const authStore = useAuthStore()
 const { isProUser, showProLock } = useProAccess()
@@ -3251,7 +3254,7 @@ function navigateToTrade(tradeId) {
   console.log('navigateToTrade called with:', tradeId)
   if (!tradeId) {
     console.error('Trade ID is missing! Cannot navigate.')
-    alert('This trade cannot be opened - ID is missing. The backend needs to be updated.')
+    showError('Trade unavailable', 'This trade cannot be opened because its ID is missing.')
     return
   }
   router.push({

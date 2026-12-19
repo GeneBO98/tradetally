@@ -1183,7 +1183,7 @@ import { isYouTubeLink } from '@/utils/chartLinks'
 
 const tradesStore = useTradesStore()
 const uiPreferencesStore = useUiPreferencesStore()
-const { showSuccess, showWarning } = useNotification()
+const { showSuccess, showWarning, showError } = useNotification()
 const { selectedAccount } = useGlobalAccountFilter()
 const { formatCurrency, currencySymbol, formatSignedCurrency } = useCurrencyFormatter()
 const { formatTradePrice } = useTradePriceFormatter()
@@ -1865,7 +1865,7 @@ async function executeBulkAddTags() {
     await tradesStore.fetchTrades()
   } catch (error) {
     console.error('[ERROR] Failed to add tags:', error)
-    alert(error.response?.data?.message || 'Failed to add tags to trades')
+    showError('Tags not added', error.response?.data?.message || 'Failed to add tags to trades')
   }
 }
 

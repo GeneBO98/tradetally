@@ -3,6 +3,15 @@ import { ref } from 'vue'
 const notification = ref(null)
 const modalAlert = ref(null)
 
+// Settles an open askConfirmation/askText dialog as cancelled when another
+// dialog replaces it or it is cleared from outside, so its caller never hangs.
+let pendingAsk = null
+function cancelPendingAsk() {
+  const cancel = pendingAsk
+  pendingAsk = null
+  if (cancel) cancel()
+}
+
 export function useNotification() {
   function showNotification(type, title, message = '', options = {}) {
     notification.value = {
@@ -28,6 +37,7 @@ export function useNotification() {
 
   // New method for critical errors that need immediate attention
   function showCriticalError(title, message, options = {}) {
+    cancelPendingAsk()
     modalAlert.value = { 
       type: 'error', 
       title, 
@@ -39,6 +49,7 @@ export function useNotification() {
 
   // New method for important warnings that need user acknowledgment
   function showImportantWarning(title, message, options = {}) {
+    cancelPendingAsk()
     modalAlert.value = {
       type: 'warning',
       title,
@@ -54,6 +65,7 @@ export function useNotification() {
 
   // New method for confirmation dialogs
   function showConfirmation(title, message, onConfirm, onCancel = null) {
+    cancelPendingAsk()
     modalAlert.value = {
       type: 'confirm',
       title,
@@ -73,6 +85,7 @@ export function useNotification() {
 
   // Danger confirmation for destructive actions (delete, etc.)
   function showDangerConfirmation(title, message, onConfirm, options = {}) {
+    cancelPendingAsk()
     modalAlert.value = {
       type: 'error',
       title,
@@ -121,6 +134,7 @@ export function useNotification() {
 
   // New method for success modals
   function showSuccessModal(title, message, options = {}) {
+    cancelPendingAsk()
     modalAlert.value = {
       type: 'success',
       title,
@@ -135,7 +149,55 @@ export function useNotification() {
   }
 
   function clearModalAlert() {
+    cancelPendingAsk()
     modalAlert.value = null
+  }
+
+  function ask(build, cancelledValue) {
+    cancelPendingAsk()
+    return new Promise(resolve => {
+      const finish = value => {
+        pendingAsk = null
+        clearModalAlert()
+        resolve(value)
+      }
+      pendingAsk = () => resolve(cancelledValue)
+      modalAlert.value = build(finish)
+    })
+  }
+
+  // Themed replacement for the browser's confirm dialog. Resolves true or false, so a
+  // handler can stay linear: `if (!(await askConfirmation(...))) return`.
+  function askConfirmation(title, message, options = {}) {
+    return ask(finish => ({
+      type: options.danger ? 'error' : 'confirm',
+      title,
+      message,
+      confirmText: options.confirmText || (options.danger ? 'Delete' : 'Confirm'),
+      cancelText: options.cancelText || 'Cancel',
+      onConfirm: () => finish(true),
+      onCancel: () => finish(false)
+    }), false)
+  }
+
+  // Themed replacement for the browser's prompt dialog. Resolves the entered text, or
+  // null when cancelled.
+  function askText(title, message, options = {}) {
+    return ask(finish => ({
+      type: 'confirm',
+      title,
+      message,
+      input: {
+        value: options.defaultValue || '',
+        label: options.label || title,
+        placeholder: options.placeholder || '',
+        maxLength: options.maxLength || null
+      },
+      confirmText: options.confirmText || 'Save',
+      cancelText: options.cancelText || 'Cancel',
+      onConfirm: () => finish(modalAlert.value?.input?.value ?? ''),
+      onCancel: () => finish(null)
+    }), null)
   }
 
   return {
@@ -150,6 +212,8 @@ export function useNotification() {
     showConfirmation,
     showDangerConfirmation,
     showSuccessModal,
+    askConfirmation,
+    askText,
     clearNotification,
     clearModalAlert
   }
