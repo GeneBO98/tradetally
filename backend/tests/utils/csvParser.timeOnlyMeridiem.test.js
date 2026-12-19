@@ -4,6 +4,8 @@ const { parseCSV } = require('../../src/utils/csvParser');
 describe('time-only cells with AM/PM', () => {
   test.each([
     ['1:45:30 PM', '13:45:30'],
+    ['1:45:30.123 PM', '13:45:30'],
+    ['12:05:00,500 a.m. EST', '00:05:00'],
     ['3:10 pm', '15:10:00'],
     ['12:05 AM', '00:05:00'],
     ['12:10 PM', '12:10:00'],
@@ -22,6 +24,14 @@ describe('time-only cells with AM/PM', () => {
   test('rejects an hour that cannot be a 12-hour clock value', () => {
     expect(parseTimeOnly('13:05 PM')).toBeNull();
     expect(parseTimeOnly('0:15 AM')).toBeNull();
+  });
+
+  test('generic import skips an invalid 12-hour clock even when a date is present', async () => {
+    const csv = 'Symbol,Date,Time,Side,Quantity,Price\nAAPL,2024-03-15,13:30 PM,Buy,10,170.00';
+    const result = await parseCSV(Buffer.from(csv), 'generic', {});
+    expect(result.trades).toHaveLength(0);
+    expect(result.diagnostics.invalidRows).toBe(1);
+    expect(result.diagnostics.skippedReasons[0].reason).toContain('entry time');
   });
 
   test('generic import with separate Date and Time columns keeps afternoon fills in the afternoon', async () => {

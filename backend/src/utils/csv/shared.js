@@ -385,7 +385,7 @@ function parseTimeOnly(timeStr) {
   // The lookahead requires end-of-string or a non-time character after the time,
   // so this never grabs a partial time out of a full datetime (which starts with a date).
   // A 12-hour suffix ("1:45:30 PM", "12:05 a.m.") is applied to the hour.
-  const timeOnlyMatch = cleanTimeStr.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s*([AP])\.?M\.?(?![A-Z]))?(?=$|[^\d:])/i);
+  const timeOnlyMatch = cleanTimeStr.match(/^(\d{1,2}):(\d{2})(?::(\d{2})(?:[.,]\d+)?)?(?:\s*([AP])\.?M\.?(?![A-Z]))?(?=$|[^\d:])/i);
   if (!timeOnlyMatch) return null;
 
   const [, hour, minute, second = '00', meridiem] = timeOnlyMatch;
