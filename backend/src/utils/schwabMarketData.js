@@ -15,6 +15,10 @@ const BrokerReauthNotificationService = require('../services/brokerSync/brokerRe
 const SCHWAB_MARKET_DATA_BASE = 'https://api.schwabapi.com/marketdata/v1';
 const TOKEN_REFRESH_BUFFER = 5 * 60 * 1000; // 5 minutes before expiration
 
+function normalizeCandle({ datetime, open, high, low, close, volume }) {
+  return { time: Math.floor(datetime / 1000), open, high, low, close, volume };
+}
+
 class SchwabMarketData {
   constructor() {
     this.rateLimitRemaining = 120; // Schwab rate limit: 120 requests/minute
@@ -376,14 +380,7 @@ class SchwabMarketData {
       }
 
       // Map to Finnhub-compatible format
-      const result = candles.map(c => ({
-        time: Math.floor(c.datetime / 1000), // Convert ms to seconds
-        open: c.open,
-        high: c.high,
-        low: c.low,
-        close: c.close,
-        volume: c.volume
-      }));
+      const result = candles.map(normalizeCandle);
 
       console.log(`[SCHWAB-MARKET] Got ${result.length} candles for ${symbol} (${resolution} resolution)`);
       return result;
@@ -439,14 +436,7 @@ class SchwabMarketData {
       const candles = response.data.candles || [];
 
       // Map to standard format
-      const result = candles.map(c => ({
-        time: c.datetime / 1000, // Convert ms to seconds
-        open: c.open,
-        high: c.high,
-        low: c.low,
-        close: c.close,
-        volume: c.volume
-      }));
+      const result = candles.map(normalizeCandle);
 
       // Cache for 5 minutes
       cache.set(cacheKey, result, 5 * 60 * 1000);

@@ -408,13 +408,7 @@ async function parseGenericTransactions(records, existingPositions = {}, customM
 
             // Check if this is a partial close (position will still be negative after this buy)
             if (currentPosition < 0 && currentTrade.totalQuantity > 0) {
-              // Calculate P&L for this partial close using weighted average entry price
               const avgEntryPrice = currentTrade.entryValue / currentTrade.totalQuantity;
-              const partialPnl = (avgEntryPrice - transaction.price) * qty * contractMultiplier;
-              // Prorate commission for partial close
-              const partialCommission = ((currentTrade.totalCommission + currentTrade.totalFees) / currentTrade.totalQuantity) * qty;
-              const netPartialPnl = partialPnl - partialCommission;
-
               // Update the last execution with exit info and P&L
               const lastExec = currentTrade.executions[currentTrade.executions.length - 1];
               if (lastExec && lastExec.action === 'buy') {
@@ -422,8 +416,6 @@ async function parseGenericTransactions(records, existingPositions = {}, customM
                 lastExec.exitTime = transaction.datetime;
                 lastExec.exitPrice = transaction.price;
                 lastExec.entryPrice = avgEntryPrice;
-                lastExec.pnl = netPartialPnl;
-                console.log(`  → [PARTIAL COVER] Covered ${qty} @ $${transaction.price.toFixed(2)}, Entry avg: $${avgEntryPrice.toFixed(2)}, P&L: $${netPartialPnl.toFixed(2)}, Remaining: ${Math.abs(currentPosition)} shares short`);
               }
             }
           }
@@ -442,13 +434,7 @@ async function parseGenericTransactions(records, existingPositions = {}, customM
 
             // Check if this is a partial close (position will still be positive after this sell)
             if (currentPosition > 0 && currentTrade.totalQuantity > 0) {
-              // Calculate P&L for this partial close using weighted average entry price
               const avgEntryPrice = currentTrade.entryValue / currentTrade.totalQuantity;
-              const partialPnl = (transaction.price - avgEntryPrice) * qty * contractMultiplier;
-              // Prorate commission for partial close
-              const partialCommission = ((currentTrade.totalCommission + currentTrade.totalFees) / currentTrade.totalQuantity) * qty;
-              const netPartialPnl = partialPnl - partialCommission;
-
               // Update the last execution with exit info and P&L
               const lastExec = currentTrade.executions[currentTrade.executions.length - 1];
               if (lastExec && lastExec.action === 'sell') {
@@ -456,8 +442,6 @@ async function parseGenericTransactions(records, existingPositions = {}, customM
                 lastExec.exitTime = transaction.datetime;
                 lastExec.exitPrice = transaction.price;
                 lastExec.entryPrice = avgEntryPrice;
-                lastExec.pnl = netPartialPnl;
-                console.log(`  → [PARTIAL CLOSE] Sold ${qty} @ $${transaction.price.toFixed(2)}, Entry avg: $${avgEntryPrice.toFixed(2)}, P&L: $${netPartialPnl.toFixed(2)}, Remaining: ${currentPosition} shares`);
               }
             }
           }

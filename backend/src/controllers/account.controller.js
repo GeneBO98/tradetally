@@ -5,6 +5,8 @@
  */
 
 const Account = require('../models/Account');
+const tradeMultiplierSql = require('../utils/tradeMultiplierSql');
+const { fxUsd } = require('../utils/tradeFx');
 const plaidFundingService = require('../services/plaid/plaidFundingService');
 const OptionStrategyGroupingService = require('../services/optionStrategyGroupingService');
 const AnalyticsCache = require('../services/analyticsCache');
@@ -835,8 +837,8 @@ const accountController = {
         SELECT
           COALESCE(instrument_type, 'NULL') as instrument_type,
           COUNT(*) as count,
-          SUM(entry_price::numeric * quantity::numeric * COALESCE(contract_size, 1)) as total_entry_value
-        FROM trades
+          SUM(ABS(${fxUsd('entry_price', 't')} * t.quantity * ${tradeMultiplierSql('t')})) as total_entry_value
+        FROM trades t
         WHERE user_id = $1
           AND account_identifier = $2
         GROUP BY instrument_type
@@ -847,14 +849,19 @@ const accountController = {
       const effectiveEndDate = new Date().toISOString().split('T')[0];
 
       const inRangeResult = await db.query(`
+        WITH activity AS (
+          SELECT
+            DATE(COALESCE(entry_time, trade_date)) BETWEEN COALESCE($3::date, '-infinity'::date) AND $4::date AS entered,
+            DATE(exit_time) BETWEEN COALESCE($3::date, '-infinity'::date) AND $4::date AS exited
+          FROM trades
+          WHERE user_id = $1 AND account_identifier = $2
+        )
         SELECT
-          COUNT(*) as trades_in_range,
-          COUNT(CASE WHEN DATE(COALESCE(entry_time, trade_date)) >= $3 THEN 1 END) as entries_in_range,
-          COUNT(CASE WHEN exit_time IS NOT NULL AND DATE(exit_time) >= $3 THEN 1 END) as exits_in_range
-        FROM trades
-        WHERE user_id = $1
-          AND account_identifier = $2
-      `, [userId, account.account_identifier, effectiveStartDate]);
+          COUNT(*) FILTER (WHERE entered OR exited) AS trades_in_range,
+          COUNT(*) FILTER (WHERE entered) AS entries_in_range,
+          COUNT(*) FILTER (WHERE exited) AS exits_in_range
+        FROM activity
+      `, [userId, account.account_identifier, effectiveStartDate, effectiveEndDate]);
 
       res.json({
         success: true,

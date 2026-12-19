@@ -454,7 +454,7 @@ class DCFValuationService {
     if (candidates.length === 0) return null;
 
     const minForwardYear = latestFiscalYear
-      ? latestFiscalYear + 1
+      ? Number(latestFiscalYear) + 1
       : new Date().getFullYear();
     const forward = candidates.find(c => c.year >= minForwardYear);
 
@@ -490,7 +490,7 @@ class DCFValuationService {
 
     // Prefer the estimate `horizonYears` beyond the latest reported year for a
     // stable growth proxy; otherwise use the furthest year we have.
-    const target = forward.find(c => c.year === latestFiscalYear + horizonYears)
+    const target = forward.find(c => c.year === Number(latestFiscalYear) + horizonYears)
       ?? forward[forward.length - 1];
     const years = target.year - latestFiscalYear;
     if (!(years > 0)) return null;
@@ -1354,23 +1354,19 @@ class DCFValuationService {
    * fair-value calc projects. When omitted (or zero), this collapses to
    * the simpler price-only IRR: r = (futurePrice/currentPrice)^(1/N) - 1.
    *
-   * Solved by binary search over r ∈ [-0.5, 1.0]. f(r) is strictly
+   * Solved by expanding the rate bracket until the root is inside. f(r) is strictly
    * decreasing in r so the search converges cleanly.
    */
   static calculateCurrentPriceReturn(currentPrice, futurePrice, years, options = {}) {
-    if (!currentPrice || currentPrice <= 0 || !futurePrice || futurePrice <= 0 || !years || years <= 0) {
-      return null;
-    }
+    currentPrice = Number(currentPrice);
+    futurePrice = Number(futurePrice);
+    years = Number(years);
+    if (![currentPrice, futurePrice, years].every(n => Number.isFinite(n) && n > 0)) return null;
 
-    // Accept either `cashFlowBasis` (new, two-stage DCF) or `dividendPerShare`
-    // (legacy alias from the previous formula). They mean the same thing for
-    // this calculation.
-    const { cashFlowBasis = 0, dividendPerShare = 0, growthRate = 0 } = options;
-    const basis = cashFlowBasis || dividendPerShare || 0;
-
-    if (!basis || basis <= 0) {
-      return Math.pow(futurePrice / currentPrice, 1 / years) - 1;
-    }
+    const basis = Number(options.cashFlowBasis ?? options.dividendPerShare ?? 0);
+    const growthRate = Number(options.growthRate ?? 0);
+    if (!Number.isFinite(basis) || !Number.isFinite(growthRate) || growthRate < -1) return null;
+    if (basis <= 0) return Math.pow(futurePrice / currentPrice, 1 / years) - 1;
 
     // f(r) = PV at rate r of (cash-flow stream + terminal price) − currentPrice
     const f = (r) => {
@@ -1387,19 +1383,17 @@ class DCFValuationService {
 
     let lo = -0.5;
     let hi = 1.0;
-    const fLo = f(lo);
-    const fHi = f(hi);
-
-    // Sanity: if both ends have same sign, no root in bracket; fall back to closed-form.
-    if ((fLo > 0) === (fHi > 0)) {
-      return Math.pow(futurePrice / currentPrice, 1 / years) - 1;
-    }
+    // Never discard the projected cash flows just because the return
+    // falls outside the initial search interval.
+    while (f(lo) < 0 && lo > -1 + Number.EPSILON) lo = (lo - 1) / 2;
+    while (f(hi) > 0 && hi < Number.MAX_VALUE / 2) hi *= 2;
+    if (!(f(lo) >= 0 && f(hi) <= 0)) return null;
 
     for (let i = 0; i < 80; i++) {
       const mid = (lo + hi) / 2;
       const fMid = f(mid);
-      if (Math.abs(fMid) < 1e-7) return mid;
-      if ((fMid > 0) === (fLo > 0)) {
+      if (Math.abs(fMid) < currentPrice * 1e-12) return mid;
+      if (fMid > 0) {
         lo = mid;
       } else {
         hi = mid;
@@ -1532,7 +1526,10 @@ class DCFValuationService {
     // For simplicity, we use growth rate directly on FCF (assumes margin stays constant)
     // In a more sophisticated model, you'd project revenue then apply margin
 
-    let fcf = Math.abs(currentFCF); // Use absolute value as base
+    if (![currentFCF, revenueGrowth, discountRate, years, terminalGrowth, shares].every(Number.isFinite) ||
+        currentFCF < 0 || shares <= 0 || !Number.isInteger(years) || years < 1 ||
+        discountRate <= -1 || revenueGrowth < -1 || terminalGrowth <= -1 || discountRate <= terminalGrowth) return null;
+    let fcf = currentFCF;
     let presentValueSum = 0;
 
     // Project FCF for each year and discount to present value
@@ -1550,15 +1547,6 @@ class DCFValuationService {
 
     // Terminal Value using Gordon Growth Model
     // TV = FCF_final * (1 + g) / (r - g)
-    if (discountRate <= terminalGrowth) {
-      // Invalid: discount rate must be greater than terminal growth
-      // Use a high multiple instead
-      const terminalValue = fcf * 15; // P/FCF of 15 as fallback
-      const terminalPV = terminalValue / Math.pow(1 + discountRate, years);
-      const intrinsicValue = presentValueSum + terminalPV;
-      return intrinsicValue / shares;
-    }
-
     const terminalValue = (fcf * (1 + terminalGrowth)) / (discountRate - terminalGrowth);
     const terminalPV = terminalValue / Math.pow(1 + discountRate, years);
 

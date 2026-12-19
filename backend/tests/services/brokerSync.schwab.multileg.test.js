@@ -402,3 +402,9 @@ describe('Schwab importTrades attaches closes to stored positions', () => {
     expect(Trade.create).toHaveBeenCalledTimes(1);
   });
 });
+
+test('Schwab zero-price expirations share costs equally without losing or duplicating fees', () => {
+  const legs = [{ price: 0, quantity: 5 }, { price: 0, quantity: 1 }];
+  schwabService._apportionLegCosts(legs, { commission: 2, fees: 0.5, netAmount: -2.5 });
+  for (const leg of legs) expect(leg).toMatchObject({ commission: 1, fees: 0.25, netAmount: -1.25 });
+});

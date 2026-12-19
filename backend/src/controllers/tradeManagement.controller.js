@@ -4,6 +4,7 @@
  */
 
 const db = require('../config/database');
+const { normalizePositionQuantity, addQuantity } = require('../utils/tradeQuantity');
 const { fxUsd } = require('../utils/tradeFx');
 const { convertForDisplay } = require('../utils/displayCurrency');
 const Trade = require('../models/Trade');
@@ -115,9 +116,6 @@ function calculateRMultiples(trade, options = {}) {
   // trailed beyond entry).
   const configuredDollarRisk = options.dollarRisk && options.dollarRisk > 0 ? options.dollarRisk : null;
 
-  // Cap potential R at 10R to prevent unrealistic values from distorting charts
-  const MAX_POTENTIAL_R = 10;
-
   logger.debug('[R-CALC] ========== calculateRMultiples START ==========');
   logger.debug('[R-CALC] Input trade data:', {
     id: trade.id,
@@ -216,79 +214,6 @@ function calculateRMultiples(trade, options = {}) {
     logger.debug('[R-CALC] Using single take_profit field:', takeProfit);
   }
 
-  // Calculate weighted average target R for multiple targets
-  // Include TP1 from take_profit field + all targets from take_profit_targets array
-  // This matches the frontend logic for "planned R"
-  // Frontend requires: targets.length > 0 (at least one target in array), then includes TP1 if exists
-  // Also track direct target P&L calculation (sum of net profits at each TP level)
-  let weightedTargetR = null;
-  let directTargetPLAmount = null; // Direct calculation: sum of (profit - commission) at each TP
-  // Calculate weighted average from normalized targets so TP1 is not double-counted.
-  if (normalizedTargets.length > 1) {
-    logger.debug('[R-CALC] Calculating weighted average R for normalized targets');
-    const isLong = side === 'long';
-    const riskCalc = dollarRiskUnit ?? (isLong ? entryPrice - stopLoss : stopLoss - entryPrice);
-    logger.debug('[R-CALC] Risk calculation:', { isLong, risk: riskCalc });
-
-    if (riskCalc > 0) {
-      const totalShares = normalizedTargets.reduce((sum, target) => sum + target.shares, 0);
-      let weightedSum = 0;
-      let directPLSum = 0; // Sum of gross profits at each TP level
-      const totalQuantity = parseFloat(quantity) || 1;
-
-      // Determine multiplier early for direct P&L calculation
-      let calcMultiplier = 1;
-      const calcInstrumentType = instrument_type || 'stock';
-      if (calcInstrumentType === 'future') {
-        calcMultiplier = point_value ? parseFloat(point_value) : 5; // Default to micro futures
-      } else if (calcInstrumentType === 'option') {
-        calcMultiplier = contract_size ? parseFloat(contract_size) : 100;
-      }
-
-      normalizedTargets.forEach((target, index) => {
-        const tpR = isLong ? (target.price - entryPrice) / riskCalc : (entryPrice - target.price) / riskCalc;
-        weightedSum += tpR * target.shares;
-
-        const tpProfitPerShare = isLong ? (target.price - entryPrice) : (entryPrice - target.price);
-        directPLSum += tpProfitPerShare * target.shares * calcMultiplier;
-        logger.debug(`[R-CALC] Normalized target ${index + 1} contribution:`, {
-          tpPrice: target.price,
-          tpR: tpR.toFixed(2),
-          shares: target.shares,
-          directPL: (tpProfitPerShare * target.shares * calcMultiplier).toFixed(2),
-          status: target.status
-        });
-      });
-
-      if (totalShares > 0) {
-        weightedTargetR = weightedSum / totalShares;
-
-        // Calculate commission to subtract from direct P&L
-        // Estimate commission per contract based on actual trade commission
-        const { commission: tradeCommission, fees: tradeFees } = trade;
-        const totalTradeCommission = Math.abs(parseFloat(tradeCommission || 0)) + Math.abs(parseFloat(tradeFees || 0));
-        // Commission per contract = total commission / total contracts
-        // For target P&L, we need commission for exiting all contracts
-        const commissionPerContract = totalQuantity > 0 ? totalTradeCommission / totalQuantity : 0;
-        const targetExitCommission = commissionPerContract * totalShares;
-
-        directTargetPLAmount = directPLSum - targetExitCommission;
-
-        logger.debug('[R-CALC] Weighted average calculation:', {
-          weightedSum: weightedSum.toFixed(2),
-          totalShares,
-          weightedTargetR: weightedTargetR.toFixed(2),
-          totalTargetCount: normalizedTargets.length,
-          directPLSum: directPLSum.toFixed(2),
-          targetExitCommission: targetExitCommission.toFixed(2),
-          directTargetPLAmount: directTargetPLAmount.toFixed(2)
-        });
-      }
-    } else {
-      logger.debug('[R-CALC] Risk is not positive, skipping weighted calculation');
-    }
-  }
-
   let risk, actualPL, targetPL, actualR, targetR, rLost;
 
   logger.debug('[R-CALC] ========== R-Value Calculation ==========');
@@ -373,17 +298,10 @@ function calculateRMultiples(trade, options = {}) {
     }
   }
 
-  // If weighted average exists, use it for target_r to match "planned R" in frontend
-  // This ensures target_r matches the weighted average when multiple targets exist
-  if (weightedTargetR !== null) {
-    // Use weighted average for target_r
-    targetR = weightedTargetR;
-    // Recalculate rLost with weighted average
-    if (targetR !== undefined) {
-      rLost = targetR - actualR;
-    }
-    logger.debug('[R-CALC] Using weighted average for target_r:', { weightedTargetR: weightedTargetR.toFixed(2), targetR: targetR.toFixed(2) });
-  }
+  let weightedTargetR = normalizedTargets.length > 1
+    ? TargetHitAnalysisService.calculateWeightedTargetR(trade, risk, normalizedTargets)
+    : null;
+  if (weightedTargetR !== null) targetR = weightedTargetR;
 
   // Calculate multiplier based on instrument type (same logic as Trade.calculatePnL)
   // IMPORTANT: R values are ratios and should NOT use multipliers - they're calculated in price units
@@ -471,29 +389,6 @@ function calculateRMultiples(trade, options = {}) {
   }
   const actualPLAmount = multiplier > 0 ? actualPL * tradeQuantity * multiplier : null;
   
-  // Calculate target_pl_amount:
-  // - For multiple targets: use directTargetPLAmount (sum of net profits at each TP level)
-  // - For single TP: use targetPL * quantity * multiplier
-  // The direct calculation is more accurate as it accounts for share allocation at each level
-  let targetPLAmount = null;
-  if (directTargetPLAmount !== null) {
-    // Use direct calculation for multiple targets (sum of profits at each TP minus estimated commission)
-    targetPLAmount = directTargetPLAmount;
-    logger.debug('[R-CALC] Using direct calculation for target_pl_amount (multiple targets):', {
-      directTargetPLAmount: directTargetPLAmount.toFixed(2),
-      note: 'Sum of (profit × shares × multiplier) at each TP level, minus estimated exit commission'
-    });
-  } else if (takeProfit) {
-    // Traditional calculation for single TP
-    targetPLAmount = multiplier > 0 ? targetPL * tradeQuantity * multiplier : null;
-    logger.debug('[R-CALC] Using traditional calculation for target_pl_amount (single TP):', {
-      targetPL: targetPL?.toFixed(2),
-      tradeQuantity,
-      multiplier,
-      targetPLAmount: targetPLAmount?.toFixed(2)
-    });
-  }
-  
   // Validate risk amount is reasonable (safeguard against calculation errors)
   // For futures, a very large risk amount might indicate incorrect point_value
   if (instrumentType === 'future' && riskAmount > 1000000) {
@@ -516,7 +411,6 @@ function calculateRMultiples(trade, options = {}) {
     multiplier,
     riskAmount: riskAmount?.toFixed(2),
     actualPLAmount: actualPLAmount?.toFixed(2),
-    targetPLAmount: targetPLAmount?.toFixed(2) || null,
     instrumentType,
     point_value: point_value || 'not set',
     contract_size: contract_size || 'not set'
@@ -543,8 +437,8 @@ function calculateRMultiples(trade, options = {}) {
   // Commission reduces your actual profit, so it reduces actual R
   // Target R also needs commission adjustment for apples-to-apples comparison
   const { commission, fees, symbol } = trade;
-  const totalCommission = Math.abs(parseFloat(commission || 0)) + Math.abs(parseFloat(fees || 0));
-  if (totalCommission > 0 && riskAmount > 0) {
+  const totalCommission = (parseFloat(commission) || 0) + (parseFloat(fees) || 0);
+  if (totalCommission !== 0 && riskAmount > 0) {
     const effectiveRiskAmount = riskAmount;
 
     const commissionR = totalCommission / effectiveRiskAmount;
@@ -583,6 +477,10 @@ function calculateRMultiples(trade, options = {}) {
   if (targetR !== undefined) {
     rLost = targetR - actualR;
   }
+
+  // Use the same unrounded net R and resolved contract multiplier for
+  // dollar targets, including inferred futures point values.
+  const targetPLAmount = targetR !== undefined && riskAmount > 0 ? targetR * riskAmount : null;
 
   // Use weighted average target R if available (for multiple targets)
   // Both are now net of commissions
@@ -685,7 +583,7 @@ function calculateManagementScore(actualR, targetR, rLost) {
   }
 
   // With take profit, assess relative to target
-  const captureRatio = actualR / targetR;
+  const captureRatio = targetR > 0 ? actualR / targetR : 0;
 
   if (actualR >= targetR) {
     return { score: 'exceeded', label: 'Exceeded Target', color: 'green' };
@@ -700,143 +598,6 @@ function calculateManagementScore(actualR, targetR, rLost) {
     return { score: 'early_exit', label: 'Early Exit', color: 'yellow' };
   }
   return { score: 'loss', label: 'Loss', color: 'red' };
-}
-
-/**
- * Calculate R-Multiple for a single trade (for batch processing)
- * Returns null if required data is missing
- *
- * For potential R calculation:
- * - Uses take_profit_targets if available (weighted average or first target)
- * - Falls back to single take_profit field
- * - Caps potential R at 10R to prevent chart scale distortion
- */
-function calculateTradeR(trade) {
-  const { entry_price, exit_price, stop_loss, take_profit, take_profit_targets, side, risk_level_history, quantity } = trade;
-
-  logger.debug('[R-BATCH] calculateTradeR for trade:', { id: trade.id, symbol: trade.symbol, side });
-
-  if (!entry_price || exit_price == null || exit_price === '' || !stop_loss) {
-    logger.debug('[R-BATCH] Missing required fields, returning null');
-    return null;
-  }
-
-  const entryPrice = parseFloat(entry_price);
-  const exitPrice = parseFloat(exit_price);
-
-  // Use current stop loss for R calculations
-  const stopLoss = parseFloat(stop_loss);
-  const isLong = side === 'long';
-
-  // Calculate risk
-  let risk;
-  if (isLong) {
-    risk = entryPrice - stopLoss;
-    if (risk <= 0) {
-      logger.debug('[R-BATCH] Invalid risk for long trade');
-      return null;
-    }
-  } else {
-    risk = stopLoss - entryPrice;
-    if (risk <= 0) {
-      logger.debug('[R-BATCH] Invalid risk for short trade');
-      return null;
-    }
-  }
-
-  // Calculate actual R
-  const actualR = isLong ? (exitPrice - entryPrice) / risk : (entryPrice - exitPrice) / risk;
-
-  // Determine the take profit price to use for potential R
-  // Priority: take_profit_targets (first/primary target) > take_profit
-  let takeProfit = null;
-  const targets = take_profit_targets;
-
-  if (targets && Array.isArray(targets) && targets.length > 0) {
-    const firstTarget = targets[0];
-    if (firstTarget && firstTarget.price) {
-      takeProfit = parseFloat(firstTarget.price);
-      logger.debug('[R-BATCH] Using first target price:', takeProfit);
-    }
-  }
-
-  if (!takeProfit && take_profit) {
-    takeProfit = parseFloat(take_profit);
-    logger.debug('[R-BATCH] Using single take_profit:', takeProfit);
-  }
-
-  // Calculate single target R
-  let targetR;
-  if (takeProfit) {
-    targetR = isLong ? (takeProfit - entryPrice) / risk : (entryPrice - takeProfit) / risk;
-  }
-
-  // Calculate weighted average target R for multiple targets (matches calculateRMultiples)
-  let weightedTargetR = null;
-  const hasTargetsArray = targets && Array.isArray(targets) && targets.length > 0;
-  const hasPrimaryTp = !!take_profit;
-  const totalTargetCount = (hasPrimaryTp ? 1 : 0) + (hasTargetsArray ? targets.length : 0);
-
-  if (hasTargetsArray && totalTargetCount > 1 && risk > 0) {
-    let totalShares = 0;
-    let weightedSum = 0;
-
-    const specifiedShares = targets.reduce((sum, t) => sum + (parseFloat(t.shares || t.quantity) || 0), 0);
-    const totalQuantity = parseFloat(quantity) || 1;
-
-    // Add TP1 from take_profit field if it exists
-    if (hasPrimaryTp) {
-      const tp1Price = parseFloat(take_profit);
-      const tp1R = isLong ? (tp1Price - entryPrice) / risk : (entryPrice - tp1Price) / risk;
-      const tp1Shares = specifiedShares > 0
-        ? Math.max(0, totalQuantity - specifiedShares)
-        : totalQuantity / (targets.length + 1);
-
-      if (tp1Shares > 0 && isFinite(tp1R)) {
-        totalShares += tp1Shares;
-        weightedSum += tp1R * tp1Shares;
-      }
-    }
-
-    // Add additional targets
-    for (const target of targets) {
-      if (target.price) {
-        const tpPrice = parseFloat(target.price);
-        const tpR = isLong ? (tpPrice - entryPrice) / risk : (entryPrice - tpPrice) / risk;
-        const tpShares = parseFloat(target.shares || target.quantity) || 1;
-
-        if (isFinite(tpR)) {
-          totalShares += tpShares;
-          weightedSum += tpR * tpShares;
-        }
-      }
-    }
-
-    if (totalShares > 0) {
-      weightedTargetR = weightedSum / totalShares;
-      logger.debug('[R-BATCH] Calculated weighted target R:', { weightedTargetR, totalShares });
-    }
-  }
-
-  // Use weighted average if available, otherwise single target
-  const effectiveTargetR = weightedTargetR !== null ? weightedTargetR : targetR;
-
-  // Cap potential R at 10R to prevent unrealistic values from distorting charts
-  const MAX_POTENTIAL_R = 10;
-  let finalTargetR = effectiveTargetR;
-  if (finalTargetR !== undefined && finalTargetR > MAX_POTENTIAL_R) {
-    logger.debug(`[R-BATCH] Capping potential R from ${finalTargetR.toFixed(2)} to ${MAX_POTENTIAL_R}`);
-    finalTargetR = MAX_POTENTIAL_R;
-  }
-
-  logger.debug('[R-BATCH] Calculated:', { actualR: actualR.toFixed(2), targetR: finalTargetR?.toFixed(2) });
-
-  const result = {
-    actual_r: Math.round(actualR * 100) / 100,
-    target_r: finalTargetR !== undefined ? Math.round(finalTargetR * 100) / 100 : null
-  };
-  logger.debug('[R-BATCH] Final result:', result);
-  return result;
 }
 
 function buildRPerformanceGroups(rows, groupByPosition, breakevenConfig) {
@@ -994,16 +755,15 @@ function definedRiskMaxProfit(legs) {
 }
 
 // Cap a combined target at the structure's maximum profit. Leg target Rs are
-// net of commissions, so the R cap is too; the dollar target stays gross like
-// the per-leg target_pl_amount values it sums. Returns null when the position
+// net of commissions, as are both caps. Returns null when the position
 // is not a recognizable defined-risk structure or the target is within bounds.
 function targetCapForPosition(legs, positionRisk) {
   const maxProfit = definedRiskMaxProfit(legs);
   if (maxProfit === null) return null;
   const totalCommission = legs.reduce((sum, leg) =>
-    sum + Math.abs(parseFloat(leg.commission) || 0) + Math.abs(parseFloat(leg.fees) || 0), 0);
+    sum + (parseFloat(leg.commission) || 0) + (parseFloat(leg.fees) || 0), 0);
   return {
-    maxProfit,
+    maxProfit: maxProfit - totalCommission,
     maxProfitR: positionRisk > 0 ? (maxProfit - totalCommission) / positionRisk : null
   };
 }
@@ -1674,7 +1434,10 @@ const tradeManagementController = {
 
           for (let i = 0; i < take_profit_targets.length; i++) {
             const target = take_profit_targets[i];
-            const tpPrice = parseFloat(target.price);
+            const tpPrice = Number(target?.price);
+            if (!Number.isFinite(tpPrice) || tpPrice <= 0) {
+              return res.status(400).json({ error: `Invalid price for take profit target ${i + 1}` });
+            }
 
             // Validate price position
             if (isLong && tpPrice <= entryPrice) {
@@ -1689,9 +1452,18 @@ const tradeManagementController = {
             }
 
             // Accept both 'shares' and 'quantity' for backwards compatibility
-            const shares = target.shares || target.quantity;
-            const quantity = shares ? parseInt(shares) : null;
-            if (quantity) totalQuantity += quantity;
+            const shares = target.shares ?? target.quantity;
+            let quantity = null;
+            if (shares != null && shares !== '') {
+              const size = Number(shares);
+              const whole_contracts = ['option', 'future'].includes(trade.instrument_type);
+              if (!(size > 0 && size <= Number(trade.quantity)) || (whole_contracts && !Number.isInteger(size))) {
+                return res.status(400).json({ error: `Invalid quantity for take profit target ${i + 1}` });
+              }
+              quantity = normalizePositionQuantity(size);
+              if (!quantity) return res.status(400).json({ error: 'Target quantity is below supported precision' });
+              totalQuantity = addQuantity(totalQuantity, quantity);
+            }
 
             processedTargets.push({
               id: target.id || uuidv4(),
@@ -1708,12 +1480,8 @@ const tradeManagementController = {
             });
           }
 
-          // Validate total quantity if quantities are specified
-          if (totalQuantity > 0 && trade.quantity) {
-            const tradeQuantity = parseFloat(trade.quantity);
-            if (Math.abs(totalQuantity - tradeQuantity) > 0.001) {
-              logger.warn(`[TRADE-MANAGEMENT] TP target quantities (${totalQuantity}) differ from trade quantity (${tradeQuantity})`);
-            }
+          if (totalQuantity > Number(trade.quantity)) {
+            return res.status(400).json({ error: 'Target quantities exceed the trade quantity' });
           }
 
           // Sort by order
@@ -1739,27 +1507,15 @@ const tradeManagementController = {
         const totalQty = parseFloat(trade.quantity) || 1;
         let exitedShares = 0;
 
-        // Check take_profit_targets for hit targets
-        if (trade.take_profit_targets && Array.isArray(trade.take_profit_targets)) {
-          for (const target of trade.take_profit_targets) {
-            if (target.status === 'hit' && (target.shares || target.quantity)) {
-              exitedShares += parseFloat(target.shares || target.quantity) || 0;
-            }
-          }
+        const targets = TargetHitAnalysisService.getNormalizedTakeProfitTargets({
+          ...trade,
+          take_profit: take_profit === undefined ? trade.take_profit : take_profit,
+          take_profit_targets: processedTargets ?? trade.take_profit_targets
+        });
+        for (const target of targets) {
+          if (target.status === 'hit') exitedShares = addQuantity(exitedShares, target.shares);
         }
-
-        // Also check TP1 (take_profit field) - if it has been hit, subtract its shares
-        // TP1 shares = total - sum of target array shares
-        if (trade.take_profit_targets && Array.isArray(trade.take_profit_targets)) {
-          const specifiedShares = trade.take_profit_targets.reduce(
-            (sum, t) => sum + (parseFloat(t.shares || t.quantity) || 0), 0
-          );
-          // If we have a take_profit and some targets have been hit, check if TP1 was likely hit first
-          // For now, assume TP1 shares are the remaining after target array shares
-          // This is tracked via remaining_shares in the frontend/history
-        }
-
-        const remaining = Math.max(0, totalQty - exitedShares);
+        const remaining = Math.max(0, addQuantity(totalQty, -exitedShares));
         logger.debug('[REMAINING-SHARES] Calculated:', { totalQty, exitedShares, remaining });
         return remaining;
       };
@@ -1866,7 +1622,7 @@ const tradeManagementController = {
       // Recalculate derived R fields after any level change. Persist null when
       // the inputs no longer support the calculation so removing a stop does
       // not leave a stale R value behind.
-      const rValue = updatedTrade.stop_loss && updatedTrade.exit_price
+      const rValue = updatedTrade.stop_loss && updatedTrade.exit_price != null
         ? Trade.calculateRValue(
           parseFloat(updatedTrade.entry_price),
           parseFloat(updatedTrade.stop_loss),

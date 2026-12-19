@@ -621,3 +621,29 @@ describe('calculateQuality structured failures', () => {
     expect(shortLeg.metrics.newsSentimentScore).toBe(1.0);
   });
 });
+
+describe('grading weights and market observations', () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  test('a disabled metric has zero weight in the legacy stock profile', async () => {
+    db.query.mockReset().mockResolvedValueOnce({ rows: [{ quality_weight_news: 0, quality_weight_gap: '50' }] });
+    expect(await tradeQualityService.getUserQualityWeights('me', 'stock')).toEqual({
+      ...DEFAULT_WEIGHTS, newsSentiment: 0, gap: 0.5
+    });
+  });
+
+  test('trading volume in shares is compared with a ten-day average in millions', async () => {
+    jest.spyOn(tradeQualityService, 'getQuote').mockResolvedValue({ v: 2500000, previousClose: 10 });
+    jest.spyOn(tradeQualityService, 'getBasicFinancials').mockResolvedValue({ avgVolume10Day: 0.5 });
+    jest.spyOn(tradeQualityService, 'getStockProfile').mockResolvedValue({ shareOutstanding: 12 });
+    const result = await tradeQualityService.calculateQuality('XYZ', '2026-01-02', 11, 'long', null);
+    expect(result.metrics).toMatchObject({ relativeVolume: 5, gap: 10 });
+    expect(tradeQualityService.scoreRelativeVolume({ v: 2500000 }, 0.5)).toBe(1);
+  });
+
+  test('news uses up to ten items and counts neutral observations in the denominator', async () => {
+    const headlines = ['record profit', 'beat estimates', 'guidance cut', ...Array(7).fill('conference'), 'lawsuit'];
+    tradeQualityService.marketData.getCompanyNews.mockResolvedValueOnce(headlines.map(headline => ({ headline })));
+    await expect(tradeQualityService.getNewsSentimentFromKeywords('XYZ', '2026-01-02')).resolves.toEqual({ sentiment: 0.1 });
+  });
+});

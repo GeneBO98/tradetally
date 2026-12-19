@@ -1,4 +1,5 @@
 const db = require('../config/database');
+const { remaining_quantity } = require('./pnlEngine');
 const TradeQueries = require('./tradeQueries');
 const finnhub = require('../utils/finnhubClient');
 const { fxUsd } = require('../utils/tradeFx');
@@ -367,31 +368,8 @@ class AIChatContext {
     return result.rows;
   }
 
-  // Remaining open quantity from executions, as the open-positions API does
-  // (trade.controller calculateRemainingOpenQuantity): a partly exited row's
-  // quantity is the original size.
   static openQuantity(position) {
-    const fills = this.parseExecutions(position.executions);
-    const side = String(position.side || '').toLowerCase();
-    if (fills.length) {
-      let entered = 0;
-      let exited = 0;
-      fills.forEach(fill => {
-        const action = String(fill.action || fill.side || '').toLowerCase();
-        const quantity = Number(fill.quantity || 0);
-        if (!quantity) return;
-        if (side === 'long') {
-          if (action === 'buy') entered += quantity;
-          if (action === 'sell') exited += quantity;
-        } else if (side === 'short') {
-          if (action === 'sell' || action === 'short') entered += quantity;
-          if (action === 'buy' || action === 'cover') exited += quantity;
-        }
-      });
-      const remaining = Math.max(0, entered - exited);
-      if (remaining > 0) return remaining;
-    }
-    return this.toNumber(position.quantity);
+    return remaining_quantity({ ...position, executions: this.parseExecutions(position.executions) });
   }
 
   static QUOTE_INSTRUMENTS = new Set(['stock', 'etf', 'crypto']);

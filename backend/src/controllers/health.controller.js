@@ -508,10 +508,10 @@ Return a JSON array of strings, one per comparison, in the same order, and nothi
   }
 
   analyzeHeartRateCorrelation(correlations) {
-    const days = correlations.filter(c => c.heart_rate_variability > 0 && Number.isFinite(c.win_rate));
+    const days = correlations.filter(c => Number.isFinite(Number(c.heart_rate_variability)) && c.heart_rate_variability > 0 && Number.isFinite(c.win_rate));
     if (days.length < MIN_GROUP.weak * 2) return null;
 
-    const avgHRV = days.reduce((sum, c) => sum + c.heart_rate_variability, 0) / days.length;
+    const avgHRV = days.reduce((sum, c) => sum + Number(c.heart_rate_variability), 0) / days.length;
     const high = statsOf(days.filter(c => c.heart_rate_variability > avgHRV).map(c => c.win_rate));
     const low = statsOf(days.filter(c => c.heart_rate_variability < avgHRV).map(c => c.win_rate));
     if (high.n < MIN_GROUP.weak || low.n < MIN_GROUP.weak) return null;

@@ -47,7 +47,8 @@ class NewsCorrelationService {
       let whereClause = `
         WHERE t.user_id = $1 
         AND t.exit_time IS NOT NULL 
-        AND t.exit_price IS NOT NULL 
+        AND t.exit_price IS NOT NULL
+        AND t.pnl IS NOT NULL
         AND t.has_news = TRUE 
         AND t.news_sentiment IS NOT NULL
       `;
@@ -99,11 +100,25 @@ class NewsCorrelationService {
       // Get sentiment timing analysis
       const timingQuery = `
         WITH trade_timing AS (
-          SELECT 
-            t.*,
-            EXTRACT(EPOCH FROM (t.entry_time - nc.checked_at)) / 3600 as hours_after_news
+          SELECT t.news_sentiment, t.side,
+            EXTRACT(EPOCH FROM (t.entry_time - article.published_at)) / 3600 AS hours_after_news
           FROM trades t
-          JOIN news_cache nc ON nc.symbol = t.symbol AND nc.news_date = t.trade_date
+          LEFT JOIN news_cache nc ON nc.symbol = t.symbol AND nc.news_date = t.trade_date
+          -- checked_at records a cache refresh, which can be months after
+          -- the trade. Count each trade once, at its latest prior article.
+          JOIN LATERAL (
+            SELECT published_at
+            FROM (
+              SELECT CASE WHEN event->>'datetime' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?Z$'
+                THEN (event->>'datetime')::timestamptz END AS published_at
+              FROM jsonb_array_elements(CASE
+                WHEN jsonb_typeof(t.news_events) = 'array' AND t.news_events <> '[]'::jsonb THEN t.news_events
+                WHEN jsonb_typeof(nc.news_events) = 'array' THEN nc.news_events
+                ELSE '[]'::jsonb END) event
+            ) publications
+            WHERE published_at <= t.entry_time
+            ORDER BY published_at DESC LIMIT 1
+          ) article ON TRUE
           ${whereClause}
         )
         SELECT 
@@ -135,23 +150,18 @@ class NewsCorrelationService {
       `;
 
       // Get sentiment accuracy analysis
+      // Sentiment describes price direction. A profitable short can be
+      // consistent with negative news, independently of fees and size.
+      const aligned = `(news_sentiment = 'positive' AND exit_price > entry_price)
+        OR (news_sentiment = 'negative' AND exit_price < entry_price)
+        OR (news_sentiment = 'neutral' AND ABS(pnl_percent) < 5)`;
       const accuracyQuery = `
         SELECT 
           news_sentiment,
           side,
           COUNT(*) as total_trades,
-          COUNT(*) FILTER (
-            WHERE (news_sentiment = 'positive' AND pnl > 0) 
-            OR (news_sentiment = 'negative' AND pnl < 0)
-            OR (news_sentiment = 'neutral' AND ABS(pnl_percent) < 5)
-          ) as aligned_trades,
-          ROUND((
-            COUNT(*) FILTER (
-              WHERE (news_sentiment = 'positive' AND pnl > 0) 
-              OR (news_sentiment = 'negative' AND pnl < 0)
-              OR (news_sentiment = 'neutral' AND ABS(pnl_percent) < 5)
-            )::numeric / COUNT(*) * 100
-          )::numeric, 2) as alignment_percentage
+          COUNT(*) FILTER (WHERE ${aligned}) as aligned_trades,
+          ROUND(COUNT(*) FILTER (WHERE ${aligned})::numeric * 100 / COUNT(*), 2) as alignment_percentage
         FROM trades t
         ${whereClause}
         GROUP BY news_sentiment, side
@@ -248,7 +258,7 @@ class NewsCorrelationService {
         win_rate: parseFloat(row.win_rate),
         avg_pnl: parseFloat(row.avg_pnl),
         total_pnl: parseFloat(row.total_pnl),
-        avg_return_pct: parseFloat(row.avg_return_pct)
+        avg_return_pct: row.avg_return_pct == null ? null : Number(row.avg_return_pct)
       };
     });
 
@@ -446,7 +456,8 @@ class NewsCorrelationService {
         FROM trades 
         WHERE user_id = $1 
         AND exit_time IS NOT NULL 
-        AND exit_price IS NOT NULL 
+        AND exit_price IS NOT NULL
+        AND pnl IS NOT NULL
         AND has_news = TRUE 
         AND news_sentiment IS NOT NULL
       `;
@@ -515,7 +526,8 @@ class NewsCorrelationService {
         AND t.news_sentiment = $3
         AND t.side = $4
         AND t.exit_time IS NOT NULL 
-        AND t.exit_price IS NOT NULL 
+        AND t.exit_price IS NOT NULL
+        AND t.pnl IS NOT NULL
         AND t.has_news = TRUE 
         AND t.news_sentiment IS NOT NULL
         ORDER BY t.trade_date DESC

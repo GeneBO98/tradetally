@@ -1,4 +1,4 @@
-const { getFuturesPointValue, extractUnderlyingFromFuturesSymbol } = require('./futuresUtils');
+const { getFuturesPointValue, resolveFuturesRoot } = require('./futuresUtils');
 const { normalizeConfig } = require('./breakeven');
 
 function parseNumeric(value) {
@@ -10,12 +10,7 @@ function parseNumeric(value) {
 function resolveMultiplier(trade) {
   const instrumentType = trade.instrument_type || trade.instrumentType || 'stock';
 
-  if (instrumentType === 'future') {
-    const stored = parseNumeric(trade.point_value ?? trade.pointValue);
-    if (stored != null && stored > 0) return stored;
-    const underlying = trade.underlying_asset || trade.underlyingAsset || extractUnderlyingFromFuturesSymbol(trade.symbol);
-    return getFuturesPointValue(underlying);
-  }
+  if (instrumentType === 'future' || instrumentType === 'futures') return resolvePointValue(trade);
 
   if (instrumentType === 'option') {
     const contractSize = parseNumeric(trade.contract_size ?? trade.contractSize);
@@ -26,10 +21,10 @@ function resolveMultiplier(trade) {
 }
 
 function resolvePointValue(trade) {
-  if ((trade.instrument_type || trade.instrumentType) !== 'future') return null;
+  if (!['future', 'futures'].includes(trade.instrument_type || trade.instrumentType)) return null;
   const stored = parseNumeric(trade.point_value ?? trade.pointValue);
   if (stored != null && stored > 0) return stored;
-  const underlying = trade.underlying_asset || trade.underlyingAsset || extractUnderlyingFromFuturesSymbol(trade.symbol);
+  const underlying = trade.underlying_asset || trade.underlyingAsset || resolveFuturesRoot(trade.symbol);
   return getFuturesPointValue(underlying);
 }
 
@@ -212,6 +207,7 @@ module.exports = {
   parseNumeric,
   resolveMultiplier,
   resolvePointValue,
+  signedPriceMove,
   toFuturesPoints,
   toR
 };

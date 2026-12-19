@@ -40,26 +40,19 @@ class PlaybookAdherenceService {
   }
 
   static calculatePlannedTargetR(trade) {
-    const entryPrice = Number(trade?.entry_price);
-    const stopLoss = Number(trade?.stop_loss);
+    const price = value => value == null || String(value).trim() === '' ? NaN : Number(value);
+    const entryPrice = price(trade?.entry_price);
+    const stopLoss = price(trade?.stop_loss);
 
     if (!Number.isFinite(entryPrice) || !Number.isFinite(stopLoss)) {
       return null;
     }
 
-    const targets = [];
-    if (Array.isArray(trade?.take_profit_targets)) {
-      targets.push(
-        ...trade.take_profit_targets
-          .map(target => Number(target?.price))
-          .filter(Number.isFinite)
-      );
-    }
-
-    const takeProfit = Number(trade?.take_profit);
-    if (Number.isFinite(takeProfit)) {
-      targets.push(takeProfit);
-    }
+    const targets = Array.isArray(trade.take_profit_targets)
+      ? trade.take_profit_targets.map(target => price(target?.price)).filter(Number.isFinite)
+      : [];
+    const takeProfit = price(trade.take_profit);
+    if (Number.isFinite(takeProfit)) targets.push(takeProfit);
 
     if (targets.length === 0) {
       return null;

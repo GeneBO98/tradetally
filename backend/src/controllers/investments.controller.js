@@ -349,6 +349,11 @@ const getFinancials = async (req, res) => {
  * GET /api/investments/statements/:symbol/:type
  * :type = 'balance-sheet' | 'income-statement' | 'cash-flow'
  */
+function incomePerShare(income, shares) {
+  return income != null && Number.isFinite(Number(income)) && Number.isFinite(Number(shares)) && shares > 0
+    ? Number(income) / Number(shares) : null;
+}
+
 const getStatement = async (req, res) => {
   try {
     const { symbol, type } = req.params;
@@ -428,20 +433,20 @@ const getStatement = async (req, res) => {
           filingDate: period.filingDate,
           // Revenue
           revenue: period.revenue,
-          costOfRevenue: period.costOfRevenue || null,
+          costOfRevenue: period.costOfRevenue ?? null,
           grossProfit: period.grossProfit,
           // Operating
-          operatingExpenses: period.operatingExpenses || null,
+          operatingExpenses: period.operatingExpenses ?? null,
           operatingIncome: period.operatingIncome,
           // Net Income
           ebit: period.ebit,
           ebitda: period.ebitda,
-          interestExpense: period.interestExpense || null,
+          interestExpense: period.interestExpense ?? null,
           netIncome: period.netIncome,
           // Per Share
-          eps: period.eps || (period.netIncome && period.sharesOutstanding ? period.netIncome / period.sharesOutstanding : null),
-          epsBasic: period.sharesBasic ? period.netIncome / period.sharesBasic : null,
-          epsDiluted: period.sharesDiluted ? period.netIncome / period.sharesDiluted : null
+          eps: period.eps ?? incomePerShare(period.netIncome, period.sharesOutstanding),
+          epsBasic: incomePerShare(period.netIncome, period.sharesBasic),
+          epsDiluted: incomePerShare(period.netIncome, period.sharesDiluted)
         }));
         break;
 

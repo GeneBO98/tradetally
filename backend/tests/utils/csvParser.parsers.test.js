@@ -1222,9 +1222,9 @@ describe('PaperMoney parser', () => {
 // ──────────────────────────────────────────────
 describe('Tradovate parser', () => {
   const tradovateCSV = [
-    'orderId,B/S,Contract,Product,Fill Time,avgPrice,filledQty',
-    '123,Buy,ESM4,ES,01/01/2025 09:30:00,5000.00,1',
-    '124,Sell,ESM4,ES,01/01/2025 10:00:00,5010.00,1'
+    'orderId,B/S,Contract,Product,Fill Time,avgPrice,filledQty,Status',
+    '123,Buy,ESM4,ES,01/01/2025 09:30:00,5000.00,1,Filled',
+    '124,Sell,ESM4,ES,01/01/2025 10:00:00,5010.00,1,Filled'
   ].join('\n');
 
   test('returns valid result with trades array (regression)', async () => {
@@ -1234,9 +1234,8 @@ describe('Tradovate parser', () => {
 
   test('parses order fills (open positions count as trades)', async () => {
     const result = await parseCSV(buf(tradovateCSV), 'tradovate', {});
-    // Tradovate uses position tracking; a buy+sell pair creates a complete trade,
-    // but even a single buy creates an open position trade
-    expect(result.trades.length).toBeGreaterThanOrEqual(0);
+    expect(result.trades).toHaveLength(1);
+    expect(result.trades[0]).toMatchObject({ entryPrice: 5000, exitPrice: 5010, quantity: 1, pnl: 500 });
   });
 
   test('parses performance report format', async () => {
@@ -2180,4 +2179,64 @@ describe.each(calculationContracts.import_quantities)('fractional CSV fills tota
     expect(trades[0].quantity).toBe(total);
     expect(trades[0].pnl).toBeCloseTo(net_pnl, 10);
   });
+});
+
+describe.each(['lightspeed', 'schwab'])('%s partial exit followed by a reversal', broker => {
+  test.each(['long', 'short'])('splits the closing and opening fees for %s trades', async side => {
+    const header = broker === 'lightspeed'
+      ? 'Trade Number,Trade Date,Execution Time,Symbol,Side,Qty,Price,Commission Amount,FeeSEC,Buy/Sell,Principal Amount,NET Amount'
+      : 'Date,Action,Symbol,Description,Quantity,Price,Fees & Comm,Amount';
+    const rows = calculationContracts.reversal_fills.map(({ quantity, price, fees }, index) => {
+      const buy = (side === 'long') === (index === 0);
+      const amount = (buy ? -1 : 1) * quantity * price;
+      const date = '01/0' + (index + 6) + '/2025';
+      return broker === 'lightspeed'
+        ? [100 + index, date, '10:30', 'AAPL', buy ? 'B' : 'S', quantity, price, fees, 0, buy ? 'Buy' : 'Sell', amount, amount - fees].join(',')
+        : [date, buy ? 'Buy' : 'Sell', 'AAPL', 'Apple', quantity, price, fees, amount - fees].join(',');
+    });
+    const { trades } = await parseCSV(buf([header, ...rows].join('\n')), broker, {});
+    expect(trades).toHaveLength(2);
+    const closed = trades.find(t => t.side === side);
+    const open = trades.find(t => t.side !== side);
+    // $2 entry fees. A $1 partial and $3 of the reversal belong to the original position.
+    expect(closed).toMatchObject({ quantity: 10, entryPrice: 100, exitPrice: 101.6, commission: 6,
+      pnl: side === 'long' ? 10 : -22 });
+    expect(closed.executions[1].pnl).toBeCloseTo(side === 'long' ? 2.2 : -5.8);
+    expect(closed.executions[2].pnl).toBeCloseTo(side === 'long' ? 7.8 : -16.2);
+    expect(open).toMatchObject({ quantity: 2, entryPrice: 102, commission: 1 });
+    expect(open.executions).toHaveLength(1);
+  });
+});
+
+test.each([
+  ['papermoney', [
+    'Exec Time,Spread,Side,Qty,Pos Effect,Symbol,Exp,Strike,Type,Price,Net Price,Order Type',
+    '4/6/26 09:15:49,FUTURE,BUY,1,TO OPEN,/NQM26,JUN 26,,FUTURE,24000,24000,MKT',
+    '4/6/26 09:16:12,FUTURE,BUY,3,TO OPEN,/NQM26,JUN 26,,FUTURE,24004,24004,MKT'
+  ]],
+  ['tradovate', [
+    'orderId,B/S,Contract,Product,Fill Time,avgPrice,filledQty,Status',
+    '123,Buy,NQM26,NQ,04/06/2026 09:30:00,24000.00,1,Filled',
+    '124,Buy,NQM26,NQ,04/06/2026 09:31:00,24004.00,3,Filled'
+  ]]
+])('%s prices a scaled-in open future in points, weighted by contracts', async (broker, rows) => {
+  const { trades } = await parseCSV(buf(rows.join('\n')), broker, {});
+  expect(trades).toHaveLength(1);
+  expect(trades[0]).toMatchObject({ entryPrice: 24003, quantity: 4, pointValue: 20, exitPrice: null });
+});
+
+test('Thinkorswim fills sharing an order reference combine costs and weight price by shares', async () => {
+  const { trades } = await parseCSV(buf([
+    'DATE,TIME,TYPE,REF #,DESCRIPTION,Misc Fees,Commissions & Fees,Amount,Balance',
+    '01/01/2025,09:30:00,TRD,12345,BOT +10 AAPL @150.00,$0.00,-$1.00,-$1501.00,$50000.00',
+    '01/01/2025,09:30:01,TRD,12345,BOT +30 AAPL @154.00,$0.00,-$1.00,-$4621.00,$45379.00',
+    '01/02/2025,10:00:00,TRD,12346,SOLD -40 AAPL @155.00,$0.00,-$1.00,$6199.00,$51578.00'
+  ].join('\n')), 'thinkorswim', {});
+  expect(trades).toHaveLength(1);
+  expect(trades[0]).toMatchObject({ entryPrice: 153, quantity: 40, pnl: 77 });
+});
+
+test('exchange-qualified single digit contract year agrees with the bare symbol', () => {
+  const { parseInstrumentData } = require('../../src/utils/csv/shared');
+  expect(parseInstrumentData('CME:ESZ6').contractYear).toBe(parseInstrumentData('ESZ6').contractYear);
 });

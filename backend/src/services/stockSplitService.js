@@ -112,6 +112,9 @@ class StockSplitService {
     try {
       // Calculate the split ratio
       const ratio = splitData.toFactor / splitData.fromFactor;
+      if (!(splitData.fromFactor > 0 && splitData.toFactor > 0 && ratio > 0 && Number.isFinite(ratio))) {
+        throw new Error("Invalid stock split factors");
+      }
       
       // Store the split in database
       const split = await StockSplit.create({

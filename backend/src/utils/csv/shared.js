@@ -929,26 +929,6 @@ function parseInstrumentData(symbol) {
     };
   }
 
-  // Standard compact options format: "AAPL230120C00150000" (6-char underlying + YYMMDD + C/P + 8-digit strike)
-  // Also handles format with spaces like "Cl 251024C00322500" by using symbolNoSpaces
-  const compactOptionMatch = symbolNoSpaces.match(/^([A-Z]{1,6})(\d{6})([CP])(\d{8})$/);
-  if (compactOptionMatch) {
-    const [, underlying, expiry, type, strikeStr] = compactOptionMatch;
-    const year = 2000 + parseInt(expiry.substr(0, 2));
-    const month = parseInt(expiry.substr(2, 2));
-    const day = parseInt(expiry.substr(4, 2));
-    const strike = parseInt(strikeStr) / 1000;
-
-    return {
-      instrumentType: 'option',
-      underlyingSymbol: underlying,
-      strikePrice: strike,
-      expirationDate: `${year}-${month.toString().padStart(2, '0')}-${day.toString().padStart(2, '0')}`,
-      optionType: type.toLowerCase() === 'c' ? 'call' : 'put',
-      contractSize: 100
-    };
-  }
-
   // Futures format detection: "ESM4", "NQU24", "CLZ23", "NYMEX_MINI:QG1!", etc.
   // Base symbol may contain digits (e.g. M2K = Micro Russell 2000), so allow
   // alphanumerics after a required leading letter rather than letters only.

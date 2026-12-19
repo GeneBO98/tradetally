@@ -18,10 +18,24 @@ const FundamentalDataService = require('./fundamentalDataService');
 const marketData = require('../utils/finnhub');
 const currencyConverter = require('../utils/currencyConverter');
 
+function growthPillar(name, description, current, prior, data) {
+  const missing = [current, prior].some(n => n == null || n === '' || !Number.isFinite(Number(n)));
+  const passed = !missing && Number(current) > Number(prior);
+  if (missing || Number(prior) === 0) {
+    return { name, description, data, passed, value: null, displayValue: 'N/A',
+      reason: missing ? 'Incomplete financial data' : 'Percentage change from zero is undefined' };
+  }
+  // Measure improvement relative to the magnitude of the original value,
+  // including a turnaround from a loss to a profit.
+  const growth = (Number(current) - Number(prior)) / Math.abs(Number(prior)) * 100;
+  return { name, description, data, passed, value: Number(growth.toFixed(2)),
+    displayValue: `${growth >= 0 ? '+' : ''}${growth.toFixed(1)}%`, reason: null };
+}
+
 class EightPillarsService {
   // v8: caches reporting/trading currency per analysis and normalizes
   // pillar 8's FCF inputs into the trading currency before the ratio.
-  static CALCULATION_VERSION = 8;
+  static CALCULATION_VERSION = 9;
 
   // Thresholds for pass/fail
   static THRESHOLDS = {
@@ -142,15 +156,16 @@ class EightPillarsService {
     const annualPEs = [];
 
     for (const yearData of annualData) {
-      const yearEndPrice = yearEndPrices[yearData.fiscalYear];
+      const yearEndPrice = Number(yearEndPrices[yearData.fiscalYear]);
       const yearShares = yearData.sharesOutstanding || sharesOutstanding;
       let yearEPS = yearData.eps;
 
-      if (!yearEPS && yearData.netIncome !== null && yearData.netIncome !== undefined && yearShares) {
+      if (yearEPS == null && yearData.netIncome != null && yearShares > 0) {
         yearEPS = yearData.netIncome / yearShares;
       }
 
-      if (yearEndPrice && yearEPS !== null && yearEPS !== undefined && yearEPS > 0) {
+      if (yearEPS != null) yearEPS = Number(yearEPS) * fxReportingToTrading;
+      if (yearEndPrice > 0 && yearEPS > 0) {
         const yearPE = yearEndPrice / yearEPS;
         annualPEs.push({ year: yearData.fiscalYear, pe: yearPE, price: yearEndPrice, eps: yearEPS });
         console.log(`[8PILLARS] Year ${yearData.fiscalYear} P/E: ${yearPE.toFixed(2)} (Price: $${yearEndPrice.toFixed(2)}, EPS: $${yearEPS.toFixed(2)})`);
@@ -580,162 +595,18 @@ class EightPillarsService {
    * TTM Free Cash Flow > FCF from 5 years ago
    */
   static calculatePillar4(currentFCF, priorFCF) {
-    const name = 'Cash Flow Growth';
-
-    if (currentFCF === null || currentFCF === undefined || priorFCF === null || priorFCF === undefined) {
-      return {
-        name,
-        value: null,
-        passed: false,
-        description: 'TTM FCF vs 5 Years Ago',
-        displayValue: 'N/A',
-        reason: 'Incomplete FCF data',
-        data: {
-          currentFCF: currentFCF ?? null,
-          priorFCF: priorFCF ?? null
-        }
-      };
-    }
-
-    const effectiveCurrent = currentFCF;
-    const effectivePrior = priorFCF;
-    const passed = effectiveCurrent > effectivePrior;
-    
-    // Calculate growth percentage - always return a number
-    let growthPercent = 0;
-    if (effectivePrior === 0) {
-      // If prior is 0, show 100% if current is positive, 0% if both are 0, or negative if current is negative
-      if (effectiveCurrent > 0) {
-        growthPercent = 100; // Indicate improvement
-      } else if (effectiveCurrent < 0) {
-        growthPercent = -100; // Indicate decline
-      }
-    } else if (effectivePrior < 0 && effectiveCurrent > 0) {
-      // Went from negative to positive - show large positive number
-      growthPercent = 1000;
-    } else {
-      growthPercent = ((effectiveCurrent - effectivePrior) / Math.abs(effectivePrior)) * 100;
-    }
-
-    return {
-      name,
-      value: parseFloat(growthPercent.toFixed(2)),
-      passed,
-      description: 'TTM FCF vs 5 Years Ago',
-      displayValue: `${growthPercent >= 0 ? '+' : ''}${growthPercent.toFixed(1)}%`,
-      reason: null,
-      data: { currentFCF: effectiveCurrent, priorFCF: effectivePrior }
-    };
+    return growthPillar('Cash Flow Growth', 'TTM FCF vs 5 Years Ago', currentFCF, priorFCF,
+      { currentFCF, priorFCF });
   }
 
-  /**
-   * Pillar 5: Net Income Growth
-   * TTM Net Income > Net Income from 5 years ago
-   */
   static calculatePillar5(currentIncome, priorIncome) {
-    const name = 'Net Income Growth';
-
-    if (currentIncome === null || currentIncome === undefined || priorIncome === null || priorIncome === undefined) {
-      return {
-        name,
-        value: null,
-        passed: false,
-        description: 'TTM Net Income vs 5 Years Ago',
-        displayValue: 'N/A',
-        reason: 'Incomplete net income data',
-        data: {
-          currentIncome: currentIncome ?? null,
-          priorIncome: priorIncome ?? null
-        }
-      };
-    }
-
-    const effectiveCurrent = currentIncome;
-    const effectivePrior = priorIncome;
-    const passed = effectiveCurrent > effectivePrior;
-    
-    // Calculate growth percentage - always return a number
-    let growthPercent = 0;
-    if (effectivePrior === 0) {
-      // If prior is 0, show 100% if current is positive, 0% if both are 0, or negative if current is negative
-      if (effectiveCurrent > 0) {
-        growthPercent = 100; // Indicate improvement
-      } else if (effectiveCurrent < 0) {
-        growthPercent = -100; // Indicate decline
-      }
-    } else if (effectivePrior < 0 && effectiveCurrent > 0) {
-      // Went from negative to positive - show large positive number
-      growthPercent = 1000;
-    } else {
-      growthPercent = ((effectiveCurrent - effectivePrior) / Math.abs(effectivePrior)) * 100;
-    }
-
-    return {
-      name,
-      value: parseFloat(growthPercent.toFixed(2)),
-      passed,
-      description: 'TTM Net Income vs 5 Years Ago',
-      displayValue: `${growthPercent >= 0 ? '+' : ''}${growthPercent.toFixed(1)}%`,
-      reason: null,
-      data: { currentIncome: effectiveCurrent, priorIncome: effectivePrior }
-    };
+    return growthPillar('Net Income Growth', 'TTM Net Income vs 5 Years Ago', currentIncome, priorIncome,
+      { currentIncome, priorIncome });
   }
 
-  /**
-   * Pillar 6: Revenue Growth
-   * 5-year revenue expansion
-   */
   static calculatePillar6(currentRevenue, priorRevenue) {
-    const name = 'Revenue Growth';
-
-    if (currentRevenue === null || currentRevenue === undefined || priorRevenue === null || priorRevenue === undefined) {
-      return {
-        name,
-        value: null,
-        passed: false,
-        description: '5-Year Revenue Expansion',
-        displayValue: 'N/A',
-        reason: 'Incomplete revenue data',
-        data: {
-          currentRevenue: currentRevenue ?? null,
-          priorRevenue: priorRevenue ?? null
-        }
-      };
-    }
-
-    const effectiveCurrent = currentRevenue;
-    const effectivePrior = priorRevenue;
-    const passed = effectiveCurrent > effectivePrior;
-    
-    // Calculate growth percentage - always return a number
-    let growthPercent = 0;
-    if (effectivePrior === 0) {
-      // If prior is 0, show 100% if current is positive, 0% if both are 0, or negative if current is negative
-      if (effectiveCurrent > 0) {
-        growthPercent = 100; // Indicate improvement
-      } else if (effectiveCurrent < 0) {
-        growthPercent = -100; // Indicate decline
-      }
-    } else if (effectivePrior < 0) {
-      // Very rare case of negative revenue
-      if (effectiveCurrent > 0) {
-        growthPercent = 1000; // Large improvement
-      } else {
-        growthPercent = ((effectiveCurrent - effectivePrior) / Math.abs(effectivePrior)) * 100;
-      }
-    } else {
-      growthPercent = ((effectiveCurrent - effectivePrior) / effectivePrior) * 100;
-    }
-
-    return {
-      name,
-      value: parseFloat(growthPercent.toFixed(2)),
-      passed,
-      description: '5-Year Revenue Expansion',
-      displayValue: `${growthPercent >= 0 ? '+' : ''}${growthPercent.toFixed(1)}%`,
-      reason: null,
-      data: { currentRevenue: effectiveCurrent, priorRevenue: effectivePrior }
-    };
+    return growthPillar('Revenue Growth', '5-Year Revenue Expansion', currentRevenue, priorRevenue,
+      { currentRevenue, priorRevenue });
   }
 
   /**
@@ -777,11 +648,11 @@ class EightPillarsService {
     if (avgFCF === null || avgFCF === undefined || avgFCF === 0) {
       return {
         name,
-        value: avgFCF === 0 ? 999.99 : 0,
+        value: null,
         threshold,
         passed: false,
         description: 'Long-Term Debt / Avg 5-Year FCF',
-        displayValue: avgFCF === 0 ? '999.0x' : '0.0x',
+        displayValue: 'N/A',
         reason: avgFCF === 0 ? 'Zero average FCF - cannot calculate debt payoff ratio' : 'Missing FCF data',
         data: { longTermDebt, avgFCF }
       };
@@ -1082,77 +953,10 @@ class EightPillarsService {
             data: row.pillar3_data
           };
         })(),
-        pillar4: (() => {
-          const data = row.pillar4_data || {};
-          const currentFCF = data.currentFCF !== null && data.currentFCF !== undefined ? data.currentFCF : 0;
-          const priorFCF = data.priorFCF !== null && data.priorFCF !== undefined ? data.priorFCF : 0;
-          let growthPercent = 0;
-          if (priorFCF === 0) {
-            if (currentFCF > 0) {
-              growthPercent = 100;
-            } else if (currentFCF < 0) {
-              growthPercent = -100;
-            }
-          } else if (priorFCF < 0 && currentFCF > 0) {
-            growthPercent = 1000;
-          } else {
-            growthPercent = ((currentFCF - priorFCF) / Math.abs(priorFCF)) * 100;
-          }
-          const passed = currentFCF > priorFCF;
-          return {
-            name: 'Cash Flow Growth',
-            value: parseFloat(growthPercent.toFixed(2)),
-            passed: row.pillar4_passed !== undefined ? row.pillar4_passed : passed,
-            description: 'TTM FCF vs 5 Years Ago',
-            displayValue: `${growthPercent >= 0 ? '+' : ''}${growthPercent.toFixed(1)}%`,
-            data: row.pillar4_data
-          };
-        })(),
-        pillar5: (() => {
-          const data = row.pillar5_data || {};
-          const currentIncome = data.currentIncome !== null && data.currentIncome !== undefined ? data.currentIncome : 0;
-          const priorIncome = data.priorIncome !== null && data.priorIncome !== undefined ? data.priorIncome : 0;
-          let growthPercent = 0;
-          if (priorIncome === 0) {
-            if (currentIncome > 0) {
-              growthPercent = 100;
-            } else if (currentIncome < 0) {
-              growthPercent = -100;
-            }
-          } else if (priorIncome < 0 && currentIncome > 0) {
-            growthPercent = 1000;
-          } else {
-            growthPercent = ((currentIncome - priorIncome) / Math.abs(priorIncome)) * 100;
-          }
-          const passed = currentIncome > priorIncome;
-          return {
-            name: 'Net Income Growth',
-            value: parseFloat(growthPercent.toFixed(2)),
-            passed: row.pillar5_passed !== undefined ? row.pillar5_passed : passed,
-            description: 'TTM Net Income vs 5 Years Ago',
-            displayValue: `${growthPercent >= 0 ? '+' : ''}${growthPercent.toFixed(1)}%`,
-            data: row.pillar5_data
-          };
-        })(),
-        pillar6: {
-          name: 'Revenue Growth',
-          value: parseFloat(row.pillar6_growth_percent) || 0,
-          passed: row.pillar6_passed,
-          description: '5-Year Revenue Expansion',
-          displayValue: row.pillar6_growth_percent !== null && row.pillar6_growth_percent !== undefined
-            ? `${row.pillar6_growth_percent >= 0 ? '+' : ''}${row.pillar6_growth_percent}%`
-            : '0.0%',
-          data: row.pillar6_data
-        },
-        pillar7: {
-          name: 'LT Debt / FCF',
-          value: parseFloat(row.pillar7_ratio) || 999.99,
-          threshold: parseFloat(row.pillar7_threshold),
-          passed: row.pillar7_passed,
-          description: 'Long-Term Debt / Avg 5-Year FCF',
-          displayValue: row.pillar7_ratio !== null && row.pillar7_ratio !== undefined ? `${row.pillar7_ratio}x` : '999.0x',
-          data: row.pillar7_data
-        },
+        pillar4: this.calculatePillar4(row.pillar4_data?.currentFCF, row.pillar4_data?.priorFCF),
+        pillar5: this.calculatePillar5(row.pillar5_data?.currentIncome, row.pillar5_data?.priorIncome),
+        pillar6: this.calculatePillar6(row.pillar6_data?.currentRevenue, row.pillar6_data?.priorRevenue),
+        pillar7: this.calculatePillar7(row.pillar7_data?.longTermDebt, row.pillar7_data?.avgFCF),
         pillar8: {
           name: '5-Year Price/FCF',
           value: parseFloat(row.pillar8_value) || 999.99,

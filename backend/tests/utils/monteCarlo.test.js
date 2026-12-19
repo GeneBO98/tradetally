@@ -82,6 +82,13 @@ describe('monteCarlo engine', () => {
       }
     });
 
+    it('keeps real breakevens while excluding missing outcomes from the sampling pool', () => {
+      const result = simulateEquity({
+        samples: [null, undefined, '', '  ', false, '0', 100, -40], startingBalance: 1000, simulations: 100
+      });
+      expect(result.sample).toMatchObject({ count: 3, win_rate: 0.3333, expectancy: 20, total_pnl: 60 });
+    });
+
     it('describes the realized sample', () => {
       const result = simulateEquity({ samples: [100, -50, 100, -50], startingBalance: 1000, horizon: 5, simulations: 100 });
       expect(result.sample).toEqual({

@@ -80,6 +80,15 @@ describe('tradeManagementController grouped individual analysis (issue #359 foll
     User.getSettings.mockResolvedValue({ analytics_position_grouping: true });
   });
 
+  test('missing stored P&L falls back to price change times contract exposure', async () => {
+    User.getSettings.mockResolvedValue({ analytics_position_grouping: false });
+    db.query.mockResolvedValueOnce({ rows: [leg('leg-1', { pnl: null, quantity: 3, exit_price: 5.41 })] })
+      .mockResolvedValue({ rows: [] });
+    const res = mockRes();
+    await controller.getRMultipleAnalysis({ user: { id: 'user-1' }, params: { tradeId: 'leg-1' } }, res);
+    expect(res.json.mock.calls[0][0].analysis.actual_pl_amount).toBe(123);
+  });
+
   test('getRMultipleAnalysis combines the legs of a grouped position', async () => {
     // Leg 1: risk (5-4)*1*100 = 100, pnl 200 -> actual_r 2
     // Leg 2: risk (3-2)*1*100 = 100, pnl -50 -> actual_r -0.5

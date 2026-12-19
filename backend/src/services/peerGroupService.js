@@ -1,3 +1,4 @@
+const tradeMultiplierSql = require('../utils/tradeMultiplierSql');
 const { realTradeSql } = require('../utils/sampleDataSql');
 const db = require('../config/database');
 const { fxUsd } = require('../utils/tradeFx');
@@ -37,7 +38,7 @@ class PeerGroupService {
           COUNT(*) as total_trades,
           AVG(EXTRACT(EPOCH FROM (exit_time - entry_time)) / 60) as avg_hold_time_minutes,
           CASE 
-            WHEN COUNT(*) > 0 THEN COUNT(CASE WHEN side = 'buy' THEN 1 END)::float / COUNT(*) * 100 
+            WHEN COUNT(*) > 0 THEN COUNT(CASE WHEN side IN ('buy', 'long') THEN 1 END)::float / COUNT(*) * 100
             ELSE 0 
           END as long_bias_pct,
           AVG(ABS(${fxUsd('pnl', '')})) as avg_trade_size,
@@ -48,7 +49,7 @@ class PeerGroupService {
           END as win_rate,
           COUNT(DISTINCT symbol) as symbols_traded,
           COUNT(DISTINCT DATE(entry_time)) as trading_days,
-          AVG(quantity * ${fxUsd('entry_price', '')}) as avg_position_size
+          AVG(quantity * ${fxUsd('entry_price', '')} * ${tradeMultiplierSql('trades')}) as avg_position_size
         FROM trades
         WHERE ${realTradeSql()} AND user_id = $1
           AND exit_time IS NOT NULL
@@ -337,7 +338,8 @@ class PeerGroupService {
           FROM peer_groups pg2
           LEFT JOIN user_peer_groups upg2 ON upg2.peer_group_id = pg2.id AND upg2.is_active = true
           WHERE pg2.id != $1
-            AND pg2.criteria ?& (SELECT array_agg(key) FROM jsonb_object_keys((SELECT criteria FROM peer_groups WHERE id = $1)) AS key)
+            AND pg2.is_active
+            AND pg2.criteria = (SELECT criteria FROM peer_groups WHERE id = $1)
           GROUP BY pg2.id, pg2.name, pg2.max_members
           HAVING COUNT(upg2.user_id) < pg2.max_members * 0.8
           ORDER BY COUNT(upg2.user_id) ASC
@@ -346,20 +348,28 @@ class PeerGroupService {
         
         // Move some users to similar groups
         if (similarGroups.rows.length > 0) {
-          const usersToMove = Math.floor((group.current_members - group.max_members) / 2);
-          
+          const destination = similarGroups.rows[0];
+          const capacity = destination.max_members - Number(destination.current_members);
+          const excess = Number(group.current_members) - group.max_members;
+          const usersToMove = Math.min(capacity, Math.ceil(excess / 2));
+          if (usersToMove <= 0) continue;
+
           await db.query(`
             WITH users_to_move AS (
-              SELECT user_id
-              FROM user_peer_groups
-              WHERE peer_group_id = $1 AND is_active = true
-              ORDER BY joined_at DESC
+              SELECT source.user_id
+              FROM user_peer_groups source
+              WHERE source.peer_group_id = $1 AND source.is_active
+                AND NOT EXISTS (
+                  SELECT 1 FROM user_peer_groups existing
+                  WHERE existing.user_id = source.user_id AND existing.peer_group_id = $3
+                )
+              ORDER BY source.joined_at DESC, source.user_id
               LIMIT $2
             )
             UPDATE user_peer_groups
             SET peer_group_id = $3
-            WHERE user_id IN (SELECT user_id FROM users_to_move)
-          `, [group.id, usersToMove, similarGroups.rows[0].id]);
+            WHERE peer_group_id = $1 AND user_id IN (SELECT user_id FROM users_to_move)
+          `, [group.id, usersToMove, destination.id]);
         }
       }
       

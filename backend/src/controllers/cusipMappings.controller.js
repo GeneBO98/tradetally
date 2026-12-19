@@ -1,3 +1,4 @@
+const pagination = require('../utils/pagination');
 const db = require('../config/database');
 const { uuidv4 } = require('../utils/uuid');
 
@@ -6,10 +7,9 @@ class CusipMappingsController {
   async getUserCusipMappings(req, res, next) {
     try {
       const userId = req.user.id;
-      const { page = 1, limit = 20, search = '', source = '', verified = '' } = req.query;
-      
-      const offset = (page - 1) * parseInt(limit);
-      
+      const { search = '', source = '', verified = '' } = req.query;
+      const { page, limit, offset } = pagination(req.query, 20);
+
       // Build dynamic query parameters
       let queryParams = [userId];
       let paramCount = 2;
@@ -106,7 +106,7 @@ class CusipMappingsController {
         LIMIT $${paramCount} OFFSET $${paramCount + 1}
       `;
       
-      queryParams.push(parseInt(limit), offset);
+      queryParams.push(limit, offset);
       
       // Get total count for pagination
       const countQuery = `
@@ -152,13 +152,13 @@ class CusipMappingsController {
       ]);
       
       const total = parseInt(countResult.rows[0].total);
-      const totalPages = Math.ceil(total / parseInt(limit));
+      const totalPages = Math.ceil(total / limit);
       
       res.json({
         data: mappingsResult.rows,
         pagination: {
-          page: parseInt(page),
-          limit: parseInt(limit),
+          page,
+          limit,
           total,
           totalPages
         }

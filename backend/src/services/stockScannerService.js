@@ -13,6 +13,11 @@ const fs = require('fs');
 const marketData = require('../utils/finnhub');
 const { getEnvKey } = require('../utils/envKeys');
 
+function scanProgress(analyzed, total) {
+  if (!(total > 0) || !Number.isFinite(Number(analyzed))) return 0;
+  return Math.min(100, Math.max(0, Math.round(analyzed / total * 100)));
+}
+
 class StockScannerService {
   // Rate limiting configuration
   static BATCH_SIZE = 10;           // Process 10 stocks per batch
@@ -739,9 +744,7 @@ class StockScannerService {
         scanId: runningScan.id,
         stocksAnalyzed: runningScan.stocks_analyzed,
         totalStocks: runningScan.total_stocks,
-        progress: runningScan.total_stocks > 0
-          ? Math.round((runningScan.stocks_analyzed / runningScan.total_stocks) * 100)
-          : 0
+        progress: scanProgress(runningScan.stocks_analyzed, runningScan.total_stocks)
       } : null
     };
 
@@ -1054,7 +1057,7 @@ class StockScannerService {
           scanId: this.currentScan.id,
           totalStocks: this.currentScan.totalStocks,
           stocksAnalyzed: this.currentScan.stocksAnalyzed,
-          progress: Math.round((this.currentScan.stocksAnalyzed / this.currentScan.totalStocks) * 100),
+          progress: scanProgress(this.currentScan.stocksAnalyzed, this.currentScan.totalStocks),
           startedAt: new Date(this.currentScan.startTime).toISOString()
         };
       }
@@ -1086,9 +1089,7 @@ class StockScannerService {
           scanId: dbScan.id,
           totalStocks: dbScan.total_stocks || 0,
           stocksAnalyzed: dbScan.stocks_analyzed || 0,
-          progress: dbScan.total_stocks > 0 
-            ? Math.round((dbScan.stocks_analyzed / dbScan.total_stocks) * 100)
-            : 0,
+          progress: scanProgress(dbScan.stocks_analyzed, dbScan.total_stocks),
           startedAt: dbScan.created_at
         };
       }
@@ -1101,7 +1102,7 @@ class StockScannerService {
         scanId: this.currentScan.id,
         totalStocks: this.currentScan.totalStocks,
         stocksAnalyzed: this.currentScan.stocksAnalyzed,
-        progress: Math.round((this.currentScan.stocksAnalyzed / this.currentScan.totalStocks) * 100),
+        progress: scanProgress(this.currentScan.stocksAnalyzed, this.currentScan.totalStocks),
         startedAt: new Date(this.currentScan.startTime).toISOString()
       };
     }

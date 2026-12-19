@@ -111,3 +111,29 @@ describe('MAEEstimator futures data provider', () => {
     }, '2026-05-22T16:25:00Z', '2026-05-22T16:26:00Z')).rejects.toThrow(/differs.*10.0%/);
   });
 });
+
+test('inferred sizes include both costs, while excursions use only price movement', async () => {
+  const trade = { symbol: 'MES', instrument_type: 'future', entry_time: '2026-02-01T13:00Z',
+    exit_time: '2026-02-01T13:30Z', entry_price: 100, exit_price: 102, side: 'long', pnl: 17, commission: 2, fees: 1 };
+  expect(MAEEstimator.resolveQuantity(trade)).toEqual({ quantity: 2, multiplier: 5 });
+  const losing = { ...trade, side: 'short', pnl: -23 };
+  expect(await MAEEstimator.estimateForTrades([trade, losing])).toEqual({ count: 2, avgMAE: '20.00', avgMFE: '16.00' });
+  const candles = jest.spyOn(MAEEstimator, 'getCandlesForExcursion').mockResolvedValue([{ high: 104, low: 99, close: 102 }]);
+  try {
+    expect(await MAEEstimator.calculateFromCandleData(losing)).toEqual({ mae: 40, mfe: 10 });
+  } finally {
+    candles.mockRestore();
+  }
+});
+
+test('daily Yahoo post-exit bars remain available without changing the held price check', async () => {
+  yahooFinance.isEnabled.mockReturnValue(true);
+  yahooFinance.effectiveResolution = () => 'D';
+  yahooFinance.getYahooSymbol = symbol => symbol;
+  yahooFinance.fetchCandles.mockResolvedValue([100, 102, 200].map((close, i) => ({
+    time: Date.UTC(2025, 0, 6 + i) / 1000, open: close, high: close + 1, low: close - 1, close
+  })));
+  const trade = { symbol: 'XYZ', entry_price: 100, exit_price: 102, exit_time: '2025-01-07T16:00Z' };
+  const bars = await MAEEstimator.getYahooStockCandles(trade, '2025-01-06T15:00Z', '2025-01-08T16:00Z');
+  expect(bars.h).toEqual([101, 103, 201]);
+});

@@ -12,6 +12,7 @@ const { supportedFindings } = require('../services/simulatorFindings');
 const SessionTimelineService = require('../services/sessionTimelineService');
 const db = require('../config/database');
 const ensureString = require('../utils/ensureString');
+const tradeMultiplierSql = require('../utils/tradeMultiplierSql');
 const { fxUsd } = require('../utils/tradeFx');
 const { resolveDisplayCurrency, getRatesToDisplay, convertForDisplay } = require('../utils/displayCurrency');
 const { compareRates, isGraded, worded } = require('../services/insightEvidence');
@@ -633,12 +634,7 @@ const behavioralAnalyticsController = {
           ${fxUsd('pnl', 't')} AS pnl,
           t.quantity, t.side,
           t.symbol, t.strategy,
-          -- Notional size proxy: weight raw quantity by contract multiplier so
-          -- comparisons stay coherent across instrument types. Futures use
-          -- point_value (ES=50, MES=5), stocks/options fall back to entry_price.
-          -- Without this, 1 ES contract reads as a "sizing down" vs 7 MES even
-          -- though ES is 10x the notional. See GitHub issue #330.
-          (t.quantity * COALESCE(NULLIF(t.point_value, 0), ${fxUsd('entry_price', 't')}, 1))::numeric AS notional
+          ABS(t.quantity * ${fxUsd('entry_price', 't')} * ${tradeMultiplierSql('t')})::numeric AS notional
         FROM trades t
         ${userWhere}
           AND t.exit_price IS NOT NULL
@@ -781,9 +777,7 @@ const behavioralAnalyticsController = {
     }
 
     // --- 3. Position-size drift.
-    // Uses notional (quantity * point_value or entry_price), not raw quantity,
-    // so it doesn't misread a switch from 7 MES contracts to 1 ES contract as
-    // "sizing down" when notional actually grew. See issue #330.
+    // Compare full position values across instruments, including their multipliers.
     if (avgNotional > 0 && recentAvgNotional > 0) {
       const ratio = recentAvgNotional / avgNotional;
       if (ratio >= 1.4) {

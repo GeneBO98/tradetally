@@ -1,3 +1,4 @@
+const equityStatistics = require('../utils/equityStatistics');
 const sectorBreakdown = require('../utils/sectorBreakdown');
 const { instructionsForPrompt } = require('../utils/aiAnalysisInstructions');
 const AITraderContext = require('../services/aiTraderContext');
@@ -18,9 +19,11 @@ const MAEEstimator = require('../utils/maeEstimator');
 const symbolCategories = require('../utils/symbolCategories');
 const { sendV1NotImplemented } = require('../utils/apiResponse');
 const ensureString = require('../utils/ensureString');
-const { getUserTimezone } = require('../utils/timezone');
+const { getUserTimezone, getDateInTimezone } = require('../utils/timezone');
+const { openTradesSql } = require('../utils/openLongTradesSql');
 const { POSITION_GROUP_KEY, isPositionGroupingEnabled } = require('../utils/positionGrouping');
 const { convertForDisplay } = require('../utils/displayCurrency');
+const tradeMultiplierSql = require('../utils/tradeMultiplierSql');
 const { fxUsd } = require('../utils/tradeFx');
 
 // Materialized trade rows feeding JS computations (estimators, calendar
@@ -937,32 +940,9 @@ const analyticsController = {
           overview.kelly_percentage = '0.00';
         }
 
-        // 4. K-Ratio (ratio) - Measures consistency of returns over time using user-entered equity values
-        // K-Ratio = Average Return / Standard Deviation of Returns
-        // Uses only user-entered equity snapshots, not calculated trade data
-        if (equityOutcome && equityOutcome.rows && equityOutcome.rows.length >= 3) {
-          const equitySnapshots = equityOutcome.rows;
-          const returns = [];
-          for (let i = 1; i < equitySnapshots.length; i++) {
-            const prevEquity = parseFloat(equitySnapshots[i - 1].equity_amount);
-            const currentEquity = parseFloat(equitySnapshots[i].equity_amount);
-            if (prevEquity > 0) {
-              returns.push((currentEquity - prevEquity) / prevEquity);
-            }
-          }
-
-          if (returns.length > 0) {
-            const avgReturn = returns.reduce((sum, ret) => sum + ret, 0) / returns.length;
-            const variance = returns.reduce((sum, ret) => sum + Math.pow(ret - avgReturn, 2), 0) / returns.length;
-            const stdDev = Math.sqrt(variance);
-            const kRatio = stdDev === 0 ? 0 : avgReturn / stdDev;
-            overview.k_ratio = kRatio.toFixed(2);
-          } else {
-            overview.k_ratio = '0.00';
-          }
-        } else {
-          overview.k_ratio = '0.00';
-        }
+        // Preserve the overview's existing missing-data display convention.
+        const equity_stats = equityStatistics(equityOutcome?.rows || []);
+        overview.k_ratio = equity_stats?.k_ratio?.toFixed(2) ?? '0.00';
 
         // 5. Probability of Random Chance (probability) - Statistical significance of results
         // Uses chi-square test based on win rate deviation from 50%
@@ -2162,7 +2142,7 @@ const analyticsController = {
         const performanceByPositionSizeQuery = `
           WITH position_sizes AS (
             SELECT
-              (${fxUsd('entry_price', 't')} * quantity) as position_size,
+              ABS(${fxUsd('entry_price', 't')} * t.quantity * ${tradeMultiplierSql('t')}) as position_size,
               ${fxUsd('pnl', 't')} as pnl,
               r_value,
               stop_loss
@@ -2171,9 +2151,6 @@ const analyticsController = {
           ),
           stats AS (
             SELECT
-              MIN(position_size) as min_size,
-              MAX(position_size) as max_size,
-              COUNT(*) as total_trades,
               -- Determine increment based on max position size
               CASE
                 WHEN MAX(position_size) <= 1000 THEN 100
@@ -2187,36 +2164,19 @@ const analyticsController = {
             FROM position_sizes
             WHERE position_size > 0
           ),
-          range_buckets AS (
-            -- Generate consistent range buckets from 0 to max
-            SELECT
-              generate_series(
-                0,
-                (SELECT CEIL(max_size / increment) * increment FROM stats),
-                (SELECT increment FROM stats)
-              ) as range_start
-            FROM stats
-          ),
           bucketed_trades AS (
-            SELECT
-              rb.range_start,
-              ps.pnl,
-              ps.r_value,
-              ps.stop_loss
-            FROM position_sizes ps
-            CROSS JOIN stats s
-            JOIN range_buckets rb ON ps.position_size >= rb.range_start
-              AND ps.position_size < rb.range_start + s.increment
+            SELECT FLOOR(ps.position_size / s.increment) * s.increment AS range_start,
+              s.increment, ps.pnl, ps.r_value, ps.stop_loss
+            FROM position_sizes ps CROSS JOIN stats s
             WHERE ps.position_size > 0
           )
           SELECT
-            range_start,
+            range_start, range_start + increment AS range_end,
             COALESCE(SUM(pnl), 0) as total_pnl,
             COALESCE(SUM(r_value) FILTER (WHERE stop_loss IS NOT NULL), 0) as total_r_value,
             COUNT(*) as trade_count
           FROM bucketed_trades
-          GROUP BY range_start
-          HAVING COUNT(*) > 0
+          GROUP BY range_start, increment
           ORDER BY range_start
         `;
 
@@ -2339,53 +2299,20 @@ const analyticsController = {
         const performanceByVolumeR = sortedVolumeEntries.map(([label]) => volumeRDataMap.get(label) || 0);
         const performanceByVolumeCounts = sortedVolumeEntries.map(([label]) => volumeCountMap.get(label) || 0);
 
-        // Process dynamic position size data
-        const formatPositionSizeRange = (rangeStart) => {
-          const start = parseFloat(rangeStart);
-
-          // Determine the increment based on the range
-          let increment;
-          if (start < 1000) increment = 100;
-          else if (start < 5000) increment = 500;
-          else if (start < 10000) increment = 1000;
-          else if (start < 50000) increment = 5000;
-          else if (start < 100000) increment = 10000;
-          else if (start < 500000) increment = 50000;
-          else increment = 100000;
-
-          const end = start + increment;
-
-          // Format the range label
-          const formatCurrency = (val) => {
-            if (val >= 1000000) return `$${(val / 1000000).toFixed(1)}M`;
-            if (val >= 1000) return `$${(val / 1000).toFixed(0)}K`;
-            return `$${val}`;
-          };
-
-          return `${formatCurrency(start)}-${formatCurrency(end)}`;
+        // Use the SQL bucket boundaries. The width depends on the largest
+        // position in the result, and a rounded label must never merge rows.
+        const formatBoundary = value => {
+          const amount = Number(value);
+          if (amount >= 1e6) return `$${(amount / 1e6).toFixed(1)}M`;
+          if (amount >= 1000) return `$${amount / 1000}K`;
+          return `$${amount}`;
         };
-
-        const positionSizeDataMap = new Map();
-        perfByPositionSizeResult.rows.forEach(row => {
-          if (row.range_start !== null) {
-            const label = formatPositionSizeRange(row.range_start);
-            positionSizeDataMap.set(label, {
-              pnl: parseFloat(row.total_pnl),
-              rValue: parseFloat(row.total_r_value || 0),
-              tradeCount: parseInt(row.trade_count || 0),
-              rangeStart: parseFloat(row.range_start)
-            });
-          }
-        });
-
-        // Sort by range_start value
-        const sortedPositionSizeEntries = Array.from(positionSizeDataMap.entries())
-          .sort((a, b) => a[1].rangeStart - b[1].rangeStart);
-
-        const dynamicPositionSizeLabels = sortedPositionSizeEntries.map(([label]) => label);
-        const performanceByPositionSize = sortedPositionSizeEntries.map(([, data]) => data.pnl);
-        const performanceByPositionSizeR = sortedPositionSizeEntries.map(([, data]) => data.rValue);
-        const performanceByPositionSizeCounts = sortedPositionSizeEntries.map(([, data]) => data.tradeCount);
+        const buckets = perfByPositionSizeResult.rows;
+        const dynamicPositionSizeLabels = buckets.map(row =>
+          `${formatBoundary(row.range_start)}-${formatBoundary(row.range_end)}`);
+        const performanceByPositionSize = buckets.map(row => Number(row.total_pnl));
+        const performanceByPositionSizeR = buckets.map(row => Number(row.total_r_value));
+        const performanceByPositionSizeCounts = buckets.map(row => Number(row.trade_count));
 
         const performanceByHoldTime = holdTimeLabels.map(label => {
           const found = perfByHoldTimeResult.rows.find(row => row.hold_time_range === label);
@@ -2698,8 +2625,10 @@ const analyticsController = {
           COUNT(CASE WHEN ${be.isNot} AND pnl > 0 THEN 1 END) as winning_trades,
           COALESCE(SUM(pnl), 0) as total_pnl,
           COALESCE(AVG(pnl), 0) as avg_pnl,
-          COALESCE(AVG(CASE WHEN ${be.isNot} AND pnl > 0 THEN pnl END), 0) as avg_win,
-          COALESCE(AVG(CASE WHEN ${be.isNot} AND pnl < 0 THEN pnl END), 0) as avg_loss,
+          COALESCE(SUM(pnl) FILTER (WHERE pnl > 0), 0) AS total_gross_wins,
+          COALESCE(ABS(SUM(pnl) FILTER (WHERE pnl < 0)), 0) AS total_gross_losses,
+          COALESCE(AVG(pnl) FILTER (WHERE ${be.isNot} AND pnl > 0), 0) AS avg_win,
+          COALESCE(AVG(pnl) FILTER (WHERE ${be.isNot} AND pnl < 0), 0) AS avg_loss,
           COALESCE(MAX(pnl), 0) as best_trade,
           COALESCE(MIN(pnl), 0) as worst_trade
         FROM positions
@@ -2710,8 +2639,10 @@ const analyticsController = {
           COUNT(CASE WHEN ${be.isNot} AND pnl > 0 THEN 1 END) as winning_trades,
           COALESCE(SUM(${fxUsd('pnl', 't')}), 0) as total_pnl,
           COALESCE(AVG(${fxUsd('pnl', 't')}), 0) as avg_pnl,
-          COALESCE(AVG(CASE WHEN ${be.isNot} AND pnl > 0 THEN pnl END), 0) as avg_win,
-          COALESCE(AVG(CASE WHEN ${be.isNot} AND pnl < 0 THEN pnl END), 0) as avg_loss,
+          COALESCE(SUM(${fxUsd('pnl', 't')}) FILTER (WHERE pnl > 0), 0) AS total_gross_wins,
+          COALESCE(ABS(SUM(${fxUsd('pnl', 't')}) FILTER (WHERE pnl < 0)), 0) AS total_gross_losses,
+          COALESCE(AVG(${fxUsd('pnl', 't')}) FILTER (WHERE ${be.isNot} AND pnl > 0), 0) AS avg_win,
+          COALESCE(AVG(${fxUsd('pnl', 't')}) FILTER (WHERE ${be.isNot} AND pnl < 0), 0) AS avg_loss,
           COALESCE(MAX(${fxUsd('pnl', 't')}), 0) as best_trade,
           COALESCE(MIN(${fxUsd('pnl', 't')}), 0) as worst_trade
         FROM trades t
@@ -2727,9 +2658,9 @@ const analyticsController = {
         ? (metrics.winning_trades / metrics.total_trades * 100).toFixed(2)
         : 0;
 
-      metrics.profit_factor = metrics.avg_loss !== 0
-        ? Math.abs(metrics.avg_win / metrics.avg_loss).toFixed(2)
-        : 0;
+      metrics.profit_factor = metrics.total_gross_losses > 0
+        ? (metrics.total_gross_wins / metrics.total_gross_losses).toFixed(2)
+        : metrics.total_gross_wins > 0 ? 'Infinite' : '0.00';
 
       // Get recent trade data for pattern analysis
       const tradesQuery = `
@@ -3586,28 +3517,21 @@ const analyticsController = {
   async computeOpenPositionInsights(userId) {
     const insights = [];
 
-    // Fetch open positions — exit_price IS NULL is the canonical "open" flag.
+    // Use remaining fills for both the quoted average and dollar exposure.
     const openQuery = `
-      SELECT symbol,
-             SUM(quantity)::numeric AS total_qty,
-             AVG(${fxUsd('entry_price', '')})::numeric AS avg_entry,
-             COALESCE(MIN(side), 'long') AS side,
-             MIN(entry_time) AS opened_at,
+      ${openTradesSql()}
+      SELECT symbol, SUM(net_position) AS total_qty,
+             SUM(net_position * ${fxUsd('entry_price', '')}) / SUM(net_position) AS avg_entry,
+             MIN(side) AS side, MIN(entry_time) AS opened_at,
              BOOL_OR(LOWER(strategy) IN ('swing_trading', 'swing', 'position_trading')) AS planned_multi_day,
              COUNT(*)::integer AS legs,
              COUNT(*) FILTER (WHERE stop_loss IS NULL)::integer AS legs_without_stop,
-             SUM(ABS(quantity) * ${fxUsd('entry_price', '')} * CASE
-               WHEN instrument_type = 'option' THEN COALESCE(contract_size, 100)
-               WHEN instrument_type = 'future' THEN COALESCE(point_value, 1)
-               ELSE 1
-             END)::numeric AS exposure
-      FROM trades
-      WHERE user_id = $1
-        AND exit_price IS NULL
-        AND symbol IS NOT NULL
-        AND symbol <> ''
+             CASE WHEN BOOL_AND(cost_multiplier IS NOT NULL)
+               THEN SUM(net_position * ${fxUsd('entry_price', '')} * cost_multiplier) END AS exposure
+      FROM trade_executions
+      WHERE net_position > 0 AND symbol <> ''
       GROUP BY symbol
-      HAVING SUM(quantity) IS NOT NULL AND SUM(quantity) <> 0
+      HAVING COUNT(DISTINCT side) = 1
       LIMIT 50
     `;
     let openRows = [];
@@ -3760,15 +3684,15 @@ const analyticsController = {
     try {
       const EarningsService = require('../services/earningsService');
       const earnings = await EarningsService.getEarningsForSymbols(symbols);
-      const now = new Date();
-      now.setHours(0, 0, 0, 0);
+      const today = getDateInTimezone(new Date(), await getUserTimezone(userId));
+      const todayMs = Date.parse(today + 'T00:00:00Z');
 
       for (const e of earnings || []) {
         if (!e || !e.symbol || !e.date) continue;
         const earningsDate = new Date(e.date);
         if (Number.isNaN(earningsDate.getTime())) continue;
-        earningsDate.setHours(0, 0, 0, 0);
-        const daysUntil = Math.ceil((earningsDate - now) / (1000 * 60 * 60 * 24));
+        earningsDate.setUTCHours(0, 0, 0, 0);
+        const daysUntil = (earningsDate.getTime() - todayMs) / 86400000;
         if (daysUntil < 0 || daysUntil > 14) continue;
 
         const pos = positionBySymbol.get(String(e.symbol).toUpperCase());
@@ -3824,14 +3748,15 @@ const analyticsController = {
     try {
       const NewsService = require('../services/newsService');
       const newsItems = await NewsService.getNewsForSymbols(symbols);
-      const dayAgo = Date.now() / 1000 - 36 * 60 * 60; // 36h window — catches overnight news
+      const nowSeconds = Date.now() / 1000;
+      const dayAgo = nowSeconds - 36 * 60 * 60; // 36h window — catches overnight news
 
       // Group recent items by symbol.
       const itemsBySymbol = new Map();
       for (const item of newsItems || []) {
         if (!item || !item.symbol || !item.headline) continue;
         const ts = Number(item.datetime) || 0;
-        if (ts < dayAgo) continue;
+        if (ts < dayAgo || ts > nowSeconds) continue;
         const sym = String(item.symbol).toUpperCase();
         if (!itemsBySymbol.has(sym)) itemsBySymbol.set(sym, []);
         itemsBySymbol.get(sym).push(item);
@@ -3846,7 +3771,7 @@ const analyticsController = {
         // Score each headline: keyword tone strength + recency.
         const scored = list.map(item => {
           const tone = classifyHeadlineTone(item.headline);
-          const ageHours = Math.max(0, (Date.now() / 1000 - Number(item.datetime || 0)) / 3600);
+          const ageHours = Math.max(0, (nowSeconds - Number(item.datetime || 0)) / 3600);
           // Stronger keyword signals + fresher articles rank higher.
           const score = (tone.magnitude * 10) + Math.max(0, 24 - ageHours);
           return { item, tone, score };

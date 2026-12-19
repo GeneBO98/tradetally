@@ -1,3 +1,4 @@
+const { resolveMultiplier } = require('../utils/excursionMetrics');
 const db = require('../config/database');
 const { isPositionGroupingEnabled } = require('../utils/positionGrouping');
 
@@ -91,6 +92,7 @@ class BehavioralAnalysisPositionService {
         t.pnl,
         t.contract_size,
         t.point_value,
+        t.underlying_asset,
         t.position_group_id,
         tpg.detected_strategy AS group_detected_strategy,
         tpg.strategy_confidence AS group_strategy_confidence,
@@ -153,6 +155,7 @@ class BehavioralAnalysisPositionService {
         t.pnl,
         t.contract_size,
         t.point_value,
+        t.underlying_asset,
         t.position_group_id,
         tpg.detected_strategy AS group_detected_strategy,
         tpg.strategy_confidence AS group_strategy_confidence,
@@ -196,17 +199,13 @@ class BehavioralAnalysisPositionService {
   }
 
   static tradeMultiplier(row) {
-    if (row.instrument_type === 'option') {
-      return parseNumber(row.contract_size, 100) || 100;
-    }
-    if (row.instrument_type === 'future') {
-      return parseNumber(row.point_value, 1) || 1;
-    }
-    return 1;
+    return resolveMultiplier(row);
   }
 
   static tradePositionSize(row) {
-    return Math.abs(parseNumber(row.quantity)) * parseNumber(row.entry_price) * this.tradeMultiplier(row);
+    const multiplier = this.tradeMultiplier(row);
+    if (multiplier == null) return null;
+    return Math.abs(parseNumber(row.quantity) * parseNumber(row.entry_price)) * multiplier;
   }
 
   static tradeStopRisk(row) {
@@ -226,7 +225,7 @@ class BehavioralAnalysisPositionService {
       priceRisk = Math.max(stopLoss - entryPrice, 0);
     }
 
-    return priceRisk * quantity * multiplier;
+    return multiplier == null ? 0 : priceRisk * quantity * multiplier;
   }
 
   static optionEntryCashFlow(leg) {

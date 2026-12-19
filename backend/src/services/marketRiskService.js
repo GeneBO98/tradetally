@@ -227,13 +227,23 @@ class MarketRiskService {
     };
   }
 
+  // Quarterly releases can arrive on different dates. Both inputs must
+  // describe the same period, even when one series already has a newer print.
+  latestCommonQuarter(equities, denominators) {
+    const by_date = new Map(denominators.map(row => [row.date, row]));
+    for (let i = equities.length - 1; i >= 0; i--) {
+      const denominator = by_date.get(equities[i].date);
+      if (denominator?.value > 0) return [equities[i], denominator];
+    }
+    throw new Error('No comparable quarterly observations');
+  }
+
   async getBuffettIndicator() {
     const [equities, gdp] = await Promise.all([
       this.fetchFredSeries('NCBEILQ027S', this.yearsAgo(3)),
       this.fetchFredSeries('GDP', this.yearsAgo(3))
     ]);
-    const latestEquities = this.latest(equities); // millions of dollars
-    const latestGdp = this.latest(gdp); // billions of dollars
+    const [latestEquities, latestGdp] = this.latestCommonQuarter(equities, gdp);
     const value = Math.round((latestEquities.value / 1000 / latestGdp.value) * 100);
 
     let status, statusLabel;
@@ -257,7 +267,7 @@ class MarketRiskService {
       status,
       status_label: statusLabel,
       detail: `${value}% of GDP`,
-      description: "Total US equity market value divided by GDP. Warren Buffett called the 150-200% zone 'playing with fire'.",
+      description: 'US nonfinancial corporate equities as a percentage of annualized GDP.',
       as_of: latestEquities.date
     };
   }
@@ -267,8 +277,7 @@ class MarketRiskService {
       this.fetchFredSeries('NCBEILQ027S', this.yearsAgo(3)),
       this.fetchFredSeries('TNWMVBSNNCB', this.yearsAgo(3))
     ]);
-    const latestEquities = this.latest(equities);
-    const latestNetWorth = this.latest(netWorth);
+    const [latestEquities, latestNetWorth] = this.latestCommonQuarter(equities, netWorth);
     const value = latestEquities.value / latestNetWorth.value;
 
     let status, statusLabel;
@@ -292,7 +301,7 @@ class MarketRiskService {
       status,
       status_label: statusLabel,
       detail: `${value.toFixed(2)} vs ~0.75 long-run mean`,
-      description: 'Corporate market value divided by the replacement cost of assets. The long-run mean is ~0.75; above 1 suggests overvaluation.',
+      description: 'This proxy divides the market value of US nonfinancial corporate equities by the net worth of those corporations.',
       as_of: latestEquities.date
     };
   }
@@ -356,7 +365,7 @@ class MarketRiskService {
     let m2Index = 0;
     for (const obs of sp500) {
       while (m2Index + 1 < m2.length && m2[m2Index + 1].date <= obs.date) m2Index++;
-      if (m2[m2Index].date <= obs.date) {
+      if (m2[m2Index].date <= obs.date && m2[m2Index].value > 0) {
         ratios.push({ date: obs.date, value: obs.value / m2[m2Index].value });
       }
     }

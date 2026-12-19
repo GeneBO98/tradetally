@@ -94,3 +94,13 @@ describe('health insights evidence', () => {
     expect(body.data.summary.tradingDays).toBe(1);
   });
 });
+
+test('heart-rate variability strings are averaged numerically before separating days', () => {
+  const rows = Array.from({ length: 60 }, (_, n) => ({
+    heart_rate_variability: n < 30 ? '40' : '60', win_rate: (n < 30 ? 30 : 70) + n % 3
+  }));
+  const insight = health.analyzeHeartRateCorrelation(rows);
+  expect(insight.facts).toContain('71% on 30 days');
+  expect(insight.facts).toContain('50 ms average');
+  expect(insight.facts).toContain('31% on 30 days');
+});

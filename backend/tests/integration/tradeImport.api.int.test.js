@@ -108,6 +108,38 @@ describe('Sample trades (real database)', () => {
     expect((await insert()).duplicate).toBe(true);
   });
 
+  test.each(['api', 'scheduler', 'broker'])('%s expires only remaining contracts, net of costs', async source => {
+    const { expired_options } = require('../../../tests/fixtures/trading-calculation-contracts.json');
+    await db.query('UPDATE user_settings SET auto_close_expired_options = true WHERE user_id = $1', [user.id]);
+    for (const trade of expired_options) {
+      await db.query(`INSERT INTO trades (user_id, symbol, instrument_type, trade_date, entry_time,
+        expiration_date, strike_price, option_type, underlying_symbol, side, quantity, entry_price, contract_size, commission, fees, executions)
+        VALUES ($1, 'TEST', 'option', '2025-01-02', '2025-01-02T15:00:00Z', '2025-01-17', 100, 'call', 'TEST',
+          $2, $3, $4, $5, $6, $7, $8)`,
+      [user.id, trade.side, trade.quantity, trade.entry_price, trade.contract_size,
+        trade.commission, trade.fees, JSON.stringify(trade.executions)]);
+    }
+    if (source === 'scheduler') await require('../../src/services/optionsScheduler').closeExpiredOptions();
+    if (source === 'broker') expect(await require('../../src/services/brokerSync').closeExpiredOptions(user.id)).toBe(2);
+    if (source === 'api') {
+      const close = dryRun => request(app).post('/api/trades/expired-options/auto-close').set(auth).send({ dryRun }).expect(200);
+      expect((await close(true)).body.options).toHaveLength(2);
+      expect((await close(false)).body.closedCount).toBe(2);
+      expect((await close(false)).body.closedCount).toBe(0);
+    }
+    const { rows } = await db.query('SELECT * FROM trades WHERE user_id = $1', [user.id]);
+    expect(rows).toHaveLength(2);
+    for (const row of rows) {
+      const expected = expired_options.find(trade => trade.side === row.side);
+      expect(Number(row.pnl)).toBeCloseTo(expected.pnl);
+      expect(Number(row.pnl_percent)).toBeCloseTo(expected.pnl_percent);
+      expect(Number(row.exit_price)).toBeCloseTo(expected.exit_price);
+      expect(row.exit_time.toISOString()).toBe('2025-01-17T21:00:00.000Z');
+      expect(row.executions.at(-1)).toMatchObject({ quantity: 1, exit_date: '2025-01-17' });
+      expect(row.executions.reduce((sum, fill) => sum + fill.realized_pnl, 0)).toBeCloseTo(expected.pnl);
+    }
+  });
+
   test('option expiry and execution repair leave samples untouched', async () => {
     await explore();
     await db.query(`INSERT INTO user_settings(user_id, auto_close_expired_options) VALUES ($1, true)

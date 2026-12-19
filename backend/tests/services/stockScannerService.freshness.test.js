@@ -241,3 +241,50 @@ describe('StockScannerService.getScanResults version filtering', () => {
     expect(countSql).toMatch(/calculation_version = \$2 AND \(pillar_1_pass = true AND pillar_3_pass = true\)/);
   });
 });
+
+describe('scan counts, percentages and elapsed time', () => {
+  afterEach(() => {
+    StockScannerService.currentScan = null;
+    jest.restoreAllMocks();
+  });
+
+  test.each([[0, 0, 0], [2, 3, 67], [4, 3, 100]])('memory and stored progress for %i of %i are bounded', async (done, total, expected) => {
+    const dbScan = { id: 'run', stocks_analyzed: done, total_stocks: total, created_at: new Date() };
+    db.query.mockReset().mockResolvedValue({ rows: [dbScan] });
+    expect((await StockScannerService.getScanStatus()).progress).toBe(expected);
+    StockScannerService.currentScan = { id: 'run', stocksAnalyzed: done, totalStocks: total, startTime: Date.now() };
+    expect((await StockScannerService.getScanStatus()).progress).toBe(expected);
+    db.query.mockResolvedValue({ rows: [] });
+    expect((await StockScannerService.getScanStatus()).progress).toBe(expected);
+  });
+
+  test('batch retries count a recovered stock once and store seconds', async () => {
+    db.query.mockReset().mockImplementation(async sql => ({ rows: sql.includes('INSERT INTO stock_scans') ? [{ id: 'run' }] : [] }));
+    const time = jest.spyOn(Date, 'now').mockReturnValue(10000);
+    jest.spyOn(StockScannerService, 'getCuratedStockList').mockReturnValue(['XYZ', 'ABC']);
+    jest.spyOn(StockScannerService, 'delay').mockImplementation(async () => { time.mockReturnValue(15000); });
+    const analyze = jest.spyOn(StockScannerService, 'analyzeAndStoreStock').mockRejectedValueOnce(new Error('temporary')).mockResolvedValue();
+    const result = await StockScannerService.runNightlyScan({ useCuratedList: true });
+    expect(analyze).toHaveBeenCalledTimes(3);
+    expect(result).toMatchObject({ totalStocks: 2, stocksAnalyzed: 2, stocksFailed: 0, durationSeconds: 5 });
+  });
+
+  test('stale scan diagnostics convert milliseconds to hours', async () => {
+    db.query.mockReset().mockResolvedValueOnce({ rows: [{ id: 'run', created_at: Date.now() - 8 * 3600000, stocks_analyzed: 1, total_stocks: 20 }] })
+      .mockResolvedValue({ rows: [] });
+    await StockScannerService.cleanupStuckScans();
+    expect(db.query.mock.calls[1][1][0]).toContain('8.0 hours');
+  });
+});
+
+test('cached Russell universe still supplies all names if the fresh list is incomplete', async () => {
+  const fresh = jest.spyOn(StockScannerService, 'fetchRussell2000FromIShares').mockResolvedValue([]);
+  const symbols = Array.from({ length: 1200 }, (_, i) => 'S' + i);
+  const read = jest.spyOn(fs, 'readFileSync').mockReturnValueOnce(JSON.stringify({ lastUpdated: '2026-01-01', symbols }));
+  try {
+    expect(new Set(await StockScannerService.getRussell2000Stocks())).toEqual(new Set(symbols));
+  } finally {
+    read.mockRestore();
+    fresh.mockRestore();
+  }
+});

@@ -8,7 +8,7 @@ jest.mock('../../src/models/Trade', () => ({
   addAttachment: jest.fn(),
   addChart: jest.fn()
 }));
-jest.mock('../../src/config/database', () => ({ query: jest.fn() }));
+jest.mock('../../src/config/database', () => ({ query: jest.fn(), withTransaction: jest.fn() }));
 jest.mock('../../src/utils/imageProcessor', () => ({
   validateImage: jest.fn(),
   processImage: jest.fn(),
@@ -92,15 +92,9 @@ describe('Trade upload paths reject non-owned public trades', () => {
   });
 
   test('splitTrade returns 404 when trade is public but not owned by caller', async () => {
-    Trade.findById.mockResolvedValue({
-      id: 'trade-1',
-      user_id: 'owner-real',
-      is_public: true,
-      executions: [
-        { action: 'buy', quantity: 1, price: 10 },
-        { action: 'sell', quantity: 1, price: 11 }
-      ]
-    });
+    const db = require('../../src/config/database');
+    const query = jest.fn().mockResolvedValue({ rows: [] });
+    db.withTransaction.mockImplementationOnce(run => run({ query }));
 
     const req = {
       params: { id: 'trade-1' },
@@ -110,6 +104,7 @@ describe('Trade upload paths reject non-owned public trades', () => {
     const res = createRes();
 
     await tradeController.splitTrade(req, res, jest.fn());
+    expect(query).toHaveBeenCalledWith(expect.stringContaining('t.user_id = $2 FOR UPDATE'), ['trade-1', 'attacker']);
 
     expect(res.statusCode).toBe(404);
   });

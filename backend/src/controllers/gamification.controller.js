@@ -547,8 +547,8 @@ const gamificationController = {
       // Calculate average rank across all leaderboards for overview display
       let averageRank = null;
       if (rankings && rankings.length > 0) {
-        const totalRank = rankings.reduce((sum, ranking) => sum + ranking.rank, 0);
-        averageRank = Math.round(totalRank / rankings.length);
+        const ranks = rankings.map(row => Number(row.rank)).filter(rank => Number.isFinite(rank) && rank > 0);
+        if (ranks.length) averageRank = Math.round(ranks.reduce((sum, rank) => sum + rank, 0) / ranks.length);
       }
       
       // Update stats with calculated average rank
@@ -744,7 +744,7 @@ const gamificationController = {
         END)::float / NULLIF(COUNT(*)::float, 0) * 100 as score
       FROM trades
       WHERE ${realTradeSql()} AND user_id = $1
-        AND exit_time IS NOT NULL
+        AND exit_time IS NOT NULL AND entry_price > 0 AND exit_price IS NOT NULL AND pnl IS NOT NULL
         ${dateFilter}
     `;
     
@@ -770,9 +770,9 @@ const gamificationController = {
           END)::float / NULLIF(COUNT(*)::float, 0) * 100 as score
         FROM trades t
         JOIN user_peer_groups upg ON upg.user_id = t.user_id
-        WHERE ${realTradeSql('t')} AND upg.peer_group_id = $1
+        WHERE ${realTradeSql('t')} AND upg.peer_group_id = $1 AND upg.is_active
           AND t.user_id != $2
-          AND t.exit_time IS NOT NULL
+          AND t.exit_time IS NOT NULL AND t.entry_price > 0 AND t.exit_price IS NOT NULL AND t.pnl IS NOT NULL
           ${dateFilter}
         GROUP BY t.user_id
         HAVING COUNT(*) >= 5
