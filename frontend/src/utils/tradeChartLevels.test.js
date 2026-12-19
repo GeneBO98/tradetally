@@ -1,0 +1,99 @@
+import { describe, expect, test } from 'vitest'
+import {
+  buildTradeLevels,
+  directionalPercentFromEntry,
+  stackLabelPositions,
+} from './tradeChartLevels'
+
+describe('directionalPercentFromEntry', () => {
+  test('is positive above entry for a long', () => {
+    expect(directionalPercentFromEntry(100, 110, 'long')).toBeCloseTo(10)
+  })
+
+  test('is positive below entry for a short', () => {
+    expect(directionalPercentFromEntry(100, 90, 'short')).toBeCloseTo(10)
+    expect(directionalPercentFromEntry(100, 105, 'short')).toBeCloseTo(-5)
+  })
+
+  test('returns null without a usable entry', () => {
+    expect(directionalPercentFromEntry(null, 10)).toBeNull()
+    expect(directionalPercentFromEntry(0, 10)).toBeNull()
+  })
+})
+
+describe('buildTradeLevels', () => {
+  const long_trade = {
+    side: 'long',
+    entryPrice: 50,
+    exitPrice: 53,
+    stop_loss: 48,
+    take_profit: 56,
+    pnl: 300,
+  }
+
+  test('labels every level with its move from entry', () => {
+    const levels = buildTradeLevels(long_trade)
+    expect(levels.map(({ id, label }) => [id, label])).toEqual([
+      ['entry', 'Entry'],
+      ['stop', 'Stop -4.00%'],
+      ['target', 'Target +12.00%'],
+      ['exit', 'Exit +6.00%'],
+    ])
+  })
+
+  test('colours the exit by recorded P&L, not by price', () => {
+    const levels = buildTradeLevels({ ...long_trade, exitPrice: 50.01, pnl: -4 })
+    expect(levels.find(({ id }) => id === 'exit').color).toBe('#dc2626')
+  })
+
+  test('reads a short trade from its own side', () => {
+    const levels = buildTradeLevels({
+      side: 'short', entry_price: 20, exit_price: 18, stop_loss: 21, take_profit: 17,
+    })
+    expect(levels.find(({ id }) => id === 'stop').label).toBe('Stop -5.00%')
+    expect(levels.find(({ id }) => id === 'target').label).toBe('Target +15.00%')
+    expect(levels.find(({ id }) => id === 'exit').label).toBe('Exit +10.00%')
+  })
+
+  test('leaves out levels the trade does not have', () => {
+    const levels = buildTradeLevels({ side: 'long', entryPrice: 10, exitPrice: null, stop_loss: '' })
+    expect(levels.map(({ id }) => id)).toEqual(['entry'])
+  })
+
+  test('draws nothing when chart prices are not the trade prices', () => {
+    expect(buildTradeLevels(long_trade, { price_comparable: false })).toEqual([])
+  })
+})
+
+describe('stackLabelPositions', () => {
+  test('leaves labels that are already apart where they are', () => {
+    const result = stackLabelPositions([{ id: 'a', y: 40 }, { id: 'b', y: 200 }], { gap: 18, height: 400 })
+    expect(result.map(({ label_y }) => label_y)).toEqual([40, 200])
+  })
+
+  test('pushes overlapping labels apart and keeps input order', () => {
+    const result = stackLabelPositions(
+      [{ id: 'exit', y: 105 }, { id: 'entry', y: 100 }],
+      { gap: 18, height: 400 }
+    )
+    expect(result.map(({ id }) => id)).toEqual(['exit', 'entry'])
+    expect(result.find(({ id }) => id === 'entry').label_y).toBe(100)
+    expect(result.find(({ id }) => id === 'exit').label_y).toBe(118)
+  })
+
+  test('keeps a stack at the bottom edge inside the pane', () => {
+    const result = stackLabelPositions(
+      [{ id: 'a', y: 395 }, { id: 'b', y: 398 }],
+      { gap: 18, height: 400 }
+    )
+    expect(result.map(({ label_y }) => label_y)).toEqual([373, 391])
+  })
+
+  test('drops labels whose level is off the pane', () => {
+    const result = stackLabelPositions(
+      [{ id: 'stop', y: 2400 }, { id: 'entry', y: 150 }, { id: 'target', y: -80 }],
+      { gap: 18, height: 400 }
+    )
+    expect(result.map(({ id }) => id)).toEqual(['entry'])
+  })
+})

@@ -68,6 +68,39 @@ describe('TradeChartVisualization resolutions', () => {
     wrapper.unmount()
   })
 
+  it('adds the position and stored R-multiple to the chart summary', async () => {
+    apiGet.mockResolvedValue({ data: {
+      ...baseChartData,
+      trade: { ...baseChartData.trade, side: 'short', quantity: '1500.00000000', instrumentType: 'stock', r_value: '1.46' },
+    } })
+    const wrapper = mount(TradeChartVisualization, {
+      props: { tradeId: 'summary-context' },
+      global: { stubs: { KLineTradeChart: true, ProUpgradePrompt: true } },
+    })
+    await wrapper.get('button.btn-primary').trigger('click')
+    await vi.waitFor(() => expect(wrapper.findComponent({ name: 'KLineTradeChart' }).exists()).toBe(true))
+    expect(wrapper.text()).toContain('Short 1,500 sh')
+    expect(wrapper.text()).toContain('+1.5R')
+    wrapper.unmount()
+  })
+
+  it('omits position units for crypto and hides R without a stored value', async () => {
+    apiGet.mockResolvedValue({ data: {
+      ...baseChartData,
+      trade: { ...baseChartData.trade, side: 'long', quantity: 0.25, instrumentType: 'crypto', r_value: null },
+    } })
+    const wrapper = mount(TradeChartVisualization, {
+      props: { tradeId: 'summary-crypto' },
+      global: { stubs: { KLineTradeChart: true, ProUpgradePrompt: true } },
+    })
+    await wrapper.get('button.btn-primary').trigger('click')
+    await vi.waitFor(() => expect(wrapper.findComponent({ name: 'KLineTradeChart' }).exists()).toBe(true))
+    expect(wrapper.text()).toContain('Long 0.25')
+    expect(wrapper.text()).not.toContain('Long 0.25 sh')
+    expect(wrapper.text()).not.toContain('R-Multiple')
+    wrapper.unmount()
+  })
+
   it('uses the user default resolution for a newly opened chart', async () => {
     localStorage.setItem('trade_chart_default_resolution', '5')
     apiGet.mockResolvedValue({
