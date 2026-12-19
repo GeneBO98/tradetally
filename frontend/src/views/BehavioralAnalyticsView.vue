@@ -2282,19 +2282,15 @@ const loadTopMissedTrades = async (forceRefresh = false) => {
             };
             localStorage.setItem(cacheKey, JSON.stringify(cacheData));
 
-            if (
-                response.data.data.topMissedTrades &&
-                response.data.data.topMissedTrades.length > 0
-            ) {
+            // Background loads on page open stay quiet; only a refresh the user asked for confirms.
+            if (forceRefresh) {
+                const found = response.data.data.topMissedTrades?.length;
                 showSuccess(
                     "Analysis Complete",
-                    `Found ${response.data.data.topMissedTrades.length} trades with significant missed opportunities`,
-                );
-            } else {
-                showSuccess(
-                    "Analysis Complete",
-                    response.data.data.message ||
-                        "No significant missed opportunities found",
+                    found
+                        ? `Found ${found} trades with significant missed opportunities`
+                        : response.data.data.message ||
+                              "No significant missed opportunities found",
                 );
             }
         }

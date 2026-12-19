@@ -28,7 +28,7 @@ function sessionCard(session, fatigue, signed) {
   const cliff = fatigue?.cliff_bucket
   if (session) {
     groups.push({
-      title: 'Time of Day', label: 'Entry window',
+      title: 'Time of day', label: 'Entry window',
       rows: session.windows.map(row => ({
         ...row, highlight: row.key === best?.key ? 'Best' : row.key === worst?.key ? 'Worst' : null
       }))
@@ -39,13 +39,13 @@ function sessionCard(session, fatigue, signed) {
   }
   if (fatigue) {
     groups.push({
-      title: 'Trade-Number Fatigue', label: 'Entry order',
+      title: 'Trade-number fatigue', label: 'Entry order',
       rows: fatigue.buckets.map(row => ({ ...row, highlight: row.key === cliff?.key ? 'Cliff' : null }))
     })
     if (cliff) notes.push(`${cliff.label} averaged ${signed(cliff.avg_pnl)} each. Review those entries for changes in setup quality.`)
   }
   return {
-    title: 'Session Edge & Trade Fatigue', groups,
+    title: 'Session edge and trade fatigue', groups,
     subtitle: session?.timezone ? `Times shown in ${session.timezone}` : null,
     note: notes.join(' ') || 'No losing window or later trade group stands out with at least three trades.'
   }
@@ -66,7 +66,7 @@ function behaviorCard(wins, sizing, money, signed) {
       notes.push(`Later entries averaged ${signed(wins.after_green_start.avg_pnl)} after a green start and ${signed(wins.after_red_start.avg_pnl)} after a red start.`)
     }
     groups.push({
-      title: 'Big-Win Giveback & First-Trade Start', label: 'When you entered', note: notes.join(' '),
+      title: 'Big-win giveback and first-trade start', label: 'When you entered', note: notes.join(' '),
       rows: labeledRows(wins, {
         after_normal_win: 'After a normal win', after_big_win: 'After a big win (≥2×)',
         after_green_start: 'Rest of day after green start', after_red_start: 'Rest of day after red start'
@@ -82,7 +82,7 @@ function behaviorCard(wins, sizing, money, signed) {
         : `Larger entries after losses averaged ${signed(up.avg_pnl)} each. Check whether they followed your sizing plan.`
     }
     groups.push({
-      title: 'Position Sizing After a Loss', label: 'Entry value', note,
+      title: 'Position sizing after a loss', label: 'Entry value', note,
       rows: labeledRows(sizing, { sized_up: 'Sized up ≥1.5×', same_size: 'Same size', sized_down: 'Sized down ≤0.67×' })
     })
   }
@@ -134,11 +134,11 @@ function optionsCard(options, signed) {
     note = `Overnight options totaled ${signed(overnight.total_pnl)}. Check whether those holds were planned and how close the contracts were to expiration.`
   }
   return {
-    title: 'Options Breakdown: Direction, DTE & Overnight', note,
+    title: 'Options breakdown: direction, DTE and overnight', note,
     groups: [
       { title: 'Direction', label: 'Position', rows: labeledRows(options.by_direction, { long: 'Long Options', short: 'Short Options' }) },
-      { title: 'Days to Expiration', label: 'DTE at entry', rows: dte },
-      { title: 'Intraday vs. Overnight', label: 'Hold', rows: labeledRows(options.by_hold, { intraday: 'Intraday', overnight: 'Overnight' }) }
+      { title: 'Days to expiration', label: 'DTE at entry', rows: dte },
+      { title: 'Intraday vs. overnight', label: 'Hold', rows: labeledRows(options.by_hold, { intraday: 'Intraday', overnight: 'Overnight' }) }
     ]
   }
 }
