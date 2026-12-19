@@ -9,9 +9,10 @@ vi.mock('@/composables/useNotification', () => ({
 }))
 // The hosted build adds a Pro tour to this view; these keep the test shared.
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ user: { tier: 'pro' }, proOnboardingStep: null }) }))
-vi.mock('@/composables/useProAccess', () => ({
-  useProAccess: () => ({ isProUser: true, isTierResolved: true, showProLock: false })
-}))
+vi.mock('@/composables/useProAccess', async () => {
+  const { ref } = await import('vue')
+  return { useProAccess: () => ({ isProUser: ref(true), isTierResolved: ref(true), showProLock: ref(false) }) }
+})
 
 const report = edge => ({
   id: 'r1', week_start: '2026-12-07', week_end: '2026-12-13',
