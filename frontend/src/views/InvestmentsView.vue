@@ -2085,12 +2085,12 @@ function pruneComparisonSelection() {
 }
 
 onMounted(async () => {
+    // Non-blocking fetches that don't gate initial Holdings paint.
+    investmentsStore.fetchSearchHistory().catch(() => {});
+    const accountsPromise = fetchAccounts();
+
     try {
-        const [preferences] = await Promise.all([
-            investmentsStore.fetchPortfolioPreferences(),
-            investmentsStore.fetchSearchHistory(),
-            fetchAccounts(),
-        ]);
+        const preferences = await investmentsStore.fetchPortfolioPreferences();
 
         benchmarkSymbol.value =
             preferences?.defaultBenchmarkSymbol || "SPY";
@@ -2102,13 +2102,20 @@ onMounted(async () => {
             alertsEnabled: preferences?.alertsEnabled ?? true,
         };
         await loadPortfolioData();
-        await loadAccountComparison();
-        restoreComparisonSelectionFromQuery();
     } catch (error) {
         console.error("Failed to load portfolio data:", error);
     } finally {
         initialLoading.value = false;
     }
+
+    // Account Comparison fires up to 2 requests per account and has its own
+    // loading indicator, so populate it without blocking initial paint.
+    accountsPromise
+        .then(() => loadAccountComparison())
+        .then(() => restoreComparisonSelectionFromQuery())
+        .catch((error) => {
+            console.error("Failed to load account comparison:", error);
+        });
 
     // If starting on scanner tab, also load scanner data
     if (activeTab.value === "scanner") {
@@ -2116,10 +2123,28 @@ onMounted(async () => {
     }
 });
 
+// Keep activeTab in sync when navigated via ?tab=... (e.g. feature tour links)
+watch(
+    () => route.query.tab,
+    (urlTab) => {
+        const resolved =
+            urlTab === "analyzer"
+                ? "screener"
+                : validTabs.includes(urlTab)
+                  ? urlTab
+                  : null;
+        if (resolved && resolved !== activeTab.value) {
+            activeTab.value = resolved;
+        }
+    },
+);
+
 // Watch for tab changes to load scanner data and update URL
 watch(activeTab, async (newTab) => {
     // Update URL with current tab (replace to avoid cluttering browser history)
-    router.replace({ query: { ...route.query, tab: newTab } });
+    if (route.query.tab !== newTab) {
+        router.replace({ query: { ...route.query, tab: newTab } });
+    }
 
     if (newTab !== "holdings") {
         stopPricePolling();
@@ -2131,7 +2156,9 @@ watch(activeTab, async (newTab) => {
 
     if (newTab === "holdings") {
         await loadPortfolioData(); // cached — instant if still fresh
-        await loadAccountComparison();
+        loadAccountComparison().catch((error) => {
+            console.error("Failed to load account comparison:", error);
+        });
     }
 });
 

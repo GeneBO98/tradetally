@@ -5,6 +5,8 @@ const request = require('supertest');
 const { randomUUID } = require('crypto');
 
 const db = require('../../src/config/database');
+// Observe the controller's context while running the real parser.
+const parseCSV = jest.spyOn(require('../../src/utils/csvParser'), 'parseCSV');
 const { app } = require('../../src/server');
 const { generateToken } = require('../../src/middleware/auth');
 
@@ -48,6 +50,165 @@ async function waitForImport(token, importId, timeoutMs = 30000) {
   throw new Error(`Import ${importId} did not finish in ${timeoutMs}ms (last status: ${lastLog?.status})`);
 }
 
+describe('Sample trades (real database)', () => {
+  let user;
+  let auth;
+
+  beforeEach(async () => {
+    user = await createTestUser();
+    auth = { Authorization: `Bearer ${generateToken(user)}` };
+  });
+
+  afterEach(async () => {
+    await db.query('DELETE FROM users WHERE id = $1', [user.id]);
+  });
+
+  async function explore() {
+    await request(app).post('/api/trades/sample-data').set(auth).expect(201);
+  }
+
+  test('refreshes a previously empty dashboard immediately', async () => {
+    const analytics = async () => (await request(app).get('/api/trades/analytics').set(auth).expect(200)).body.summary.totalTrades;
+    expect(await analytics()).toBe(0);
+    await explore();
+    expect(await analytics()).toBe(12);
+    const practice = require('../../src/services/practice');
+    expect(await practice.sessions(user.id)).toEqual([]);
+    const real = await request(app).get('/api/trades/analytics?excludeSample=true').set(auth).expect(200);
+    expect(real.body.summary.totalTrades).toBe(0);
+    await request(app).delete('/api/trades/sample-data').set(auth).expect(200);
+    expect(await analytics()).toBe(0);
+  });
+
+  test('counts a real trade tagged sample for onboarding and analytics', async () => {
+    await explore();
+    const status = async () => (await request(app).get('/api/users/onboarding-status').set(auth).expect(200)).body;
+    expect(await status()).toMatchObject({ has_imported: false });
+    await db.query(`UPDATE trades SET broker = 'IBKR' WHERE id IN
+      (SELECT id FROM trades WHERE user_id = $1 AND exit_time IS NOT NULL LIMIT 1)`, [user.id]);
+    expect(await status()).toMatchObject({ has_imported: true });
+    const real = await request(app).get('/api/trades/analytics?excludeSample=true').set(auth).expect(200);
+    expect(real.body.summary.totalTrades).toBe(1);
+  });
+
+  test('never reuses a sample as an intake position or REST duplicate', async () => {
+    const { findOpenIntakeTrade } = require('../../src/services/tradeIntake/processor');
+    const { insertRestTrade } = require('../../src/services/restTradeCreation');
+    await explore();
+    const { rows: [sample] } = await db.query(
+      'SELECT * FROM trades WHERE user_id = $1 AND exit_time IS NULL', [user.id]);
+    await db.query('INSERT INTO trade_intake_receipts(user_id,key_hash,trade_id) VALUES ($1,$2,$3)',
+      [user.id, 'a'.repeat(64), sample.id]);
+    const item = { symbol: sample.symbol, instrumentType: 'stock', account: sample.account_identifier };
+    expect(await findOpenIntakeTrade(user.id, item)).toBeNull();
+    const insert = () => insertRestTrade('SELECT 1 AS inserted', [], sample);
+    expect((await insert()).duplicate).toBe(false);
+    await db.query("UPDATE trades SET tags = '{}' WHERE id = $1", [sample.id]);
+    expect((await findOpenIntakeTrade(user.id, item)).id).toBe(sample.id);
+    expect((await insert()).duplicate).toBe(true);
+  });
+
+  test('option expiry and execution repair leave samples untouched', async () => {
+    await explore();
+    await db.query(`INSERT INTO user_settings(user_id, auto_close_expired_options) VALUES ($1, true)
+      ON CONFLICT (user_id) DO UPDATE SET auto_close_expired_options = true`, [user.id]);
+    await db.query(`UPDATE trades SET instrument_type = 'option', strike_price = 100,
+      underlying_symbol = symbol, option_type = 'call', expiration_date = CURRENT_DATE - 1
+      WHERE user_id = $1 AND exit_time IS NULL`, [user.id]);
+    await db.query(`UPDATE trades SET executions = '[{"action":"buy","quantity":1}]'
+      WHERE user_id = $1 AND exit_time IS NOT NULL`, [user.id]);
+    const repair = await request(app).post('/api/trades/repair-inconsistent').set(auth).send({}).expect(200);
+    expect(repair.body.inconsistentCount).toBe(0);
+    const expired = await request(app).get('/api/trades/expired-options').set(auth).expect(200);
+    expect(expired.body.count).toBe(0);
+    await require('../../src/services/optionsScheduler').closeExpiredOptions();
+    expect(await require('../../src/services/brokerSync').closeExpiredOptions(user.id)).toBe(0);
+    await request(app).post('/api/trades/expired-options/auto-close').set(auth).send({}).expect(200);
+    expect((await db.query('SELECT id FROM trades WHERE user_id = $1 AND exit_time IS NULL', [user.id])).rowCount).toBe(1);
+  });
+
+  test('creating samples awards no achievements or XP', async () => {
+    await explore();
+    const AchievementService = require('../../src/services/achievementService');
+    const stats = await AchievementService.getUserStats(user.id);
+    expect(stats.experience_points).toBe(0);
+    expect(stats.achievement_count).toBe(0);
+    expect((await AchievementService.getUserAchievementStats(user.id)).trades).toHaveLength(0);
+  });
+
+  test('later reward checks see no sample activity', async () => {
+    const achievements = require('../../src/services/achievementService');
+    const practice = require('../../src/services/practiceRewards');
+    const challenges = require('../../src/services/challengeService');
+    // A fresh account also qualifies for registration and page-visit rewards.
+    await achievements.checkAndAwardAchievements(user.id);
+    const before = await achievements.getUserStats(user.id);
+    await explore();
+    await achievements.checkAndAwardAchievements(user.id);
+    await achievements.updateTradingStreak(user.id);
+    expect(await achievements.getUserStats(user.id)).toMatchObject({
+      experience_points: before.experience_points,
+      achievement_count: before.achievement_count,
+      longest_streak_days: 0
+    });
+    expect(await practice.readActivity(user.id)).toMatchObject({ diary: [], tradeDays: [] });
+    expect(await challenges.calculateChallengeProgress(user.id, {
+      criteria: { type: 'trading_days' }, start_date: '2000-01-01', end_date: '2100-01-01'
+    })).toBe(0);
+  });
+
+  test('broker sync sees only real positions even when the user tags one sample', async () => {
+    const ibkr = require('../../src/services/brokerSync/ibkrService');
+    await explore();
+    expect((await ibkr.getExistingContext(user.id)).existingOpenPositions).toEqual([]);
+    const { rows: [real] } = await db.query(
+      `UPDATE trades SET broker = 'IBKR' WHERE user_id = $1 AND exit_time IS NULL RETURNING id, trade_date`,
+      [user.id]
+    );
+    const context = await ibkr.getExistingContext(user.id);
+    expect(context.existingOpenPositions.map(t => t.id)).toEqual([real.id]);
+    const duplicates = await ibkr.getExistingTradesForDuplicateCheck(user.id, [{ tradeDate: real.trade_date }]);
+    expect(duplicates.map(t => t.id)).toEqual([real.id]);
+    const res = await request(app).post('/api/trades/import').set(auth)
+      .attach('file', Buffer.from(TRADESTATION_CSV), 'trades.csv').field('broker', 'tradestation').expect(202);
+    const log = await waitForImport(auth.Authorization.slice(7), res.body.importId);
+    expect(log.status).toBe('completed');
+    const contextPassed = parseCSV.mock.calls.find(([, , ctx]) => ctx.importId === res.body.importId)[2];
+    expect(contextPassed.existingPositions.AAPL).toMatchObject({ id: real.id, account_identifier: 'SAMPLE' });
+    expect((await ibkr.getExistingContext(user.id)).existingOpenPositions.map(t => t.id)).toEqual([real.id]);
+  });
+
+  test('preserves every AAPL round trip when removing the open sample position', async () => {
+    await explore();
+    const rows = TRADESTATION_CSV.split('\n').slice(1).join('\n');
+    const csv = [TRADESTATION_CSV, ...[8, 9, 10].map(hour =>
+      rows.replaceAll('HCAI', 'AAPL').replaceAll(',7:', `,${hour}:`)
+    )].join('\n');
+    const res = await request(app).post('/api/trades/import').set(auth)
+      .attach('file', Buffer.from(csv), 'trades.csv').field('broker', 'tradestation').expect(202);
+    const log = await waitForImport(auth.Authorization.slice(7), res.body.importId);
+    expect(log.status).toBe('completed');
+    expect(log.trades_imported).toBe(4);
+    // The import log is marked complete before cleanup and achievement checks.
+    const deadline = Date.now() + 5000;
+    let earned;
+    do {
+      earned = await db.query(
+        `SELECT 1 FROM user_achievements ua JOIN achievements a ON a.id = ua.achievement_id
+         WHERE ua.user_id = $1 AND a.criteria->>'type' = 'first_profitable_trade'`, [user.id]
+      );
+      if (earned.rowCount) break;
+      await new Promise(resolve => setTimeout(resolve, 50));
+    } while (Date.now() < deadline);
+    expect(earned.rowCount).toBeGreaterThan(0);
+    const { rows: trades } = await db.query(
+      'SELECT symbol, import_id, exit_time FROM trades WHERE user_id = $1 ORDER BY entry_time', [user.id]
+    );
+    expect(trades.map(t => t.symbol)).toEqual(['HCAI', 'AAPL', 'AAPL', 'AAPL']);
+    expect(trades.every(t => t.import_id === res.body.importId && t.exit_time)).toBe(true);
+  });
+});
+
 describe('CSV import pipeline (TradeStation, real database)', () => {
   let user;
   let token;
@@ -62,6 +223,42 @@ describe('CSV import pipeline (TradeStation, real database)', () => {
       await db.query('DELETE FROM users WHERE id = $1', [user.id]);
     }
     await db.pool.end();
+  });
+
+  test.each([
+    ['matching accounts', '12345', '12345'],
+    ['blank accounts', '', ''],
+    ['blank opening account', '', '12345']
+  ])('closes an overnight TradeStation long in place with %s', async (_, dayOne, dayTwo) => {
+    const trader = await createTestUser();
+    const authToken = generateToken(trader);
+    const upload = async (file, row) => {
+      const csv = [TRADESTATION_CSV.split('\n')[0], row].join('\n');
+      const response = await request(app).post('/api/trades/import')
+        .set('Authorization', `Bearer ${authToken}`)
+        .attach('file', Buffer.from(csv), file).field('broker', 'tradestation').expect(202);
+      const log = await waitForImport(authToken, response.body.importId);
+      expect(log).toMatchObject({ status: 'completed', trades_failed: 0, trades_imported: 1 });
+    };
+    const positions = async () => (await db.query(
+      'SELECT id, symbol, side, quantity, exit_price, exit_time, pnl FROM trades WHERE user_id = $1',
+      [trader.id]
+    )).rows;
+
+    try {
+      await upload('day1.csv', `${dayOne},12/14/26,12/15/26,USD,2,B,AAPL,100,230.00,10:00:00,0.99,0,0,0,0,0,0,-23000,-23000.99,VIRTU,1,`);
+      const open = await positions();
+      expect(open).toMatchObject([{ symbol: 'AAPL', side: 'long', exit_time: null }]);
+
+      await upload('day2.csv', `${dayTwo},12/15/26,12/16/26,USD,2,S,AAPL,100,233.00,11:00:00,0.99,0,0,0,0,0,0,23300,23299.01,VIRTU,1,`);
+      const closed = await positions();
+      expect(closed).toMatchObject([{ id: open[0].id, symbol: 'AAPL', side: 'long', exit_time: expect.anything() }]);
+      expect(Number(closed[0].quantity)).toBe(100);
+      expect(Number(closed[0].exit_price)).toBe(233);
+      expect(Number(closed[0].pnl)).toBeCloseTo(298.02, 2);
+    } finally {
+      await db.query('DELETE FROM users WHERE id = $1', [trader.id]);
+    }
   });
 
   test('rejects the import without authentication', async () => {

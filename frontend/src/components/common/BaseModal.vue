@@ -1,7 +1,8 @@
 <template>
     <Teleport to="body">
             <div
-                v-if="modelValue"
+                v-if="modelValue || keepMounted"
+                v-show="modelValue"
                 ref="overlayRef"
                 class="modal-overlay overflow-y-auto"
                 data-dialog-managed
@@ -62,6 +63,8 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 
 const props = defineProps({
     modelValue: { type: Boolean, required: true },
+    // Some forms restore saved state and initialize their parent on mount.
+    keepMounted: { type: Boolean, default: false },
     title: { type: String, default: "" },
     size: {
         type: String,
@@ -147,13 +150,14 @@ watch(
             document.addEventListener("keydown", handleEscape);
             document.body.style.overflow = "hidden";
             await nextTick();
+            if (props.keepMounted && overlayRef.value) overlayRef.value.scrollTop = 0;
             const focusable = getFocusableElements();
             const target = focusable[0] || modalRef.value;
             target?.focus?.();
         } else {
             document.removeEventListener("keydown", handleEscape);
             document.body.style.overflow = "";
-            previouslyFocused.value?.focus?.();
+            previouslyFocused.value?.focus?.({ preventScroll: true });
         }
     },
     { immediate: true }

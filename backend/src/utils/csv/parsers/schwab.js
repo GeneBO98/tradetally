@@ -1,6 +1,6 @@
 const { isExecutionDuplicate } = require('../dedup');
 const { extractAccountFromRecord } = require('../detect');
-const { parseDate, parseDateTime, getExecutionTimeBounds, cleanString, parseInstrumentData } = require('../shared');
+const { normalizePositionQuantity, addQuantity, parseQuantity, parseDate, parseDateTime, getExecutionTimeBounds, cleanString, parseInstrumentData } = require('../shared');
 
 
 async function parseSchwabTrades(records, existingPositions = {}, context = {}) {
@@ -33,7 +33,7 @@ async function parseSchwabTrades(records, existingPositions = {}, context = {}) 
         symbol = record[0];
         openedDate = record[3];
         closedDate = record[2];
-        quantity = Math.abs(parseFloat(record[4]?.replace(/,/g, '') || 0));
+        quantity = Math.abs(parseQuantity(record[4]));
         proceedsPerShare = parseFloat(record[5]?.replace(/[$,]/g, '') || 0);
         costPerShare = parseFloat(record[6]?.replace(/[$,]/g, '') || 0);
         costBasis = parseFloat(record[8]?.replace(/[$,]/g, '') || 0);
@@ -43,7 +43,7 @@ async function parseSchwabTrades(records, existingPositions = {}, context = {}) 
       } else {
         // Handle original named columns format
         symbol = record['Symbol'];
-        quantity = Math.abs(parseFloat(record['Quantity']?.replace(/,/g, '') || 0));
+        quantity = Math.abs(parseQuantity(record['Quantity']));
         costPerShare = parseFloat(record['Cost Per Share']?.replace(/[$,]/g, '') || 0);
         proceedsPerShare = parseFloat(record['Proceeds Per Share']?.replace(/[$,]/g, '') || 0);
         gainLoss = parseFloat(record['Gain/Loss ($)']?.replace(/[$,]/g, '') || 0);
@@ -113,7 +113,7 @@ async function parseSchwabTransactions(records, existingPositions = {}, context 
     try {
       const action = (record['Action'] || '').toLowerCase();
       const symbol = cleanString(record['Symbol'] || '');
-      const quantityStr = (record['Quantity'] || '').toString().replace(/,/g, '');
+      const quantityStr = record.Quantity;
       const priceStr = (record['Price'] || '').toString().replace(/[$,]/g, '');
       const amountStr = (record['Amount'] || '').toString().replace(/[$,]/g, '');
       const feesStr = (record['Fees & Comm'] || '').toString().replace(/[$,]/g, '');
@@ -132,7 +132,7 @@ async function parseSchwabTransactions(records, existingPositions = {}, context 
         continue;
       }
 
-      const quantity = Math.abs(parseFloat(quantityStr));
+      const quantity = Math.abs(parseQuantity(quantityStr));
       const price = parseFloat(priceStr);
       const amount = Math.abs(parseFloat(amountStr));
       const fees = parseFloat(feesStr) || 0;
@@ -269,8 +269,8 @@ async function parseSchwabTransactions(records, existingPositions = {}, context 
 
     // Start with existing position if we have one for this symbol
     const existingPosition = existingPositions[symbol];
-    let currentPosition = existingPosition ?
-      (existingPosition.side === 'long' ? existingPosition.quantity : -existingPosition.quantity) : 0;
+    let currentPosition = normalizePositionQuantity(existingPosition ?
+      (existingPosition.side === 'long' ? Number(existingPosition.quantity) : -existingPosition.quantity) : 0);
     let currentTrade = existingPosition ? {
       symbol: symbol,
       entryTime: existingPosition.entryTime,
@@ -279,8 +279,8 @@ async function parseSchwabTransactions(records, existingPositions = {}, context 
       executions: Array.isArray(existingPosition.executions)
         ? existingPosition.executions
         : (existingPosition.executions ? JSON.parse(existingPosition.executions) : []),
-      totalQuantity: existingPosition.quantity,
-      totalFees: existingPosition.commission || 0,
+      totalQuantity: normalizePositionQuantity(existingPosition.quantity),
+      totalFees: Number(existingPosition.commission || 0),
       entryValue: existingPosition.quantity * existingPosition.entryPrice * valueMultiplier,
       exitValue: 0,
       broker: existingPosition.broker || 'schwab',
@@ -364,14 +364,14 @@ async function parseSchwabTransactions(records, existingPositions = {}, context 
 
       // Process the transaction
       if (transaction.action === 'buy') {
-        currentPosition += qty;
+        currentPosition = addQuantity(currentPosition, qty);
 
         // Add to entry or exit value based on trade direction
         if (currentTrade && currentTrade.side === 'long') {
           const beforeEntry = currentTrade.entryValue;
           const beforeQty = currentTrade.totalQuantity;
           currentTrade.entryValue += qty * transaction.price;
-          currentTrade.totalQuantity += qty;
+          currentTrade.totalQuantity = addQuantity(currentTrade.totalQuantity, qty);
           console.log(`  → [LONG BUY] Added to entry: ${beforeEntry} + ${qty * transaction.price} = ${currentTrade.entryValue}, Qty: ${beforeQty} + ${qty} = ${currentTrade.totalQuantity}`);
         } else if (currentTrade && currentTrade.side === 'short') {
           currentTrade.exitValue += qty * transaction.price;
@@ -408,12 +408,12 @@ async function parseSchwabTransactions(records, existingPositions = {}, context 
         });
 
       } else if (transaction.action === 'short' || transaction.action === 'sell') {
-        currentPosition -= qty;
+        currentPosition = addQuantity(currentPosition, -qty);
 
         // Add to entry or exit value based on trade direction
         if (currentTrade && currentTrade.side === 'short') {
           currentTrade.entryValue += qty * transaction.price;
-          currentTrade.totalQuantity += qty;
+          currentTrade.totalQuantity = addQuantity(currentTrade.totalQuantity, qty);
           console.log(`  → [SHORT SELL] Added to entry: ${currentTrade.entryValue}, Qty: ${currentTrade.totalQuantity}`);
         } else if (currentTrade && currentTrade.side === 'long') {
           const beforeExit = currentTrade.exitValue;

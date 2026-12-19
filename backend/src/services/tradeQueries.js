@@ -1,3 +1,4 @@
+const { realTradeSql } = require('../utils/sampleDataSql');
 // TradeQueries — single seam for filtering trade data.
 //
 // Owns the WHERE-clause + parameter construction for trade list and analytics
@@ -184,7 +185,7 @@ class TradeQueries {
     }
 
     if (filters.excludeSample === true) {
-      whereClause += ` AND NOT COALESCE('sample' = ANY(t.tags), false)`;
+      whereClause += ` AND ${realTradeSql('t')}`;
     }
 
     if (filters.symbol) {

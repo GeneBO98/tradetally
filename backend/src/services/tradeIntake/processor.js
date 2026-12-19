@@ -1,3 +1,4 @@
+const { realTradeSql } = require('../../utils/sampleDataSql');
 /**
  * Applies validated trade-intake items to the user's journal.
  *
@@ -25,7 +26,7 @@ const tradeController = require('../../controllers/trade.controller');
 const { captureControllerResult } = require('../../utils/legacyControllerAdapter');
 const { validatePayload, schemas } = require('../../middleware/validation');
 
-const QTY_EPSILON = 1e-9;
+const { addQuantity } = require('../../utils/tradeQuantity');
 
 class IntakeItemError extends Error {
   constructor(message) {
@@ -49,14 +50,6 @@ function parseExecutions(raw) {
   }
 }
 
-function nextFloat(value, direction) {
-  const buffer = new Float64Array([value]);
-  const bits = new BigInt64Array(buffer.buffer);
-  if (value === 0) return direction > 0 ? Number.MIN_VALUE : -Number.MIN_VALUE;
-  bits[0] += (value > 0) === (direction > 0) ? 1n : -1n;
-  return buffer[0];
-}
-
 /**
  * Entry and exit totals summed exactly the way Trade.addFill sums them, so a
  * closing fill sized from them passes its "exit cannot exceed entry" check.
@@ -67,30 +60,12 @@ function positionTotals(trade) {
   const exitAction = trade.side === 'long' ? 'sell' : 'buy';
   const sum = action => executions
     .filter(execution => execution.action === action)
-    .reduce((total, execution) => total + parseFloat(execution.quantity), 0);
+    .reduce((total, execution) => addQuantity(total, execution.quantity), 0);
   return { entry: sum(entryAction), exit: sum(exitAction) };
 }
 
-/**
- * Largest quantity q with exit + q <= entry in floating point, preferring
- * exit + q === entry so fractional (crypto) positions close fully instead of
- * leaving dust that keeps the trade open.
- */
 function remainingQuantity({ entry, exit }) {
-  const base = entry - exit;
-  if (!(base > 0)) return 0;
-  const candidates = [base];
-  let up = base;
-  let down = base;
-  for (let i = 0; i < 3; i += 1) {
-    up = nextFloat(up, 1);
-    down = nextFloat(down, -1);
-    candidates.push(up, down);
-  }
-  const exact = candidates.filter(q => exit + q === entry).sort((a, b) => a - b)[0];
-  if (exact !== undefined) return exact;
-  const fitting = candidates.filter(q => q > 0 && exit + q <= entry).sort((a, b) => b - a)[0];
-  return fitting ?? 0;
+  return Math.max(0, addQuantity(entry, -exit));
 }
 
 function describeValidation(fields) {
@@ -194,7 +169,7 @@ async function findOpenIntakeTrade(userId, item) {
   }
   const result = await db.query(
     `SELECT t.* FROM trades t
-     WHERE t.user_id = $1
+     WHERE ${realTradeSql('t')} AND t.user_id = $1
        AND UPPER(t.symbol) = $2
        AND COALESCE(t.instrument_type, 'stock') = $3
        AND COALESCE(t.account_identifier, '') = $4
@@ -267,21 +242,16 @@ async function applyExecution(userId, item, context) {
   }
 
   const openSize = remainingQuantity(positionTotals(open));
-  // A fill within float rounding of the open size closes it exactly. The
-  // tolerance scales with the position so dust-sized (e.g. 1-satoshi) partial
-  // closes are not rounded up into full closes.
-  const tolerance = Math.min(1e-8, openSize * 1e-6);
-  const closesAll = item.quantity >= openSize - tolerance;
-  const closeQty = closesAll ? openSize : item.quantity;
-  const remainder = closesAll ? round8(item.quantity - openSize) : 0;
+  const closeQty = Math.min(item.quantity, openSize);
+  const remainder = addQuantity(item.quantity, -closeQty);
 
-  if (closeQty > QTY_EPSILON) {
+  if (closeQty > 0) {
     await addFillViaController(userId, open.id, fillFor(item, closeQty), context);
   }
 
-  if (remainder > QTY_EPSILON) {
+  if (remainder > 0) {
     // Reversal: the excess opens a new trade on the other side.
-    const closed = closeQty > QTY_EPSILON;
+    const closed = closeQty > 0;
     let opened;
     try {
       opened = await openTradeFromFill(userId, item, remainder, context);

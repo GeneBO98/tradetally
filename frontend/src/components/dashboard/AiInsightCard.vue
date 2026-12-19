@@ -24,7 +24,7 @@
                 AI
               </span>
             </div>
-            <div class="text-label">
+            <div v-if="sourceLabel !== kindLabel" class="text-label">
               {{ sourceLabel }}
             </div>
           </div>

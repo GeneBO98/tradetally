@@ -1,4 +1,4 @@
-const { parseDateTime, parseInstrumentData } = require('../shared');
+const { normalizePositionQuantity, parseDateTime, parseInstrumentData } = require('../shared');
 
 
 // Parse a number written with European conventions: space (or non-breaking
@@ -110,7 +110,7 @@ async function parseMetaTrader5History(csvString, context = {}) {
       // Strip broker-specific symbol suffixes (XAUUSD.x, EURUSD.m, ...).
       const symbol = symbolRaw.replace(/\.[A-Za-z0-9]+$/, '').toUpperCase();
       const side = typeRaw === 'buy' ? 'long' : 'short';
-      const quantity = Math.abs(parseEuropeanNumber(cells[volumeIdx]));
+      const quantity = normalizePositionQuantity(Math.abs(parseEuropeanNumber(cells[volumeIdx])));
       const entryPrice = parseEuropeanNumber(cells[openPriceIdx]);
       const exitPrice = parseEuropeanNumber(cells[closePriceIdx]);
       const entryTime = parseMetaTraderDateTime(cells[openTimeIdx]);

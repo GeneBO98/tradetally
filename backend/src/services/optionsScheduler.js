@@ -1,3 +1,4 @@
+const { realTradeSql } = require('../utils/sampleDataSql');
 const IntervalScheduler = require('./schedulers/IntervalScheduler');
 const db = require('../config/database');
 const AnalyticsCache = require('./analyticsCache');
@@ -36,7 +37,7 @@ class OptionsScheduler extends IntervalScheduler {
         SELECT t.id, t.user_id, t.symbol, t.side, t.expiration_date, t.quantity, t.entry_price, t.contract_size
         FROM trades t
         INNER JOIN user_settings us ON t.user_id = us.user_id
-        WHERE t.instrument_type = 'option'
+        WHERE ${realTradeSql('t')} AND t.instrument_type = 'option'
           AND t.exit_time IS NULL
           AND t.expiration_date < $1
           AND us.auto_close_expired_options = true

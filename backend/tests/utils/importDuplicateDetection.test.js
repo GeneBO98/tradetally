@@ -279,17 +279,15 @@ describe('importDuplicateDetection equivalence with the original predicate', () 
     expect(oracle.isDuplicate).toBe(false);
   });
 
-  test('open-trade fallback: matches only with identical raw quantity value', () => {
+  test('open-trade fallback: compares quantities at stored precision', () => {
     const rows = [existingRow({ executions: null, exit_price: null, quantity: 100 })];
     const openMatch = newTrade({ exitPrice: null, exitTime: null, quantity: 100 });
     const oracle = expectEquivalent(openMatch, rows, 'open match');
     expect(oracle.isDuplicate).toBe(true);
 
-    // Old code compared quantity with strict === (string from PG vs number
-    // from parser). Preserve that quirk exactly.
-    const rowsStringQty = [existingRow({ executions: null, exit_price: null, quantity: '100.00000000' })];
-    const oracleStrict = expectEquivalent(openMatch, rowsStringQty, 'open strict qty');
-    expect(oracleStrict.isDuplicate).toBe(false);
+    const stored = [existingRow({ executions: null, exit_price: null, quantity: '100.00000000' })];
+    expect(newClassify(openMatch, stored).isDuplicate).toBe(true);
+    expect(newClassify({ ...openMatch, quantity: 100.00000001 }, stored).isDuplicate).toBe(false);
   });
 
   test('instrument type mismatch: stock vs option on same underlying', () => {

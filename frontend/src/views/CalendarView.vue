@@ -8,7 +8,8 @@
       :next-step="6"
       title="Performance Calendar"
       description="See your P&L at a glance. Green days, red days, and everything in between."
-      cta-label="Done"
+      cta-label="Review your trades"
+      cta-route="trades"
     />
 
     <div class="mb-8 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
@@ -351,7 +352,8 @@ const getInitialYear = () => {
   // Default to current year
   return new Date().getFullYear()
 }
-const currentYear = ref(getInitialYear())
+const tourMonth = authStore.onboardingStep === 5 ? startOfMonth(new Date()) : null
+const currentYear = ref(tourMonth ? tourMonth.getFullYear() : getInitialYear())
 const selectedDay = ref(null)
 const expandedMonthContainer = ref(null)
 const isModalExpanded = ref(false)
@@ -998,6 +1000,12 @@ onMounted(() => {
   // Sync URL with current year if it came from localStorage (not from route query)
   if (!route.query.year || parseInt(route.query.year) !== currentYear.value) {
     router.replace({ query: { ...route.query, year: currentYear.value } })
+  }
+
+  if (tourMonth) {
+    expandedMonth.value = tourMonth
+    fetchCalendarData()
+    return
   }
 
   // Restore expanded month from localStorage if it exists and matches current year

@@ -149,17 +149,17 @@
                 <p class="min-w-0 truncate text-xs text-gray-500 dark:text-gray-400" :title="`${group.date_range} · ${group.account_name}`">
                   <template v-if="group.count > 1">{{ group.count }} × · </template>{{ group.date_range }} · {{ group.account_name }}<span v-if="group.source"> · {{ sourceLabel(group.source) }}</span>
                 </p>
-                <select
+                <BaseSelect
                   :data-testid="`category-${group.firstId}`"
-                  class="input input-sm w-40 shrink-0"
-                  :value="group.category || ''"
-                  @change="$emit('categorize', { id: group.firstId, category: $event.target.value })"
-                >
-                  <option value="" disabled>Uncategorized</option>
-                  <option v-for="category in categories" :key="category" :value="category">
-                    {{ categoryLabel(category) }}
-                  </option>
-                </select>
+                  class="w-40 shrink-0"
+                  size="sm"
+                  placeholder="Uncategorized"
+                  :clearable="false"
+                  :aria-label="`Category for ${group.name}`"
+                  :model-value="group.category || ''"
+                  :options="categories.map(category => ({ value: category, label: categoryLabel(category) }))"
+                  @update:model-value="$emit('categorize', { id: group.firstId, category: $event })"
+                />
               </div>
             </li>
           </ul>
@@ -170,6 +170,7 @@
 </template>
 
 <script setup>
+import BaseSelect from '@/components/common/BaseSelect.vue'
 import { computed, ref } from 'vue'
 import { ArrowRightIcon, ChevronDownIcon } from '@heroicons/vue/24/outline'
 

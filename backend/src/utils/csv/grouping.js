@@ -1,5 +1,5 @@
 const { localToUTC } = require('../timezone');
-const { getExecutionTimeBounds, POSITION_CLOSE_TOLERANCE, normalizePositionQuantity, parseInstrumentData } = require('./shared');
+const { normalizePositionQuantity, addQuantity, getExecutionTimeBounds, parseInstrumentData } = require('./shared');
 const { computeTradePnl } = require('../../services/pnlEngine');
 const { createImportWarning, attachImportWarning, IMPORT_WARNING_VERDICTS } = require('./importWarnings');
 
@@ -107,7 +107,7 @@ function applyTradeGrouping(trades, settings) {
           }
 
           // Calculate weighted average entry price
-          const totalQuantity = currentGroup.quantity + trade.quantity;
+          const totalQuantity = addQuantity(currentGroup.quantity, trade.quantity);
           const totalEntryValue = (currentGroup.entryPrice * currentGroup.quantity) + (trade.entryPrice * trade.quantity);
           currentGroup.entryPrice = totalEntryValue / totalQuantity;
 
@@ -128,7 +128,7 @@ function applyTradeGrouping(trades, settings) {
           if (trade.exitTime) {
             currentGroup.exitTime = trade.exitTime;
             if (currentGroup.exitPrice && trade.exitPrice) {
-              const prevQuantity = currentGroup.quantity - trade.quantity;
+              const prevQuantity = addQuantity(currentGroup.quantity, -trade.quantity);
               currentGroup.exitPrice = ((currentGroup.exitPrice * prevQuantity) + (trade.exitPrice * trade.quantity)) / totalQuantity;
             } else if (trade.exitPrice) {
               currentGroup.exitPrice = trade.exitPrice;
@@ -398,7 +398,7 @@ function normalizeExecutionCollections(trades) {
 
 function getExecutionSignedQuantity(execution) {
   const action = String(execution.action || execution.side || '').toLowerCase();
-  const quantity = Number(execution.quantity || 0);
+  const quantity = normalizePositionQuantity(execution.quantity);
   if (!quantity) return 0;
   if (action === 'long' || action === 'short') {
     // A side-labelled record is either an opening fill (Tastytrade/Questrade
@@ -633,15 +633,15 @@ function rebuildTradeFromExecutions(trade) {
     if (sameDirection) {
       current.executions.push({ ...execution, fees: execFees });
       current.totalFees += execFees;
-      current.totalQuantity += Math.abs(signedQty);
+      current.totalQuantity = addQuantity(current.totalQuantity, Math.abs(signedQty));
       current.entryValue += Math.abs(signedQty) * execPrice * valueMultiplier;
-      currentPosition = normalizePositionQuantity(currentPosition + signedQty);
+      currentPosition = addQuantity(currentPosition, signedQty);
       current.currentPosition = currentPosition;
       continue;
     }
 
     const closeQty = Math.min(Math.abs(currentPosition), Math.abs(signedQty));
-    const reversalQty = Math.abs(signedQty) - closeQty;
+    const reversalQty = addQuantity(Math.abs(signedQty), -closeQty);
     const closeFee = Math.abs(signedQty) > 0 ? execFees * (closeQty / Math.abs(signedQty)) : 0;
     const openFee = execFees - closeFee;
     const closeAction = current.side === 'long' ? 'sell' : 'buy';
@@ -654,7 +654,7 @@ function rebuildTradeFromExecutions(trade) {
     });
     current.totalFees += closeFee;
     current.exitValue += closeQty * execPrice * valueMultiplier;
-    currentPosition = normalizePositionQuantity(currentPosition + (signedQty > 0 ? closeQty : -closeQty));
+    currentPosition = addQuantity(currentPosition, signedQty > 0 ? closeQty : -closeQty);
     current.currentPosition = currentPosition;
 
     if (currentPosition === 0) {
@@ -697,7 +697,7 @@ function repairTradeReversals(trades, diagnostics) {
       const signedQty = getExecutionSignedQuantity(execution);
       if (!signedQty) continue;
       const previous = position;
-      position = normalizePositionQuantity(position + signedQty);
+      position = addQuantity(position, signedQty);
       if (previous !== 0 && position !== 0 && Math.sign(previous) !== Math.sign(position)) {
         sawFlip = true;
         break;
@@ -715,7 +715,7 @@ function repairTradeReversals(trades, diagnostics) {
     const quantityMismatch =
       position !== 0 &&
       storedQuantity > 0 &&
-      Math.abs(netQuantity - storedQuantity) > POSITION_CLOSE_TOLERANCE;
+      netQuantity !== normalizePositionQuantity(storedQuantity);
     const statusMismatch =
       (position === 0 && isStoredOpen) ||
       (position !== 0 && !isStoredOpen);

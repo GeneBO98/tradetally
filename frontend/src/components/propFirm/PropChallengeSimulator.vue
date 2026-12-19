@@ -97,7 +97,7 @@
 
             <div>
               <label class="label" for="sim-since">Use my trading days since</label>
-              <input id="sim-since" v-model="sinceDate" type="date" class="input" />
+              <BaseDatePicker id="sim-since" v-model="sinceDate" />
               <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
                 {{ selectedAccount ? `Account ${selectedAccount} only (global account filter).` : 'All accounts. Use the global account filter to narrow it.' }}
                 Leave the date empty to use your full history.
@@ -247,6 +247,7 @@
 </template>
 
 <script setup>
+import BaseDatePicker from '@/components/common/BaseDatePicker.vue'
 import { ref, reactive, computed, watch } from 'vue'
 import api from '@/services/api'
 import BaseSelect from '@/components/common/BaseSelect.vue'

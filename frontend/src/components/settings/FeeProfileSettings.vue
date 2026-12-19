@@ -141,10 +141,7 @@
             <div class="grid gap-3 md:grid-cols-2 lg:grid-cols-4">
               <div>
                 <label :for="`rate-broker-${index}`" class="label">Broker</label>
-                <select :id="`rate-broker-${index}`" v-model="rate.broker" class="input">
-                  <option value="" disabled>Select broker</option>
-                  <option v-for="option in brokerOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
-                </select>
+                <BaseSelect :id="`rate-broker-${index}`" v-model="rate.broker" :options="brokerOptions" placeholder="Select broker" :clearable="false" noun="brokers" />
               </div>
               <div>
                 <label :for="`rate-instrument-${index}`" class="label">Instrument</label>
@@ -192,6 +189,7 @@
 </template>
 
 <script setup>
+import BaseSelect from '@/components/common/BaseSelect.vue'
 import { computed, reactive, ref, watch } from 'vue'
 import { formatDecimal } from '@/utils/formatters'
 

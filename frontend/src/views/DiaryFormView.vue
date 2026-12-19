@@ -106,12 +106,9 @@
               <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
                 Entry Date *
               </label>
-              <input
-                type="date"
+              <BaseDatePicker
                 v-model="form.entryDate"
-                required
-                class="input"
-              />
+                required />
             </div>
 
             <!-- Entry Type -->
@@ -576,6 +573,7 @@
 </template>
 
 <script setup>
+import BaseDatePicker from '@/components/common/BaseDatePicker.vue'
 import { ref, computed, onMounted, nextTick, watch, defineAsyncComponent } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useDiaryStore } from '@/stores/diary'

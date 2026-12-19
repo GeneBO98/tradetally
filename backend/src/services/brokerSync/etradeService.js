@@ -36,6 +36,7 @@
  *   https://us.etrade.com/l/f/agreement-library/api-developer-licensing-agreement
  */
 const crypto = require('crypto');
+const { normalizePositionQuantity, addQuantity } = require('../../utils/tradeQuantity');
 const axios = require('axios');
 const OAuthBrokerBase = require('./oauthBrokerBase');
 const BrokerConnection = require('../../models/BrokerConnection');
@@ -494,13 +495,13 @@ class EtradeService extends OAuthBrokerBase {
       const executedTime = Number(detail.executedTime);
       if (!executedTime) return;
       for (const instrument of asArray(pick(detail, 'Instrument', 'instrument'))) {
-        const quantity = Math.abs(toNumber(instrument.filledQuantity));
+        const quantity = Math.abs(normalizePositionQuantity(toNumber(instrument.filledQuantity)));
         if (!quantity) continue;
         legs.push({ detailIndex, instrument, quantity, executedTime });
       }
     });
 
-    const totalQuantity = legs.reduce((sum, leg) => sum + leg.quantity, 0);
+    const totalQuantity = legs.reduce((sum, leg) => addQuantity(sum, leg.quantity), 0);
     const totalCommission = Math.abs(toNumber(order.totalCommission));
 
     for (const { detailIndex, instrument, quantity, executedTime } of legs) {

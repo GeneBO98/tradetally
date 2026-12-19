@@ -23,6 +23,7 @@
  * The whole delivery is validated before anything is written: one bad item
  * rejects the request with every problem listed.
  */
+const { normalizePositionQuantity } = require('../../utils/tradeQuantity');
 const crypto = require('crypto');
 
 const MAX_ITEMS = 50;
@@ -425,6 +426,11 @@ function normalizeDelivery(body, { receivedAt = new Date().toISOString() } = {})
     const item = type === 'trade' ? readTrade(reader) : readExecution(reader, receivedAt);
     if (reader.errors.length) {
       errors.push(...reader.errors);
+      return;
+    }
+    item.quantity = normalizePositionQuantity(item.quantity);
+    if (item.quantity <= 0) {
+      errors.push({ index, field: 'quantity', message: 'Quantity must be at least 0.00000001 after rounding.' });
       return;
     }
     item.index = index;

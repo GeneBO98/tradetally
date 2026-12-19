@@ -129,8 +129,11 @@
 import { ref, computed, onMounted } from 'vue'
 import { StarIcon } from '@heroicons/vue/24/outline'
 import api from '@/services/api'
+import { useNotification } from '@/composables/useNotification'
 import AdminNav from '@/components/admin/AdminNav.vue'
 import BaseSelect from '@/components/common/BaseSelect.vue'
+
+const { askConfirmation } = useNotification()
 
 const testimonials = ref([])
 const loading = ref(true)
@@ -193,7 +196,7 @@ async function reject(t) {
 }
 
 async function remove(t) {
-  if (!confirm('Delete this testimonial permanently?')) return
+  if (!(await askConfirmation('Delete this testimonial?', 'It will be removed permanently.', { danger: true }))) return
   t._loading = true
   try {
     await api.delete(`/testimonials/admin/${t.id}`)

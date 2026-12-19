@@ -6,17 +6,28 @@ const TradingPersonalityService = require('../services/tradingPersonalityService
 const RevengeTradeDetector = require('../services/revengeTradeDetector');
 const TierService = require('../services/tierService');
 const TickDataService = require('../services/tickDataService');
+const DisciplineSimulatorService = require('../services/disciplineSimulatorService');
+const SimulatorPatternSummaryService = require('../services/simulatorPatternSummaryService');
+const { supportedFindings } = require('../services/simulatorFindings');
 const SessionTimelineService = require('../services/sessionTimelineService');
 const db = require('../config/database');
 const ensureString = require('../utils/ensureString');
 const { fxUsd } = require('../utils/tradeFx');
 const { resolveDisplayCurrency, getRatesToDisplay, convertForDisplay } = require('../utils/displayCurrency');
+const { compareRates, isGraded, worded } = require('../services/insightEvidence');
 
 // Behavioral payloads are computed and stored in USD. These are the money
 // fields the shared trades-domain naming rules do not recognise (camelCase
 // analysis fields) or deliberately reject (position sizes are dollar notional
 // here, not share counts).
 const BEHAVIORAL_MONEY_KEYS = new Set([
+  'actual_pnl', 'simulated_pnl', 'delta_pnl', 'daily_pnl', 'cumulative_pnl',
+  'actual_avg_win', 'actual_avg_loss', 'median_loss', 'stop_cap_amount', 'cap_amount',
+  'big_win_lock_amount', 'threshold_amount', 'big_win_threshold',
+  'loss_cap_savings', 'winner_stopout_cost',
+  'exit_delta_pnl', 'exit_gains_added', 'exit_upside_capped', 'gains_added', 'upside_capped', 'unit_r_amount',
+  'avg_pnl', 'total_pnl', 'core_pnl', 'one_off_pnl', 'worst_loss', 'biggest_win',
+  'noted_pnl', 'unnoted_pnl',
   'totalMissedProfit', 'actualMissedProfit', 'actualProfit', 'optimal',
   'withBetterEntry', 'improvement',
   'estimatedMonthlyCost', 'missedProfitPotential', 'unnecessaryLossExtension',
@@ -46,14 +57,25 @@ const BEHAVIORAL_TEXT_KEYS = new Set(['message', 'reasons', 'recommendations', '
 
 // Send a behavioral response in the user's display currency. Payloads are
 // cloned first, so cached and stored analyses stay in USD.
-async function sendInDisplayCurrency(req, res, body) {
-  return res.json(await convertForDisplay(req, body, {
+function inDisplayCurrency(req, body) {
+  return convertForDisplay(req, body, {
     moneyKeys: BEHAVIORAL_MONEY_KEYS,
     moneyParentKeys: BEHAVIORAL_MONEY_PARENTS,
-    excludeKey: isBehavioralPriceKey,
+    // The generic _value suffix denotes money elsewhere. Here it is a rule threshold.
+    excludeKey: key => key === 'enabled_value' || isBehavioralPriceKey(key),
     moneyTextKeys: BEHAVIORAL_TEXT_KEYS,
     moneyArrayKeys: new Set(['recent_trade_pnls'])
-  }));
+  });
+}
+async function sendInDisplayCurrency(req, res, body) {
+  return res.json(await inDisplayCurrency(req, body));
+}
+
+// The simulator's supported patterns, worded in the currency the user sees so
+// the AI summary quotes the same amounts as the page.
+function simulatorFindings(body) {
+  const { data } = body;
+  return data?.ready ? supportedFindings(data.diagnostics, { currency: body.display_currency, profile: data.profile }) : [];
 }
 
 /**
@@ -179,6 +201,44 @@ const behavioralAnalyticsController = {
         data: analysis
       });
     } catch (error) {
+      return handleAnalyticsError(error, res, next);
+    }
+  },
+
+  async getDisciplineSimulator(req, res, next) {
+    try {
+      const { lockoutLosses, stopCapMode, stopCapPercent, stopCapMultiplier, includeMaeStopouts, excludeOneOffTickers, maxTradesPerDay,
+        skipSameSymbolAfterLoss, lockInBigWinMultiplier, exitStrategy, exitParam } = req.query;
+      const data = await DisciplineSimulatorService.getDisciplineSimulator(req.user.id, parseDateFilter(req.query), {
+        lockoutLosses, stopCapMode, stopCapPercent, stopCapMultiplier, includeMaeStopouts, excludeOneOffTickers, maxTradesPerDay,
+        skipSameSymbolAfterLoss, lockInBigWinMultiplier, exitStrategy, exitParam
+      });
+      const body = await inDisplayCurrency(req, { success: true, data });
+      if (body.data.ready) {
+        try {
+          body.data.pattern_summary = await SimulatorPatternSummaryService.status(req.user.id, simulatorFindings(body));
+        } catch (error) {
+          console.warn('[SIMULATOR_SUMMARY] Status unavailable:', error.message);
+          body.data.pattern_summary = null;
+        }
+      }
+      res.json(body);
+    } catch (error) {
+      return handleAnalyticsError(error, res, next);
+    }
+  },
+
+  // Write the AI summary of the simulator's supported patterns. The patterns
+  // are recomputed here from the user's trades; nothing the browser sends ends
+  // up in the prompt.
+  async createDisciplineSimulatorSummary(req, res, next) {
+    try {
+      const data = await DisciplineSimulatorService.getDisciplineSimulator(req.user.id, parseDateFilter(req.body || {}));
+      const body = await inDisplayCurrency(req, { success: true, data });
+      const summary = await SimulatorPatternSummaryService.generate(req.user.id, simulatorFindings(body));
+      res.json({ success: true, data: summary });
+    } catch (error) {
+      if (error.code && error.status) return res.status(error.status).json({ error: error.message, code: error.code });
       return handleAnalyticsError(error, res, next);
     }
   },
@@ -649,20 +709,20 @@ const behavioralAnalyticsController = {
     if (streakKind === 'W' && streak >= 4) {
       signals.push({
         key: 'hot_streak',
-        label: 'Hot streak — watch for overconfidence',
+        label: 'Winning-day streak',
         severity: streak >= 7 ? 'high' : 'medium',
         value: streak,
         unit: 'winning days in a row',
-        message: `${streak} winning days in a row. Stay mechanical — overconfidence creep is the usual end of streaks. Don't size up just because you've been right.`
+        message: `${streak} winning days in a row. Check that your position size on the next entry matches your normal size.`
       });
     } else if (streakKind === 'L' && streak >= 2) {
       signals.push({
         key: 'cold_streak',
-        label: 'Cold streak — pause and reset',
+        label: 'Losing-day streak',
         severity: streak >= 4 ? 'high' : 'medium',
         value: streak,
         unit: 'losing days in a row',
-        message: `${streak} losing days in a row. Cut size in half on the next session or step away entirely until you've reviewed what's misaligned with your model.`
+        message: `${streak} losing days in a row. Review these days' trades against your plan before the next session.`
       });
     }
 
@@ -687,7 +747,7 @@ const behavioralAnalyticsController = {
         severity: tradeStreak >= 10 ? 'high' : 'medium',
         value: tradeStreak,
         unit: 'winning trades in a row',
-        message: `${tradeStreak} winning trades in a row. Strong run — stay mechanical and don't let confidence push you into oversized or off-plan entries.`
+        message: `${tradeStreak} winning trades in a row. Check that the next entry follows your plan and your normal size.`
       });
     } else if (tradeStreakKind === 'L' && tradeStreak >= 3) {
       signals.push({
@@ -696,7 +756,7 @@ const behavioralAnalyticsController = {
         severity: tradeStreak >= 6 ? 'high' : 'medium',
         value: tradeStreak,
         unit: 'losing trades in a row',
-        message: `${tradeStreak} losing trades in a row. Step away from the screen, review the losers for a common thread, and reduce size on the next entry.`
+        message: `${tradeStreak} losing trades in a row. Review these trades for anything they have in common before the next entry.`
       });
     }
 
@@ -713,16 +773,16 @@ const behavioralAnalyticsController = {
           severity: ratio >= 2 ? 'high' : 'medium',
           value: ratio.toFixed(2) + 'x',
           unit: 'vs your 180d average',
-          message: `Your last-14-day average position notional is ${ratio.toFixed(1)}x your historical average. Either you've intentionally sized up or you're risking more — confirm it's deliberate and that your stops scaled with it.`
+          message: `Your last-14-day average position notional is ${ratio.toFixed(1)}x your historical average. Check that this was deliberate and that your stops scaled with it.`
         });
       } else if (ratio <= 0.6) {
         signals.push({
           key: 'size_drift_down',
-          label: 'Trading scared — sizing down',
+          label: 'Position size has come down',
           severity: 'low',
           value: `${(ratio * 100).toFixed(0)}%`,
           unit: 'of normal size',
-          message: `Your recent position notional is only ${(ratio * 100).toFixed(0)}% of your historical average. Small sizes after losses are healthy, but undersizing when your edge is intact leaves edge on the table.`
+          message: `Your recent position notional is ${(ratio * 100).toFixed(0)}% of your historical average. Check that this was deliberate.`
         });
       }
     }
@@ -738,7 +798,7 @@ const behavioralAnalyticsController = {
           severity: ratio >= 4 ? 'high' : ratio >= 3 ? 'medium' : 'low',
           value: ratio.toFixed(1) + 'x',
           unit: 'your avg loss',
-          message: `Your last loss was ${ratio.toFixed(1)}x your average loss. That usually means a stop wasn't honored or position size grew unchecked — revisit the trade and reinforce the rule.`
+          message: `Your last loss was ${ratio.toFixed(1)}x your average loss. Review the trade's stop and size against your plan.`
         });
       }
     }
@@ -761,23 +821,26 @@ const behavioralAnalyticsController = {
         if (baseTotal > 0) {
           const baseWinRate = (baseWins / baseTotal) * 100;
           const delta = r30WinRate - baseWinRate;
-          if (delta <= -10) {
+          // Thirty days is a small window, so only show a change that clears the
+          // same evidence bar the dashboard insights use.
+          const shift = compareRates(r30Wins, r30Count, baseWins, baseTotal);
+          if (isGraded(shift.strength) && delta <= -10) {
             signals.push({
               key: 'win_rate_drop',
               label: 'Win rate has dropped',
               severity: delta <= -20 ? 'high' : 'medium',
               value: `${delta.toFixed(0)}%`,
               unit: 'vs 31-180d baseline',
-              message: `Your last 30 days have a ${r30WinRate.toFixed(0)}% win rate vs ${baseWinRate.toFixed(0)}% over the prior 5 months. Pull a sample of recent losers and identify what's broken before scaling up.`
+              message: worded(shift.strength, `Your last 30 days have a ${r30WinRate.toFixed(0)}% win rate vs ${baseWinRate.toFixed(0)}% over the prior 5 months. Review a sample of recent losers for anything they have in common.`)
             });
-          } else if (delta >= 10) {
+          } else if (isGraded(shift.strength) && delta >= 10) {
             signals.push({
               key: 'win_rate_jump',
-              label: 'Win rate is unusually high',
+              label: 'Win rate is up',
               severity: 'low',
               value: `+${delta.toFixed(0)}%`,
               unit: 'vs 31-180d baseline',
-              message: `Last 30 days at ${r30WinRate.toFixed(0)}% win rate vs ${baseWinRate.toFixed(0)}% baseline. Could be a strong period or could be a small sample — verify before sizing up.`
+              message: worded(shift.strength, `Last 30 days at ${r30WinRate.toFixed(0)}% win rate vs ${baseWinRate.toFixed(0)}% over the prior 5 months.`)
             });
           }
         }
@@ -831,7 +894,7 @@ const behavioralAnalyticsController = {
         severity: 'info',
         value: pnlLabel,
         unit: `${snapshotCount} trades${streakLabel}`,
-        message: `${snapshotCount} trades · ${wrLabel} · ${pnlLabel} net. ${snapshotPnl >= 0 ? 'Stable risk profile — keep doing what you\'re doing.' : 'Net negative — review your last 10 losers to find the common thread.'}`
+        message: `${snapshotCount} trades · ${wrLabel} · ${pnlLabel} net. ${snapshotPnl >= 0 ? 'Net positive for the window.' : 'Net negative — review your last 10 losers for anything they have in common.'}`
       });
     }
 
@@ -876,15 +939,16 @@ const behavioralAnalyticsController = {
     const insights = [];
     
     // Revenge trading insights
-    if (revengeAnalysis.statistics?.total_events > 0) {
+    // Below five flagged episodes the rates below are too noisy to describe.
+    if (Number(revengeAnalysis.statistics?.total_events) >= 5) {
       const stats = revengeAnalysis.statistics;
       
       if (parseFloat(stats.loss_rate) > 70) {
         insights.push({
           type: 'warning',
-          title: 'High Revenge Trading Loss Rate',
-          message: `${stats.loss_rate}% of your revenge trading events resulted in additional losses.`,
-          recommendation: 'Consider implementing cooling periods after losses.',
+          title: 'Most flagged re-entries lost',
+          message: `${stats.loss_rate}% of the ${stats.total_events} re-entries TradeTally flagged soon after a loss also lost.`,
+          recommendation: 'Skip Same Ticker After Loss in the What-If Simulator shows what skipping them would have changed.',
           severity: 'high'
         });
       }
@@ -893,8 +957,8 @@ const behavioralAnalyticsController = {
         insights.push({
           type: 'risk',
           title: 'Position Size Escalation',
-          message: `You tend to increase position sizes by ${parseFloat(stats.avg_size_increase).toFixed(2)}% during revenge trading.`,
-          recommendation: 'Set strict position sizing rules to prevent emotional scaling.',
+          message: `On the ${stats.total_events} flagged re-entries after a loss, position size was up ${parseFloat(stats.avg_size_increase).toFixed(0)}% on average.`,
+          recommendation: 'Check your size on the next entry after a loss against your normal size.',
           severity: 'medium'
         });
       }
@@ -915,7 +979,7 @@ const behavioralAnalyticsController = {
         insights.push({
           type: 'pattern',
           title: 'Overconfidence',
-          message: `${pattern.total_occurrences} overconfidence signals, including ${Number(pattern.high_severity_count) || 0} rated high severity.`,
+          message: `TradeTally's overconfidence detector flagged ${pattern.total_occurrences} size increases after win streaks, ${Number(pattern.high_severity_count) || 0} of them rated high severity.`,
           recommendation: 'Review position sizes and entry decisions after winning streaks.',
           severity: Number(pattern.high_severity_count) > 0 ? 'high' : 'medium'
         });
@@ -927,9 +991,9 @@ const behavioralAnalyticsController = {
     if (revengePattern && revengePattern.total_occurrences > 5) {
       insights.push({
         type: 'pattern',
-        title: 'Frequent Revenge Trading',
-        message: `Revenge trading detected ${revengePattern.total_occurrences} times recently.`,
-        recommendation: 'Consider adjusting your trading plan to include mandatory breaks after losses.',
+        title: 'Frequent re-entries after a loss',
+        message: `TradeTally's revenge-trading detector flagged ${revengePattern.total_occurrences} quick re-entries after a loss recently.`,
+        recommendation: 'Daily Loss Lockout in the What-If Simulator shows what stopping after losses would have changed.',
         severity: revengePattern.high_severity_count > 3 ? 'high' : 'medium'
       });
     }

@@ -1,7 +1,7 @@
 const { isExecutionDuplicateMultiKey, isReversalSplitDuplicate } = require('../dedup');
 const { extractAccountFromRecord } = require('../detect');
 const { parse } = require('csv-parse/sync');
-const { parseDate, parseDateTime, getExecutionTimeBounds, parseNumeric } = require('../shared');
+const { normalizePositionQuantity, addQuantity, parseQuantity, parseDate, parseDateTime, getExecutionTimeBounds, parseNumeric } = require('../shared');
 const { setImmediate: yieldToEventLoop } = require('node:timers/promises');
 
 const PARSE_TIME_SLICE_MS = 10;
@@ -253,7 +253,7 @@ async function parseThinkorswimTransactions(records, existingPositions = {}, con
       // Parse trade details from description
       // Stock format:  "BOT +1,000 82655M107 @.77"
       // Option format: "BOT +5 CRM 100 (Weeklys) 2 APR 26 175 PUT @1.44 CBOE"
-      const tradeMatch = description.match(/(BOT|SOLD)\s+([\+\-]?[\d,]+)\s+(.+?)\s+@([\d.]+)/);
+      const tradeMatch = description.match(/(BOT|SOLD)\s+([\+\-]?(?:\d[\d,]*(?:\.\d+)?|\.\d+))\s+(.+?)\s+@([\d.]+)/);
       if (!tradeMatch) {
         console.log(`Skipping unparseable trade description: ${description}`);
         if (diagnostics) {
@@ -268,7 +268,7 @@ async function parseThinkorswimTransactions(records, existingPositions = {}, con
       }
 
       const [_, action, quantityStr, symbolPart, priceStr] = tradeMatch;
-      const quantity = Math.abs(parseFloat(quantityStr.replace(/,/g, '')));
+      const quantity = Math.abs(parseQuantity(quantityStr));
       const price = parseFloat(priceStr);
 
       // Detect multi-leg option spreads (VERTICAL, IRON CONDOR, BUTTERFLY, etc.).
@@ -382,6 +382,14 @@ async function parseThinkorswimTransactions(records, existingPositions = {}, con
         continue;
       }
 
+      if (!quantity) {
+        if (diagnostics) {
+          diagnostics.invalidRows++;
+          diagnostics.skippedReasons.push({ row: rowIndex, reason: 'Missing or zero fill quantity' });
+        }
+        continue;
+      }
+
       // Parse fees
       const miscFees = Math.abs(parseFloat((record['Misc Fees'] || '0').replace(/[$,]/g, '')) || 0);
       const commissionsFees = Math.abs(parseFloat((record['Commissions & Fees'] || '0').replace(/[$,]/g, '')) || 0);
@@ -453,7 +461,7 @@ async function parseThinkorswimTransactions(records, existingPositions = {}, con
         let totalFees = 0;
 
         for (const refTx of refTransactions) {
-          totalQuantity += refTx.quantity;
+          totalQuantity = addQuantity(totalQuantity, refTx.quantity);
           totalValue += refTx.quantity * refTx.price;
           totalFees += refTx.fees;
         }
@@ -519,16 +527,16 @@ async function parseThinkorswimTransactions(records, existingPositions = {}, con
     if (isOption) {
       duplicateLookupKeys.unshift(buildThinkorswimOptionPositionKey(symbol, instrumentData));
     }
-    let currentPosition = existingPosition ?
-      (existingPosition.side === 'long' ? existingPosition.quantity : -existingPosition.quantity) : 0;
+    let currentPosition = normalizePositionQuantity(existingPosition ?
+      (existingPosition.side === 'long' ? Number(existingPosition.quantity) : -existingPosition.quantity) : 0);
     let currentTrade = existingPosition ? {
       symbol: symbol,
       entryTime: existingPosition.entryTime,
       tradeDate: existingPosition.tradeDate,
       side: existingPosition.side,
       executions: existingPosition.executions || [],
-      totalQuantity: existingPosition.quantity,
-      totalFees: existingPosition.commission || 0,
+      totalQuantity: normalizePositionQuantity(existingPosition.quantity),
+      totalFees: Number(existingPosition.commission || 0),
       entryValue: existingPosition.quantity * existingPosition.entryPrice,
       exitValue: 0,
       broker: existingPosition.broker || 'thinkorswim',
@@ -566,10 +574,10 @@ async function parseThinkorswimTransactions(records, existingPositions = {}, con
 
       const signedQty = transaction.action === 'buy' ? qty : -qty;
       const crossesFlat = currentPosition !== 0
-        && Math.sign(currentPosition + signedQty) === -Math.sign(currentPosition);
+        && Math.sign(addQuantity(currentPosition, signedQty)) === -Math.sign(currentPosition);
       if (crossesFlat) {
         const closeQty = Math.abs(currentPosition);
-        const openQty = qty - closeQty;
+        const openQty = addQuantity(qty, -closeQty);
         const closeFees = transaction.fees * (closeQty / qty);
         console.log(`  → [REVERSAL] Splitting ${transaction.action} ${qty} into close ${closeQty} + open ${openQty}`);
         queue.unshift(
@@ -643,20 +651,20 @@ async function parseThinkorswimTransactions(records, existingPositions = {}, con
 
       // Update position and values (only for non-duplicate transactions)
       if (transaction.action === 'buy') {
-        currentPosition += qty;
+        currentPosition = addQuantity(currentPosition, qty);
 
         if (currentTrade && currentTrade.side === 'long') {
           currentTrade.entryValue += qty * transaction.price;
-          currentTrade.totalQuantity += qty;
+          currentTrade.totalQuantity = addQuantity(currentTrade.totalQuantity, qty);
         } else if (currentTrade && currentTrade.side === 'short') {
           currentTrade.exitValue += qty * transaction.price;
         }
       } else if (transaction.action === 'sell') {
-        currentPosition -= qty;
+        currentPosition = addQuantity(currentPosition, -qty);
 
         if (currentTrade && currentTrade.side === 'short') {
           currentTrade.entryValue += qty * transaction.price;
-          currentTrade.totalQuantity += qty;
+          currentTrade.totalQuantity = addQuantity(currentTrade.totalQuantity, qty);
         } else if (currentTrade && currentTrade.side === 'long') {
           currentTrade.exitValue += qty * transaction.price;
         }

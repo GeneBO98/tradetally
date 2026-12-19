@@ -16,11 +16,12 @@ beforeAll(async () => {
     await db.query("INSERT INTO users(id,email,username,password_hash,timezone) VALUES ($1,$2,$3,'test','UTC')",
       [user,user+'@example.com',user.slice(0,12)]);
   }
-  await db.query(`INSERT INTO trades(user_id,symbol,side,quantity,entry_price,exit_price,pnl,trade_date,tags)
-    SELECT $1::uuid,'SECRET','long',1,100,108,8,CURRENT_DATE,'{}'::text[] FROM generate_series(1,5)
-    UNION ALL SELECT $2::uuid,'SECRET','long',1,100,108,8,CURRENT_DATE,'{}'::text[]
-    UNION ALL SELECT $1::uuid,'SECRET','long',1,100,108,8,CURRENT_DATE,'{sample}'
-    UNION ALL SELECT $1::uuid,'SECRET','long',1,100,NULL,NULL,CURRENT_DATE,'{}'::text[]`,[id,other]);
+  await db.query(`INSERT INTO trades(user_id,symbol,side,quantity,entry_price,exit_price,pnl,trade_date,tags,broker)
+    SELECT $1::uuid,'SECRET','long',1,100,108,8,CURRENT_DATE,'{}'::text[],NULL::varchar FROM generate_series(1,4)
+    UNION ALL SELECT $2::uuid,'SECRET','long',1,100,108,8,CURRENT_DATE,'{}'::text[],NULL::varchar
+    UNION ALL SELECT $1::uuid,'SECRET','long',1,100,108,8,CURRENT_DATE,'{sample}','Sample'
+    UNION ALL SELECT $1::uuid,'SECRET','long',1,100,108,8,CURRENT_DATE,'{sample}','IBKR'
+    UNION ALL SELECT $1::uuid,'SECRET','long',1,100,NULL,NULL,CURRENT_DATE,'{}'::text[],NULL::varchar`,[id,other]);
 });
 afterAll(async () => {
   await db.query('DELETE FROM users WHERE id IN ($1,$2)',[id,other]);

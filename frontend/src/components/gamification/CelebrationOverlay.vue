@@ -245,10 +245,17 @@ const {
 } = usePriceAlertNotifications()
 const authStore = useAuthStore()
 
+const emit = defineEmits(['busy'])
 const visible = ref(false)
+
+
+function onKeydown(event) {
+  if (event.key === 'Escape' && visible.value) handleDismissAll()
+}
 const currentItem = ref(null)
 const animationCanvas = ref(null)
 const isAnimating = ref(false)
+watch(() => visible.value || isAnimating.value, busy => emit('busy', busy), { flush: 'sync' })
 const remainingCount = ref(0)
 
 let animationRafId = null
@@ -1027,17 +1034,19 @@ async function handleContinue() {
   showNextItem()
 }
 
-watch(() => props.queue.length, (newLen) => {
+watch(() => props.queue.length, (newLen, _, onCleanup) => {
   if (newLen > 0 && !visible.value && !isAnimating.value) {
     // Tiny settling delay so any remaining achievements that arrive in the same SSE batch
     // get grouped into a single modal instead of opening one and queuing the rest.
-    setTimeout(() => {
+    const timer = setTimeout(() => {
       if (!visible.value && !isAnimating.value) showNextItem()
     }, 80)
+    onCleanup(() => clearTimeout(timer))
   }
 }, { immediate: true })
 
 onMounted(() => {
+  document.addEventListener('keydown', onKeydown)
   primeCelebrationAudio()
   if (props.queue.length > 0 && !visible.value) {
     showNextItem()
@@ -1045,6 +1054,8 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  document.removeEventListener('keydown', onKeydown)
+  emit('busy', false)
   stopAnimation()
 })
 </script>

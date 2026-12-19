@@ -1,3 +1,4 @@
+const { realTradeSql } = require('../utils/sampleDataSql');
 const db = require('../config/database');
 // Leaderboards rank users against each other, so every amount has to be in
 // one currency before it is summed or compared.
@@ -101,7 +102,7 @@ class LeaderboardService {
       FROM trades t
       JOIN users u ON u.id = t.user_id
       LEFT JOIN gamification_privacy gp ON gp.user_id = t.user_id
-      WHERE COALESCE(gp.show_on_leaderboards, true) = true
+      WHERE ${realTradeSql('t')} AND COALESCE(gp.show_on_leaderboards, true) = true
         AND ${participantFilter}
         AND t.exit_time IS NOT NULL
         AND t.pnl IS NOT NULL
@@ -126,19 +127,19 @@ class LeaderboardService {
           'best_trade_pnl', MAX(${fxUsd('pnl', 't')}),
           'best_trade_symbol', (
             SELECT symbol FROM trades t2 
-            WHERE t2.user_id = t.user_id AND ${fxUsd('pnl', 't2')} = MAX(${fxUsd('pnl', 't')}) 
+            WHERE ${realTradeSql('t2')} AND t2.user_id = t.user_id AND ${fxUsd('pnl', 't2')} = MAX(${fxUsd('pnl', 't')})
             LIMIT 1
           ),
           'best_trade_date', (
             SELECT exit_time FROM trades t2 
-            WHERE t2.user_id = t.user_id AND ${fxUsd('pnl', 't2')} = MAX(${fxUsd('pnl', 't')}) 
+            WHERE ${realTradeSql('t2')} AND t2.user_id = t.user_id AND ${fxUsd('pnl', 't2')} = MAX(${fxUsd('pnl', 't')})
             LIMIT 1
           )
         ) as metadata
       FROM trades t
       JOIN users u ON u.id = t.user_id
       LEFT JOIN gamification_privacy gp ON gp.user_id = t.user_id
-      WHERE COALESCE(gp.show_on_leaderboards, true) = true
+      WHERE ${realTradeSql('t')} AND COALESCE(gp.show_on_leaderboards, true) = true
         AND ${participantFilter}
         AND t.exit_time IS NOT NULL
         AND t.pnl IS NOT NULL
@@ -162,19 +163,19 @@ class LeaderboardService {
           'worst_trade_pnl', MIN(${fxUsd('pnl', 't')}),
           'worst_trade_symbol', (
             SELECT symbol FROM trades t2 
-            WHERE t2.user_id = t.user_id AND ${fxUsd('pnl', 't2')} = MIN(${fxUsd('pnl', 't')}) 
+            WHERE ${realTradeSql('t2')} AND t2.user_id = t.user_id AND ${fxUsd('pnl', 't2')} = MIN(${fxUsd('pnl', 't')})
             LIMIT 1
           ),
           'worst_trade_date', (
             SELECT exit_time FROM trades t2 
-            WHERE t2.user_id = t.user_id AND ${fxUsd('pnl', 't2')} = MIN(${fxUsd('pnl', 't')}) 
+            WHERE ${realTradeSql('t2')} AND t2.user_id = t.user_id AND ${fxUsd('pnl', 't2')} = MIN(${fxUsd('pnl', 't')})
             LIMIT 1
           )
         ) as metadata
       FROM trades t
       JOIN users u ON u.id = t.user_id
       LEFT JOIN gamification_privacy gp ON gp.user_id = t.user_id
-      WHERE COALESCE(gp.show_on_leaderboards, true) = true
+      WHERE ${realTradeSql('t')} AND COALESCE(gp.show_on_leaderboards, true) = true
         AND ${participantFilter}
         AND t.exit_time IS NOT NULL
         AND t.pnl IS NOT NULL
@@ -205,7 +206,7 @@ class LeaderboardService {
           AND ${participantFilter}
           AND EXISTS (
             SELECT 1 FROM trades t 
-            WHERE t.user_id = u.id
+            WHERE ${realTradeSql('t')} AND t.user_id = u.id
           )
         GROUP BY u.id
       )
@@ -240,7 +241,7 @@ class LeaderboardService {
         FROM trades t
         JOIN users u ON u.id = t.user_id
         LEFT JOIN gamification_privacy gp ON gp.user_id = t.user_id
-        WHERE COALESCE(gp.show_on_leaderboards, true) = true
+        WHERE ${realTradeSql('t')} AND COALESCE(gp.show_on_leaderboards, true) = true
           AND ${participantFilter}
           AND t.exit_time IS NOT NULL
           ${dateFilter}
@@ -296,7 +297,7 @@ class LeaderboardService {
         JOIN users u ON u.id = t.user_id
         JOIN user_settings us ON us.user_id = t.user_id
         JOIN gamification_privacy gp ON gp.user_id = t.user_id
-        WHERE gp.show_on_leaderboards = true
+        WHERE ${realTradeSql('t')} AND gp.show_on_leaderboards = true
           AND ${participantFilter}
           AND t.exit_time IS NOT NULL
           AND t.quantity IS NOT NULL
@@ -320,7 +321,7 @@ class LeaderboardService {
         JOIN user_settings us ON us.user_id = t.user_id
         JOIN gamification_privacy gp ON gp.user_id = t.user_id
         JOIN user_avg_position uap ON uap.user_id = t.user_id
-        WHERE gp.show_on_leaderboards = true
+        WHERE ${realTradeSql('t')} AND gp.show_on_leaderboards = true
           AND ${participantFilter}
           AND t.exit_time IS NOT NULL
           AND t.quantity IS NOT NULL
@@ -662,7 +663,7 @@ class LeaderboardService {
         SELECT DISTINCT t.user_id
         FROM trades t
         JOIN users u ON u.id = t.user_id
-        WHERE ${whereClause}
+        WHERE ${realTradeSql('t')} AND ${whereClause}
           AND ${participantFilter}
         GROUP BY t.user_id
         HAVING ${havingClause}
@@ -761,7 +762,7 @@ class LeaderboardService {
         SELECT DISTINCT t.user_id
         FROM trades t
         JOIN users u ON u.id = t.user_id
-        WHERE ${whereClause}
+        WHERE ${realTradeSql('t')} AND ${whereClause}
           AND ${participantFilter}
         GROUP BY t.user_id
         HAVING ${havingClause}
@@ -859,7 +860,7 @@ class LeaderboardService {
         SELECT DISTINCT strategy 
         FROM trades t
         JOIN users u ON u.id = t.user_id
-        WHERE strategy IS NOT NULL 
+        WHERE ${realTradeSql('t')} AND strategy IS NOT NULL
           AND strategy != '' 
           AND t.user_id IN (
             SELECT DISTINCT le.user_id 
@@ -886,7 +887,7 @@ class LeaderboardService {
             AVG(ABS(t.quantity * t.entry_price)) as avg_volume
           FROM trades t
           JOIN users u ON u.id = t.user_id
-          WHERE t.user_id IN (
+          WHERE ${realTradeSql('t')} AND t.user_id IN (
             SELECT DISTINCT le.user_id 
             FROM leaderboard_entries le
             JOIN users u ON u.id = le.user_id
@@ -913,7 +914,7 @@ class LeaderboardService {
             AVG(${fxUsd('pnl', 't')}) as avg_pnl
           FROM trades t
           JOIN users u ON u.id = t.user_id
-          WHERE t.user_id IN (
+          WHERE ${realTradeSql('t')} AND t.user_id IN (
             SELECT DISTINCT le.user_id 
             FROM leaderboard_entries le
             JOIN users u ON u.id = le.user_id
@@ -1043,7 +1044,7 @@ class LeaderboardService {
         FROM trades t
         JOIN users u ON u.id = t.user_id
         LEFT JOIN gamification_privacy gp ON gp.user_id = t.user_id
-        WHERE COALESCE(gp.show_on_leaderboards, true) = true
+        WHERE ${realTradeSql('t')} AND COALESCE(gp.show_on_leaderboards, true) = true
           AND ${participantFilter}
           AND t.exit_time IS NOT NULL
           AND ${fxUsd('pnl', 't')} IS NOT NULL

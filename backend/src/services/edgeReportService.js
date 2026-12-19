@@ -10,6 +10,8 @@
 
 const db = require('../config/database');
 const { fxUsd } = require('../utils/tradeFx');
+const { EVIDENCE_RULES } = require('../utils/aiEvidenceRules');
+const { checkedText } = require('../utils/aiTextChecks');
 const TradeQueries = require('./tradeQueries');
 const AIService = require('../utils/aiService');
 const EmailService = require('./emailService');
@@ -182,8 +184,9 @@ class EdgeReportService {
   }
 
   // Best-performing group across strategy / symbol / time-of-day.
-  // Prefers groups with at least MIN_GROUP_TRADES trades so a single lucky
-  // trade is not declared "your edge"; falls back to single-trade groups.
+  // Only groups with at least MIN_GROUP_TRADES trades qualify, so a single
+  // lucky trade is never named. One week is still a small sample, so this is
+  // the week's best result, not a settled edge.
   static pickEdge(dimensions) {
     const all = [
       ...dimensions.strategies.filter(d => d.name !== 'unspecified'),
@@ -193,8 +196,8 @@ class EdgeReportService {
 
     if (all.length === 0) return null;
 
-    const meaningful = all.filter(d => d.trades >= MIN_GROUP_TRADES);
-    const pool = meaningful.length > 0 ? meaningful : all;
+    const pool = all.filter(d => d.trades >= MIN_GROUP_TRADES);
+    if (pool.length === 0) return null;
     const best = pool.reduce((acc, d) => (d.total_pnl > acc.total_pnl ? d : acc));
 
     return {
@@ -297,20 +300,20 @@ class EdgeReportService {
   static deriveActionItem(leak, weekSummary) {
     if (!leak) {
       if (weekSummary.total_pnl >= 0) {
-        return 'No major leak detected this week. Keep position sizing consistent and log every trade so next week\'s report stays accurate.';
+        return 'No single drag stood out this week. Keep logging every trade so next week\'s report stays accurate.';
       }
-      return 'No single leak stood out, but the week was net negative. Review your losing trades for a common thread before sizing up.';
+      return 'No single drag stood out, but the week was net negative. Review your losing trades for a common thread before sizing up.';
     }
 
     switch (leak.type) {
       case 'symbol':
-        return `Cut size in ${leak.name} or sit it out next week. It was your most expensive symbol at ${formatMoney(leak.total_pnl)}.`;
+        return `Review this week's ${leak.name} ${leak.trades === 1 ? 'trade' : 'trades'} against your plan before trading it again. It was your most expensive symbol at ${formatMoney(leak.total_pnl)}.`;
       case 'strategy':
-        return `Pause or paper-trade the ${leak.name} strategy next week until you identify what is failing. It cost ${formatMoney(Math.abs(leak.total_pnl))} this week.`;
+        return `Review this week's ${leak.name} trades for what they had in common before taking the next one. The strategy cost ${formatMoney(Math.abs(leak.total_pnl))} this week.`;
       case 'oversized_losses':
-        return `Tighten your stops: cap each loss at no more than your average winner (${formatMoney(weekSummary.avg_win)}) until your loss size comes back in line.`;
+        return `Your average loss was larger than your average winner (${formatMoney(weekSummary.avg_win)}) this week. Max Loss Per Trade in the What-If Simulator shows what limiting each loss would have changed.`;
       case 'loss_streak':
-        return `Add a circuit breaker: after two consecutive losses, stop trading for the day. Your worst streak this week ran ${leak.trades} trades.`;
+        return `Your longest losing run this week was ${leak.trades} trades. Daily Loss Lockout in the What-If Simulator shows what stopping for the day after two losing trades would have changed.`;
       default:
         return 'Review your largest losing trades from this week and write down the single rule that would have avoided them.';
     }
@@ -411,9 +414,11 @@ class EdgeReportService {
 
   static buildNarrativePrompt(report, dossierText = '') {
     const dossierSection = dossierText
-      ? `Trader dossier (who they are, their goals, and known tendencies - use it to make the summary personal, but take the week's numbers only from the report):\n${dossierText}\n\n`
+      ? `Trader dossier (who they are, their goals, and patterns TradeTally has flagged - use it to make the summary personal, but take the week's numbers only from the report):\n${dossierText}\n\n`
       : '';
-    return `You are a calm, direct trading coach. Using ONLY the structured weekly report below${dossierText ? ' and the trader dossier' : ''}, write a short plain-text coaching summary for the trader. Max 200 words. No emojis. No hype. No markdown, no bullet points, no headings. Do not give financial advice or predict markets. Mention the week's results, the edge (if any), the leak (if any), tie at least one point back to the trader's goals or a known tendency when the dossier has one, and end by reinforcing the action item.
+    return `You are a calm, direct trading coach. Using ONLY the structured weekly report below${dossierText ? ' and the trader dossier' : ''}, write a short plain-text coaching summary for the trader. Max 200 words. No emojis. No hype. No markdown, no bullet points, no headings. Do not give financial advice or predict markets. Mention the week's results, the best result ("edge" in the report, if any) and the biggest drag ("leak" in the report, if any), tie a point back to the trader's goals when it is relevant, and end with the action item. One week is a small sample: describe the best result and the biggest drag as what this week showed, not as an edge, a leak or a habit. When the week has fewer than 10 trades, say that is too few to judge anything beyond this week.
+
+${EVIDENCE_RULES}
 
 ${dossierSection}Weekly report (JSON):
 ${JSON.stringify(report, null, 2)}
@@ -437,11 +442,11 @@ Write the coaching summary now.`;
       const label = report.edge.type === 'time_of_day'
         ? `trading around ${report.edge.name}`
         : `${report.edge.name} (${report.edge.type})`;
-      parts.push(`Your edge: ${label} produced ${formatMoney(report.edge.total_pnl)} across ${report.edge.trades} trade${report.edge.trades === 1 ? '' : 's'} at a ${report.edge.win_rate.toFixed(1)}% win rate.`);
+      parts.push(`Best result this week: ${label} produced ${formatMoney(report.edge.total_pnl)} across ${report.edge.trades} trade${report.edge.trades === 1 ? '' : 's'} at a ${report.edge.win_rate.toFixed(1)}% win rate.`);
     }
 
     if (report.leak) {
-      parts.push(`Your leak: ${report.leak.description}`);
+      parts.push(`Biggest drag this week: ${report.leak.description}`);
     }
 
     parts.push(`Action for next week: ${report.action_item}`);
@@ -472,7 +477,10 @@ Write the coaching summary now.`;
       if (typeof text !== 'string' || !text.trim()) {
         return fallback;
       }
-      return text.trim();
+      // Same checks as the other AI text: a narrative that adds a number,
+      // a motive, certainty, a promise or a cause gives way to the fallback.
+      const facts = `${JSON.stringify(report)} ${dossierText || ''} ${fallback}`;
+      return checkedText(text, facts, { minLength: 40, maxLength: 1600, grading: true }) || fallback;
     } catch (error) {
       console.warn('[EDGE-REPORT] AI narrative failed, using fallback:', error.message);
       return fallback;

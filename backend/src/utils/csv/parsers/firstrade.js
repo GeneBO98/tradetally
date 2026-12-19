@@ -3,8 +3,7 @@ const cusipQueue = require('../../cusipQueue');
 const db = require('../../../config/database');
 const { extractAccountFromRecord } = require('../detect');
 const { normalizeExecutionCollections } = require('../grouping');
-const { parseDate, getExecutionTimeBounds, cleanString, parseInstrumentData, parseNumeric } = require('../shared');
-
+const { normalizePositionQuantity, addQuantity, parseQuantity, parseDate, getExecutionTimeBounds, cleanString, parseInstrumentData, parseNumeric } = require('../shared');
 
 async function parseFirstradeTransactions(records, existingPositions = {}, userId = null, context = {}) {
   console.log(`\n=== FIRSTRADE TRANSACTION PARSER ===`);
@@ -190,7 +189,7 @@ async function parseFirstradeTransactions(records, existingPositions = {}, userI
       const treasurySymbol = treasury ? parseTreasurySymbol(description, rawCusip) : null;
       const resolvedSymbol = rawSymbol || optionData?.symbol || resolvedCusipSymbol || treasurySymbol || rawCusip;
 
-      const quantity = Math.abs(parseNumeric(record.Quantity, 0));
+      const quantity = Math.abs(parseQuantity(record.Quantity));
       const rawPrice = parseNumeric(record.Price, 0);
       const rawAmount = parseNumeric(record.Amount, 0);
       const tradeDate = parseDate(record.TradeDate || record['Trade Date']);
@@ -369,9 +368,9 @@ async function parseFirstradeTransactions(records, existingPositions = {}, userI
       entryTime: existingPosition?.entryTime || transaction.datetime,
       side: existingPosition?.side || (transaction.action === 'buy' ? 'long' : 'short'),
       executions: existingExecutions,
-      totalQuantity: existingPosition?.quantity || 0,
-      totalCommission: existingPosition?.commission || 0,
-      totalFees: existingPosition?.fees || 0,
+      totalQuantity: normalizePositionQuantity(existingPosition?.quantity),
+      totalCommission: Number(existingPosition?.commission || 0),
+      totalFees: Number(existingPosition?.fees || 0),
       entryValue: (existingPosition?.quantity || 0) * (existingPosition?.entryPrice || 0) * valueMultiplier,
       exitValue: 0,
       broker: existingPosition?.broker || 'firstrade',
@@ -448,10 +447,9 @@ async function parseFirstradeTransactions(records, existingPositions = {}, userI
       existingPosition = existingPositions[instrumentData.underlyingSymbol];
     }
 
-    let currentPosition = existingPosition
-      ? (existingPosition.side === 'long' ? existingPosition.quantity : -existingPosition.quantity)
-      : 0;
     let currentTrade = existingPosition ? startTrade(firstTransaction, existingPosition) : null;
+    const initialQuantity = currentTrade?.totalQuantity ?? 0;
+    let currentPosition = currentTrade?.side === 'short' ? -initialQuantity : initialQuantity;
 
     for (const transaction of groupTransactions) {
       let remainingQty = transaction.quantity;
@@ -475,24 +473,24 @@ async function parseFirstradeTransactions(records, existingPositions = {}, userI
         appendExecution(currentTrade, transaction, consumeQty, commissionPortion, feePortion);
 
         if (transaction.action === 'buy') {
-          currentPosition += consumeQty;
+          currentPosition = addQuantity(currentPosition, consumeQty);
           if (currentTrade.side === 'long') {
             currentTrade.entryValue += consumeQty * transaction.price * valueMultiplier;
-            currentTrade.totalQuantity += consumeQty;
+            currentTrade.totalQuantity = addQuantity(currentTrade.totalQuantity, consumeQty);
           } else {
             currentTrade.exitValue += consumeQty * transaction.price * valueMultiplier;
           }
         } else {
-          currentPosition -= consumeQty;
+          currentPosition = addQuantity(currentPosition, -consumeQty);
           if (currentTrade.side === 'short') {
             currentTrade.entryValue += consumeQty * transaction.price * valueMultiplier;
-            currentTrade.totalQuantity += consumeQty;
+            currentTrade.totalQuantity = addQuantity(currentTrade.totalQuantity, consumeQty);
           } else {
             currentTrade.exitValue += consumeQty * transaction.price * valueMultiplier;
           }
         }
 
-        remainingQty -= consumeQty;
+        remainingQty = addQuantity(remainingQty, -consumeQty);
         remainingCommission -= commissionPortion;
         remainingFees -= feePortion;
 

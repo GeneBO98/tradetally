@@ -1,7 +1,7 @@
 const { getFuturesPointValue, extractUnderlyingFromFuturesSymbol } = require('../../futuresUtils');
 const { isExecutionDuplicate } = require('../dedup');
 const { extractAccountFromRecord } = require('../detect');
-const { parseDate, parseDateTime, getExecutionTimeBounds, normalizePositionQuantity, cleanString, parseNumeric, parseInteger } = require('../shared');
+const { normalizePositionQuantity, addQuantity, parseQuantity, parseDate, parseDateTime, getExecutionTimeBounds, cleanString, parseNumeric } = require('../shared');
 
 const FOREX_CURRENCIES = new Set([
   'AUD', 'BRL', 'CAD', 'CHF', 'CNH', 'CNY', 'CZK', 'DKK', 'EUR', 'GBP',
@@ -163,7 +163,7 @@ async function parseTradingViewTransactions(records, existingPositions = {}, con
       // Take the first quantity column that holds a value. Broker connections
       // such as IG leave "Filled Qty" blank on filled orders; a blank must fall
       // through to "Qty", while an explicit "0" still means nothing filled.
-      const quantity = Math.abs(parseNumeric(
+      const quantity = Math.abs(parseQuantity(
         ['Fill Quantity', 'Filled Qty', 'Qty', 'Quantity']
           .map(fieldName => getField(record, fieldName))
           .find(value => value !== undefined && value !== null && String(value).trim() !== '')
@@ -333,15 +333,15 @@ async function parseTradingViewTransactions(records, existingPositions = {}, con
     }
 
     let currentPosition = normalizePositionQuantity(existingPosition ?
-      (existingPosition.side === 'long' ? existingPosition.quantity : -existingPosition.quantity) : 0);
+      (existingPosition.side === 'long' ? Number(existingPosition.quantity) : -existingPosition.quantity) : 0);
     let currentTrade = existingPosition ? {
       symbol: tradeSymbol,
       entryTime: existingPosition.entryTime,
       tradeDate: existingPosition.tradeDate,
       side: existingPosition.side,
       executions: existingPosition.executions || [],
-      totalQuantity: existingPosition.quantity,
-      totalFees: existingPosition.commission || 0,
+      totalQuantity: normalizePositionQuantity(existingPosition.quantity),
+      totalFees: Number(existingPosition.commission || 0),
       entryValue: existingPosition.quantity * existingPosition.entryPrice * valueMultiplier,
       exitValue: 0,
       broker: existingPosition.broker || 'tradingview',
@@ -432,7 +432,7 @@ async function parseTradingViewTransactions(records, existingPositions = {}, con
       // Update position and values (only for non-duplicate transactions)
       if (transaction.action === 'buy') {
         const rawPosition = currentPosition + qty;
-        currentPosition = normalizePositionQuantity(rawPosition);
+        currentPosition = addQuantity(currentPosition, qty);
         if (rawPosition !== 0 && currentPosition === 0 && diagnostics && !nearZeroResidualWarnings.has(symbol)) {
           diagnostics.warnings.push(`Ignored near-zero residual position for ${symbol} after decimal quantity matching.`);
           nearZeroResidualWarnings.add(symbol);
@@ -440,13 +440,13 @@ async function parseTradingViewTransactions(records, existingPositions = {}, con
 
         if (currentTrade && currentTrade.side === 'long') {
           currentTrade.entryValue += qty * transaction.price * valueMultiplier;
-          currentTrade.totalQuantity += qty;
+          currentTrade.totalQuantity = addQuantity(currentTrade.totalQuantity, qty);
         } else if (currentTrade && currentTrade.side === 'short') {
           currentTrade.exitValue += qty * transaction.price * valueMultiplier;
         }
       } else if (transaction.action === 'sell') {
         const rawPosition = currentPosition - qty;
-        currentPosition = normalizePositionQuantity(rawPosition);
+        currentPosition = addQuantity(currentPosition, -qty);
         if (rawPosition !== 0 && currentPosition === 0 && diagnostics && !nearZeroResidualWarnings.has(symbol)) {
           diagnostics.warnings.push(`Ignored near-zero residual position for ${symbol} after decimal quantity matching.`);
           nearZeroResidualWarnings.add(symbol);
@@ -454,7 +454,7 @@ async function parseTradingViewTransactions(records, existingPositions = {}, con
 
         if (currentTrade && currentTrade.side === 'short') {
           currentTrade.entryValue += qty * transaction.price * valueMultiplier;
-          currentTrade.totalQuantity += qty;
+          currentTrade.totalQuantity = addQuantity(currentTrade.totalQuantity, qty);
         } else if (currentTrade && currentTrade.side === 'long') {
           currentTrade.exitValue += qty * transaction.price * valueMultiplier;
         }
@@ -613,7 +613,8 @@ async function parseTradingViewPaperTrades(records, context = {}) {
     rowIndex++;
     try {
       const rawSymbol = cleanString(getField(record, 'symbol'));
-      const quantity = Math.abs(parseInteger(getField(record, 'qty')));
+      // Crypto paper trades use fractional sizes (0.05 BTC); keep the decimals.
+      const quantity = Math.abs(parseQuantity(getField(record, 'qty')));
       const buyPrice = parseNumeric(getField(record, 'buyPrice'));
       const sellPrice = parseNumeric(getField(record, 'sellPrice'));
       const boughtTs = parseInt(getField(record, 'boughtTimestamp'));

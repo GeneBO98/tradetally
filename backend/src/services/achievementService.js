@@ -1,3 +1,4 @@
+const { realTradeSql } = require('../utils/sampleDataSql');
 const db = require('../config/database');
 const { fxUsd } = require('../utils/tradeFx');
 const NotificationService = require('./notificationService');
@@ -78,7 +79,7 @@ const TRADES_SNAPSHOT_QUERY = `
   ) tm
   LEFT JOIN symbol_categories sc
     ON sc.symbol = UPPER(COALESCE(NULLIF(t.underlying_symbol, ''), t.symbol))
-  WHERE t.user_id = $1
+  WHERE ${realTradeSql('t')} AND t.user_id = $1
   ORDER BY t.exit_time DESC NULLS LAST, t.entry_time DESC
 `;
 
@@ -87,13 +88,12 @@ const REVIEWS_SNAPSHOT_QUERY = `
     r.followed_plan,
     COALESCE(r.adherence_score, 0)::float8 AS adherence_score,
     EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - r.reviewed_at))::float8 AS reviewed_age_seconds,
-    EXISTS (
-      SELECT 1 FROM trades t
-      WHERE t.id = r.trade_id AND t.user_id = r.user_id AND t.exit_time IS NOT NULL
-    ) AS trade_closed
+    t.exit_time IS NOT NULL AS trade_closed
   FROM trade_playbook_reviews r
+  LEFT JOIN trades t ON t.id = r.trade_id AND t.user_id = r.user_id
   WHERE r.user_id = $1
     AND r.review_type = 'adherence'
+    AND ${realTradeSql('t')}
 `;
 
 const MISC_SNAPSHOT_QUERY = `
@@ -246,7 +246,7 @@ class AchievementService {
       AND EXISTS (
         SELECT 1 FROM trades t
         LEFT JOIN user_gamification_stats s ON s.user_id = t.user_id
-        WHERE t.user_id = $1::uuid
+        WHERE ${realTradeSql('t')} AND t.user_id = $1::uuid
           AND (s.revenge_analysis_at IS NULL
                OR GREATEST(t.created_at, t.updated_at) > s.revenge_analysis_at)
       )
@@ -935,7 +935,7 @@ class AchievementService {
         WITH trading_days AS (
           SELECT DISTINCT DATE(entry_time AT TIME ZONE 'UTC') as trade_date
           FROM trades
-          WHERE user_id = $1
+          WHERE ${realTradeSql()} AND user_id = $1
           ORDER BY trade_date DESC
         ),
         dated_trades AS (

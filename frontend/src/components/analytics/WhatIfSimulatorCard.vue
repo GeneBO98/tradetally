@@ -1,7 +1,7 @@
 <template>
   <div v-if="isTierResolved">
     <!-- Pro user: full interactive What-If Mistake Simulator -->
-    <div v-if="isProUser" class="card">
+    <div v-if="isProUser" class="card" data-tour="what-if-simulator" :data-tour-empty="trades.length < 2">
       <div class="card-body">
         <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div>
@@ -163,14 +163,15 @@
                 </button>
                 <label class="flex items-center gap-1.5 text-xs text-gray-600 dark:text-gray-400">
                   No new entries from
-                  <select
-                    v-model.number="cutoffMinute"
-                    class="input input-sm w-auto py-1"
+                  <BaseSelect
+                    v-model="cutoffMinute"
+                    :options="cutoffOptions"
+                    size="sm"
+                    auto-width
+                    :searchable="false"
                     aria-label="Entry cutoff time"
                     @change="cutoffOn = true"
-                  >
-                    <option v-for="opt in cutoffOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
-                  </select>
+                  />
                 </label>
                 <span class="ml-auto font-mono text-xs font-semibold" :class="impactClass(ruleImpacts.cutoff)">{{ formatImpact(ruleImpacts.cutoff) }}</span>
               </div>
@@ -330,6 +331,7 @@
 </template>
 
 <script setup>
+import BaseSelect from '@/components/common/BaseSelect.vue'
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { Chart } from '@/lib/chartSetup'
 import api from '@/services/api'

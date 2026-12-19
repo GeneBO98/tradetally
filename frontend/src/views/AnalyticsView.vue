@@ -3,55 +3,26 @@
     <StickyFilterBar
       v-model:overlay-open="filterOverlayOpen"
       :filters="filters"
-      :anchor="filterCardRef"
+      :anchor="titleRowRef"
       overlay
-    />
-    <div class="mb-8">
-      <h1 class="heading-page">Analytics</h1>
-      <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
-        Analyze your trading performance and identify areas for improvement.
-      </p>
+    >
+      <TradeFilters :auto-apply-on-mount="false" @filter="handleFilter" />
+    </StickyFilterBar>
+
+    <div ref="titleRowRef" class="mb-6 flex flex-wrap items-end justify-between gap-4">
+      <div>
+        <h1 class="heading-page">Analytics</h1>
+        <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
+          Analyze your trading performance and identify areas for improvement.
+        </p>
+      </div>
+      <FilterButton :open="filterOverlayOpen" :filters="filters" @click="filterOverlayOpen = true" />
     </div>
 
-    <!-- Onboarding card removed - Analytics is no longer in the tour flow -->
-
     <div class="space-y-8">
-      <!-- Filters: collapsed by default so the charts (the point of this
-           page) aren't pushed below the fold by a permanently open panel. -->
-      <div ref="filterCardRef" class="card">
+      <div class="card">
         <div class="card-body">
-          <button
-            type="button"
-            class="flex w-full items-center justify-between text-left"
-            :aria-expanded="filtersExpanded"
-            @click="filtersExpanded = !filtersExpanded"
-          >
-            <span class="inline-flex items-center gap-2 text-sm font-medium text-gray-900 dark:text-white">
-              <FunnelIcon class="h-4 w-4 text-gray-500 dark:text-gray-400" />
-              Filters
-              <span
-                v-if="activeFilterCount > 0"
-                class="inline-flex h-5 min-w-[1.25rem] items-center justify-center rounded-full bg-primary-700 px-1.5 text-xs font-semibold text-white"
-              >{{ activeFilterCount }}</span>
-            </span>
-            <ChevronDownIcon
-              class="h-4 w-4 text-gray-500 transition-transform dark:text-gray-400"
-              :class="{ 'rotate-180': filtersExpanded }"
-            />
-          </button>
-
-          <div v-if="filtersExpanded || filterOverlayOpen" :class="filtersExpanded ? 'mt-4' : ''">
-            <!-- :auto-apply-on-mount="false" prevents the mount-time emit from
-                 double-fetching: loadData() already restores saved filters from
-                 localStorage and runs the full fetch batch via applyFilters(). -->
-            <!-- Moves into the sticky bar's overlay while it is open (same instance, same state). -->
-            <Teleport defer :to="`#${FILTER_OVERLAY_TARGET}`" :disabled="!filterOverlayOpen">
-              <TradeFilters :auto-apply-on-mount="false" @filter="handleFilter" />
-            </Teleport>
-          </div>
-
-          <!-- Toolbar: display mode on the left, layout and AI actions on the right. -->
-          <div class="mt-4 border-t border-gray-200 dark:border-gray-700 pt-3 flex flex-wrap items-center justify-between gap-3">
+          <div class="flex flex-wrap items-center justify-between gap-3">
             <label class="inline-flex items-center gap-3 text-sm text-gray-700 dark:text-gray-300">
               <button
                 type="button"
@@ -199,7 +170,7 @@
 
             <!-- What-If Mistake Simulator -->
             <template v-else-if="element.id === 'what-if-simulator'">
-              <WhatIfSimulatorCard data-tour="what-if-simulator" :filter-params="whatIfFilterParams" />
+              <WhatIfSimulatorCard :filter-params="whatIfFilterParams" />
             </template>
 
             <!-- Monte Carlo & Risk of Ruin -->
@@ -743,7 +714,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useUiPreferencesStore } from '@/stores/uiPreferences'
 import api from '@/services/api'
 import { parseTradeDate } from '@/utils/date'
-import { FunnelIcon, ChevronDownIcon, SparklesIcon } from '@heroicons/vue/24/outline'
+import { SparklesIcon } from '@heroicons/vue/24/outline'
 import PerformanceChart from '@/components/charts/PerformanceChart.vue'
 import MdiIcon from '@/components/MdiIcon.vue'
 const NewsCorrelationAnalytics = defineAsyncComponent(() => import('@/components/analytics/NewsCorrelationAnalytics.vue'))
@@ -760,12 +731,12 @@ const StrategyPerformanceTable = defineAsyncComponent(() => import('@/components
 const HourOfDayTable = defineAsyncComponent(() => import('@/components/analytics/HourOfDayTable.vue'))
 const TagManagement = defineAsyncComponent(() => import('@/components/trades/TagManagement.vue'))
 const TradeFilters = defineAsyncComponent(() => import('@/components/trades/TradeFilters.vue'))
-import StickyFilterBar, { FILTER_OVERLAY_TARGET } from '@/components/common/StickyFilterBar.vue'
+import FilterButton from '@/components/common/FilterButton.vue'
+import StickyFilterBar from '@/components/common/StickyFilterBar.vue'
 import OnboardingCard from '@/components/onboarding/OnboardingCard.vue'
 const AIReportRenderer = defineAsyncComponent(() => import('@/components/ai/AIReportRenderer.vue'))
 const AIConversationPanel = defineAsyncComponent(() => import('@/components/ai/AIConversationPanel.vue'))
 import StockLogo from '@/components/common/StockLogo.vue'
-import BaseSelect from '@/components/common/BaseSelect.vue'
 import { useAIStore } from '@/stores/ai'
 import { useGlobalAccountFilter } from '@/composables/useGlobalAccountFilter'
 import { usePricingExperiment } from '@/composables/usePricingExperiment'
@@ -790,12 +761,8 @@ const loading = ref(true)
 const initialLoading = ref(true) // Track initial load separately to preserve scroll on refresh
 const rValueMode = ref(false)
 
-// Filter panel collapse state + badge count (matches the Trades/Dashboard
-// labeled-button pattern).
-const filtersExpanded = ref(false)
 const filterOverlayOpen = ref(false)
-const filterCardRef = ref(null)
-const activeFilterCount = ref(0)
+const titleRowRef = ref(null)
 const performancePeriod = ref('daily')
 const userSettings = ref(null)
 const router = useRouter()
@@ -2317,11 +2284,6 @@ async function handleFilter(newFilters) {
   console.log('[AnalyticsView] handleFilter received:', newFilters)
   filterOverlayOpen.value = false
 
-  // TradeFilters only emits non-empty values, so their count is the badge.
-  activeFilterCount.value = Object.entries(newFilters || {}).filter(([key]) => key !== 'date_preset').map(([, value]) => value).filter(
-    v => v !== '' && v !== null && v !== undefined && v !== false && !(Array.isArray(v) && v.length === 0)
-  ).length
-  
   // CRITICAL: TradeFilters only sends non-empty filters, so we must reset all filters first,
   // then apply only what's in newFilters. This ensures cleared filters are actually cleared.
   // Reset all filters to defaults

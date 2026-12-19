@@ -2,7 +2,7 @@ const { brokerParsers } = require('../brokerParsers');
 const { isExecutionDuplicate } = require('../dedup');
 const { extractAccountFromRecord } = require('../detect');
 const { buildGenericValidationReason } = require('../diagnostics');
-const { parseDate, parseDateTime, getExecutionTimeBounds, parseSide, parseInstrumentData, parseNumeric } = require('../shared');
+const { normalizePositionQuantity, addQuantity, parseQuantity, parseDate, parseDateTime, getExecutionTimeBounds, parseSide, parseInstrumentData, parseNumeric } = require('../shared');
 
 
 const ISIN_PATTERN = /^[A-Z]{2}[A-Z0-9]{9}\d$/;
@@ -114,7 +114,7 @@ async function parseGenericTransactions(records, existingPositions = {}, customM
         parser = (row) => {
           // Parse quantity preserving sign (don't use parseInteger as it returns absolute value)
           const rawQuantityStr = (row[mapping.quantity_column] || '0').toString().trim().replace(/[,]/g, '');
-          const rawQuantity = parseFloat(rawQuantityStr) || 0;
+          const rawQuantity = parseQuantity(rawQuantityStr);
           const rawPrice = parseNumeric(row[mapping.entry_price_column]);
 
           // Infer side from quantity sign if no side column specified
@@ -160,7 +160,7 @@ async function parseGenericTransactions(records, existingPositions = {}, customM
         trade.tradeDate &&
         trade.entryTime &&
         (transactionPrice > 0 || allowZeroPrice) &&
-        Number(trade.quantity) > 0
+        normalizePositionQuantity(trade.quantity) > 0
       );
 
       // Order exports list cancelled and working orders next to fills. An
@@ -241,7 +241,7 @@ async function parseGenericTransactions(records, existingPositions = {}, customM
         datetime: trade.entryTime,
         tradeDate: trade.tradeDate,
         side: transactionSide,
-        quantity: Math.abs(trade.quantity),
+        quantity: Math.abs(normalizePositionQuantity(trade.quantity)),
         price: transactionPrice,
         commission: trade.commission || 0,
         fees: trade.fees || 0,
@@ -294,8 +294,8 @@ async function parseGenericTransactions(records, existingPositions = {}, customM
 
     // Initialize position tracking
     const existingPosition = existingPositions[symbol];
-    let currentPosition = existingPosition ?
-      (existingPosition.side === 'long' ? existingPosition.quantity : -existingPosition.quantity) : 0;
+    const initialQuantity = normalizePositionQuantity(existingPosition?.quantity);
+    let currentPosition = existingPosition?.side === 'short' ? -initialQuantity : initialQuantity;
 
     let currentTrade = existingPosition ? {
       symbol: symbol,
@@ -305,10 +305,10 @@ async function parseGenericTransactions(records, existingPositions = {}, customM
       executions: Array.isArray(existingPosition.executions)
         ? existingPosition.executions
         : (existingPosition.executions ? JSON.parse(existingPosition.executions) : []),
-      totalQuantity: existingPosition.quantity,
-      totalCommission: existingPosition.commission || 0,
-      totalFees: existingPosition.fees || 0,
-      entryValue: existingPosition.quantity * existingPosition.entryPrice,
+      totalQuantity: initialQuantity,
+      totalCommission: Number(existingPosition.commission || 0),
+      totalFees: Number(existingPosition.fees || 0),
+      entryValue: initialQuantity * existingPosition.entryPrice,
       exitValue: 0,
       broker: existingPosition.broker || 'generic',
       isExistingPosition: true,
@@ -394,13 +394,13 @@ async function parseGenericTransactions(records, existingPositions = {}, customM
 
       // Process the transaction and update position
       if (transaction.side === 'buy') {
-        currentPosition += qty;
+        currentPosition = addQuantity(currentPosition, qty);
 
         if (currentTrade) {
           if (currentTrade.side === 'long') {
             // Adding to long position
             currentTrade.entryValue += qty * transaction.price;
-            currentTrade.totalQuantity += qty;
+            currentTrade.totalQuantity = addQuantity(currentTrade.totalQuantity, qty);
           } else if (currentTrade.side === 'short') {
             // Covering short position
             currentTrade.exitValue += qty * transaction.price;
@@ -428,13 +428,13 @@ async function parseGenericTransactions(records, existingPositions = {}, customM
           }
         }
       } else if (transaction.side === 'sell') {
-        currentPosition -= qty;
+        currentPosition = addQuantity(currentPosition, -qty);
 
         if (currentTrade) {
           if (currentTrade.side === 'short') {
             // Adding to short position
             currentTrade.entryValue += qty * transaction.price;
-            currentTrade.totalQuantity += qty;
+            currentTrade.totalQuantity = addQuantity(currentTrade.totalQuantity, qty);
           } else if (currentTrade.side === 'long') {
             // Selling long position
             currentTrade.exitValue += qty * transaction.price;

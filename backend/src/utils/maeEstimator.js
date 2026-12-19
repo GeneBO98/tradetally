@@ -337,6 +337,93 @@ class MAEEstimator {
     return this.normalizeCandles(filteredCandles);
   }
 
+  static validateStockPriceSanity(trade, candles) {
+    if (!candles.length) return;
+    // Check both ends independently: a split during the hold can leave the
+    // first candle on the correct price scale but invalidate the last one.
+    function checkPrice(endpoint, recorded, reference) {
+      const price = Number(recorded);
+      if (!Number.isFinite(price) || price <= 0 || !Number.isFinite(reference) || reference <= 0) return;
+      const difference = Math.abs(reference - price) / price;
+      if (difference > 0.5) {
+        throw new Error(
+          `Yahoo stock candle price differs from ${trade.symbol} ${endpoint} price by ${(difference * 100).toFixed(1)}% (possible split)`
+        );
+      }
+    }
+
+    const first = candles[0];
+    const last = candles.at(-1);
+    checkPrice('entry', trade.entry_price, Number.isFinite(first.open) && first.open > 0 ? first.open : first.close);
+    checkPrice('exit', trade.exit_price, Number.isFinite(last.close) && last.close > 0 ? last.close : last.open);
+  }
+
+  static async getYahooStockCandles(trade, startTime, endTime) {
+    if (!yahooFinance.isEnabled()) {
+      throw new Error('Yahoo Finance stock fallback is disabled');
+    }
+
+    const startMs = new Date(startTime).getTime();
+    const endMs = new Date(endTime).getTime();
+    const durationMinutes = (endMs - startMs) / 60000;
+    const requestedResolution = this.getResolutionForTrade(startTime, endTime);
+    const effectiveResolution = yahooFinance.effectiveResolution(requestedResolution, startTime, {
+      allowHourlyFallback: durationMinutes < 1440
+    });
+
+    // Never fabricate intraday (<24h) MAE/MFE from a full-day high/low candle.
+    if (durationMinutes < 1440 && effectiveResolution === 'D') {
+      throw new Error(`Yahoo Finance intraday candles are unavailable for ${trade.symbol} (${startTime})`);
+    }
+
+    const barMinutes = Number(effectiveResolution);
+    if (barMinutes >= 15 && durationMinutes < barMinutes) {
+      const hold = barMinutes >= 60 ? 'sub-hour' : 'short';
+      throw new Error(`Yahoo Finance ${barMinutes}m candles are too coarse for ${hold} trade ${trade.symbol} (${durationMinutes}m)`);
+    }
+
+    const yahooSymbol = yahooFinance.getYahooSymbol(trade.symbol);
+    const candles = await yahooFinance.fetchCandles(yahooSymbol, startTime, endTime, effectiveResolution, {
+      spanHoldingPeriod: true
+    });
+
+    const fromSeconds = Math.floor(startMs / 1000);
+    const toSeconds = Math.floor(endMs / 1000);
+    let filteredCandles;
+
+    if (effectiveResolution === 'D') {
+      const startDay = new Date(startMs).toISOString().slice(0, 10);
+      const endDay = new Date(endMs).toISOString().slice(0, 10);
+      filteredCandles = candles.filter((candle) => {
+        const day = new Date(candle.time * 1000).toISOString().slice(0, 10);
+        return day >= startDay && day <= endDay;
+      });
+    } else {
+      const barSeconds = barMinutes * 60;
+      filteredCandles = candles.filter(candle => candle.time >= fromSeconds && candle.time <= toSeconds);
+      // Include the enclosing bar when a short hold sits inside a single 1m/5m bar.
+      if (!filteredCandles.length && Number.isFinite(barSeconds) && barSeconds > 0) {
+        filteredCandles = candles.filter(
+          candle => candle.time <= toSeconds && (candle.time + barSeconds) >= fromSeconds
+        );
+      }
+    }
+
+    // Post-exit estimates can extend beyond the exit. Only compare the exit
+    // price to candles from the actual holding period.
+    const exitMs = new Date(trade.exit_time).getTime();
+    const heldCandles = exitMs > 0 && exitMs < endMs
+      ? filteredCandles.filter(candle => effectiveResolution === 'D'
+        ? Math.floor(candle.time / 86400) <= Math.floor(exitMs / 86400000)
+        : candle.time <= exitMs / 1000)
+      : filteredCandles;
+    if (!heldCandles.length) {
+      throw new Error(`No Yahoo Finance candles within the trade window for ${trade.symbol}`);
+    }
+    this.validateStockPriceSanity(trade, heldCandles);
+    return this.normalizeCandles(filteredCandles);
+  }
+
   static async getCandlesForExcursion(trade, startTime, endTime) {
     const instrumentType = trade.instrument_type || trade.instrumentType || 'stock';
 
@@ -367,7 +454,20 @@ class MAEEstimator {
     const resolution = this.getResolutionForTrade(startTime, endTime);
     const from = Math.floor(new Date(startTime).getTime() / 1000);
     const to = Math.floor(new Date(endTime).getTime() / 1000);
-    return finnhub.getStockCandles(trade.symbol, resolution, from, to);
+    try {
+      const candles = await finnhub.getStockCandles(trade.symbol, resolution, from, to);
+      const normalized = this.normalizeCandles(candles);
+      if (normalized && normalized.c && normalized.c.length > 0) {
+        return normalized;
+      }
+      throw new Error(`No Finnhub candle data available for ${trade.symbol}`);
+    } catch (error) {
+      if (instrumentType !== 'stock' || !yahooFinance.isEnabled()) {
+        throw error;
+      }
+      console.warn(`[MAE/MFE] Finnhub unavailable for ${trade.symbol}; trying Yahoo Finance: ${error.message}`);
+      return this.getYahooStockCandles(trade, startTime, endTime);
+    }
   }
 
   /**

@@ -1,7 +1,7 @@
 const { getFuturesPointValue, extractUnderlyingFromFuturesSymbol } = require('../../futuresUtils');
 const { isExecutionDuplicateMultiKey, executionIdentityMatches } = require('../dedup');
 const { extractAccountFromRecord } = require('../detect');
-const { parseDate, parseDateTime, getExecutionTimeBounds, cleanString, parseInstrumentData, parseNumeric } = require('../shared');
+const { normalizePositionQuantity, addQuantity, parseDate, parseDateTime, getExecutionTimeBounds, cleanString, parseInstrumentData, parseNumeric } = require('../shared');
 
 function normalizeIBKRFieldName(value) {
   return String(value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -221,7 +221,7 @@ async function parseIBKRTransactions(records, existingPositions = {}, tradeGroup
       // separate history windows may not use the same spelling or casing.
       const symbol = cleanString(read('Symbol'));
       const quantity = parseNumeric(read('Quantity'), NaN);
-      const absQuantity = Math.abs(quantity);
+      const absQuantity = normalizePositionQuantity(Math.abs(quantity));
       const price = parseNumeric(read('Price', 'TradePrice', 'Trade Price', 'T. Price', 'T.Price'), NaN);
       // IBKR commission: negative = fee paid, positive = rebate received.
       const commission = -(parseNumeric(read('Commission', 'IBCommission', 'IB Commission', 'Comm/Fee', 'Execution fee') || 0, 0)) || 0;
@@ -563,8 +563,8 @@ async function parseIBKRTransactions(records, existingPositions = {}, tradeGroup
       }
     }
 
-    let currentPosition = existingPosition ?
-      (existingPosition.side === 'long' ? existingPosition.quantity : -existingPosition.quantity) : 0;
+    let currentPosition = normalizePositionQuantity(existingPosition ?
+      (existingPosition.side === 'long' ? Number(existingPosition.quantity) : -existingPosition.quantity) : 0);
 
     // When loading an existing position, we need to recalculate entry/exit values from executions
     // This is critical for partial closes - the stored quantity is the REMAINING, not total
@@ -593,19 +593,19 @@ async function parseIBKRTransactions(records, existingPositions = {}, tradeGroup
         if (existingPosition.side === 'long') {
           // For long positions: buy = entry, sell = exit
           if (execAction === 'buy') {
-            recalcEntryQty += execQty;
+            recalcEntryQty = addQuantity(recalcEntryQty, execQty);
             recalcEntryValue += execQty * execPrice * valueMultiplier;
           } else if (execAction === 'sell') {
-            recalcExitQty += execQty;
+            recalcExitQty = addQuantity(recalcExitQty, execQty);
             recalcExitValue += execQty * execPrice * valueMultiplier;
           }
         } else {
           // For short positions: sell = entry, buy = exit
           if (execAction === 'sell') {
-            recalcEntryQty += execQty;
+            recalcEntryQty = addQuantity(recalcEntryQty, execQty);
             recalcEntryValue += execQty * execPrice * valueMultiplier;
           } else if (execAction === 'buy') {
-            recalcExitQty += execQty;
+            recalcExitQty = addQuantity(recalcExitQty, execQty);
             recalcExitValue += execQty * execPrice * valueMultiplier;
           }
         }
@@ -868,11 +868,11 @@ async function parseIBKRTransactions(records, existingPositions = {}, tradeGroup
 
       // Update position and values (only for non-duplicate transactions)
       if (transaction.action === 'buy') {
-        currentPosition += qty;
+        currentPosition = addQuantity(currentPosition, qty);
 
         if (currentTrade && currentTrade.side === 'long') {
           currentTrade.entryValue += qty * transaction.price * valueMultiplier;
-          currentTrade.totalQuantity += qty;
+          currentTrade.totalQuantity = addQuantity(currentTrade.totalQuantity, qty);
         } else if (currentTrade && currentTrade.side === 'short') {
           currentTrade.exitValue += qty * transaction.price * valueMultiplier;
 
@@ -889,13 +889,13 @@ async function parseIBKRTransactions(records, existingPositions = {}, tradeGroup
           }
         }
       } else if (transaction.action === 'sell') {
-        currentPosition -= qty;
+        currentPosition = addQuantity(currentPosition, -qty);
 
         if (currentTrade && currentTrade.side === 'short') {
           // For short positions, entry value is what we receive from selling
           const saleProceeds = qty * transaction.price * valueMultiplier;
           currentTrade.entryValue += saleProceeds;
-          currentTrade.totalQuantity += qty;
+          currentTrade.totalQuantity = addQuantity(currentTrade.totalQuantity, qty);
 
           // For short options, log detailed information about proceeds and commission rebates
           if (instrumentData.instrumentType === 'option') {

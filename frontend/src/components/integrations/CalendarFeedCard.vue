@@ -182,14 +182,11 @@
           </div>
           <div>
             <label class="label" for="calendar-feed-review-time">Time</label>
-            <input
+            <BaseTimePicker
               id="calendar-feed-review-time"
-              type="time"
-              class="input w-full"
-              :value="settings.weeklyReviewTime"
+              :model-value="settings.weeklyReviewTime"
               data-testid="calendar-feed-review-time"
-              @change="onTimeChange"
-            />
+              @change="onTimeChange" />
           </div>
           <p class="text-xs text-gray-500 dark:text-gray-400 sm:col-span-2">
             In your profile timezone ({{ status.timezone || 'UTC' }}).
@@ -202,6 +199,7 @@
 </template>
 
 <script setup>
+import BaseTimePicker from '@/components/common/BaseTimePicker.vue'
 import CollapseToggle from '@/components/common/CollapseToggle.vue'
 import { useCollapsibleSection } from '@/composables/useCollapsibleSection'
 import { computed, onMounted, ref } from 'vue'
@@ -346,8 +344,7 @@ async function updateSetting(field, value) {
   }
 }
 
-function onTimeChange(event) {
-  const value = event.target.value
+function onTimeChange(value) {
   if (/^([01]\d|2[0-3]):[0-5]\d$/.test(value)) {
     updateSetting('weeklyReviewTime', value)
   }

@@ -95,10 +95,10 @@
           </div>
           <div class="ml-3 text-sm">
             <label for="marketing_consent" class="text-gray-700 dark:text-gray-300">
-              I agree to receive marketing and promotional emails about TradeTally features, tips, and special offers.
+              Send me product updates, weekly trading summaries, tips, and occasional offers.
             </label>
             <p class="mt-1 text-xs leading-5 text-gray-500 dark:text-gray-400">
-              After opting in, check your spam folder and mark TradeTally emails as trusted so updates reach your inbox.
+              You can opt out anytime. Even if you don't opt in, we'll still send essential service and account notifications (such as security alerts and broker sync issues).
             </p>
           </div>
         </div>

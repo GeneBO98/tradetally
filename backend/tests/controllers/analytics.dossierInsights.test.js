@@ -24,12 +24,12 @@ describe('analyticsController.buildDossierInsights', () => {
     expect(analyticsController.buildDossierInsights(null)).toEqual([]);
   });
 
-  test('flags an active losing streak first, then revenge trading', () => {
+  test('flags an active losing streak first, then the flagged re-entries', () => {
     const insights = analyticsController.buildDossierInsights(baseDossier({
       behavior: {
         window_days: 90,
         patterns: [],
-        revenge: { events: 2, avg_trigger_loss_usd: -400, total_additional_loss_usd: -250, avg_size_increase_pct: 60, avg_window_minutes: 35, last_event: '2026-10-20' },
+        revenge: { events: 6, avg_trigger_loss_usd: -400, total_additional_loss_usd: -250, avg_size_increase_pct: 60, avg_window_minutes: 35, last_event: '2026-10-20' },
         overconfidence: null,
         active_streak: { type: 'loss', length: 4, total_pnl_usd: -900, last_trade_date: '2026-10-28' }
       }
@@ -37,26 +37,40 @@ describe('analyticsController.buildDossierInsights', () => {
 
     expect(insights.map(i => i.type)).toEqual(['streak', 'behavior']);
     expect(insights[0]).toMatchObject({ priority: 50, headline: '4 losses in a row', action_url: '/trades' });
-    expect(insights[0].body).toContain('lost $900 combined, and revenge trading has followed losses like this before');
-    expect(insights[1]).toMatchObject({ priority: 45, headline: 'Revenge trading showed up 2 times', action_url: '/metrics/behavioral' });
+    expect(insights[0].body).toContain('lost $900 combined. TradeTally has flagged 6 quick re-entries after losses in the last 90 days');
+    expect(insights[1]).toMatchObject({ priority: 45, headline: '6 quick re-entries after a loss', action_url: '/metrics/behavioral' });
+    expect(insights[1].body).toContain("revenge-trading detector flagged these");
     expect(insights[1].body).toContain('sizing up 60%');
     expect(insights[1].body).toContain('costing another $250');
-    expect(insights[1].body).toContain('cooldown after any loss over $200');
+    // Descriptions of what happened, never a motive or an order.
+    for (const insight of insights) expect(insight.body).not.toMatch(/revenge trading has|Cut size|cooldown/);
   });
 
-  test('warns about size after a win streak when overconfidence is a known tendency', () => {
+  test('says nothing about a detector with fewer than five flagged episodes', () => {
+    const insights = analyticsController.buildDossierInsights(baseDossier({
+      behavior: {
+        window_days: 90, patterns: [],
+        revenge: { events: 4, avg_trigger_loss_usd: -400, total_additional_loss_usd: -250, avg_size_increase_pct: 60, avg_window_minutes: 35 },
+        overconfidence: { events: 4, avg_streak_length: 4, avg_size_increase_pct: 45, ended_in_loss: 2 },
+        active_streak: { type: 'win', length: 5, total_pnl_usd: 1200 }
+      }
+    }));
+    expect(insights).toEqual([]);
+  });
+
+  test('notes size after a win streak once the detector has flagged enough of them', () => {
     const insights = analyticsController.buildDossierInsights(baseDossier({
       behavior: {
         window_days: 90, patterns: [], revenge: null,
-        overconfidence: { events: 3, avg_streak_length: 4, avg_size_increase_pct: 45, ended_in_loss: 2, last_event: '2026-10-10' },
+        overconfidence: { events: 5, avg_streak_length: 4, avg_size_increase_pct: 45, ended_in_loss: 2, last_event: '2026-10-10' },
         active_streak: { type: 'win', length: 5, total_pnl_usd: 1200, last_trade_date: '2026-10-28' }
       }
     }));
 
     expect(insights).toHaveLength(1);
     expect(insights[0]).toMatchObject({ type: 'streak', priority: 42, headline: '5 wins in a row, watch your size' });
-    expect(insights[0].body).toContain('sized up about 45%');
-    expect(insights[0].body).toContain('2 of 3 ended in a loss');
+    expect(insights[0].body).toContain('After 5 earlier win streaks, your size went up about 45%');
+    expect(insights[0].body).toContain('2 of 5 ended in a loss');
   });
 
   test('reports high-severity drift', () => {
@@ -92,7 +106,7 @@ describe('analyticsController.buildDossierInsights', () => {
       observed: { window_days: 180, trades: 40, stop_usage_pct: 20, avg_r: null, grade_counts: {} },
       behavior: {
         window_days: 90, patterns: [],
-        revenge: { events: 1, avg_trigger_loss_usd: -100, total_additional_loss_usd: null, avg_size_increase_pct: null, avg_window_minutes: 10, last_event: null },
+        revenge: { events: 5, avg_trigger_loss_usd: -100, total_additional_loss_usd: null, avg_size_increase_pct: null, avg_window_minutes: 10, last_event: null },
         overconfidence: null,
         active_streak: { type: 'loss', length: 3, total_pnl_usd: null, last_trade_date: null }
       },
@@ -124,5 +138,15 @@ describe('analyticsController.buildRecommendationPrompt', () => {
     expect(prompt).toContain('Preferred Sectors: Technology');
     expect(prompt).toContain('Goals: Consistency');
     expect(prompt).not.toContain('FOCUS');
+  });
+
+  test('asks for supported points only and flags a small sample', () => {
+    const small = analyticsController.buildRecommendationPrompt(metrics, [], null, null, '');
+    expect(small).toContain('EVIDENCE RULES');
+    expect(small).toContain('There are only 10 trades.');
+    expect(small).toContain('Up to 3 points the data supports');
+    expect(small).not.toMatch(/Specific strength 2|\[Action 5\]/);
+    const large = analyticsController.buildRecommendationPrompt({ ...metrics, total_trades: 300 }, [], null, null, '');
+    expect(large).not.toContain('There are only');
   });
 });

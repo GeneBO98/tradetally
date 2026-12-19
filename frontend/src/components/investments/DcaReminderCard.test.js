@@ -38,6 +38,7 @@ vi.mock('@/composables/useCurrencyFormatter', () => ({
 }))
 
 import DcaReminderCard from './DcaReminderCard.vue'
+import { pick, selectHandle, optionsOf, selectedValue } from '@/test/baseSelect'
 
 describe('DcaReminderCard', () => {
   beforeEach(() => {
@@ -63,7 +64,7 @@ describe('DcaReminderCard', () => {
     expect(wrapper.text()).toContain('Set Up DCA Reminder')
 
     await wrapper.find('button').trigger('click')
-    await wrapper.find('#dca-cadence').setValue('biweekly')
+    await pick(wrapper, '#dca-cadence', 'biweekly')
     await wrapper.find('#dca-next-due-date').setValue('2026-12-21')
     await wrapper.find('#dca-amount').setValue('500')
     await wrapper.find('#dca-symbols').setValue('VOO, QQQ')

@@ -1,3 +1,4 @@
+const { realTradeSql } = require('../utils/sampleDataSql');
 const AchievementService = require('./achievementService');
 const ChallengeService = require('./challengeService');
 const LeaderboardService = require('./leaderboardService');
@@ -58,7 +59,7 @@ class GamificationScheduler {
       const usersWithTrades = await db.query(`
         SELECT DISTINCT user_id
         FROM trades
-        WHERE user_id IS NOT NULL
+        WHERE ${realTradeSql()} AND user_id IS NOT NULL
       `);
       
       let updated = 0;
@@ -87,7 +88,7 @@ class GamificationScheduler {
       const activeUsersQuery = `
         SELECT DISTINCT user_id
         FROM trades
-        WHERE entry_time >= CURRENT_TIMESTAMP - INTERVAL '7 days'
+        WHERE ${realTradeSql()} AND entry_time >= CURRENT_TIMESTAMP - INTERVAL '7 days'
         UNION
         SELECT DISTINCT user_id
         FROM user_challenges
@@ -132,7 +133,7 @@ class GamificationScheduler {
         AND (
           SELECT COUNT(*) 
           FROM trades 
-          WHERE user_id = u.id 
+          WHERE ${realTradeSql()} AND user_id = u.id
             AND exit_time IS NOT NULL
         ) >= 20  -- Minimum trades for peer group assignment
         AND u.created_at <= CURRENT_TIMESTAMP - INTERVAL '7 days'  -- Account at least a week old

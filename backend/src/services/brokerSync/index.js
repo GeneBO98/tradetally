@@ -1,3 +1,4 @@
+const { realTradeSql } = require('../../utils/sampleDataSql');
 /**
  * Broker Sync Service - Main Orchestrator
  * Coordinates syncing trades from connected brokers
@@ -579,7 +580,7 @@ class BrokerSyncService {
         SELECT id, symbol, side, quantity, entry_price, commission, fees, expiration_date,
                contract_size, executions
         FROM trades
-        WHERE user_id = $1
+        WHERE ${realTradeSql()} AND user_id = $1
           AND instrument_type = 'option'
           AND expiration_date IS NOT NULL
           AND expiration_date < CURRENT_DATE

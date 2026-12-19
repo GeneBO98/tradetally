@@ -136,7 +136,7 @@ import { useUserTimezone } from "@/composables/useUserTimezone";
 import { useNotification } from "@/composables/useNotification";
 
 const { formatDateTime: formatDateTimeTz } = useUserTimezone();
-const { showDangerConfirmation } = useNotification();
+const { showDangerConfirmation, showError } = useNotification();
 
 const notes = ref([]);
 const showAddModal = ref(false);
@@ -192,7 +192,7 @@ const saveNote = async () => {
         closeModal();
     } catch (error) {
         console.error("Error saving note:", error);
-        alert("Failed to save note");
+        showError("Note not saved", "Failed to save note");
     }
 };
 
@@ -206,7 +206,7 @@ const deleteNote = (noteId) => {
                 await fetchNotes();
             } catch (error) {
                 console.error("Error deleting note:", error);
-                alert("Failed to delete note");
+                showError("Note not deleted", "Failed to delete note");
             }
         },
     );

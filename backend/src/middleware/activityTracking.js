@@ -44,6 +44,7 @@ const ROUTE_EVENT_MAP = {
 // Routes tracked on GET for feature usage (only specific paths, not high-frequency)
 const FEATURE_VIEW_MAP = {
   '/api/trades/analytics': { type: 'analytics.viewed', category: 'feature', feature: 'analytics' },
+  '/api/behavioral-analytics/discipline-simulator': { type: 'discipline_simulator.viewed', category: 'feature', feature: 'discipline_simulator' },
   '/api/behavioral-analytics': { type: 'behavioral_analytics.viewed', category: 'feature', feature: 'behavioral_analytics' },
   '/api/watchlists': { type: 'watchlist.viewed', category: 'feature', feature: 'watchlist' },
   '/api/scanner': { type: 'scanner.viewed', category: 'feature', feature: 'scanner' },

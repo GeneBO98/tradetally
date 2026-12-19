@@ -139,6 +139,9 @@
 import { onMounted, reactive, ref } from 'vue'
 import { ChartBarIcon, ChevronDownIcon, PlusIcon } from '@heroicons/vue/24/outline'
 import api from '@/services/api'
+import { useNotification } from '@/composables/useNotification'
+
+const { askConfirmation } = useNotification()
 
 const expanded = ref(false)
 const enabled = ref(false)
@@ -227,7 +230,8 @@ async function saveGroup(group) {
 }
 
 async function archiveGroup(group) {
-  if (!window.confirm(`Archive “${group.name}”? Existing allocation history will be preserved.`)) return
+  const confirmed = await askConfirmation(`Archive “${group.name}”?`, 'Existing allocation history will be preserved.', { confirmText: 'Archive' })
+  if (!confirmed) return
   error.value = ''
   try {
     await api.delete(`/trade-allocations/groups/${group.id}`)

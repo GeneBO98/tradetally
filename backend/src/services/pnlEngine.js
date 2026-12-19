@@ -1,3 +1,4 @@
+const { normalizePositionQuantity, addQuantity } = require('../utils/tradeQuantity');
 /**
  * Canonical P&L Engine
  *
@@ -43,13 +44,19 @@ function multiplierFor(instrumentType, contractSize, pointValue) {
   return 1;
 }
 
-function getExecutionTimestamp(execution) {
-  return execution.datetime
-      || execution.entryTime
-      || execution.entry_time
-      || execution.exitTime
-      || execution.exit_time
-      || null;
+// A closing fill can carry its position's entryTime/entryPrice beside its own
+// exitTime/exitPrice (Questrade partial closes). Read a fill's own side first.
+function getExecutionTimestamp(execution, opening = true) {
+  if (execution.datetime) return execution.datetime;
+  const entry = execution.entryTime || execution.entry_time;
+  const exit = execution.exitTime || execution.exit_time;
+  return (opening ? entry || exit : exit || entry) || null;
+}
+
+function getExecutionPrice(execution, opening) {
+  const entry = execution.entryPrice ?? execution.entry_price;
+  const exit = execution.exitPrice ?? execution.exit_price;
+  return parseNumeric(execution.price ?? (opening ? entry ?? exit : exit ?? entry));
 }
 
 function parseTimestampMs(value) {
@@ -164,7 +171,7 @@ function computePnlPercent(entryPrice, exitPrice, side, pnl, quantity, instrumen
 }
 
 function resolvePerExecCosts(executions, fallbackCommission, fallbackFees) {
-  const totalQty = executions.reduce((sum, e) => sum + Math.abs(parseNumeric(e?.quantity) || 0), 0);
+  const totalQty = executions.reduce((sum, e) => addQuantity(sum, Math.abs(parseNumeric(e?.quantity) || 0)), 0);
 
   // If ANY execution carries a non-zero cost, treat per-exec values as authoritative
   // and do NOT also apply trade-level fallbacks. Some importers (notably IBKR) record
@@ -178,7 +185,7 @@ function resolvePerExecCosts(executions, fallbackCommission, fallbackFees) {
   );
 
   return executions.map((execution) => {
-    const qty = Math.abs(parseNumeric(execution?.quantity) || 0);
+    const qty = Math.abs(normalizePositionQuantity(parseNumeric(execution?.quantity)));
     const proportion = totalQty > 0 ? qty / totalQty : 0;
 
     let commission;
@@ -216,7 +223,7 @@ function processGrouped(input, executions, timezone) {
   let latestExitTs = null;
 
   const annotated = executions.map((execution, index) => {
-    const qty = Math.abs(parseNumeric(execution.quantity) || 0);
+    const qty = Math.abs(normalizePositionQuantity(parseNumeric(execution.quantity)));
     const entryPrice = parseNumeric(execution.entryPrice ?? execution.entry_price);
     const exitPrice = parseNumeric(execution.exitPrice ?? execution.exit_price);
     const legSide = execution.side || side;
@@ -226,7 +233,7 @@ function processGrouped(input, executions, timezone) {
     const exitTime = execution.exitTime ?? execution.exit_time ?? null;
 
     if (entryPrice != null && qty > 0) {
-      totalEntryQty += qty;
+      totalEntryQty = addQuantity(totalEntryQty, qty);
       totalEntryNotional += qty * entryPrice;
     }
 
@@ -265,7 +272,7 @@ function processGrouped(input, executions, timezone) {
       grossRealizedPnl = gross;
       realizedPnl = gross - totalCost;
       totalRealizedPnl += realizedPnl;
-      totalExitQty += qty;
+      totalExitQty = addQuantity(totalExitQty, qty);
       totalExitNotional += qty * exitPrice;
       anyClosed = true;
       exitDate = dateInTimezone(exitTime, timezone);
@@ -336,13 +343,11 @@ function processFillBased(input, executions, timezone, tradeId) {
   });
 
   const sorted = [...annotated].sort((a, b) => {
-    const aMs = parseTimestampMs(getExecutionTimestamp(a));
-    const bMs = parseTimestampMs(getExecutionTimestamp(b));
+    const aOpening = isOpeningFill(deriveAction(a, side), side);
+    const bOpening = isOpeningFill(deriveAction(b, side), side);
+    const aMs = parseTimestampMs(getExecutionTimestamp(a, aOpening));
+    const bMs = parseTimestampMs(getExecutionTimestamp(b, bOpening));
     if (aMs !== bMs) return aMs - bMs;
-    const aAction = deriveAction(a, side);
-    const bAction = deriveAction(b, side);
-    const aOpening = isOpeningFill(aAction, side);
-    const bOpening = isOpeningFill(bAction, side);
     if (aOpening && !bOpening) return -1;
     if (!aOpening && bOpening) return 1;
     return a._originalIndex - b._originalIndex;
@@ -363,20 +368,14 @@ function processFillBased(input, executions, timezone, tradeId) {
   let latestExitTs = null;
 
   for (const execution of sorted) {
-    const qty = Math.abs(parseNumeric(execution.quantity) || 0);
-    const price = parseNumeric(
-      execution.price ??
-      execution.entryPrice ??
-      execution.entry_price ??
-      execution.exitPrice ??
-      execution.exit_price
-    );
+    const qty = Math.abs(normalizePositionQuantity(parseNumeric(execution.quantity)));
     const action = deriveAction(execution, side);
+    const opening = isOpeningFill(action, side);
+    const price = getExecutionPrice(execution, opening);
     const commission = parseNumeric(execution.commission) || 0;
     const fees = parseNumeric(execution.fees) || 0;
     const totalCost = commission + fees;
-    const timestamp = getExecutionTimestamp(execution);
-    const opening = isOpeningFill(action, side);
+    const timestamp = getExecutionTimestamp(execution, opening);
 
     totalCommission += commission;
     totalFees += fees;
@@ -389,7 +388,7 @@ function processFillBased(input, executions, timezone, tradeId) {
           price,
           totalCost
         });
-        totalEntryQty += qty;
+        totalEntryQty = addQuantity(totalEntryQty, qty);
         totalEntryNotional += qty * price;
         if (timestamp) {
           const ms = toEpochMs(timestamp);
@@ -424,13 +423,13 @@ function processFillBased(input, executions, timezone, tradeId) {
       const entry = entryQueue[0];
       const take = Math.min(remainingExit, entry.remainingQty);
       matchedNotional += take * entry.price;
-      matchedQty += take;
+      matchedQty = addQuantity(matchedQty, take);
       if (entry.originalQty > 0) {
         matchedEntryCost += (entry.totalCost * take) / entry.originalQty;
       }
-      remainingExit -= take;
-      entry.remainingQty -= take;
-      if (entry.remainingQty <= 1e-9) {
+      remainingExit = addQuantity(remainingExit, -take);
+      entry.remainingQty = addQuantity(entry.remainingQty, -take);
+      if (entry.remainingQty === 0) {
         entryQueue.shift();
       }
     }
@@ -446,7 +445,7 @@ function processFillBased(input, executions, timezone, tradeId) {
       execution.exit_date = dateInTimezone(timestamp, timezone);
       totalRealizedPnl += realized;
       anyClosed = true;
-      totalExitQty += matchedQty;
+      totalExitQty = addQuantity(totalExitQty, matchedQty);
       totalExitNotional += matchedQty * price;
       if (timestamp) {
         const ms = toEpochMs(timestamp);

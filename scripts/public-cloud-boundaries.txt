@@ -328,3 +328,13 @@ frontend/src/views/tools/TradingAuditView.vue
 integrations/openai-plugin
 scripts/check-shared-drift.py
 tests/shared-drift.py
+
+# Hosted review requests and blog publication automation
+backend/migrations/942_testimonial_requests.sql
+backend/src/services/testimonialRequests.js
+backend/tests/integration/testimonials.int.test.js
+backend/tests/services/retentionEmailScheduler.reviews.test.js
+frontend/src/components/dashboard/TestimonialPrompt.vue
+frontend/src/views/ReviewView.test.js
+scripts/patch-n8n-blog-x-length.js
+scripts/test-n8n-blog-x-length.js

@@ -1,5 +1,5 @@
 const { parse } = require('csv-parse/sync');
-const { parseDateTime, parseNumeric, cleanString } = require('../shared');
+const { normalizePositionQuantity, parseDateTime, parseNumeric, cleanString } = require('../shared');
 const { parseGenericTransactions } = require('./generic');
 
 // Delta linear perpetual sizes are contract counts. Store underlying units
@@ -47,9 +47,9 @@ async function parseDeltaOrderHistory(csvString, context = {}) {
 
     const price = parseNumeric(record['Exec.Price'], NaN);
     const orderValue = parseNumeric(record['Order Value'], NaN);
-    const quantity = Number((filled * unitSize).toPrecision(12));
+    const quantity = normalizePositionQuantity(filled * unitSize);
     const expectedValue = price * quantity;
-    if (!(price > 0) || !Number.isFinite(orderValue) || Math.abs(Math.abs(orderValue) - expectedValue) > Math.max(0.000001, expectedValue * 0.000001)) {
+    if (!(quantity > 0) || !(price > 0) || !Number.isFinite(orderValue) || Math.abs(Math.abs(orderValue) - expectedValue) > Math.max(0.000001, expectedValue * 0.000001)) {
       return reject(row, 'Delta order value does not match its linear contract size');
     }
 

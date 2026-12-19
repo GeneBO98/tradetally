@@ -425,15 +425,29 @@ class FinnhubClient {
         throw new Error(`No price data available for ${symbolUpper}`);
       }
 
+      // usd_24h_change is the percent change from the price 24h ago, so that
+      // price is usd / (1 + change / 100) and the change in $ is the
+      // difference from it (not usd * change / 100, which is measured from
+      // the current price). A 0% change is a real value, not a missing one.
+      const rawChange = data.usd_24h_change;
+      const changePercent = typeof rawChange === 'string' && rawChange.trim()
+        ? Number(rawChange)
+        : rawChange;
+      const priorPrice = Number.isFinite(changePercent) && changePercent > -100
+        ? data.usd / (1 + changePercent / 100)
+        : null;
+      const hasChange = Number.isFinite(priorPrice) && priorPrice > 0;
+      const previousClose = hasChange ? priorPrice : null;
+
       // Format as a quote-like object (matching stock quote structure)
       const quote = {
         c: data.usd,                           // Current price
-        d: data.usd_24h_change ? (data.usd * data.usd_24h_change / 100) : null, // Day's change in $
-        dp: data.usd_24h_change || null,       // Day's change percent
+        d: hasChange ? data.usd - previousClose : null, // Day's change in $
+        dp: hasChange ? changePercent : null,  // Day's change percent
         h: null,                                // Day's high (not available from simple endpoint)
         l: null,                                // Day's low (not available)
         o: null,                                // Day's open (not available)
-        pc: data.usd_24h_change ? data.usd / (1 + data.usd_24h_change / 100) : null, // Previous close (calculated)
+        pc: previousClose,                     // Previous close (calculated)
         t: data.last_updated_at,               // Timestamp
         isCrypto: true                         // Flag to indicate this is crypto
       };
