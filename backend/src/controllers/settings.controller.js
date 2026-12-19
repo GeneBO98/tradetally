@@ -1396,7 +1396,7 @@ const settingsController = {
                       trade.qualityGrade, trade.qualityScore,
                       trade.qualityMetrics ? JSON.stringify(trade.qualityMetrics) : null,
                       trade.executions ? JSON.stringify(trade.executions) : null,
-                      trade.mae, trade.mfe, trade.confidence || 5, trade.chartUrl,
+                      trade.mae, trade.mfe, trade.confidence ?? null, trade.chartUrl,
                       trade.notes, trade.tags || [], trade.isPublic || false,
                       trade.instrumentType || 'stock', trade.strikePrice, trade.expirationDate, trade.optionType,
                       trade.contractSize, trade.underlyingSymbol, trade.contractMonth, trade.contractYear,

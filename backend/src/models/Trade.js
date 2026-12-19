@@ -2,7 +2,7 @@ const { normalizePositionQuantity, addQuantity } = require('../utils/tradeQuanti
 const db = require('../config/database');
 const { insertRestTrade } = require('../services/restTradeCreation');
 const AchievementService = require('../services/achievementService');
-const { getUserLocalDate, getUserTimezone } = require('../utils/timezone');
+const { getUserLocalDate, getUserTimezone, getDateInTimezone } = require('../utils/timezone');
 const { getFuturesPointValue, getFuturesTickSize, extractUnderlyingFromFuturesSymbol, resolveFuturesRoot } = require('../utils/futuresUtils');
 const { applyExecutionEdits } = require('../services/executionEdits');
 const { computeTradePnl, closingFills } = require('../services/pnlEngine');
@@ -317,11 +317,21 @@ class Trade {
     // Will be calculated after finalStopLoss is determined
     let rValue = null;
 
-    // Use exit date as trade date if available, otherwise use entry date
-    // If tradeDate is explicitly provided (e.g., from imports), use it directly
-    // Otherwise, extract the date portion from the timestamp WITHOUT timezone conversion
-    // This preserves the date the user entered in the form
+    // Use exit date as trade date if available, otherwise use entry date.
+    // If tradeDate is explicitly provided (e.g., from imports), use it directly.
+    // A timestamp with a zone (the form sends UTC) is dated in the user's
+    // timezone, so a 19:30 Chicago trade stays on its local day instead of
+    // landing on the next UTC day. Naive strings are already local: split them.
     let finalTradeDate = tradeDate;
+    if (!finalTradeDate) {
+      const timestampToUse = cleanExitTime || finalEntryTime;
+      const hasZone = timestampToUse instanceof Date
+        || (typeof timestampToUse === 'string' && /(?:Z|[+-]\d{2}:?\d{2})$/i.test(timestampToUse.trim()));
+      if (hasZone) {
+        const userTimezone = await getUserTimezone(userId);
+        finalTradeDate = getDateInTimezone(timestampToUse, userTimezone || 'UTC', false);
+      }
+    }
     if (!finalTradeDate) {
       // Extract date from timestamp (YYYY-MM-DD format)
       const timestampToUse = cleanExitTime || finalEntryTime;
@@ -617,7 +627,7 @@ class Trade {
       roundToDbPrecision(computedCommission) || 0, roundToDbPrecision(entryCommission) || 0, roundToDbPrecision(exitCommission) || 0,
       roundToDbPrecision(computedFees) || 0, roundToDbPrecision(pnl), roundToDbPrecision(pnlPercent), notes, isPublic || false,
       broker, finalStrategy, setup, tags || [], JSON.stringify(annotatedExecutions),
-      roundToDbPrecision(excursion_values.mae ?? mae), roundToDbPrecision(excursion_values.mfe ?? mfe), confidence || 5,
+      roundToDbPrecision(excursion_values.mae ?? mae), roundToDbPrecision(excursion_values.mfe ?? mfe), confidence ?? null,
       strategyConfidence, classificationMethod, JSON.stringify(classificationMetadata), manualOverride,
       JSON.stringify(newsData.newsEvents || []), newsData.hasNews || false, newsData.sentiment, newsData.checkedAt,
       instrumentType || 'stock', roundToDbPrecision(finalStrikePrice), cleanExpirationDate, finalOptionType,
@@ -848,7 +858,7 @@ class Trade {
     const values = [
       userId, symbol.toUpperCase(), side,
       notes || null, broker || null, strategy || null, setup || null, tags || [],
-      confidence || 5, instrumentType || 'stock',
+      confidence ?? null, instrumentType || 'stock',
       roundToDbPrecision(strikePrice), cleanExpirationDate, optionType || null,
       contractSize || (instrumentType === 'option' ? 100 : null), normalizeUnderlyingSymbol(underlyingSymbol),
       contractMonth || null, contractYear || null, roundToDbPrecision(finalTickSize),
