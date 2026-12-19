@@ -1076,7 +1076,9 @@ function parseInstrumentData(symbol) {
 function parseNumeric(value, defaultValue = 0) {
   if (value === null || value === undefined || value === '') return defaultValue;
 
-  let cleanValue = value.toString().trim();
+  // Swedish, Norwegian, Finnish and other locales write negatives with
+  // U+2212 MINUS SIGN ("−1 234,50"); read it as "-" before stripping symbols.
+  let cleanValue = value.toString().trim().replace(/\u2212/g, '-');
   if (cleanValue === '') return defaultValue;
 
   // Strip currency symbols/codes, units and price prefixes (USD$3.20, €12,50,
