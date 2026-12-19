@@ -54,6 +54,7 @@ function buildGenericValidationReason(trade, record, context = {}) {
   if (!(trade?.entryPrice > 0)) missingFields.push('price');
   if (!(Number(trade?.quantity) > 0)) missingFields.push('quantity');
 
+  if (trade?.tradeDate && rawTimeValue && !trade.entryTime) missingFields.push('entry time');
   if (!trade?.tradeDate) {
     if (parseTimeOnly(rawTimeValue)) {
       if (context.importDate) {
