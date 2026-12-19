@@ -83,6 +83,7 @@
       <ProUpgradePrompt
         v-else-if="showAIPanel && showProLock"
         variant="card"
+        feature="ai_analysis"
         description="Chat with the AI Trading Assistant about your performance, patterns, and areas to improve with TradeTally Pro."
       />
 
@@ -207,6 +208,7 @@
             <template v-else-if="element.id === 'sector-performance'">
               <ProLockedSection
                 title="Sector Performance"
+                feature="advanced_analytics"
                 description="See how your trading performs across market sectors and industries with Pro."
               >
       <div class="card">
@@ -407,6 +409,7 @@
             <template v-else-if="element.id === 'day-of-week'">
               <ProLockedSection
                 title="Performance by Day of Week"
+                feature="advanced_analytics"
                 description="Find your strongest and weakest trading days of the week with Pro."
               >
       <div class="card">
@@ -512,30 +515,13 @@
 
             <!-- News Sentiment Correlation Analytics -->
             <template v-else-if="element.id === 'news-sentiment'">
-      <div class="relative">
-        <!-- Pro Tier Overlay for Free Users -->
-        <div v-if="isFreeTier" class="absolute inset-0 z-10 flex items-center justify-center bg-white/60 dark:bg-gray-900/60 backdrop-blur-sm rounded-lg">
-          <div role="dialog" aria-modal="true" class="modal-panel text-center p-6 max-w-md">
-            <svg class="mx-auto h-12 w-12 text-primary-700 dark:text-primary-400 mb-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
-            </svg>
-            <h3 class="modal-title mb-2">Pro Feature</h3>
-            <p class="text-gray-600 dark:text-gray-400 mb-6">
-              Unlock news sentiment correlation analytics to see how news affects your trading performance with Pro.
-            </p>
-            <router-link
-              to="/pricing"
-              class="btn-primary py-3"
-            >
-              Upgrade to Pro - {{ monthlyPricePerMonthLabel }}
-            </router-link>
-          </div>
-        </div>
-
-        <div :class="{ 'filter blur-sm pointer-events-none': isFreeTier }">
-          <NewsCorrelationAnalytics />
-        </div>
-      </div>
+              <ProLockedSection
+                title="News Sentiment Correlation"
+                feature="advanced_analytics"
+                description="See how news around your symbols lines up with your results."
+              >
+                <NewsCorrelationAnalytics />
+              </ProLockedSection>
             </template>
 
             <!-- Tag Performance -->
@@ -551,6 +537,7 @@
             <template v-else-if="element.id === 'strategy-performance'">
               <ProLockedSection
                 title="Strategy / Setup Performance"
+                feature="advanced_analytics"
                 description="Compare P&L and win rate across your strategies and setups with Pro."
               >
               <StrategyPerformanceTable
@@ -565,6 +552,7 @@
             <template v-else-if="element.id === 'hour-of-day-performance'">
               <ProLockedSection
                 title="Performance by Hour of Day"
+                feature="advanced_analytics"
                 description="Discover which hours of the trading day work best for you with Pro."
               >
               <HourOfDayTable
@@ -579,6 +567,7 @@
             <template v-else-if="element.id === 'mae-mfe-analysis'">
               <ProLockedSection
                 title="MAE / MFE Analysis"
+                feature="advanced_analytics"
                 description="Measure maximum adverse and favorable excursion to see how well you manage entries and exits with Pro."
               >
       <MaeMfeAnalysis :filters="filters" />

@@ -13,6 +13,7 @@ const OptionStrategyGroupingService = require('../services/optionStrategyGroupin
 const Trade = require('../models/Trade');
 const FeeProfileService = require('../services/feeProfileService');
 const { restoreAccountAssignments } = require('../services/feeProfileBackupService');
+const TierService = require('../services/tierService');
 
 const VALID_AI_PROVIDERS = ['gemini', 'claude', 'openai', 'deepseek', 'kimi', 'codex_cli', 'claude_cli', 'ollama', 'lmstudio', 'perplexity', 'local', 'custom'];
 const URL_REQUIRED_AI_PROVIDERS = ['local', 'ollama', 'lmstudio', 'custom'];
@@ -212,6 +213,24 @@ const settingsController = {
       if (body.ai_api_key === '***') delete body.ai_api_key;
       if (body.cusipAiApiKey === '***') delete body.cusipAiApiKey;
       if (body.cusip_ai_api_key === '***') delete body.cusip_ai_api_key;
+
+      // The Weekly Edge Report is Pro-only (edgeReportService skips non-Pro
+      // users), so free users may not switch it on. A request that only sets
+      // the flag gets a 403 the client can show; a full settings save from an
+      // older client just drops it so the rest still saves. Turning it off is
+      // always allowed. Billing-disabled instances resolve to Pro.
+      const edgeReportKeys = ['edgeReportEnabled', 'edge_report_enabled'].filter(key => body[key] === true);
+      if (edgeReportKeys.length > 0 && !(await TierService.isProUser(req.user.id, req.headers?.host))) {
+        const onlyEdgeReport = Object.keys(body).every(key => edgeReportKeys.includes(key));
+        if (onlyEdgeReport) {
+          return res.status(403).json({
+            error: 'Weekly Edge Report is part of Pro',
+            code: 'pro_required',
+            feature: 'edge_report'
+          });
+        }
+        edgeReportKeys.forEach(key => delete body[key]);
+      }
 
       const settings = await User.updateSettings(req.user.id, body);
 

@@ -79,9 +79,11 @@
             <ProUpgradePrompt
                 v-if="!hasAccess"
                 variant="card"
+                feature="behavioral_analytics"
+                feature-name="Behavioral Analytics"
                 :description="activeBehavioralTab === 'simulator'
                     ? 'Upgrade to Pro to replay your trades with different risk rules in the What-If Discipline Simulator.'
-                    : 'Behavioral Analytics is a Pro feature that helps identify emotional trading patterns like revenge trading, overtrading, and FOMO.'"
+                    : 'Spot emotional trading patterns like revenge trading, overtrading, and FOMO in your own trades.'"
             />
         </div>
 

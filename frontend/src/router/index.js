@@ -1,8 +1,42 @@
+import { h } from 'vue'
 import { createRouter, createWebHistory } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { useRegistrationMode } from '@/composables/useRegistrationMode'
 import { useAnalytics } from '@/composables/useAnalytics'
 import { hasProAccess } from '@/composables/useProAccess'
+import { getProRouteGate } from '@/constants/proRouteGates'
+
+/**
+ * Lazy route component for a Pro-only page. Resolves to a wrapper that renders
+ * the real view for Pro users (and on billing-disabled instances) and an
+ * in-page lock (page title, what the feature does, upgrade CTA) for free
+ * users, so the URL stays put and the view's API calls never fire. Pair it
+ * with `meta.proFeature` set to the same key so the guard waits for the user
+ * and billing mode before the route resolves. The server gates stay in place.
+ */
+export function proGated(featureKey, loadView) {
+  const gate = getProRouteGate(featureKey)
+  if (!gate) throw new Error(`Unknown Pro route gate: ${featureKey}`)
+  return () => Promise.all([
+    loadView(),
+    import('@/components/common/ProRouteGate.vue')
+  ]).then(([viewModule, gateModule]) => {
+    const View = viewModule.default || viewModule
+    const Gate = gateModule.default || gateModule
+    return {
+      name: `ProGated${View.name || View.__name || ''}`,
+      inheritAttrs: false,
+      setup(_, { attrs }) {
+        return () => h(Gate, { gate }, { default: () => h(View, attrs) })
+      }
+    }
+  })
+}
+
+// Kebab route name -> snake feature key, for routes that still use requiresTier.
+function featureKeyForRoute(to) {
+  return to.meta.proFeature || String(to.name || '').replace(/-/g, '_') || null
+}
 
 const router = createRouter({
   history: createWebHistory(),
@@ -125,9 +159,9 @@ const router = createRouter({
     {
       path: '/metrics/edge-report',
       name: 'edge-report',
-      component: () => import('@/views/EdgeReportView.vue'),
-      // /api/edge-reports/* is Pro-only; free users go to the upgrade page.
-      meta: { requiresAuth: true, requiresTier: 'pro' }
+      component: proGated('edge_report', () => import('@/views/EdgeReportView.vue')),
+      // /api/edge-reports/* is Pro-only; free users see the in-page lock.
+      meta: { requiresAuth: true, proFeature: 'edge_report' }
     },
     {
       path: '/metrics/tax-report',
@@ -157,8 +191,8 @@ const router = createRouter({
     {
       path: '/metrics/partial-exits',
       name: 'partial-exit-analytics',
-      component: () => import('@/views/PartialExitAnalyticsView.vue'),
-      meta: { requiresAuth: true, requiresTier: 'pro' }
+      component: proGated('partial_exit_analytics', () => import('@/views/PartialExitAnalyticsView.vue')),
+      meta: { requiresAuth: true, proFeature: 'partial_exit_analytics' }
     },
     {
       path: '/metrics/behavioral',
@@ -170,8 +204,8 @@ const router = createRouter({
     {
       path: '/metrics/health',
       name: 'health-analytics',
-      component: () => import('@/views/HealthAnalyticsView.vue'),
-      meta: { requiresAuth: true, requiresTier: 'pro' }
+      component: proGated('health_analytics', () => import('@/views/HealthAnalyticsView.vue')),
+      meta: { requiresAuth: true, proFeature: 'health_analytics' }
     },
     {
       path: '/diary',
@@ -325,8 +359,8 @@ const router = createRouter({
     {
       path: '/markets',
       name: 'markets',
-      component: () => import('@/views/MarketsView.vue'),
-      meta: { requiresAuth: true, requiresTier: 'pro' }
+      component: proGated('markets', () => import('@/views/MarketsView.vue')),
+      meta: { requiresAuth: true, proFeature: 'markets' }
     },
     {
       path: '/watchlists',
@@ -335,50 +369,50 @@ const router = createRouter({
     {
       path: '/watchlists/:id',
       name: 'watchlist-detail',
-      component: () => import('@/views/WatchlistDetailView.vue'),
-      meta: { requiresAuth: true, requiresTier: 'pro' }
+      component: proGated('watchlist_detail', () => import('@/views/WatchlistDetailView.vue')),
+      meta: { requiresAuth: true, proFeature: 'watchlist_detail' }
     },
     {
       path: '/analysis',
       name: 'analysis',
-      component: () => import('@/views/InvestmentsView.vue'),
-      meta: { requiresAuth: true, requiresTier: 'pro' }
+      component: proGated('analysis', () => import('@/views/InvestmentsView.vue')),
+      meta: { requiresAuth: true, proFeature: 'analysis' }
     },
     {
       path: '/analysis/retirement',
       name: 'retirement-planner',
-      component: () => import('@/views/RetirementPlannerView.vue'),
-      meta: { requiresAuth: true, requiresTier: 'pro' }
+      component: proGated('retirement_planner', () => import('@/views/RetirementPlannerView.vue')),
+      meta: { requiresAuth: true, proFeature: 'retirement_planner' }
     },
     {
       path: '/analysis/compare',
       name: 'analysis-compare',
-      component: () => import('@/views/InvestmentsCompareView.vue'),
-      meta: { requiresAuth: true, requiresTier: 'pro' }
+      component: proGated('analysis_compare', () => import('@/views/InvestmentsCompareView.vue')),
+      meta: { requiresAuth: true, proFeature: 'analysis_compare' }
     },
     {
       path: '/analysis/analyze/:symbol',
       name: 'stock-analysis',
-      component: () => import('@/views/StockAnalysisView.vue'),
-      meta: { requiresAuth: true, requiresTier: 'pro' }
+      component: proGated('stock_analysis', () => import('@/views/StockAnalysisView.vue')),
+      meta: { requiresAuth: true, proFeature: 'stock_analysis' }
     },
     {
       path: '/analysis/holdings/:id',
       name: 'holding-detail',
-      component: () => import('@/views/HoldingDetailView.vue'),
-      meta: { requiresAuth: true, requiresTier: 'pro' }
+      component: proGated('holding_detail', () => import('@/views/HoldingDetailView.vue')),
+      meta: { requiresAuth: true, proFeature: 'holding_detail' }
     },
     {
       path: '/analysis/trade-management',
       name: 'trade-management',
-      component: () => import('@/views/TradeManagementView.vue'),
-      meta: { requiresAuth: true, requiresTier: 'pro' }
+      component: proGated('trade_management', () => import('@/views/TradeManagementView.vue')),
+      meta: { requiresAuth: true, proFeature: 'trade_management' }
     },
     {
       path: '/analysis/playbooks',
       name: 'playbooks',
-      component: () => import('@/views/PlaybooksView.vue'),
-      meta: { requiresAuth: true, requiresTier: 'pro' }
+      component: proGated('playbooks', () => import('@/views/PlaybooksView.vue')),
+      meta: { requiresAuth: true, proFeature: 'playbooks' }
     },
     {
       // Free users get a limited number of backtest sessions (quota enforced
@@ -392,20 +426,20 @@ const router = createRouter({
     {
       path: '/price-alerts',
       name: 'price-alerts',
-      component: () => import('@/views/PriceAlertsView.vue'),
-      meta: { requiresAuth: true, requiresTier: 'pro' }
+      component: proGated('price_alerts', () => import('@/views/PriceAlertsView.vue')),
+      meta: { requiresAuth: true, proFeature: 'price_alerts' }
     },
     {
       path: '/web-mentions',
       name: 'web-mentions',
-      component: () => import('@/views/WebMentionsView.vue'),
-      meta: { requiresAuth: true, requiresTier: 'pro' }
+      component: proGated('web_mentions', () => import('@/views/WebMentionsView.vue')),
+      meta: { requiresAuth: true, proFeature: 'web_mentions' }
     },
     {
       path: '/notifications',
       name: 'notifications',
-      component: () => import('@/views/NotificationsView.vue'),
-      meta: { requiresAuth: true, requiresTier: 'pro' }
+      component: proGated('notifications', () => import('@/views/NotificationsView.vue')),
+      meta: { requiresAuth: true, proFeature: 'notifications' }
     },
     // Backwards-compatible redirects for renamed routes
     {
@@ -460,7 +494,7 @@ router.beforeEach(async (to, from, next) => {
   // page, while anonymous visitors (no cookie) skip the wait entirely so public
   // and guest pages render at bundle-load speed.
   const authDependent = to.meta.requiresAuth || to.meta.guest ||
-    to.meta.requiresAdmin || to.meta.requiresTier
+    to.meta.requiresAdmin || to.meta.requiresTier || to.meta.proFeature
   if (authDependent && authStore.isAuthenticated && router.authReady) {
     await router.authReady
   }
@@ -468,7 +502,8 @@ router.beforeEach(async (to, from, next) => {
   // Block navigation when the route depends on registration/billing mode.
   // Tier-gated and admin routes must wait too, otherwise the guard can briefly
   // assume billing is disabled and let the user reach a page the backend 403s.
-  const requiresRegistrationMode = to.meta.requiresTier || to.meta.requiresAdmin
+  // Pro-gated routes wait so ProRouteGate knows the billing mode on first paint.
+  const requiresRegistrationMode = to.meta.requiresTier || to.meta.requiresAdmin || to.meta.proFeature
   if (requiresRegistrationMode && !registrationConfig.value) {
     await fetchRegistrationConfig()
   } else if (!registrationConfig.value) {
@@ -534,10 +569,25 @@ router.beforeEach(async (to, from, next) => {
     if (requiredTier === 'pro' && !hasProAccess(authStore.user)) {
       // Send free users to the upgrade page instead of silently bouncing them
       // to the dashboard; the redirect param returns them after upgrading.
-      next({ path: '/pricing', query: { redirect: to.fullPath } })
+      // Prefer proGated + meta.proFeature for pages, which locks in place.
+      const feature = featureKeyForRoute(to)
+      next({ path: '/pricing', query: { ...(feature ? { feature } : {}), redirect: to.fullPath } })
     } else {
       next()
     }
+  } else if (to.meta.proFeature) {
+    // The page itself renders the lock for free users (see proGated). Load the
+    // user first so ProRouteGate decides on first paint instead of flashing.
+    if (isBillingEnabled.value && authStore.isAuthenticated && !authStore.user) {
+      try {
+        await authStore.fetchUser()
+      } catch (error) {
+        console.error('Failed to fetch user data:', error)
+        next({ name: 'login' })
+        return
+      }
+    }
+    next()
   } else {
     next()
   }
@@ -562,7 +612,13 @@ router.afterEach((to) => {
     })
   }
 
-  if (to.name && to.meta.requiresAuth) {
+  // A free user looking at a Pro page's lock is not using the feature; the
+  // lock reports upgrade_prompt_shown instead.
+  const { isBillingEnabled } = useRegistrationMode()
+  const lockedProPage = !!to.meta.proFeature && isBillingEnabled.value &&
+    !hasProAccess(authStore.user)
+
+  if (to.name && to.meta.requiresAuth && !lockedProPage) {
     trackFeatureUsage(to.name, { path: to.path })
   }
 })
