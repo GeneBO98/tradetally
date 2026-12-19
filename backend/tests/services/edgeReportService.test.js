@@ -50,7 +50,6 @@ function mockAnalytics(summaryOverrides = {}, extras = {}) {
       ...summaryOverrides
     },
     dailyPnL: [],
-    recentTradePnls: [],
     ...extras
   };
 }
@@ -125,10 +124,9 @@ describe('EdgeReportService', () => {
             { trade_date: '2026-06-03', daily_pnl: '-150' },
             { trade_date: '2026-06-05', daily_pnl: '300.5' }
           ],
-          recentTradePnls: [
-            { pnl: '100' }, { pnl: '-50' }, { pnl: '200' }, { pnl: '-30' },
-            { pnl: '150' }, { pnl: '-40' }, { pnl: '120' }
-          ]
+          streaks: {
+            byTrade: { longestLoss: { length: 1, pnl: -50, startDate: '2026-06-01', endDate: '2026-06-01' } }
+          }
         }))
         .mockResolvedValueOnce(mockAnalytics({
           totalTrades: 8,
@@ -379,6 +377,13 @@ describe('EdgeReportService', () => {
         { type: 'symbol', name: 'NVDA', trades: 1, win_rate: 100, total_pnl: 900 },
         { type: 'symbol', name: 'AAPL', trades: 3, win_rate: 66.67, total_pnl: 150 }
       ])).name).toBe('AAPL');
+    });
+
+    it('reads the longest loss run from the canonical streaks', () => {
+      expect(EdgeReportService.computeLossStreak({
+        byTrade: { longestLoss: { length: 4, pnl: -120.456 } }
+      })).toEqual({ length: 4, total_pnl: -120.46 });
+      expect(EdgeReportService.computeLossStreak(undefined)).toEqual({ length: 0, total_pnl: 0 });
     });
 
     it('words every action item as a check, not an order', () => {

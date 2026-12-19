@@ -534,9 +534,17 @@ const behavioralAnalyticsController = {
         qualityGrades: qualityGrades ? ensureString(qualityGrades).split(',') : undefined
       };
 
+      // Win/loss streaks parse the query exactly like GET /trades/analytics,
+      // so the Risk Signals counts equal the dashboard ribbon and Momentum card.
+      const { parseTradeFilters, tradeFilterProfiles } = require('../utils/tradeFilters');
+      const streakFilters = {
+        ...parseTradeFilters(req.query, tradeFilterProfiles.analytics),
+        includeArchived: req.query.includeArchived === 'true' || req.query.includeArchived === '1'
+      };
+
       // Run Layer 1 (trade-derived signals) and Layer 2 (Pro behavioral pipeline) in parallel
       const derivedPromise = behavioralAnalyticsController
-        .computeDerivedRiskSignals(userId, filters)
+        .computeDerivedRiskSignals(userId, filters, { streakFilters })
         .catch(err => {
           console.warn('[BEHAVIORAL] derived signals failed:', err.message);
           return null;
@@ -694,7 +702,7 @@ const behavioralAnalyticsController = {
   // something useful to render when the user has trade history: if no
   // risk thresholds fire, we still emit at least one informational signal
   // about their current state so "all clear" actually means something.
-  async computeDerivedRiskSignals(userId, filters = {}) {
+  async computeDerivedRiskSignals(userId, filters = {}, { streakFilters = filters } = {}) {
     const db = require('../config/database');
     const TradeQueries = require('../services/tradeQueries');
     const signals = [];
@@ -711,9 +719,15 @@ const behavioralAnalyticsController = {
       ? `AND t.trade_date >= CURRENT_DATE - INTERVAL '180 days'`
       : '';
 
+    // Win/loss streaks come from the canonical calculation (signal 2 below);
+    // start it now so it runs alongside the context query.
+    const streaksPromise = TradeQueries.getStreaks(userId, streakFilters).catch(err => {
+      console.warn('[BEHAVIORAL] streaks failed:', err.message);
+      return null;
+    });
+
     // 180-day window so signals work for demo / sparse-recent-activity users.
-    // Streak detection only needs the tail of this; everything else uses the
-    // full window for stability.
+    // Everything below uses the full window for stability.
     const ctx = await db.query(`
       WITH closed AS (
         SELECT
@@ -756,15 +770,7 @@ const behavioralAnalyticsController = {
         (SELECT pnl FROM closed ORDER BY trade_date DESC, exit_time DESC NULLS LAST LIMIT 1) AS last_pnl,
         (SELECT json_agg(json_build_object('day', trade_date, 'pnl', day_pnl, 'count', day_trades)
                 ORDER BY trade_date)
-          FROM daily) AS daily_rows,
-        (SELECT json_agg(pnl ORDER BY rn) FROM (
-            SELECT pnl,
-                   ROW_NUMBER() OVER (ORDER BY exit_time DESC NULLS LAST,
-                                               trade_date DESC,
-                                               entry_time DESC NULLS LAST) AS rn
-            FROM closed
-          ) ordered
-          WHERE rn <= 100) AS recent_trade_pnls
+          FROM daily) AS daily_rows
     `, values);
     const row = ctx.rows[0] || {};
     const recentCount = parseInt(row.recent_count) || 0;
@@ -778,7 +784,6 @@ const behavioralAnalyticsController = {
     const avgNotional = parseFloat(row.avg_notional) || 0;
     const recentAvgNotional = parseFloat(row.recent_avg_notional) || 0;
     const daily = Array.isArray(row.daily_rows) ? row.daily_rows : [];
-    const recentTradePnls = Array.isArray(row.recent_trade_pnls) ? row.recent_trade_pnls : [];
     const r30Count = parseInt(row.r30_count) || 0;
     const r30Wins = parseInt(row.r30_wins) || 0;
     const r30Losses = parseInt(row.r30_losses) || 0;
@@ -808,17 +813,18 @@ const behavioralAnalyticsController = {
       console.warn('[BEHAVIORAL] revenge trade count failed:', err.message);
     }
 
-    // --- 2. Win/loss day streak.
-    let streak = 0;
-    let streakKind = null;
-    for (let i = daily.length - 1; i >= 0; i--) {
-      const p = parseFloat(daily[i].pnl) || 0;
-      const kind = p > 0 ? 'W' : p < 0 ? 'L' : 'B';
-      if (streakKind === null) streakKind = kind;
-      if (kind === streakKind && kind !== 'B') streak++;
-      else if (kind !== streakKind) break;
-    }
-    if (streakKind === 'W' && streak >= 4) {
+    // --- 2. Win/loss streaks, by day and by trade.
+    // Canonical counts (services/winLossStreaks.js) under the dashboard's
+    // filters, so these match the ribbon and Momentum card exactly: final exit
+    // day in the user's timezone, breakeven trades/days skipped, and no
+    // 180-day floor or trade cap. The two are independent - a single bad day
+    // can hide a long losing run inside it.
+    const streaks = await streaksPromise;
+    const dayRun = streaks?.byDay?.current || { type: null, length: 0 };
+    const tradeRun = streaks?.byTrade?.current || { type: null, length: 0 };
+
+    const streak = dayRun.length;
+    if (dayRun.type === 'win' && streak >= 4) {
       signals.push({
         key: 'hot_streak',
         label: 'Winning-day streak',
@@ -827,7 +833,7 @@ const behavioralAnalyticsController = {
         unit: 'winning days in a row',
         message: `${streak} winning days in a row. Check that your position size on the next entry matches your normal size.`
       });
-    } else if (streakKind === 'L' && streak >= 2) {
+    } else if (dayRun.type === 'loss' && streak >= 2) {
       signals.push({
         key: 'cold_streak',
         label: 'Losing-day streak',
@@ -838,21 +844,8 @@ const behavioralAnalyticsController = {
       });
     }
 
-    // --- 2b. Per-trade win/loss streak.
-    // Walks the most recent closed trades by exit_time. Independent of the
-    // daily streak above — a single bad day can hide a long losing run inside
-    // it (or a great day can mask a cold streak that ended on one big win).
-    let tradeStreak = 0;
-    let tradeStreakKind = null;
-    for (const p of recentTradePnls) {
-      const pnl = parseFloat(p);
-      if (!Number.isFinite(pnl)) continue;
-      const kind = pnl > 0 ? 'W' : pnl < 0 ? 'L' : 'B';
-      if (tradeStreakKind === null) tradeStreakKind = kind;
-      if (kind === tradeStreakKind && kind !== 'B') tradeStreak++;
-      else if (kind !== tradeStreakKind) break;
-    }
-    if (tradeStreakKind === 'W' && tradeStreak >= 5) {
+    const tradeStreak = tradeRun.length;
+    if (tradeRun.type === 'win' && tradeStreak >= 5) {
       signals.push({
         key: 'hot_trade_streak',
         label: 'Hot trade streak',
@@ -861,7 +854,7 @@ const behavioralAnalyticsController = {
         unit: 'winning trades in a row',
         message: `${tradeStreak} winning trades in a row. Check that the next entry follows your plan and your normal size.`
       });
-    } else if (tradeStreakKind === 'L' && tradeStreak >= 3) {
+    } else if (tradeRun.type === 'loss' && tradeStreak >= 3) {
       signals.push({
         key: 'cold_trade_streak',
         label: 'Cold trade streak',
@@ -995,8 +988,8 @@ const behavioralAnalyticsController = {
         await toDisplayAmount(userId, snapshotPnl);
       const pnlSign = snapshotAmount >= 0 ? '+' : '';
       const pnlLabel = `${pnlSign}${formatDisplayAmount(snapshotAmount, snapshotCurrency)}`;
-      const streakLabel = streakKind === 'W' && streak > 0 ? `, ${streak}W streak`
-        : streakKind === 'L' && streak > 0 ? `, ${streak}L streak`
+      const streakLabel = dayRun.type === 'win' && streak > 0 ? `, ${streak}W day streak`
+        : dayRun.type === 'loss' && streak > 0 ? `, ${streak}L day streak`
         : '';
       signals.push({
         key: 'recent_snapshot',

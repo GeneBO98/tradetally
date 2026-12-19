@@ -91,3 +91,48 @@ describe('HeroMetricsRibbon performance score', () => {
     expect(cell.attributes('disabled')).toBeDefined()
   })
 })
+
+describe('HeroMetricsRibbon streak', () => {
+  let pinia
+
+  beforeEach(() => {
+    // The daily P&L sparkline sizes itself with a ResizeObserver.
+    globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} }
+    pinia = createPinia()
+    setActivePinia(pinia)
+    localStorage.clear()
+  })
+
+  const run = (type, length) => ({ type, length, pnl: 0, startDate: null, endDate: null })
+  const mountWith = (streaks, dailyPnL = []) => mount(HeroMetricsRibbon, {
+    props: { analytics: { ...analytics(), dailyPnL, streaks } },
+    global: { plugins: [pinia] }
+  })
+
+  it('renders the server day streak instead of recounting daily P&L', () => {
+    // Daily P&L ends on two winning days, but the server (breakeven days
+    // skipped, exit-day bucketing) says the current run is 3 losing days.
+    const wrapper = mountWith(
+      { byDay: { current: run('loss', 3), longestWin: run('win', 6), longestLoss: run('loss', 4), recent: [] } },
+      [
+        { trade_date: '2026-12-01', daily_pnl: 100, trade_count: 1 },
+        { trade_date: '2026-12-02', daily_pnl: 50, trade_count: 1 }
+      ]
+    )
+    const cell = wrapper.get('[data-onboarding-metric="streak"]')
+    expect(cell.text()).toContain('3L')
+    expect(cell.text()).toContain('loss days')
+    expect(cell.text()).toContain('best 6W')
+  })
+
+  it('shows a winning run and a dash when there is no current run', () => {
+    let cell = mountWith({ byDay: { current: run('win', 1), longestWin: run('win', 2), longestLoss: run('loss', 0) } })
+      .get('[data-onboarding-metric="streak"]')
+    expect(cell.text()).toContain('1W')
+    expect(cell.text()).toContain('win day')
+
+    cell = mountWith(undefined).get('[data-onboarding-metric="streak"]')
+    expect(cell.text()).toContain('—')
+    expect(cell.text()).not.toContain('best')
+  })
+})

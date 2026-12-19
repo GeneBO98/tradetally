@@ -81,7 +81,7 @@ const metrics = computed(() => [
     : 'What your closed trades earned or lost after recorded trading costs. Use it to see whether your wins covered your losses and costs.' },
   { id: 'win-rate', label: 'Win Rate', body: 'The share of closed trades counted as wins, with break-even trades included in the total. Read it alongside Profit Factor: winning often does not guarantee a profit.' },
   { id: 'profit-factor', label: 'Profit Factor', body: 'Total gains divided by total losses. Above 1 means gains outweighed losses. With no losses to compare, the ratio is not meaningful.' },
-  { id: 'streak', label: 'Streak', body: 'Consecutive winning or losing days. Use it to spot sessions worth reviewing, not to predict what happens next.' },
+  { id: 'streak', label: 'Streak', body: 'Consecutive winning or losing days. Breakeven days are skipped. Use it to spot sessions worth reviewing, not to predict what happens next.' },
   { id: 'score', label: 'Performance Score', body: 'Combines profitability, risk, and consistency. Open Score to see its six inputs once enough trades have closed; use the weakest input to pick what to review.' }
 ])
 const steps = computed(() => level.value === 'intermediate'

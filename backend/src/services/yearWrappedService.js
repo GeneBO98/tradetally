@@ -1018,7 +1018,7 @@ class YearWrappedService {
       WHERE user_id = $1
         AND EXTRACT(YEAR FROM trade_date) = $2
         AND ${closedTradeSql}
-      ORDER BY COALESCE(exit_time, trade_date::timestamp) ASC, id ASC
+      ORDER BY COALESCE(exit_time, entry_time) ASC NULLS LAST, trade_date ASC, id ASC
     `, [userId, year]);
 
     const { longestWinStreak, longestLossStreak } = this.calculateTradeStreaks(tradeStreaksResult.rows);
@@ -1175,43 +1175,23 @@ class YearWrappedService {
   }
 
   /**
-   * Calculate consecutive win and loss streaks from trades.
+   * Longest win and loss runs from trades in exit-time order, using the
+   * shared streak walker (breakeven trades neither extend nor end a run).
    * Respects trade.outcome ('win' | 'loss' | 'breakeven') when provided,
    * falling back to raw pnl sign for legacy callers.
    */
   static calculateTradeStreaks(trades) {
-    if (trades.length === 0) {
-      return { longestWinStreak: 0, longestLossStreak: 0 };
-    }
-
-    let longestWinStreak = 0;
-    let longestLossStreak = 0;
-    let currentWinStreak = 0;
-    let currentLossStreak = 0;
-
-    for (const trade of trades) {
+    const { walkRuns } = require('./winLossStreaks');
+    const items = (trades || []).map(trade => {
       let outcome = trade.outcome;
+      const pnl = parseFloat(trade.pnl);
       if (!outcome) {
-        const pnl = parseFloat(trade.pnl);
         outcome = pnl > 0 ? 'win' : pnl < 0 ? 'loss' : 'breakeven';
       }
-
-      if (outcome === 'win') {
-        currentWinStreak++;
-        longestLossStreak = Math.max(longestLossStreak, currentLossStreak);
-        currentLossStreak = 0;
-      } else if (outcome === 'loss') {
-        currentLossStreak++;
-        longestWinStreak = Math.max(longestWinStreak, currentWinStreak);
-        currentWinStreak = 0;
-      }
-      // Breakeven trades do not break either streak
-    }
-
-    longestWinStreak = Math.max(longestWinStreak, currentWinStreak);
-    longestLossStreak = Math.max(longestLossStreak, currentLossStreak);
-
-    return { longestWinStreak, longestLossStreak };
+      return { outcome, pnl: Number.isFinite(pnl) ? pnl : 0, date: null };
+    });
+    const { longestWin, longestLoss } = walkRuns(items);
+    return { longestWinStreak: longestWin.length, longestLossStreak: longestLoss.length };
   }
 
   /**

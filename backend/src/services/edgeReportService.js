@@ -220,27 +220,12 @@ class EdgeReportService {
     };
   }
 
-  // Longest run of consecutive losing trades within the week.
-  static computeLossStreak(recentTradePnls) {
-    let longest = 0;
-    let current = 0;
-    let currentLoss = 0;
-    let longestLoss = 0;
-    for (const row of recentTradePnls || []) {
-      const pnl = parseFloat(row.pnl);
-      if (Number.isFinite(pnl) && pnl < 0) {
-        current++;
-        currentLoss += pnl;
-        if (current > longest) {
-          longest = current;
-          longestLoss = currentLoss;
-        }
-      } else {
-        current = 0;
-        currentLoss = 0;
-      }
-    }
-    return { length: longest, total_pnl: round2(longestLoss) };
+  // Longest run of consecutive losing trades within the week, read from the
+  // canonical streaks on the analytics payload (breakeven trades are skipped,
+  // not run-breaking - same rule as the dashboard).
+  static computeLossStreak(streaks) {
+    const run = streaks?.byTrade?.longestLoss;
+    return { length: run?.length || 0, total_pnl: round2(Number(run?.pnl) || 0) };
   }
 
   // Worst pattern of the week, picked deterministically by dollar impact.
@@ -394,7 +379,7 @@ class EdgeReportService {
     }
 
     const dimensions = await this.getDimensionStats(userId, periodStart, periodEnd, { excludeSample });
-    const lossStreak = this.computeLossStreak(current.recentTradePnls);
+    const lossStreak = this.computeLossStreak(current.streaks);
     const edge = this.pickEdge(dimensions);
     const leak = this.pickLeak(dimensions, week, lossStreak);
     const actionItem = this.deriveActionItem(leak, week);

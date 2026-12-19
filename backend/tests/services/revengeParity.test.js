@@ -7,7 +7,9 @@ jest.mock('../../src/services/tierService', () => ({ hasFeatureAccess: jest.fn(a
 jest.mock('../../src/services/behavioralAnalysisPositionService', () => ({ getCompletedPositions: jest.fn() }));
 jest.mock('../../src/utils/symbolCategories', () => ({ categorizeNewSymbols: jest.fn(() => Promise.resolve()) }));
 jest.mock('../../src/services/tradeQueries', () => ({
-  _buildWhereClause: jest.fn(async () => ({ whereClause: 'WHERE t.user_id = $1', values: ['user-1'], needsSectorOuterJoin: false }))
+  _buildWhereClause: jest.fn(async () => ({ whereClause: 'WHERE t.user_id = $1', values: ['user-1'], needsSectorOuterJoin: false })),
+  // Streaks are not under test here; Risk Signals runs them alongside revenge.
+  getStreaks: jest.fn(async () => null)
 }));
 jest.mock('../../src/utils/timezone', () => ({
   getUserTimezone: jest.fn(async () => 'UTC'),

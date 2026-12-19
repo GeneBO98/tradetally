@@ -781,9 +781,7 @@ const analyticsController = {
             COALESCE(AVG(EXTRACT(EPOCH FROM (exit_time - entry_time)) / 60.0)
               FILTER (WHERE ${be.isNot} AND pnl < 0 AND entry_time IS NOT NULL AND exit_time IS NOT NULL), 0)::numeric as avg_hold_loss_minutes,
             COALESCE(AVG(EXTRACT(EPOCH FROM (exit_time - entry_time)) / 60.0)
-              FILTER (WHERE ${be.is} AND entry_time IS NOT NULL AND exit_time IS NOT NULL), 0)::numeric as avg_hold_scratch_minutes,
-            -- Ordered W/L/B sequence for trade-based consecutive win/loss streaks
-            array_agg(CASE WHEN ${be.is} THEN 'B' WHEN pnl > 0 THEN 'W' WHEN pnl < 0 THEN 'L' ELSE 'B' END ORDER BY trade_date, entry_time) as result_array
+              FILTER (WHERE ${be.is} AND entry_time IS NOT NULL AND exit_time IS NOT NULL), 0)::numeric as avg_hold_scratch_minutes
           FROM completed_trades
         `;
 
@@ -808,32 +806,6 @@ const analyticsController = {
               AND exit_price IS NOT NULL
             GROUP BY trade_date
             ORDER BY trade_date
-          ),
-          tagged AS (
-            SELECT
-              trade_date,
-              day_pnl,
-              day_trades,
-              CASE WHEN day_pnl > 0 THEN 'W'
-                   WHEN day_pnl < 0 THEN 'L'
-                   ELSE 'B' END AS result
-            FROM daily
-          ),
-          grouped AS (
-            SELECT
-              trade_date,
-              result,
-              ROW_NUMBER() OVER (ORDER BY trade_date)
-                - ROW_NUMBER() OVER (PARTITION BY result ORDER BY trade_date) AS grp
-            FROM tagged
-          ),
-          runs AS (
-            SELECT
-              result,
-              COUNT(*)::integer AS run_length,
-              MAX(trade_date) AS run_end
-            FROM grouped
-            GROUP BY result, grp
           )
           SELECT
             (SELECT COUNT(*) FROM daily)::integer AS trading_days,
@@ -841,12 +813,7 @@ const analyticsController = {
             (SELECT COALESCE(day_trades, 0)::integer FROM daily
               WHERE trade_date = CURRENT_DATE) AS today_trade_count,
             (SELECT COALESCE(day_pnl, 0)::numeric FROM daily
-              WHERE trade_date = CURRENT_DATE) AS today_pnl,
-            (SELECT result FROM tagged ORDER BY trade_date DESC LIMIT 1) AS last_day_result,
-            (SELECT run_length FROM runs
-              ORDER BY run_end DESC LIMIT 1) AS current_run_length,
-            (SELECT COALESCE(MAX(run_length), 0)::integer FROM runs WHERE result = 'W') AS best_win_streak,
-            (SELECT COALESCE(MAX(run_length), 0)::integer FROM runs WHERE result = 'L') AS worst_loss_streak
+              WHERE trade_date = CURRENT_DATE) AS today_pnl
         `;
 
         // Run the main overview query first so empty accounts or DB failures
@@ -869,14 +836,14 @@ const analyticsController = {
           };
         }
 
-        // Run the 3 independent secondary queries (K-Ratio equity snapshots,
-        // MAE/MFE, and daily streaks) in parallel instead of sequentially.
+        // Run the independent secondary queries (K-Ratio equity snapshots,
+        // MAE/MFE, daily counts, and win/loss streaks) in parallel.
         const maeTimeout = new Promise((_, reject) =>
           setTimeout(() => reject(new Error('MAE/MFE calculation timeout')), 5000)
         );
         // The Dashboard computation (loadDashboardAnalytics) supplies the
         // headline numbers; see applyDashboardHeadline.
-        const [dashboard, equityOutcome, maeOutcome, streakOutcome] = await Promise.all([
+        const [dashboard, equityOutcome, maeOutcome, streakOutcome, winLossStreaks] = await Promise.all([
           loadDashboardAnalytics(req.user.id, req.query),
           db.query(equityQuery, [req.user.id]).catch((error) => {
             console.error('K-Ratio calculation error:', error);
@@ -891,6 +858,15 @@ const analyticsController = {
           }),
           db.query(streakQuery, params).catch((streakErr) => {
             console.error('[STREAK] calculation error:', streakErr);
+            return null;
+          }),
+          // Canonical win/loss streaks (services/winLossStreaks.js), shared
+          // with the dashboard so the numbers agree everywhere.
+          TradeQueries.getStreaks(req.user.id, normalizedFiltersForCache, {
+            breakevenConfig,
+            groupByPosition
+          }).catch((streakErr) => {
+            console.error('[STREAK] win/loss streak error:', streakErr);
             return null;
           })
         ]);
@@ -927,18 +903,10 @@ const analyticsController = {
         // computation. SQN, Kelly and the daily averages below derive from them.
         applyDashboardHeadline(overview, dashboard.summary);
 
-        // Trade-based max consecutive wins/losses (a scratch/breakeven breaks a run)
-        {
-          const seq = Array.isArray(overview.result_array) ? overview.result_array : [];
-          let maxW = 0, maxL = 0, curW = 0, curL = 0;
-          for (const r of seq) {
-            if (r === 'W') { curW += 1; curL = 0; if (curW > maxW) maxW = curW; }
-            else if (r === 'L') { curL += 1; curW = 0; if (curL > maxL) maxL = curL; }
-            else { curW = 0; curL = 0; }
-          }
-          overview.max_consecutive_wins = maxW;
-          overview.max_consecutive_losses = maxL;
-        }
+        // Max consecutive wins/losses: canonical by-trade runs (breakeven
+        // trades are skipped - they neither extend nor end a run).
+        overview.max_consecutive_wins = winLossStreaks?.byTrade?.longestWin?.length || 0;
+        overview.max_consecutive_losses = winLossStreaks?.byTrade?.longestLoss?.length || 0;
 
         // Win rate (with and without breakevens) and profit factor were set by
         // applyDashboardHeadline above.
@@ -1020,28 +988,25 @@ const analyticsController = {
         // Streak & momentum metrics (computed in parallel above)
         if (streakOutcome) {
           const streak = streakOutcome.rows[0] || {};
-          const lastResult = streak.last_day_result;
-          const runLen = parseInt(streak.current_run_length) || 0;
 
           overview.trading_days = parseInt(streak.trading_days) || 0;
           overview.avg_daily_trades = parseFloat(streak.avg_daily_trades) || 0;
           overview.today_trade_count = parseInt(streak.today_trade_count) || 0;
           overview.today_pnl = parseFloat(streak.today_pnl) || 0;
-          // Positive = winning streak, negative = losing streak, 0 = no streak / breakeven
-          overview.current_streak = lastResult === 'W' ? runLen
-            : lastResult === 'L' ? -runLen
-            : 0;
-          overview.best_win_streak = parseInt(streak.best_win_streak) || 0;
-          overview.worst_loss_streak = parseInt(streak.worst_loss_streak) || 0;
         } else {
           overview.trading_days = 0;
           overview.avg_daily_trades = 0;
           overview.today_trade_count = 0;
           overview.today_pnl = 0;
-          overview.current_streak = 0;
-          overview.best_win_streak = 0;
-          overview.worst_loss_streak = 0;
         }
+        // Day streaks: canonical by-day runs. Positive = winning streak,
+        // negative = losing streak, 0 = none.
+        const dayRun = winLossStreaks?.byDay?.current;
+        overview.current_streak = dayRun?.type === 'win' ? dayRun.length
+          : dayRun?.type === 'loss' ? -dayRun.length
+          : 0;
+        overview.best_win_streak = winLossStreaks?.byDay?.longestWin?.length || 0;
+        overview.worst_loss_streak = winLossStreaks?.byDay?.longestLoss?.length || 0;
 
         // Daily averages use the Dashboard's trading days: days with realized
         // P&L in the user's timezone, matching the headline total.
@@ -1056,7 +1021,6 @@ const analyticsController = {
         // Clean up temporary fields
         delete overview.pnl_array;
         delete overview.pnl_stddev;
-        delete overview.result_array;
         delete overview.total_gross_wins;
         delete overview.total_gross_losses;
 
@@ -3891,7 +3855,7 @@ const analyticsController = {
         key: `streak:loss:${streak.length}`,
         priority: 50,
         headline: `${streak.length} losses in a row`,
-        body: `Your last ${streak.length} trades lost ${streak.total_pnl_usd !== null ? money(streak.total_pnl_usd) : 'money'} combined${behavior.revenge ? `. TradeTally has flagged ${behavior.revenge.trades ?? behavior.revenge.events} revenge trade${(behavior.revenge.trades ?? behavior.revenge.events) === 1 ? '' : 's'} in the last ${behavior.window_days} days` : ''}. Review these trades against your plan before the next entry.`,
+        body: `Your last ${streak.length} trades, not counting breakeven trades, lost ${streak.total_pnl_usd !== null ? money(streak.total_pnl_usd) : 'money'} combined${behavior.revenge ? `. TradeTally has flagged ${behavior.revenge.trades ?? behavior.revenge.events} revenge trade${(behavior.revenge.trades ?? behavior.revenge.events) === 1 ? '' : 's'} in the last ${behavior.window_days} days` : ''}. Review these trades against your plan before the next entry.`,
         source: 'computed',
         action_label: 'Review recent trades',
         action_url: '/trades'
