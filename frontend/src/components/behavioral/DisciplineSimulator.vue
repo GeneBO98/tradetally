@@ -411,19 +411,17 @@
 
                 <div class="border-t border-gray-200 pt-4 dark:border-gray-700">
                   <h4 class="heading-sub">Journal note balance</h4>
-                  <div class="mt-2 grid grid-cols-2 gap-3">
-                    <div class="rounded-lg bg-gray-50 px-3 py-2 dark:bg-gray-900/50">
-                      <p class="text-xs text-gray-500 dark:text-gray-400">Trades with notes ({{ notes.noted_trades }})</p>
-                      <p class="mt-0.5 font-semibold">{{ rate(notes.noted_win_rate, notes.noted_trades) }} win rate</p>
-                    </div>
-                    <div class="rounded-lg bg-gray-50 px-3 py-2 dark:bg-gray-900/50">
-                      <p class="text-xs text-gray-500 dark:text-gray-400">Trades without notes ({{ notes.unnoted_trades }})</p>
-                      <p class="mt-0.5 font-semibold">{{ rate(notes.unnoted_win_rate, notes.unnoted_trades) }} win rate</p>
+                  <p class="text-data-secondary mt-1">
+                    {{ notes.noted_trades }} of {{ notes.noted_trades + notes.unnoted_trades }} trades have a note
+                  </p>
+                  <div v-if="notes.winning_trades != null" class="mt-2 grid grid-cols-2 gap-3">
+                    <div v-for="side in noteSides" :key="side.label" class="rounded-lg bg-gray-50 px-3 py-2 dark:bg-gray-900/50">
+                      <p class="text-xs text-gray-500 dark:text-gray-400">{{ side.label }}</p>
+                      <p class="mt-0.5 font-semibold">{{ rate(side.pct, side.total) }}</p>
+                      <p class="text-data-secondary">{{ side.noted }} of {{ side.total }}</p>
                     </div>
                   </div>
-                  <p v-if="notes.loss_note_bias" class="callout-info mt-3">
-                    You mostly write notes after losses — try journaling your top winning setups too so you know exactly what to repeat.
-                  </p>
+                  <p v-if="noteFinding" class="callout-info mt-3">{{ noteFinding }}</p>
                 </div>
               </div>
             </article>
@@ -495,7 +493,7 @@ import { useAnalytics } from '@/composables/useAnalytics'
 import { useCurrencyFormatter } from '@/composables/useCurrencyFormatter'
 import { resolveMonthlyFilterParams } from '@/utils/datePresets'
 import api from '@/services/api'
-import { diagnosticCards, profileLabel } from './disciplineDiagnostics'
+import { diagnosticCards, profileLabel, worded } from './disciplineDiagnostics'
 
 const props = defineProps({ filters: { type: Object, default: () => ({}) } })
 const { track } = useAnalytics()
@@ -962,14 +960,19 @@ const streaks = computed(() => Object.entries({
   after_two_plus_losses: 'After 2+ losses in a row'
 }).map(([key, label]) => ({ label, stats: diagnostics.value.tilt_spiral[key] })))
 
+// The header line names the losing-streak comparison only as far as the
+// backend's evidence grade supports it.
 const tiltSummary = computed(() => {
   const t = diagnostics.value.tilt_spiral
-  if (!t.after_two_plus_losses.trades) {
+  const streak = t.after_two_plus_losses
+  if (!streak.trades) {
     return 'You have no trades entered after 2+ consecutive losses in this period.'
   }
-  const refBucket = t.after_win.trades >= 3 ? t.after_win : t.fresh_day
-  const refName = t.after_win.trades >= 3 ? 'after a win' : 'on your first trade'
-  return `${t.after_two_plus_losses.win_rate}% win rate after 2+ losses vs. ${refBucket.win_rate}% ${refName}.`
+  const reference = t.comparison?.reference === 'after_win' ? 'after_win' : 'fresh_day'
+  const afterWin = reference === 'after_win'
+  const trades = `${streak.trades} ${streak.trades === 1 ? 'trade' : 'trades'}`
+  return worded(t.comparison?.evidence, `${streak.win_rate}% win rate after 2+ losses (${trades}) vs. ${t[reference].win_rate}% ${afterWin ? 'after a win' : 'on your first trade of the day'}.`) ||
+    `${trades} entered after 2+ losses: no clear difference in win rate from ${afterWin ? 'trades after a win' : 'your first trades of the day'}.`
 })
 
 const reentry = computed(() => diagnostics.value.post_loss_reentry)
@@ -979,21 +982,12 @@ const reentryRows = computed(() => [
 ])
 
 const reentrySummary = computed(() => {
-  const { same_symbol: same, different_symbol: switched } = reentry.value
-  if (same.trades < 3 || switched.trades < 3) {
-    return 'Not enough trades to compare yet — each group needs at least 3 post-loss trades.'
-  }
-
-  // Rates arrive in tenths of a percentage point. Keep exact five-point gaps at the threshold.
-  const winRateGap = Math.round((switched.win_rate - same.win_rate) * 10) / 10
-  if (same.avg_pnl < switched.avg_pnl && (same.avg_pnl < 0 || winRateGap >= 5)) {
-    return 'Watch for revenge trading: going back into the same ticker after a loss did worse than switching.'
-  }
-  if (same.avg_pnl >= 0 && same.avg_pnl >= switched.avg_pnl) {
-    return 'You stayed composed: same-ticker re-entries after a loss did at least as well as switching.'
-  }
-  // Mixed results (for example, both lose but same-ticker loses less): the table speaks for itself.
-  return ''
+  const { same_symbol: same, different_symbol: switched, evidence } = reentry.value
+  if (!same.trades || !switched.trades) return ''
+  const gap = same.avg_pnl < switched.avg_pnl ? 'below' : 'above'
+  const trades = n => `${n} ${n === 1 ? 'trade' : 'trades'}`
+  return worded(evidence, `Same-ticker re-entries after a loss averaged ${signed(same.avg_pnl)} across ${trades(same.trades)}, ${gap} ${signed(switched.avg_pnl)} when you switched tickers (${trades(switched.trades)}).`) ||
+    'No clear difference between the two groups so far.'
 })
 
 const focus = computed(() => diagnostics.value.ticker_focus)
@@ -1008,6 +1002,20 @@ const riskTone = computed(() => riskRatio.value == null ? '' : riskRatio.value <
   : riskRatio.value <= 1.5 ? 'text-yellow-700 dark:text-yellow-400' : loss)
 
 const notes = computed(() => diagnostics.value.journaling_balance)
+const noteSides = computed(() => [
+  { label: 'Winning trades with a note', noted: notes.value.winners_noted, total: notes.value.winning_trades, pct: notes.value.winners_noted_pct },
+  { label: 'Losing trades with a note', noted: notes.value.losers_noted, total: notes.value.losing_trades, pct: notes.value.losers_noted_pct }
+])
+// Compares how often a loser gets a note with how often a winner does.
+const noteFinding = computed(() => {
+  const { winners_noted_pct: winners, losers_noted_pct: losers, note_gap_evidence: evidence } = notes.value
+  const more = losers > winners
+  const gap = `${more ? losers : winners}% vs. ${more ? winners : losers}%`
+  const plain = more
+    ? `Your losing trades get a note more often than your winning ones (${gap}). Notes on winners show what to repeat.`
+    : `Your winning trades get a note more often than your losing ones (${gap}). Notes on losers show what to change.`
+  return worded(evidence, plain)
+})
 const green = computed(() => diagnostics.value.green_to_red)
 const funnel = computed(() => [
   { label: 'Reached any unrealized profit', count: green.value.went_green_count, pct: green.value.went_green_pct },

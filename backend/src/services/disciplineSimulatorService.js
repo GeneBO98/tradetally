@@ -3,6 +3,7 @@ const TradeQueries = require('./tradeQueries');
 const { getFuturesPointValue, resolveFuturesRoot } = require('../utils/futuresUtils');
 const { fxUsd } = require('../utils/tradeFx');
 const { getDateInTimezone, getUserTimezone } = require('../utils/timezone');
+const { MIN_GROUP, compareRates, compareMeans, meanVsZero, majority, compareRanks } = require('./insightEvidence');
 
 const MIN_TRADES = 5;
 const STOP_SWEEP_MULTIPLIERS = [1.5, 2, 2.5, 3, 4, 5, 6, 8, 10];
@@ -180,12 +181,13 @@ function prepare(trades, userTimezone) {
 }
 
 function stats() {
-  return { trades: 0, wins: 0, losses: 0, grossWin: 0, grossLoss: 0, net: 0 };
+  return { trades: 0, wins: 0, losses: 0, grossWin: 0, grossLoss: 0, net: 0, sq: 0 };
 }
 
 function record(s, pnl) {
   s.trades++;
   s.net += pnl;
+  s.sq += pnl * pnl;
   if (pnl > 0) {
     s.wins++;
     s.grossWin += pnl;
@@ -334,15 +336,28 @@ const expirationBands = [
   [31, 'dte_8_30', '8–30 DTE'], [Infinity, 'dte_31_plus', '31+ DTE']
 ];
 
+// The P&L sample the evidence grader needs from a stats() total.
+const sample = s => ({ n: s.trades, sum: s.net, sq: s.sq });
+const without = (all, s) => ({ n: all.trades - s.trades, sum: all.net - s.net, sq: all.sq - s.sq });
+
 function groupedStats(bands) {
   const groups = bands.map(([end, key, label]) => ({ end, key, label, totals: stats() }));
+  const all = stats();
   return {
     add(value, pnl) {
       record(groups.find(group => value < group.end).totals, pnl);
+      record(all, pnl);
     },
+    groups() {
+      return groups.filter(group => group.totals.trades);
+    },
+    // Each row is graded against every other trade in the table. A table always
+    // has a best and a worst row, so the grade says whether that row stands out.
     rows() {
-      return groups.filter(group => group.totals.trades)
-        .map(({ key, label, totals }) => ({ key, label, ...bucket(totals) }));
+      return this.groups().map(({ key, label, totals }) => {
+        const { strength, direction } = compareMeans(sample(totals), without(all, totals), 'picked');
+        return { key, label, ...bucket(totals), evidence: strength, vs_rest: direction };
+      });
     }
   };
 }
@@ -353,23 +368,30 @@ function buckets(groups) {
 
 // The currency converter walks each path, so highlights must own their money fields.
 function sessionWindows(timezone, windows) {
-  const eligible = windows.filter(row => row.trades >= 3).sort((a, b) => a.total_pnl - b.total_pnl);
-  const best = eligible.at(-1), worst = eligible[0];
+  const stands = (direction, sign) => windows
+    .filter(row => row.evidence !== 'none' && row.vs_rest === direction && row.total_pnl * sign > 0)
+    .sort((a, b) => (b.total_pnl - a.total_pnl) * sign)[0];
+  const best = stands('higher', 1), worst = stands('lower', -1);
   return {
     timezone, windows,
-    best_window: best?.total_pnl > 0 ? { ...best } : null,
-    worst_window: worst?.total_pnl < 0 ? { ...worst } : null
+    best_window: best ? { ...best } : null,
+    worst_window: worst ? { ...worst } : null
   };
 }
 
-function tradeFatigue(buckets) {
-  let earlierNet = 0, earlierTrades = 0;
-  for (const row of buckets) {
-    if (row.key !== 'trades_1_2' && row.trades >= 3 && row.avg_pnl < 0 && row.avg_pnl < earlierNet / earlierTrades) {
-      return { buckets, cliff_bucket: { ...row } };
+// The cliff is the first later group that loses money and is clearly below
+// everything entered before it.
+function tradeFatigue(fatigue) {
+  const buckets = fatigue.rows();
+  const earlier = stats();
+  for (const { key, totals } of fatigue.groups()) {
+    if (earlier.trades && totals.net < 0) {
+      const { strength, direction } = compareMeans(sample(totals), sample(earlier), 'picked');
+      if (strength !== 'none' && direction === 'lower') {
+        return { buckets, cliff_bucket: { ...buckets.find(row => row.key === key), evidence: strength } };
+      }
     }
-    earlierNet += row.total_pnl;
-    earlierTrades += row.trades;
+    for (const field of ['trades', 'net', 'sq']) earlier[field] += totals[field];
   }
   return { buckets, cliff_bucket: null };
 }
@@ -399,9 +421,11 @@ function optionStats(profile, timezone) {
       }
     },
     result() {
+      const overnight = compareMeans(sample(hold.overnight), sample(hold.intraday));
       return {
         available, by_direction: available ? buckets(direction) : null,
-        by_dte: dte.rows(), by_hold: available ? buckets(hold) : null
+        by_dte: dte.rows(), by_hold: available ? buckets(hold) : null,
+        overnight_evidence: overnight.direction === 'lower' ? overnight.strength : 'none'
       };
     }
   };
@@ -409,12 +433,16 @@ function optionStats(profile, timezone) {
 
 function holdStats(profile) {
   const winners = [], losers = [], captures = [];
-  let postExit = 0, runners = 0;
+  let postExit = 0, runners = 0, gaveBackHalf = 0;
   return {
     add({ pnl, hold, validMfe, validPostExitMfe }) {
       if (hold > 0 && pnl !== 0) (pnl > 0 ? winners : losers).push(hold);
       if (pnl <= 0 || validMfe === null) return;
-      if (validMfe > 0) captures.push(Math.min(100, pnl / validMfe * 100));
+      if (validMfe > 0) {
+        const kept = Math.min(100, pnl / validMfe * 100);
+        captures.push(kept);
+        if (kept < 50) gaveBackHalf++;
+      }
       if (validPostExitMfe !== null) {
         // The extended window starts at entry, so subtract the high already reached.
         const postExitExtension = Math.max(0, validPostExitMfe - Math.max(validMfe, pnl));
@@ -425,7 +453,15 @@ function holdStats(profile) {
     result() {
       const available = winners.length >= 3 && losers.length >= 3;
       const win = medianOf(winners), loss = medianOf(losers);
+      const longer = compareRanks(losers, winners);
+      const gaveBack = majority(gaveBackHalf, captures.length);
+      const ran = majority(runners, postExit);
       return {
+        // Each grade covers one sentence: losers held longer than winners, most
+        // winners gave back over half their peak, most winners kept running.
+        hold_evidence: longer.direction === 'higher' ? longer.strength : 'none',
+        capture_evidence: gaveBack.direction === 'higher' ? gaveBack.strength : 'none',
+        runner_evidence: ran.direction === 'higher' ? ran.strength : 'none',
         available, median_win_minutes: win ? round1(win) : null, median_loss_minutes: loss ? round1(loss) : null,
         loss_to_win_ratio: available ? ratio(loss, win) : null, is_option_seller: profile.is_option_seller,
         mfe_capture_winners: captures.length,
@@ -517,17 +553,32 @@ function diagnostics({ days, symbols, median, medianWin, timezone, profile }) {
   const total = noted.trades + unnoted.trades;
   const notedRate = percent(noted.wins, noted.trades);
   const unnotedRate = percent(unnoted.wins, unnoted.trades);
+  const winners = noted.wins + unnoted.wins, losers = noted.losses + unnoted.losses;
+  const tiltReference = tilt.after_win.trades >= MIN_GROUP.weak ? 'after_win' : 'fresh_day';
   return {
-    big_win_giveback: { big_win_threshold: medianWin ? round(2 * medianWin) : null, ...buckets(giveback) },
-    post_loss_sizing: buckets(sizing),
+    big_win_giveback: {
+      big_win_threshold: medianWin ? round(2 * medianWin) : null, ...buckets(giveback),
+      big_win_evidence: compareMeans(sample(giveback.after_big_win), sample(giveback.after_normal_win)).strength,
+      start_evidence: compareMeans(sample(giveback.after_green_start), sample(giveback.after_red_start)).strength
+    },
+    post_loss_sizing: { ...buckets(sizing), sized_up_evidence: meanVsZero(sample(sizing.sized_up)).strength },
     session_windows: { ...sessionWindows(timezone, windows.rows()), has_tied_entries: hasTiedEntries },
-    trade_fatigue: tradeFatigue(fatigue.rows()),
+    trade_fatigue: tradeFatigue(fatigue),
     hold_asymmetry: holds.result(),
     options_breakdown: options.result(),
-    tilt_spiral: buckets(tilt),
+    tilt_spiral: {
+      ...buckets(tilt),
+      // Win rate after 2+ losses against the calmer reference state.
+      comparison: {
+        reference: tiltReference,
+        evidence: compareRates(tilt.after_two_plus_losses.wins, tilt.after_two_plus_losses.trades,
+          tilt[tiltReference].wins, tilt[tiltReference].trades).strength
+      }
+    },
     post_loss_reentry: {
       same_symbol: bucket(postLossSameSymbol),
-      different_symbol: bucket(postLossDiffSymbol)
+      different_symbol: bucket(postLossDiffSymbol),
+      evidence: compareMeans(sample(postLossSameSymbol), sample(postLossDiffSymbol)).strength
     },
     ticker_focus: {
       unique_symbols: symbols.size,
@@ -552,7 +603,11 @@ function diagnostics({ days, symbols, median, medianWin, timezone, profile }) {
     journaling_balance: {
       noted_trades: noted.trades, noted_win_rate: notedRate, noted_pnl: round(noted.net),
       unnoted_trades: unnoted.trades, unnoted_win_rate: unnotedRate, unnoted_pnl: round(unnoted.net),
-      loss_note_bias: noted.trades >= 5 && unnoted.trades >= 5 && unnotedRate - notedRate >= 10
+      // How often a winner gets a note against how often a loser does. This is
+      // what "journaling balance" means; the win rates above cannot show it.
+      winning_trades: winners, winners_noted: noted.wins, winners_noted_pct: percent(noted.wins, winners),
+      losing_trades: losers, losers_noted: noted.losses, losers_noted_pct: percent(noted.losses, losers),
+      note_gap_evidence: compareRates(noted.losses, losers, noted.wins, winners).strength
     }
   };
 }

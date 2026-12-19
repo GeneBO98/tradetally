@@ -167,7 +167,8 @@ test('GET discipline-simulator requires Pro and converts only monetary fields at
     expect(body.data.diagnostics.big_win_giveback.big_win_threshold).toBe(70);
     expect(body.data.diagnostics.post_loss_reentry).toEqual({
       same_symbol: { trades: 3, win_rate: 33.3, avg_pnl: 26.67 / 2, total_pnl: 40 },
-      different_symbol: { trades: 1, win_rate: 100, avg_pnl: 20, total_pnl: 20 }
+      different_symbol: { trades: 1, win_rate: 100, avg_pnl: 20, total_pnl: 20 },
+      evidence: 'none'
     });
     const money = new Set([
       'actual_pnl', 'simulated_pnl', 'delta_pnl', 'daily_pnl', 'cumulative_pnl', 'actual_avg_win', 'actual_avg_loss',
@@ -225,14 +226,30 @@ test('GET discipline-simulator requires Pro and converts only monetary fields at
       mfe_capture_winners: 0, median_mfe_capture_pct: null, post_exit_winners: 0,
       ran_2x_after_exit_count: 0, ran_2x_after_exit_pct: 0
     });
-    const { windows, best_window, worst_window } = diagnostics.session_windows;
+    // Six trades are too few to name a best window, a worst window or a cliff.
+    expect(diagnostics.session_windows).toMatchObject({ best_window: null, worst_window: null });
+    expect(diagnostics.trade_fatigue.cliff_bucket).toBeNull();
+
+    // Thirty sessions of two morning wins and an afternoon loss: the highlights
+    // are copies of their rows, so each must be converted on its own path.
+    const sessions = Array.from({ length: 90 }, (_, i) => {
+      const day = Math.floor(i / 3), late = i % 3 === 2;
+      const entry = Date.UTC(2026, 0, 1 + day, late ? 14 : 10, (i % 3) * 20);
+      return {
+        ...trades[0], pnl: (late ? -40 : 20) + (day % 3 - 1) * 4, mae: null, mfe: null,
+        trade_date: new Date(entry).toISOString().slice(0, 10), entry_time: new Date(entry), exit_time: new Date(entry + 600000)
+      };
+    });
+    run.mockResolvedValueOnce(service.simulateTrades(sessions, options));
+    const graded = (await request(app).get(path).set('tier', 'pro').query(options).expect(200)).body.data.diagnostics;
+    const { windows, best_window, worst_window } = graded.session_windows;
     expect(best_window).toEqual(windows[0]);
-    expect(best_window).toMatchObject({ trades: 3, total_pnl: 30, avg_pnl: 10, win_rate: 100 });
+    expect(best_window).toMatchObject({ trades: 60, total_pnl: 600, avg_pnl: 10, win_rate: 100, evidence: 'strong' });
     expect(worst_window).toEqual(windows[1]);
-    expect(worst_window).toMatchObject({ trades: 3, total_pnl: -60, avg_pnl: -20 });
-    const { buckets, cliff_bucket } = diagnostics.trade_fatigue;
+    expect(worst_window).toMatchObject({ trades: 30, total_pnl: -600, avg_pnl: -20, evidence: 'strong' });
+    const { buckets, cliff_bucket } = graded.trade_fatigue;
     expect(cliff_bucket).toEqual(buckets[1]);
-    expect(cliff_bucket).toMatchObject({ trades: 3, total_pnl: -35, avg_pnl: -23.33 / 2, win_rate: 33.3 });
+    expect(cliff_bucket).toMatchObject({ trades: 30, total_pnl: -600, avg_pnl: -20, evidence: 'strong' });
 
     const stocks = history.map(row => ({ ...row, instrument_type: 'stock', post_exit_mfe: 70 }));
     run.mockResolvedValueOnce(service.simulateTrades(stocks, options));

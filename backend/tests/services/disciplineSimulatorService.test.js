@@ -9,6 +9,9 @@ const rows = (pnls, day = '2026-04-01', symbol = 'A') => pnls.map((pnl, i) => ({
   exit_time: `${day}T10:${String(i).padStart(2, '0')}:30Z`
 }));
 const off = { lockoutLosses: 0, stopCapMultiplier: 0 };
+// One session per entry of `days`; each session's P&Ls are entered a minute apart.
+const sessions = days => days.flatMap((pnls, d) =>
+  rows(pnls, new Date(Date.UTC(2026, 0, 5 + d)).toISOString().slice(0, 10)).map((row, i) => ({ ...row, id: `${d}-${i}` })));
 
 describe('best discipline plan', () => {
   test('combines complementary rules, breaks ties toward fewer rules and reproduces the recommendation', () => {
@@ -235,7 +238,8 @@ describe('discipline replay', () => {
     // Only B has closed at a loss by 10:03. A joins the streak before the 10:04 entry.
     expect(result.diagnostics.post_loss_reentry).toEqual({
       same_symbol: { trades: 1, win_rate: 100, avg_pnl: 10, total_pnl: 10 },
-      different_symbol: { trades: 1, win_rate: 100, avg_pnl: 8, total_pnl: 8 }
+      different_symbol: { trades: 1, win_rate: 100, avg_pnl: 8, total_pnl: 8 },
+      evidence: 'none'
     });
   });
 
@@ -432,7 +436,8 @@ describe('baseline diagnostics', () => {
     // The NVDA win clears the streak, so the final NVDA entry is a switch from TSLA.
     expect(post_loss_reentry).toEqual({
       same_symbol: { trades: 2, win_rate: 50, avg_pnl: 5, total_pnl: 10 },
-      different_symbol: { trades: 3, win_rate: 33.3, avg_pnl: -5, total_pnl: -15 }
+      different_symbol: { trades: 3, win_rate: 33.3, avg_pnl: -5, total_pnl: -15 },
+      evidence: 'none'
     });
     expect(post_loss_reentry.same_symbol.trades + post_loss_reentry.different_symbol.trades)
       .toBe(tilt_spiral.after_one_loss.trades + tilt_spiral.after_two_plus_losses.trades);
@@ -444,7 +449,8 @@ describe('baseline diagnostics', () => {
     trades[3].symbol = 'C';
     expect(computeDiagnostics(trades).post_loss_reentry).toEqual({
       same_symbol: { trades: 0, win_rate: 0, avg_pnl: 0, total_pnl: 0 },
-      different_symbol: { trades: 2, win_rate: 50, avg_pnl: 7.5, total_pnl: 15 }
+      different_symbol: { trades: 2, win_rate: 50, avg_pnl: 7.5, total_pnl: 15 },
+      evidence: 'none'
     });
   });
 
@@ -473,13 +479,38 @@ describe('baseline diagnostics', () => {
     expect(computeDiagnostics(trades.slice(1)).green_to_red.available).toBe(false);
   });
 
-  test('flags note bias only with both samples large enough', () => {
-    const trades = rows([-10, -10, -10, 10, 10, 10, 10, 10, 10, -10]).map((row, i) => ({ ...row, has_notes: i < 5 }));
-    expect(computeDiagnostics(trades).journaling_balance).toEqual({
-      noted_trades: 5, noted_win_rate: 40, noted_pnl: -10, unnoted_trades: 5,
-      unnoted_win_rate: 80, unnoted_pnl: 30, loss_note_bias: true
+  test('grades the journal gap on how often winners and losers get a note', () => {
+    const noted = (wins, winsNoted, losses, lossesNoted) => computeDiagnostics(sessions([
+      ...Array(wins).fill(0).map((_, i) => ({ pnl: 10, has_notes: i < winsNoted })),
+      ...Array(losses).fill(0).map((_, i) => ({ pnl: -10, has_notes: i < lossesNoted }))
+    ].map(({ pnl }) => [pnl])).map((row, i) => ({ ...row, has_notes: i < wins ? i < winsNoted : i - wins < lossesNoted })))
+      .journaling_balance;
+
+    // 494 of 499 trades have a note, and the five without are all losers.
+    expect(noted(290, 290, 209, 204)).toMatchObject({
+      noted_trades: 494, unnoted_trades: 5, winning_trades: 290, winners_noted_pct: 100,
+      losing_trades: 209, losers_noted: 204, losers_noted_pct: 97.6, note_gap_evidence: 'none'
     });
-    expect(computeDiagnostics(trades.slice(1)).journaling_balance.loss_note_bias).toBe(false);
+    // A ten-point gap on five-trade groups was enough before.
+    expect(noted(5, 2, 5, 4).note_gap_evidence).toBe('none');
+    expect(noted(15, 6, 15, 11)).toMatchObject({ winners_noted_pct: 40, losers_noted_pct: 73.3, note_gap_evidence: 'weak' });
+    expect(noted(100, 40, 100, 80).note_gap_evidence).toBe('strong');
+    // Large samples with a gap too small to matter.
+    expect(noted(400, 300, 400, 324).note_gap_evidence).toBe('none');
+    expect(noted(5, 2, 5, 4)).not.toHaveProperty('loss_note_bias');
+  });
+
+  test('grades same-ticker re-entries and the losing-streak win rate only on enough trades', () => {
+    // Each session: a loss on A, a same-ticker re-entry that loses, then a switch to B that wins.
+    const day = d => rows([-10, -9 - d % 3, 12 + d % 3], new Date(Date.UTC(2026, 0, 5 + d)).toISOString().slice(0, 10))
+      .map((row, i) => ({ ...row, id: `${d}-${i}`, symbol: i === 2 ? 'B' : 'A' }));
+    const run = count => computeDiagnostics(Array.from({ length: count }, (_, d) => day(d)).flat());
+
+    expect(run(3).post_loss_reentry.evidence).toBe('none');
+    expect(run(3).tilt_spiral.comparison).toEqual({ reference: 'fresh_day', evidence: 'none' });
+    expect(run(12).post_loss_reentry).toMatchObject({ same_symbol: { trades: 12 }, different_symbol: { trades: 12 }, evidence: 'weak' });
+    expect(run(30).post_loss_reentry.evidence).toBe('strong');
+    expect(run(30).tilt_spiral.comparison).toEqual({ reference: 'fresh_day', evidence: 'strong' });
   });
 });
 
@@ -628,12 +659,32 @@ describe('adaptive diagnostics', () => {
         ['before_09', 'Before 09:00', 2], ['h09_11', '09:00–11:00', 3], ['h11_1330', '11:00–13:30', 2],
         ['h1330_16', '13:30–16:00', 3], ['after_16', '16:00+', 1]
       ]);
-      expect(best_window).toEqual(windows[1]);
-      expect(best_window).not.toBe(windows[1]);
-      expect(worst_window).toEqual(windows[3]);
-      expect(worst_window).not.toBe(windows[3]);
+      // Three trades in a window are not enough to call it the best or the worst.
+      expect(windows.map(w => w.evidence)).toEqual(Array(5).fill('none'));
+      expect(best_window).toBeNull();
+      expect(worst_window).toBeNull();
     }
   );
+
+  test('names a best or worst window only when it stands apart from the rest', () => {
+    const at = (time, pnls) => pnls.map((pnl, i) => ({
+      id: `${time}-${i}`, pnl: String(pnl), symbol: 'A', trade_date: '2026-01-05',
+      entry_time: new Date(Date.UTC(2026, 0, 5 + i, ...time.split(':').map(Number))),
+      exit_time: new Date(Date.UTC(2026, 0, 5 + i, ...time.split(':').map(Number), 30))
+    }));
+    const swing = (base, count) => Array.from({ length: count }, (_, i) => base + (i % 2 ? 2 : -2));
+    const clear = computeDiagnostics([...at('09:30', swing(10, 30)), ...at('12:00', swing(0, 30)), ...at('14:00', swing(-10, 30))]).session_windows;
+    expect(clear.best_window).toMatchObject({ key: 'h09_11', trades: 30, evidence: 'strong', vs_rest: 'higher' });
+    expect(clear.worst_window).toMatchObject({ key: 'h1330_16', trades: 30, evidence: 'strong', vs_rest: 'lower' });
+    expect(clear.best_window).not.toBe(clear.windows[0]);
+
+    // The same spread of results in every window: one is still lowest, but not by more than chance.
+    const noise = computeDiagnostics([...at('09:30', [1, ...swing(0, 29)]), ...at('12:00', swing(0, 30)), ...at('14:00', [-5, ...swing(0, 29)])]).session_windows;
+    expect(noise.windows.map(w => w.total_pnl)).toEqual([-1, 0, -7]);
+    expect(noise.windows.map(w => w.evidence)).toEqual(['none', 'none', 'none']);
+    expect(noise.best_window).toBeNull();
+    expect(noise.worst_window).toBeNull();
+  });
 
   test('flags tied entry times and handles missing times or invalid zones', () => {
     const trade = rows([10])[0];
@@ -642,16 +693,22 @@ describe('adaptive diagnostics', () => {
       .toEqual({ timezone: 'UTC', has_tied_entries: false, windows: [], best_window: null, worst_window: null });
   });
 
-  test('requires a negative fatigue cliff worse than the weighted average of all earlier trades', () => {
-    const { buckets, cliff_bucket } = computeDiagnostics(rows([10, 10, -2, -2, -2, -5, -5, -5, -5, -5, 1])).trade_fatigue;
-    expect(buckets.map(b => b.trades)).toEqual([2, 3, 5, 1]);
-    expect(cliff_bucket).toEqual(buckets[1]);
-    expect(cliff_bucket).not.toBe(buckets[1]);
-    expect(computeDiagnostics(rows([-500, -500, -1, -1, -1])).trade_fatigue.cliff_bucket).toBeNull();
+  test('requires a losing fatigue cliff clearly below every earlier trade', () => {
+    // Trades 1-5 make money every session and the sixth loses.
+    const day = d => [10 + d % 3, 10 - d % 3, 9 + d % 2, 9 - d % 2, 8, -15 - d % 4];
+    const fatigue = count => computeDiagnostics(sessions(Array.from({ length: count }, (_, d) => day(d)))).trade_fatigue;
+
+    const { buckets, cliff_bucket } = fatigue(30);
+    expect(buckets.map(b => [b.key, b.trades])).toEqual([['trades_1_2', 60], ['trades_3_5', 90], ['trades_6_10', 30]]);
+    expect(cliff_bucket).toMatchObject({ key: 'trades_6_10', trades: 30, evidence: 'strong' });
+    expect(cliff_bucket).not.toBe(buckets[2]);
+    expect(fatigue(12).cliff_bucket).toMatchObject({ key: 'trades_6_10', evidence: 'weak' });
+    // Three sessions used to be enough.
+    expect(fatigue(3).cliff_bucket).toBeNull();
+    // A later group that loses less than the earlier trades is not a cliff.
+    expect(computeDiagnostics(sessions(Array.from({ length: 30 }, (_, d) => [-50 - d % 3, -50 + d % 3, -1, -2, -1])))
+      .trade_fatigue.cliff_bucket).toBeNull();
     expect(computeDiagnostics(rows([-5, -5, -5, -5, -5])).trade_fatigue.cliff_bucket).toBeNull();
-    // Earlier average is -4, not the unweighted average of -5.
-    expect(computeDiagnostics(rows([-10, -10, 0, 0, 0, -5, -5, -5])).trade_fatigue.cliff_bucket.key).toBe('trades_6_10');
-    expect(computeDiagnostics(rows([-5, -5, -1, -1, -1, -9, -9, -9])).trade_fatigue.cliff_bucket.key).toBe('trades_6_10');
   });
 
   test('clamps capture and counts only another full realized gain above both MFE and realized P&L', () => {
@@ -662,7 +719,8 @@ describe('adaptive diagnostics', () => {
     expect(simulateTrades(trades).diagnostics.hold_asymmetry).toEqual({
       available: true, median_win_minutes: 12, median_loss_minutes: 30, loss_to_win_ratio: 2.5,
       is_option_seller: false, mfe_capture_winners: 3, median_mfe_capture_pct: 50,
-      post_exit_winners: 3, ran_2x_after_exit_count: 1, ran_2x_after_exit_pct: 33.3
+      post_exit_winners: 3, ran_2x_after_exit_count: 1, ran_2x_after_exit_pct: 33.3,
+      hold_evidence: 'none', capture_evidence: 'none', runner_evidence: 'none'
     });
     expect(computeDiagnostics(trades.slice(0, 2)).hold_asymmetry).toMatchObject({
       available: false, loss_to_win_ratio: null, median_loss_minutes: null, median_mfe_capture_pct: null
@@ -702,6 +760,33 @@ describe('adaptive diagnostics', () => {
     });
   });
 
+  test('grades hold, capture, runner, sizing and big-win findings on sample size and gap', () => {
+    // Winners held about 12 minutes and losers about 35. Winners keep 40% of
+    // their peak and run on after the exit. Each loss is followed by a larger losing entry.
+    const day = d => rows([10, -5, -8 - d % 3], new Date(Date.UTC(2026, 0, 5 + d)).toISOString().slice(0, 10)).map((row, i) => {
+      const entry = Date.parse(row.entry_time) + i * 3600000; // an hour apart, so each closes before the next opens
+      return {
+        ...row, id: `${d}-${i}`, instrument_type: 'stock', quantity: i === 2 ? 2 : 1, entry_price: 100,
+        mfe: i === 0 ? 25 : null, post_exit_mfe: i === 0 ? 60 : null,
+        entry_time: new Date(entry), exit_time: new Date(entry + (i === 0 ? 12 + d % 3 : 35 + d % 5) * 60000)
+      };
+    });
+    const run = count => computeDiagnostics(Array.from({ length: count }, (_, d) => day(d)).flat());
+
+    const few = run(3);
+    expect(few.hold_asymmetry).toMatchObject({ available: true, hold_evidence: 'none', capture_evidence: 'none', runner_evidence: 'none' });
+    expect(few.post_loss_sizing).toMatchObject({ sized_up: { trades: 3 }, sized_up_evidence: 'none' });
+    expect(few.big_win_giveback).toMatchObject({ big_win_evidence: 'none', start_evidence: 'none' });
+
+    const many = run(30);
+    expect(many.hold_asymmetry).toMatchObject({
+      loss_to_win_ratio: 2.85, median_mfe_capture_pct: 40, ran_2x_after_exit_pct: 100,
+      hold_evidence: 'strong', capture_evidence: 'strong', runner_evidence: 'strong'
+    });
+    expect(many.post_loss_sizing).toMatchObject({ sized_up: { trades: 30 }, sized_up_evidence: 'strong' });
+    expect(run(12).post_loss_sizing.sized_up_evidence).toBe('weak');
+  });
+
   test('distinguishes paired spread legs from a seller in a stock-primary account', () => {
     const options = rows(Array(10).fill(10)).map((row, i) => ({ ...row, instrument_type: 'option', side: i < 5 ? 'short' : 'long' }));
     expect(simulateTrades(options).profile.is_option_seller).toBe(false);
@@ -727,6 +812,7 @@ describe('adaptive diagnostics', () => {
       by_dte: [{ key: 'dte_0', trades: 1, total_pnl: 10 }, { key: 'dte_1_7', trades: 2 }, { key: 'dte_8_30', trades: 2 }, { key: 'dte_31_plus', trades: 1 }]
     });
     expect(simulateTrades(trades.slice(0, 9)).profile.is_option_seller).toBe(false);
-    expect(computeDiagnostics(trades.slice(0, 4)).options_breakdown).toEqual({ available: false, by_direction: null, by_dte: [], by_hold: null });
+    expect(computeDiagnostics(trades.slice(0, 4)).options_breakdown)
+      .toEqual({ available: false, by_direction: null, by_dte: [], by_hold: null, overnight_evidence: 'none' });
   });
 });

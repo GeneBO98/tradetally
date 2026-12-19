@@ -45,10 +45,14 @@ const result = {
     ]
   },
   diagnostics: {
-    tilt_spiral: { fresh_day: bucket, after_win: bucket, after_one_loss: bucket, after_two_plus_losses: bucket },
+    tilt_spiral: {
+      fresh_day: bucket, after_win: { ...bucket, win_rate: 60 }, after_one_loss: bucket, after_two_plus_losses: bucket,
+      comparison: { reference: 'after_win', evidence: 'strong' }
+    },
     post_loss_reentry: {
       same_symbol: { ...bucket, total_pnl: -90 },
-      different_symbol: { trades: 3, win_rate: 33.3, avg_pnl: 5.25, total_pnl: 15.75 }
+      different_symbol: { trades: 3, win_rate: 33.3, avg_pnl: 5.25, total_pnl: 15.75 },
+      evidence: 'strong'
     },
     tail_risk: { worst_loss: 245, biggest_win: 100, worst_loss_to_best_win_ratio: 2.45, outlier_loss_count: 1, outlier_loss_share_pct: 60 },
     ticker_focus: {
@@ -59,7 +63,11 @@ const result = {
       available: true, losing_trades_analyzed: 5, went_green_count: 4, went_green_pct: 80,
       reached_half_loss_count: 3, reached_half_loss_pct: 60, reached_full_r_count: 1, reached_full_r_pct: 20
     },
-    journaling_balance: { noted_trades: 6, unnoted_trades: 6, noted_win_rate: 0, unnoted_win_rate: 50, loss_note_bias: true }
+    journaling_balance: {
+      noted_trades: 42, unnoted_trades: 38, noted_win_rate: 28.6, unnoted_win_rate: 73.7,
+      winning_trades: 40, winners_noted: 12, winners_noted_pct: 30,
+      losing_trades: 40, losers_noted: 30, losers_noted_pct: 75, note_gap_evidence: 'strong'
+    }
   }
 }
 const response = data => ({ data: { data, display_currency: 'EUR' } })
@@ -321,7 +329,9 @@ describe('DisciplineSimulator', () => {
       'After wins and losses', 'After 2+ losses in a row',
       'Core vs. one-off tickers', 'Largest loss vs. largest win', '2.45×',
       'Reversals and journal notes', '4 of 5 losing stock trades (80%) were profitable first',
-      'try journaling your top winning setups too'
+      '42 of 80 trades have a note', 'Winning trades with a note', '12 of 40', 'Losing trades with a note', '30 of 40',
+      'Your losing trades get a note more often than your winning ones (75% vs. 30%). Notes on winners show what to repeat.',
+      '33.3% win rate after 2+ losses (3 trades) vs. 60% after a win.'
     ]) {
       expect(wrapper.text()).toContain(text)
     }
@@ -330,12 +340,12 @@ describe('DisciplineSimulator', () => {
     expect([25000, 0.5].map(chart.props('options').scales.y.ticks.callback)).toEqual(['€25,000', '€0.50'])
   })
 
-  it('compares post-loss targets below the streaks and flags weaker same-ticker results in display currency', async () => {
+  it('compares post-loss targets below the streaks and states a strong gap with its counts in display currency', async () => {
     const wrapper = await render()
     const section = tiltCard(wrapper).get('section')
     expect(section.get('h4').text()).toBe('After a loss: same ticker vs. switching')
     expect(section.get('p').text()).toBe(
-      'Watch for revenge trading: going back into the same ticker after a loss did worse than switching.'
+      'Same-ticker re-entries after a loss averaged -€30.00 across 3 trades, below +€5.25 when you switched tickers (3 trades).'
     )
     expect(reentryTable(wrapper)).toEqual([
       ['Post-Loss Target', 'Trades', 'Win Rate', 'Avg P&L', 'Total P&L'],
@@ -344,34 +354,62 @@ describe('DisciplineSimulator', () => {
     ])
   })
 
-  it('recognizes composure when same-ticker re-entries are profitable and outperform switching', async () => {
+  it('states the opposite gap without praise and hedges a weak one', async () => {
     const { same_symbol, different_symbol } = result.diagnostics.post_loss_reentry
-    const wrapper = await renderReentry({ same_symbol: different_symbol, different_symbol: same_symbol })
-    expect(wrapper.text()).toContain(
-      'You stayed composed: same-ticker re-entries after a loss did at least as well as switching.'
+    const better = await renderReentry({ same_symbol: different_symbol, different_symbol: same_symbol, evidence: 'strong' })
+    expect(tiltCard(better).get('section p').text()).toBe(
+      'Same-ticker re-entries after a loss averaged +€5.25 across 3 trades, above -€30.00 when you switched tickers (3 trades).'
     )
+    const weak = await renderReentry({ same_symbol, different_symbol, evidence: 'weak' })
+    expect(tiltCard(weak).get('section p').text()).toMatch(/below \+€5\.25 when you switched tickers \(3 trades\)\. That is a small sample, so it may be chance\.$/)
+    for (const wrapper of [better, weak]) expect(wrapper.text()).not.toMatch(/revenge|composed/i)
+  })
+
+  it.each([['none'], [undefined]])('draws no conclusion from the re-entry table when its evidence is %s', async evidence => {
+    const { same_symbol, different_symbol } = result.diagnostics.post_loss_reentry
+    const wrapper = await renderReentry({ same_symbol, different_symbol, evidence })
+    expect(tiltCard(wrapper).get('section p').text()).toBe('No clear difference between the two groups so far.')
+    expect(wrapper.text()).not.toMatch(/revenge|composed|Not enough trades to compare/i)
+    expect(reentryTable(wrapper)).toHaveLength(3)
+  })
+
+  it('leaves the re-entry sentence out when one group has no trades', async () => {
+    const { same_symbol } = result.diagnostics.post_loss_reentry
+    const wrapper = await renderReentry({ same_symbol, different_symbol: { trades: 0, win_rate: 0, avg_pnl: 0, total_pnl: 0 }, evidence: 'none' })
+    expect(tiltCard(wrapper).get('section').find('p').exists()).toBe(false)
   })
 
   it.each([
-    [8.2, true], [8.1, false]
-  ])('applies the five-point threshold when both averages are positive and switching wins %s%%', async (win_rate, flagged) => {
-    const wrapper = await renderReentry({
-      same_symbol: { trades: 31, win_rate: 3.2, avg_pnl: 1, total_pnl: 31 },
-      different_symbol: { trades: 1000, win_rate, avg_pnl: 2, total_pnl: 2000 }
-    })
-    const section = tiltCard(wrapper).get('section')
-    expect(section.text().includes('Watch for revenge trading: going back into the same ticker after a loss did worse than switching.')).toBe(flagged)
-    expect(section.find('p').exists()).toBe(flagged)
-    expect(wrapper.text()).not.toContain('per trade (')
+    ['weak', '33.3% win rate after 2+ losses (3 trades) vs. 60% after a win. That is a small sample, so it may be chance.'],
+    ['none', '3 trades entered after 2+ losses: no clear difference in win rate from trades after a win.'],
+    [undefined, '3 trades entered after 2+ losses: no clear difference in win rate from your first trades of the day.']
+  ])('words the losing-streak header by its %s evidence', async (evidence, text) => {
+    const tilt = result.diagnostics.tilt_spiral
+    api.get.mockResolvedValueOnce(response({
+      ...result, diagnostics: { ...result.diagnostics, tilt_spiral: { ...tilt, comparison: evidence && { reference: 'after_win', evidence } } }
+    }))
+    expect((await render()).text()).toContain(text)
   })
 
-  it.each([[2, 3], [3, 2]])('withholds a verdict with only %i same-ticker trades and %i switches', async (same, switched) => {
-    const { same_symbol, different_symbol } = result.diagnostics.post_loss_reentry
-    const wrapper = await renderReentry({
-      same_symbol: { ...same_symbol, trades: same },
-      different_symbol: { ...different_symbol, trades: switched }
-    })
-    expect(wrapper.text()).toContain('Not enough trades to compare yet — each group needs at least 3 post-loss trades.')
+  it.each([
+    // 494 of 499 trades have a note: nothing to say about balance.
+    [{ noted_trades: 494, unnoted_trades: 5, winning_trades: 290, winners_noted: 290, winners_noted_pct: 100,
+      losing_trades: 209, losers_noted: 204, losers_noted_pct: 97.6, note_gap_evidence: 'none' }, null],
+    [{ noted_trades: 17, unnoted_trades: 13, winning_trades: 15, winners_noted: 6, winners_noted_pct: 40,
+      losing_trades: 15, losers_noted: 11, losers_noted_pct: 73.3, note_gap_evidence: 'weak' },
+    'Your losing trades get a note more often than your winning ones (73.3% vs. 40%). Notes on winners show what to repeat. That is a small sample, so it may be chance.'],
+    [{ noted_trades: 110, unnoted_trades: 90, winning_trades: 100, winners_noted: 80, winners_noted_pct: 80,
+      losing_trades: 100, losers_noted: 30, losers_noted_pct: 30, note_gap_evidence: 'strong' },
+    'Your winning trades get a note more often than your losing ones (80% vs. 30%). Notes on losers show what to change.']
+  ])('states a journal gap only as far as its evidence goes', async (journaling_balance, finding) => {
+    api.get.mockResolvedValueOnce(response({ ...result, diagnostics: { ...result.diagnostics, journaling_balance } }))
+    const wrapper = await render()
+    const card = wrapper.findAll('article').find(item => item.text().includes('Journal note balance'))
+    expect(card.text()).toContain(`${journaling_balance.noted_trades} of ${journaling_balance.noted_trades + journaling_balance.unnoted_trades} trades have a note`)
+    expect(card.text()).toContain(`${journaling_balance.losers_noted} of ${journaling_balance.losing_trades}`)
+    expect(card.find('.callout-info').exists()).toBe(Boolean(finding))
+    if (finding) expect(card.get('.callout-info').text()).toBe(finding)
+    expect(wrapper.text()).not.toContain('You mostly write notes after losses')
   })
 
   it('hides the re-entry table when neither group has trades', async () => {
@@ -619,9 +657,9 @@ describe('DisciplineSimulator', () => {
 
 const up = { trades: 4, win_rate: 75, avg_pnl: 30, total_pnl: 120 }
 const down = { ...bucket, total_pnl: -90 }
-const open = { ...up, key: 'h09_11', label: '09:00–11:00' }
-const midday = { ...down, key: 'h11_1330', label: '11:00–13:30' }
-const cliff = { ...down, key: 'trades_6_10', label: 'Trades 6–10' }
+const open = { ...up, key: 'h09_11', label: '09:00–11:00', evidence: 'strong', vs_rest: 'higher' }
+const midday = { ...down, key: 'h11_1330', label: '11:00–13:30', evidence: 'strong', vs_rest: 'lower' }
+const cliff = { ...down, key: 'trades_6_10', label: 'Trades 6–10', evidence: 'strong', vs_rest: 'lower' }
 const adaptive = {
   ...result,
   profile: { primary_instrument: 'stock', hold_style: 'intraday', median_hold_minutes: 18, is_option_seller: false },
@@ -634,18 +672,23 @@ const adaptive = {
     ...result.diagnostics,
     session_windows: { timezone: 'America/Chicago', windows: [open, midday], best_window: open, worst_window: midday },
     trade_fatigue: { buckets: [{ ...up, key: 'trades_1_2', label: 'Trades 1–2' }, cliff], cliff_bucket: cliff },
-    big_win_giveback: { big_win_threshold: 120, after_normal_win: up, after_big_win: down, after_green_start: up, after_red_start: down },
-    post_loss_sizing: { sized_up: down, same_size: up, sized_down: down },
+    big_win_giveback: {
+      big_win_threshold: 120, after_normal_win: up, after_big_win: down, after_green_start: up, after_red_start: down,
+      big_win_evidence: 'strong', start_evidence: 'none'
+    },
+    post_loss_sizing: { sized_up: down, same_size: up, sized_down: down, sized_up_evidence: 'strong' },
     hold_asymmetry: {
       available: true, median_win_minutes: 12, median_loss_minutes: 204, loss_to_win_ratio: 17, is_option_seller: false,
-      mfe_capture_winners: 4, median_mfe_capture_pct: 40, post_exit_winners: 4, ran_2x_after_exit_count: 2, ran_2x_after_exit_pct: 50
+      mfe_capture_winners: 4, median_mfe_capture_pct: 40, post_exit_winners: 4, ran_2x_after_exit_count: 2, ran_2x_after_exit_pct: 50,
+      hold_evidence: 'strong', capture_evidence: 'strong', runner_evidence: 'none'
     },
     options_breakdown: { available: false }
   }
 }
 const optionData = {
   available: true, by_direction: { long: down, short: up }, by_hold: { intraday: up, overnight: down },
-  by_dte: ['0DTE', '1–7 DTE', '8–30 DTE', '31+ DTE'].map(label => ({ ...down, label }))
+  by_dte: ['0DTE', '1–7 DTE', '8–30 DTE', '31+ DTE'].map(label => ({ ...down, label, evidence: 'strong', vs_rest: 'lower' })),
+  overnight_evidence: 'none'
 }
 
 describe('adaptive discipline simulator', () => {
@@ -727,7 +770,7 @@ describe('adaptive discipline simulator', () => {
     await select.setValue(5)
     expect(wrapper.text()).toContain('after a win of 5× your typical win or more')
     expect(wrapper.text()).toContain('After a big win (≥2×)')
-    expect(wrapper.text()).toContain('Entries after wins of €120.00 or more')
+    expect(wrapper.text()).toContain('Entries after wins of €120.00 or more averaged -€30.00 across 3 trades, against +€30.00 after a normal win.')
     expect(current()).toMatchObject({ ...recommended, skipSameSymbolAfterLoss: true, lockInBigWinMultiplier: 5 })
     const buttons = wrapper.findAll('button[aria-label^="Test only"]')
     const ranked = [
@@ -753,13 +796,18 @@ describe('adaptive discipline simulator', () => {
     const wrapper = await render()
     for (const text of [
       'Stock · Intraday (18m med)', 'Session edge and trade fatigue', 'Times shown in America/Chicago', '09:00–11:00',
-      '11:00–13:30 was your weakest window at -€90.00', 'Trades 6–10 averaged -€30.00',
+      '11:00–13:30 was your weakest window: -€90.00 across 3 trades, below the rest of your day.',
+      'Trades 6–10 averaged -€30.00 each across 3 trades, below your earlier trades of the day.',
       'Wins and position sizing', 'After a big win (≥2×)', 'After a normal win',
       'Rest of day after green start', 'Rest of day after red start', 'Entries after wins of €120.00',
-      'Sized up ≥1.5×', 'Same size', 'Sized down ≤0.67×', 'Sized-up entries after losses lost €90.00 in total',
-      'Holding time and exits', '12m', '3.4h', '17× as long', 'Median share of peak profit kept', '40%',
-      'Ran another +100% after exit', '50%', 'gave back over half of your open profit before exiting'
+      'Sized up ≥1.5×', 'Same size', 'Sized down ≤0.67×',
+      '3 entries sized up 1.5× or more after a loss averaged -€30.00 each, €90.00 lost in total. Check those entries against your sizing plan.',
+      'Stop After a Big Win at 2× shows how ending the session there would have changed your result.',
+      'Holding time and exits', '12m', '3.4h', 'Your median losing hold was 17× your median winning hold.',
+      'Median share of peak profit kept', '40%', 'Ran another +100% after exit', '50%',
+      'Most of your 4 measured winners gave back over half of their peak open profit before the exit.'
     ]) expect(wrapper.text()).toContain(text)
+    expect(wrapper.text()).not.toMatch(/small sample|stayed past your planned exit|to recover a loss/)
     expect(wrapper.findAll('article th span').map(span => span.text())).toEqual(['Best', 'Worst', 'Cliff'])
     expect(wrapper.text()).not.toContain('Options breakdown')
     expect(wrapper.text()).not.toContain('exiting winners early')
@@ -789,7 +837,7 @@ describe('adaptive discipline simulator', () => {
     const select = selectHandle(wrapper, '[aria-label="Stop After a Big Win limit"]')
     expect(select.labels()).toEqual(['2× typical win', '3× typical win', '5× typical win'])
     expect(wrapper.text()).not.toContain('Big-win giveback and first-trade start')
-    expect(wrapper.text()).toContain('You held losers')
+    expect(wrapper.text()).toContain('Your median losing hold was 17×')
     expect(wrapper.text()).not.toMatch(/NaN|undefined|Stock · Intraday|single-symbol account/)
   })
 
@@ -803,29 +851,54 @@ describe('adaptive discipline simulator', () => {
   })
 
   it.each([
-    [3, 0, 0, 33.3, true, false],
-    [4, 4, 100, 50, false, false],
-    [10, 5, 50, 50, false, false],
-    [5, 3, 60, 50, false, true],
-    [5, 3, 60, 40, true, true]
-  ])('separates giveback and runner coaching with %i winners and %i runners at %s%% and %s%% capture',
-    async (sample, count, rate, capture, giveback, runner) => {
+    [33.3, 'strong', 'none', true, false],
+    [40, 'none', 'none', false, false],
+    // Half kept is not "gave back over half", whatever the grade.
+    [50, 'strong', 'strong', false, true],
+    [40, 'weak', 'weak', true, true]
+  ])('separates giveback and runner findings at %s%% capture with %s and %s evidence',
+    async (capture, capture_evidence, runner_evidence, giveback, runner) => {
       api.get.mockResolvedValueOnce(response({
         ...adaptive, diagnostics: {
           ...adaptive.diagnostics,
           hold_asymmetry: {
-            ...adaptive.diagnostics.hold_asymmetry, median_mfe_capture_pct: capture,
-            post_exit_winners: sample, ran_2x_after_exit_count: count, ran_2x_after_exit_pct: rate
+            ...adaptive.diagnostics.hold_asymmetry, median_mfe_capture_pct: capture, capture_evidence, runner_evidence,
+            hold_evidence: 'none', post_exit_winners: 5, ran_2x_after_exit_count: 3, ran_2x_after_exit_pct: 60
           }
         }
       }))
       const text = (await render()).text()
-      expect(text.includes('gave back over half of your open profit before exiting')).toBe(giveback)
-      expect(text.includes('kept running well past your exit')).toBe(runner)
-      expect(text.includes('scaling out or using a trailing stop')).toBe(runner)
-      expect(text).not.toContain('exiting winners early')
+      expect(text.includes('gave back over half of their peak open profit before the exit.')).toBe(giveback)
+      expect(text.includes('60% of 5 winners kept running well past your exit.')).toBe(runner)
+      expect(text.includes('That is a small sample, so it may be chance.')).toBe(capture_evidence === 'weak')
+      expect(text).not.toMatch(/exiting winners early|Your median losing hold was|Consider scaling out/)
+      if (!giveback && !runner) expect(text).toContain('Compare holds within the same setup')
     }
   )
+
+  it('draws no conclusions from the adaptive cards when nothing is graded', async () => {
+    const plain = ({ evidence, vs_rest, ...row }) => ({ ...row, evidence: 'none', vs_rest: 'same' })
+    const d = adaptive.diagnostics
+    api.get.mockResolvedValueOnce(response({
+      ...adaptive, diagnostics: {
+        ...d,
+        session_windows: { ...d.session_windows, windows: d.session_windows.windows.map(plain), best_window: null, worst_window: null },
+        trade_fatigue: { buckets: d.trade_fatigue.buckets.map(plain), cliff_bucket: null },
+        big_win_giveback: { ...d.big_win_giveback, big_win_evidence: 'none', start_evidence: 'none' },
+        post_loss_sizing: { ...d.post_loss_sizing, sized_up_evidence: 'none' },
+        hold_asymmetry: { ...d.hold_asymmetry, hold_evidence: 'none', capture_evidence: 'none', runner_evidence: 'none' }
+      }
+    }))
+    const wrapper = await render()
+    for (const text of [
+      'No time window or later trade group stands apart from the rest by more than chance.',
+      '3 entries after wins of €120.00 or more: no clear difference from entries after a normal win.',
+      '3 entries sized up 1.5× or more after a loss: the average of -€30.00 is not clearly different from break-even.',
+      'Compare holds within the same setup'
+    ]) expect(wrapper.text()).toContain(text)
+    expect(wrapper.findAll('article th span')).toHaveLength(0)
+    expect(wrapper.text()).not.toMatch(/weakest window|strongest window|below your earlier trades|Stop After a Big Win at 2× shows|Check those entries|median losing hold was|gave back over half|small sample/)
+  })
 
   it('keeps stock hold and exit coaching when short options are a minority of all trades', async () => {
     api.get.mockResolvedValueOnce(response({
@@ -835,7 +908,7 @@ describe('adaptive discipline simulator', () => {
       }
     }))
     const text = (await render()).text()
-    expect(text).toContain('You held losers 17× as long as winners')
+    expect(text).toContain('Your median losing hold was 17× your median winning hold.')
     expect(text).toContain('gave back over half')
     expect(text).not.toContain('credit selling and rolling')
   })
@@ -851,7 +924,8 @@ describe('adaptive discipline simulator', () => {
     const wrapper = await render()
     for (const text of ['Options (Seller) · Multi-day Swing (2.1d med)', 'credit selling and rolling',
       'Options breakdown: direction, DTE and overnight', 'Long Options', 'Short Options', '0DTE',
-      '1–7 DTE', '8–30 DTE', '31+ DTE', 'Intraday', 'Overnight', '0DTE contracts totaled -€90.00']) {
+      '1–7 DTE', '8–30 DTE', '31+ DTE', 'Intraday', 'Overnight',
+      'Your 0DTE contracts totaled -€90.00 across 3 trades, below your other options trades.']) {
       expect(wrapper.text()).toContain(text)
     }
     expect(wrapper.text()).not.toContain('stayed past your planned exit')
