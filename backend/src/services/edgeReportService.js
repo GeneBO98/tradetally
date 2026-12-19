@@ -305,7 +305,7 @@ class EdgeReportService {
 
     switch (leak.type) {
       case 'symbol':
-        return `Review this week's ${leak.name} trades against your plan before trading it again. It was your most expensive symbol at ${formatMoney(leak.total_pnl)}.`;
+        return `Review this week's ${leak.name} ${leak.trades === 1 ? 'trade' : 'trades'} against your plan before trading it again. It was your most expensive symbol at ${formatMoney(leak.total_pnl)}.`;
       case 'strategy':
         return `Review this week's ${leak.name} trades for what they had in common before taking the next one. The strategy cost ${formatMoney(Math.abs(leak.total_pnl))} this week.`;
       case 'oversized_losses':

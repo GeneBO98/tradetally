@@ -470,7 +470,7 @@ Return a JSON array of strings, one per comparison, in the same order, and nothi
     if (!Array.isArray(rewrites)) return insights;
 
     return insights.map((insight, i) => {
-      const body = checkedText(rewrites[i], `${insight.title} ${insight.facts}`, { maxLength: 360 });
+      const body = checkedText(rewrites[i], `${insight.title} ${insight.facts}`, { maxLength: 360, grading: true });
       if (!body) return insight;
       const plain = `${body} ${NOT_CAUSE}`;
       return { ...insight, description: insight.evidence === 'weak' ? `${plain} ${CAUTION}` : plain };

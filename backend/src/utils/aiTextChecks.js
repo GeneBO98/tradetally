@@ -10,6 +10,8 @@ const CERTAIN = /\b(prove[sdn]?|guarantee[sd]?|definitely|certainly|undoubtedly|
 const PROMISE = /\b(improv\w*|enhanc\w*|boost\w*|optimi[sz]\w*|better (?:outcomes?|results?|performance)|correlat\w*|actionable)\b/gi;
 // A pattern in past trades does not show what caused it.
 const CAUSE = /\b(lead(?:s|ing)? to|led to|caus(?:e|es|ed|ing))\b/gi;
+// Calls on where a price is heading, which no trade history supports.
+const PREDICT = /\b(momentum|upside|downside|bullish|bearish|rall(?:y|ies|ying)|surg\w*|soar\w*|plung\w*|conviction)\b/gi;
 // Talk about how a finding was graded, where the page already shows that.
 const GRADING = /\b(strong|weak|findings?|insights?|statistic\w*|evidence)\b/gi;
 // Amounts written as words slip past the digit check.
@@ -30,7 +32,7 @@ function checkedText(text, facts, { minLength = 20, maxLength = 320, grading = f
   if (typeof text !== 'string') return null;
   const clean = text.replace(/\s+/g, ' ').trim();
   if (clean.length < minLength || clean.length > maxLength) return null;
-  const rules = [MOTIVE, CERTAIN, PROMISE, CAUSE, AMOUNT_WORDS, ...(grading ? [GRADING] : [])];
+  const rules = [MOTIVE, CERTAIN, PROMISE, CAUSE, PREDICT, AMOUNT_WORDS, ...(grading ? [GRADING] : [])];
   for (const rule of rules) {
     const allowed = new Set(wordsIn(facts, rule));
     if (!wordsIn(clean, rule).every(word => allowed.has(word))) return null;

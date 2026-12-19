@@ -4220,6 +4220,7 @@ Rules for this task:
 - Each body ≤ 320 characters. Single paragraph, no line breaks, no bullet points.
 - End each body with one specific thing to check or test, such as a group of trades to review or a rule to try in the What-If Simulator.
 - Do not tell the trader to buy, sell, hold, exit, trim or resize a position, and do not set new thresholds or percentages. For earnings and news, say what to review in the trader's own plan for that position.
+- Do not predict where a price is heading or describe a stock as high-conviction, and do not call a result strong or weak; the numbers speak for themselves.
 
 Input insights:
 ${JSON.stringify(numbered, null, 2)}
@@ -4261,7 +4262,9 @@ Respond with the JSON array now.`;
     const out = insights.slice();
     enrichable.forEach(({ idx }, i) => {
       const { headline, body } = numbered[i];
-      const checked = checkedText(enrichedBodyByN.get(i + 1), `${headline} ${body}`);
+      // grading: a rewrite may not call a result strong or weak; the card's
+      // computed grade already decides that.
+      const checked = checkedText(enrichedBodyByN.get(i + 1), `${headline} ${body}`, { grading: true });
       if (checked) {
         const caution = out[idx].evidence === 'weak' ? ` ${CAUTION}` : '';
         out[idx] = { ...out[idx], body: checked + caution, ai_enhanced: true };

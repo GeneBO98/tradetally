@@ -14,6 +14,7 @@ describe('checkedText', () => {
     ['certainty', 'NVDA clearly works for you at $38.20 over 42 trades.'],
     ['a promise', 'Trading more NVDA would improve on the $38.20 average over 42 trades.'],
     ['a cause', 'Your NVDA focus led to the $38.20 average over 42 trades.'],
+    ['a price call', 'NVDA has upside momentum; your 42 trades averaged $38.20.'],
     ['an amount in words', 'NVDA averaged twice what your other 42 trades did.']
   ])('drops text with %s', (_, text) => {
     expect(checkedText(text, facts)).toBeNull();

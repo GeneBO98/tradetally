@@ -44,7 +44,9 @@ describe('analyticsController.enrichInsightsWithAI', () => {
     ['an invented number', 'MSFT won 67% of 12 trades. Trim the position by 25% before earnings.'],
     ['a motive', 'Greed is showing in your 12 MSFT trades, which won 67% in the last 30 days.'],
     ['certainty', 'MSFT clearly works for you: 67% of 12 trades won in the last 30 days.'],
-    ['a promise', 'Focusing on MSFT, 67% of 12 trades won, will improve your results this month.']
+    ['a promise', 'Focusing on MSFT, 67% of 12 trades won, will improve your results this month.'],
+    ['a grade of its own', 'MSFT shows a strong win rate: 67% of 12 trades in the last 30 days.'],
+    ['a price call', 'MSFT won 67% of 12 trades and the news suggests upward momentum.']
   ])('keeps the computed body when the rewrite adds %s', async (_, body) => {
     aiService.generateResponse.mockResolvedValue(reply([{ n: 1, body }]));
     const out = await analyticsController.enrichInsightsWithAI('u1', insights());
