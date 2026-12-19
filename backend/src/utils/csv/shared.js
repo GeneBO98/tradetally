@@ -402,32 +402,19 @@ function parseTimeOnly(timeStr) {
 function extractDateFromFilename(fileName) {
   if (!fileName || typeof fileName !== 'string') return null;
 
-  // Digit lookarounds instead of \b: "_" is a word character, so \b never
-  // matches inside names like "trades_2026-05-02.csv".
+  // Underscores delimit dates, but digits inside account IDs are not dates.
   const patterns = [
-    /(?<!\d)(20\d{2})[-_](\d{1,2})[-_](\d{1,2})(?!\d)/,
-    /(?<!\d)(\d{1,2})[-_](\d{1,2})[-_](20\d{2})(?!\d)/,
-    /(?<!\d)(20\d{2})(\d{2})(\d{2})(?!\d)/
+    /(?<![A-Za-z0-9])(20\d{2})[-_](\d{1,2})[-_](\d{1,2})(?![A-Za-z0-9])/g,
+    /(?<![A-Za-z0-9])(\d{1,2})[-_](\d{1,2})[-_](20\d{2})(?![A-Za-z0-9])/g,
+    /(?<![A-Za-z0-9])(20\d{2})(\d{2})(\d{2})(?![A-Za-z0-9])/g
   ];
 
   for (let index = 0; index < patterns.length; index++) {
-    const match = fileName.match(patterns[index]);
-    if (!match) continue;
-
-    let candidate;
-    if (index === 0) {
-      const [, year, month, day] = match;
-      candidate = `${year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`;
-    } else if (index === 1) {
-      const [, month, day, year] = match;
-      candidate = `${year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`;
-    } else {
-      const [, year, month, day] = match;
-      candidate = `${year}-${month}-${day}`;
-    }
-
-    if (parseDate(candidate)) {
-      return candidate;
+    for (const [, first, second, third] of fileName.matchAll(patterns[index])) {
+      const candidate = index === 1
+        ? formatValidatedDate(third, first, second)
+        : formatValidatedDate(first, second, third);
+      if (candidate) return candidate;
     }
   }
 
