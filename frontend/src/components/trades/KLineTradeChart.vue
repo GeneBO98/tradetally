@@ -1,76 +1,101 @@
 <template>
-  <div class="overflow-hidden rounded-lg border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-900">
-    <div class="flex items-center gap-1 overflow-x-auto border-b border-gray-200 bg-gray-50 px-2 py-2 dark:border-gray-700 dark:bg-gray-800/80">
-      <div class="flex items-center gap-1" role="toolbar" aria-label="Chart drawing tools">
+  <div
+    ref="chartRoot"
+    class="overflow-hidden border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-900"
+    :class="[isFullscreen ? 'flex flex-col' : 'rounded-lg border', { 'fixed inset-0 z-50': fullscreenFallback }]"
+  >
+    <div class="flex items-center border-b border-gray-200 bg-gray-50 dark:border-gray-700 dark:bg-gray-800/80">
+      <div class="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto px-2 py-2">
+        <div class="flex items-center gap-1" role="toolbar" aria-label="Chart drawing tools">
+          <button
+            v-for="tool in drawingTools"
+            :key="tool.id"
+            type="button"
+            class="chart-tool-button"
+            :class="activeTool === tool.id ? 'chart-tool-button-active' : ''"
+            :aria-pressed="activeTool === tool.id"
+            :disabled="drawingToolDisabled(tool)"
+            :title="drawingToolTitle(tool)"
+            @click="startDrawing(tool)"
+          >
+            <component :is="tool.icon" class="h-4 w-4" />
+            <span>{{ tool.label }}</span>
+          </button>
+        </div>
+
+        <div class="mx-1 h-6 w-px flex-none bg-gray-300 dark:bg-gray-600"></div>
+
         <button
-          v-for="tool in drawingTools"
-          :key="tool.id"
           type="button"
           class="chart-tool-button"
-          :class="activeTool === tool.id ? 'chart-tool-button-active' : ''"
-          :aria-pressed="activeTool === tool.id"
-          :disabled="drawingToolDisabled(tool)"
-          :title="drawingToolTitle(tool)"
-          @click="startDrawing(tool)"
+          :class="maEnabled ? 'chart-tool-button-active' : ''"
+          :aria-pressed="maEnabled"
+          title="Toggle 20 and 50 period moving averages"
+          @click="toggleMovingAverages"
         >
-          <component :is="tool.icon" class="h-4 w-4" />
-          <span>{{ tool.label }}</span>
+          <PresentationChartLineIcon class="h-4 w-4" />
+          <span>MA</span>
+        </button>
+        <button
+          type="button"
+          class="chart-tool-button"
+          :class="levelsEnabled ? 'chart-tool-button-active' : ''"
+          :aria-pressed="levelsEnabled"
+          title="Toggle entry, exit, stop and target labels"
+          @click="toggleLevels"
+        >
+          <TagIcon class="h-4 w-4" />
+          <span>Levels</span>
+        </button>
+        <button
+          type="button"
+          class="chart-tool-button"
+          :class="volumeEnabled ? 'chart-tool-button-active' : ''"
+          :aria-pressed="volumeEnabled"
+          title="Toggle volume pane"
+          @click="toggleVolume"
+        >
+          <ChartBarIcon class="h-4 w-4" />
+          <span>Volume</span>
+        </button>
+
+        <div class="mx-1 h-6 w-px flex-none bg-gray-300 dark:bg-gray-600"></div>
+
+        <button type="button" class="chart-tool-button" title="Remove the most recent drawing" @click="undoDrawing">
+          <ArrowUturnLeftIcon class="h-4 w-4" />
+          <span>Undo</span>
+        </button>
+        <button type="button" class="chart-tool-button" title="Remove all drawings from this trade" @click="clearDrawings">
+          <TrashIcon class="h-4 w-4" />
+          <span>Clear</span>
+        </button>
+        <button type="button" class="chart-tool-button" title="Fit the available chart history" @click="resetView">
+          <ViewfinderCircleIcon class="h-4 w-4" />
+          <span>Fit</span>
         </button>
       </div>
-
-      <div class="mx-1 h-6 w-px flex-none bg-gray-300 dark:bg-gray-600"></div>
-
-      <button
-        type="button"
-        class="chart-tool-button"
-        :class="maEnabled ? 'chart-tool-button-active' : ''"
-        :aria-pressed="maEnabled"
-        title="Toggle 20 and 50 period moving averages"
-        @click="toggleMovingAverages"
-      >
-        <PresentationChartLineIcon class="h-4 w-4" />
-        <span>MA</span>
-      </button>
-      <button
-        type="button"
-        class="chart-tool-button"
-        :class="levelsEnabled ? 'chart-tool-button-active' : ''"
-        :aria-pressed="levelsEnabled"
-        title="Toggle entry, exit, stop and target labels"
-        @click="toggleLevels"
-      >
-        <TagIcon class="h-4 w-4" />
-        <span>Levels</span>
-      </button>
-      <button
-        type="button"
-        class="chart-tool-button"
-        :class="volumeEnabled ? 'chart-tool-button-active' : ''"
-        :aria-pressed="volumeEnabled"
-        title="Toggle volume pane"
-        @click="toggleVolume"
-      >
-        <ChartBarIcon class="h-4 w-4" />
-        <span>Volume</span>
-      </button>
-
-      <div class="mx-1 h-6 w-px flex-none bg-gray-300 dark:bg-gray-600"></div>
-
-      <button type="button" class="chart-tool-button" title="Remove the most recent drawing" @click="undoDrawing">
-        <ArrowUturnLeftIcon class="h-4 w-4" />
-        <span>Undo</span>
-      </button>
-      <button type="button" class="chart-tool-button" title="Remove all drawings from this trade" @click="clearDrawings">
-        <TrashIcon class="h-4 w-4" />
-        <span>Clear</span>
-      </button>
-      <button type="button" class="chart-tool-button" title="Fit the available chart history" @click="resetView">
-        <ArrowsPointingOutIcon class="h-4 w-4" />
-        <span>Fit</span>
-      </button>
+      <!-- Kept outside the scrolling tools so it stays visible on narrow screens. -->
+      <div class="flex-none border-l border-gray-200 px-2 py-2 dark:border-gray-700">
+        <button
+          type="button"
+          class="chart-tool-button"
+          :class="isFullscreen ? 'chart-tool-button-active' : ''"
+          :aria-pressed="isFullscreen"
+          :title="isFullscreen ? 'Exit full screen' : 'Full screen'"
+          @click="toggleFullscreen"
+        >
+          <component :is="isFullscreen ? ArrowsPointingInIcon : ArrowsPointingOutIcon" class="h-4 w-4" />
+          <span class="hidden sm:inline">{{ isFullscreen ? 'Exit' : 'Full screen' }}</span>
+        </button>
+      </div>
     </div>
 
-    <div ref="chartContainer" class="h-[480px] w-full bg-white dark:bg-gray-900"></div>
+    <div
+      ref="chartContainer"
+      data-testid="kline-chart-pane"
+      class="w-full bg-white dark:bg-gray-900"
+      :class="isFullscreen ? 'min-h-0 flex-1' : 'h-[480px]'"
+    ></div>
 
     <div class="flex flex-wrap items-center gap-3 border-t border-gray-200 px-3 py-2 text-xs text-gray-500 dark:border-gray-700 dark:text-gray-400">
       <div class="min-w-0 flex-1">
@@ -120,6 +145,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
   ArrowTrendingUpIcon,
   ArrowUturnLeftIcon,
+  ArrowsPointingInIcon,
   ArrowsPointingOutIcon,
   ChartBarIcon,
   CurrencyDollarIcon,
@@ -130,6 +156,7 @@ import {
   SignalIcon,
   TagIcon,
   TrashIcon,
+  ViewfinderCircleIcon,
 } from '@heroicons/vue/24/outline'
 import { dispose, init, registerOverlay } from 'klinecharts'
 import {
@@ -173,7 +200,6 @@ const emit = defineEmits(['resolution-change'])
 const USER_DRAWING_GROUP = 'trade-user-drawings'
 const EXECUTION_GROUP = 'trade-executions'
 const EXECUTION_OVERLAY = 'tradeExecutionMarker'
-const EXIT_OVERLAY = 'tradeActualExitLine'
 const POSITION_GROUP = 'trade-planned-position'
 const POSITION_OVERLAY = 'tradePositionOverlay'
 const PNL_OVERLAY = 'tradePnlMeasurement'
@@ -192,7 +218,6 @@ const resolutionOptions = [
 ]
 
 let executionOverlayRegistered = false
-let exitOverlayRegistered = false
 let positionOverlayRegistered = false
 let pnlOverlayRegistered = false
 let levelsOverlayRegistered = false
@@ -322,12 +347,15 @@ function registerExecutionOverlay() {
 
       const data = overlay.extendData || {}
       const isEntry = data.kind === 'entry'
-      const color = data.price_mismatch ? '#ca8a04' : (isEntry ? '#15803d' : '#dc2626')
+      // Buys sit below the candle (green, arrow up), sells above it (red, arrow down),
+      // so a short's entry is drawn as a sell and its cover as a buy.
+      const isBuy = data.action ? data.action === 'buy' : isEntry
+      const color = data.price_mismatch ? '#ca8a04' : (isBuy ? '#15803d' : '#dc2626')
       const stackIndex = Math.max(0, Number(data.stack_index) || 0)
-      const direction = isEntry ? 1 : -1
+      const direction = isBuy ? 1 : -1
       const laneOffset = stackIndex * 24
-      const tipY = point.y + (isEntry ? 3 : -3)
-      const baseY = point.y + (isEntry ? 12 : -12)
+      const tipY = point.y + (isBuy ? 3 : -3)
+      const baseY = point.y + (isBuy ? 12 : -12)
       const stemY = point.y + direction * (23 + laneOffset)
       const textY = point.y + direction * (28 + laneOffset)
 
@@ -357,7 +385,7 @@ function registerExecutionOverlay() {
             y: textY,
             text: data.label || (isEntry ? 'ENTRY' : 'EXIT'),
             align: 'center',
-            baseline: isEntry ? 'top' : 'bottom',
+            baseline: isBuy ? 'top' : 'bottom',
           },
           styles: {
             style: 'fill',
@@ -380,33 +408,7 @@ function registerExecutionOverlay() {
   executionOverlayRegistered = true
 }
 
-function registerExitOverlay() {
-  if (exitOverlayRegistered) return
-
-  registerOverlay({
-    name: EXIT_OVERLAY,
-    totalStep: 3,
-    needDefaultPointFigure: false,
-    needDefaultXAxisFigure: false,
-    needDefaultYAxisFigure: false,
-    createPointFigures: ({ coordinates, overlay }) => {
-      if (coordinates.length < 2) return []
-
-      const color = overlay.extendData?.color || '#6b7280'
-      return [{
-        type: 'line',
-        attrs: { coordinates: [coordinates[0], coordinates[1]] },
-        styles: { style: 'solid', size: 2, color },
-        ignoreEvent: true,
-      }]
-    },
-  })
-
-  exitOverlayRegistered = true
-}
-
 registerExecutionOverlay()
-registerExitOverlay()
 registerPnlOverlay()
 
 function registerPositionOverlay() {
@@ -446,13 +448,7 @@ function registerPositionOverlay() {
         figures.push({
           type: 'rect',
           attrs: { x: left, y: rewardBand.y, width, height: rewardBand.height },
-          styles: {
-            style: 'stroke_fill',
-            color: 'rgba(5, 150, 105, 0.14)',
-            borderColor: '#15803d',
-            borderSize: 1,
-            borderStyle: 'solid',
-          },
+          styles: { style: 'fill', color: 'rgba(5, 150, 105, 0.14)' },
           ignoreEvent: true,
         })
       }
@@ -461,22 +457,7 @@ function registerPositionOverlay() {
         figures.push({
           type: 'rect',
           attrs: { x: left, y: riskBand.y, width, height: riskBand.height },
-          styles: {
-            style: 'stroke_fill',
-            color: 'rgba(220, 38, 38, 0.12)',
-            borderColor: '#dc2626',
-            borderSize: 1,
-            borderStyle: 'solid',
-          },
-          ignoreEvent: true,
-        })
-      }
-
-      if (Number.isFinite(entryY) && entryY >= 0 && entryY <= bounding.height) {
-        figures.push({
-          type: 'line',
-          attrs: { coordinates: [{ x: left, y: entryY }, { x: right, y: entryY }] },
-          styles: { style: 'dashed', size: 1, color: '#6b7280', dashedValue: [4, 3] },
+          styles: { style: 'fill', color: 'rgba(220, 38, 38, 0.12)' },
           ignoreEvent: true,
         })
       }
@@ -540,12 +521,9 @@ function registerLevelsOverlay() {
       const dark = isDarkMode()
       const figures = []
 
-      // Other overlays already draw the planned levels and the exit; only add a
-      // line for a level nothing else marks (e.g. a stop on a trade without a
-      // target, which gets no position bands).
-      const drawn = new Set(overlay.extendData?.drawn_elsewhere || [])
+      // Every level gets the same thin dotted line across the whole chart; the
+      // stop-and-target bands are fill only, so they don't draw lines of their own.
       for (const level of layout) {
-        if (drawn.has(level.id)) continue
         figures.push({
           type: 'line',
           attrs: { coordinates: [{ x: 0, y: level.y }, { x: bounding.width, y: level.y }] },
@@ -626,7 +604,12 @@ function requestResolution(resolution) {
 }
 
 const chartContainer = ref(null)
+const chartRoot = ref(null)
 const activeTool = ref(null)
+// Full screen: the browser's Fullscreen API where it exists, otherwise (iPhone
+// Safari) the panel covers the page. The chart follows its container's size.
+const isFullscreen = ref(false)
+const fullscreenFallback = ref(false)
 const maEnabled = ref(false)
 const volumeEnabled = ref(false)
 const levelsEnabled = ref(readLevelsPreference())
@@ -764,6 +747,9 @@ function chartStyles() {
         noChangeWickColor: '#6b7280',
       },
       priceMark: {
+        // The last-price line would show the close of the last loaded candle, which is
+        // usually hours after the trade and easily mistaken for a trade level.
+        last: { show: false },
         high: { color: dark ? '#9ca3af' : '#4b5563' },
         low: { color: dark ? '#9ca3af' : '#4b5563' },
       },
@@ -986,6 +972,12 @@ function isEntryAction(action, side) {
     : ['buy', 'long'].includes(normalizedAction)
 }
 
+// A long opens with a buy and closes with a sell; a short is the other way round.
+function tradeAction(kind, side) {
+  const isShort = String(side || '').toLowerCase() === 'short'
+  return (kind === 'entry') === !isShort ? 'buy' : 'sell'
+}
+
 function executionEvents() {
   if (currency_mismatch.value) return []
   const trade = props.chartData?.trade || {}
@@ -1012,7 +1004,7 @@ function executionEvents() {
       ? (String(trade.side).toLowerCase() === 'short' ? `SHORT${quantity}` : `BUY${quantity}`)
       : (String(trade.side).toLowerCase() === 'short' ? `COVER${quantity}` : `SELL${quantity}`)) + priceLabel
 
-    events.push({ kind, timestamp, label, price: Number.isFinite(price) ? price : null })
+    events.push({ kind, action: tradeAction(kind, trade.side), timestamp, label, price: Number.isFinite(price) ? price : null })
   }
 
   if (events.length > 0) return events
@@ -1026,6 +1018,7 @@ function executionEvents() {
   if (entryTimestamp !== null) {
     events.push({
       kind: 'entry',
+      action: tradeAction('entry', trade.side),
       timestamp: entryTimestamp,
       label: `ENTRY${entryPriceLabel}`,
       price: Number.isFinite(entryPrice) ? entryPrice : null,
@@ -1034,6 +1027,7 @@ function executionEvents() {
   if (exitTimestamp !== null) {
     events.push({
       kind: 'exit',
+      action: tradeAction('exit', trade.side),
       timestamp: exitTimestamp,
       label: `EXIT${exitPriceLabel}`,
       price: Number.isFinite(exitPrice) ? exitPrice : null,
@@ -1092,7 +1086,7 @@ function plannedPosition() {
   }
 }
 
-function addLevelsOverlay(position) {
+function addLevelsOverlay() {
   if (!chart) return
   chart.removeOverlay({ groupId: LEVELS_GROUP })
   if (!levelsEnabled.value) return
@@ -1111,7 +1105,6 @@ function addLevelsOverlay(position) {
     extendData: {
       levels,
       price_precision: pricePrecision(),
-      drawn_elsewhere: position ? ['entry', 'stop', 'target', 'exit'] : [],
     },
   })
 }
@@ -1132,9 +1125,8 @@ function toggleLevels() {
   } catch {
     // Private mode: the toggle still works for this page.
   }
-  const position = addPositionOverlay()
-  if (position) addActualExitLine(position)
-  addLevelsOverlay(position)
+  addPositionOverlay()
+  addLevelsOverlay()
 }
 
 function addPositionOverlay() {
@@ -1174,55 +1166,6 @@ function addPositionOverlay() {
   return position
 }
 
-function addActualExitLine(position) {
-  if (!chart || !position) return
-  chart.removeOverlay({ groupId: EXECUTION_GROUP })
-  hasPriceMismatch.value = false
-
-  const trade = props.chartData?.trade || {}
-  const entryTimestamp = parseExecutionTimestamp(trade.entryTime ?? trade.entryDate)
-  const exitTimestamp = parseExecutionTimestamp(trade.exitTime ?? trade.exitDate)
-  const exitPrice = Number(trade.exitPrice ?? trade.exit_price)
-  if (entryTimestamp === null || exitTimestamp === null || !Number.isFinite(exitPrice)) return
-
-  const entryBar = closestBar(entryTimestamp)
-  const exitBar = closestBar(exitTimestamp)
-  if (!entryBar || !exitBar) return
-
-  const exitIndex = normalizedBars.findIndex((bar) => bar.timestamp === exitBar.timestamp)
-  let startBar = entryBar
-  if (startBar.timestamp === exitBar.timestamp) {
-    startBar = normalizedBars[Math.max(0, exitIndex - 1)]
-  }
-  if (!startBar || startBar.timestamp === exitBar.timestamp) return
-
-  const candleTolerance = Math.max(
-    Math.abs(exitPrice) * 0.001,
-    Math.abs(exitBar.high - exitBar.low) * 0.1
-  )
-  hasPriceMismatch.value = exitPrice < exitBar.low - candleTolerance || exitPrice > exitBar.high + candleTolerance
-
-  const pnl = Number(trade.pnl)
-  const profitable = Number.isFinite(pnl)
-    ? pnl > 0
-    : (position.side === 'long' ? exitPrice > position.entry_price : exitPrice < position.entry_price)
-  const losing = Number.isFinite(pnl)
-    ? pnl < 0
-    : (position.side === 'long' ? exitPrice < position.entry_price : exitPrice > position.entry_price)
-  const color = profitable ? '#15803d' : (losing ? '#dc2626' : '#6b7280')
-
-  chart.createOverlay({
-    name: EXIT_OVERLAY,
-    groupId: EXECUTION_GROUP,
-    lock: true,
-    points: [
-      { timestamp: startBar.timestamp, value: exitPrice },
-      { timestamp: exitBar.timestamp, value: exitPrice },
-    ],
-    extendData: { color },
-  })
-}
-
 function addExecutionMarkers() {
   if (!chart) return
   chart.removeOverlay({ groupId: EXECUTION_GROUP })
@@ -1232,7 +1175,7 @@ function addExecutionMarkers() {
   for (const event of executionEvents()) {
     const bar = closestBar(event.timestamp)
     if (!bar) continue
-    const laneKey = `${event.kind}:${bar.timestamp}`
+    const laneKey = `${event.action}:${bar.timestamp}`
     const stackIndex = laneCounts.get(laneKey) || 0
     laneCounts.set(laneKey, stackIndex + 1)
     const instrumentType = String(
@@ -1254,7 +1197,7 @@ function addExecutionMarkers() {
       lock: true,
       points: [{
         timestamp: bar.timestamp,
-        value: event.kind === 'entry' ? bar.low : bar.high,
+        value: event.action === 'buy' ? bar.low : bar.high,
       }],
       extendData: {
         ...event,
@@ -1335,6 +1278,49 @@ function toggleVolume() {
     volumeIndicatorId = chart.createIndicator('VOL')
     volumeEnabled.value = Boolean(volumeIndicatorId)
   }
+}
+
+async function exitChartFullscreen() {
+  if (!chartRoot.value || document.fullscreenElement !== chartRoot.value) return
+  try {
+    await document.exitFullscreen()
+  } catch {
+    // The browser may already be closing full screen via Escape.
+    onFullscreenChange()
+  }
+}
+
+function toggleFullscreen() {
+  if (isFullscreen.value && !fullscreenFallback.value) {
+    exitChartFullscreen()
+    return
+  }
+  if (fullscreenFallback.value) {
+    fullscreenFallback.value = false
+    isFullscreen.value = false
+    return
+  }
+  const openFallback = () => {
+    fullscreenFallback.value = true
+    isFullscreen.value = true
+  }
+  const root = chartRoot.value
+  if (document.fullscreenEnabled && root?.requestFullscreen) {
+    root.requestFullscreen().catch(openFallback)
+  } else {
+    openFallback()
+  }
+}
+
+function onFullscreenChange() {
+  if (fullscreenFallback.value) return
+  isFullscreen.value = Boolean(chartRoot.value) && document.fullscreenElement === chartRoot.value
+}
+
+function onFullscreenKeydown(event) {
+  // The browser closes its own full screen on Esc; the fallback needs this.
+  // Esc first cancels an active drawing tool.
+  if (event.key === 'Escape' && fullscreenFallback.value && !activeTool.value) toggleFullscreen()
 }
 
 function resetView() {
@@ -1420,10 +1406,9 @@ async function createChart() {
   if (maEnabled.value) addMovingAverages()
   if (volumeEnabled.value) volumeIndicatorId = chart.createIndicator('VOL')
 
-  const position = addPositionOverlay()
-  if (position) addActualExitLine(position)
-  else addExecutionMarkers()
-  addLevelsOverlay(position)
+  addPositionOverlay()
+  addExecutionMarkers()
+  addLevelsOverlay()
   restoreDrawings()
   requestAnimationFrame(focusTradeView)
 
@@ -1438,12 +1423,17 @@ watch(
 )
 
 onMounted(() => {
+  document.addEventListener('fullscreenchange', onFullscreenChange)
+  window.addEventListener('keydown', onFullscreenKeydown)
   createChart()
   themeObserver = new MutationObserver(applyTheme)
   themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style'] })
 })
 
 onUnmounted(() => {
+  document.removeEventListener('fullscreenchange', onFullscreenChange)
+  window.removeEventListener('keydown', onFullscreenKeydown)
+  exitChartFullscreen()
   resizeObserver?.disconnect()
   themeObserver?.disconnect()
   if (chartContainer.value) dispose(chartContainer.value)

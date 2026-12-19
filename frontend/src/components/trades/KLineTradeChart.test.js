@@ -423,7 +423,7 @@ describe('KLineTradeChart', () => {
     wrapper.unmount()
   })
 
-  it('adds a planned long-position overlay while keeping the actual exit as a separate line', async () => {
+  it('adds a planned long-position overlay and keeps the entry and exit markers', async () => {
     const wrapper = mount(KLineTradeChart, {
       props: {
         chartData: {
@@ -443,9 +443,9 @@ describe('KLineTradeChart', () => {
     const positionOverlay = chartMock.createOverlay.mock.calls
       .map(([overlay]) => overlay)
       .find((overlay) => overlay.groupId === 'trade-planned-position')
-    const exitLine = chartMock.createOverlay.mock.calls
+    const executions = chartMock.createOverlay.mock.calls
       .map(([overlay]) => overlay)
-      .find((overlay) => overlay.groupId === 'trade-executions')
+      .filter((overlay) => overlay.groupId === 'trade-executions')
 
     expect(positionOverlay).toMatchObject({
       name: 'tradePositionOverlay',
@@ -464,15 +464,10 @@ describe('KLineTradeChart', () => {
       { timestamp: 1_700_086_400_000, value: 107 },
       { timestamp: 1_700_086_400_000, value: 98 },
     ])
-    expect(exitLine).toMatchObject({
-      name: 'tradeActualExitLine',
-      lock: true,
-      points: [
-        { timestamp: 1_700_000_000_000, value: 107 },
-        { timestamp: 1_700_086_400_000, value: 107 },
-      ],
-      extendData: { color: '#15803d' },
-    })
+    expect(executions.map((overlay) => [overlay.name, overlay.extendData.kind])).toEqual([
+      ['tradeExecutionMarker', 'entry'],
+      ['tradeExecutionMarker', 'exit'],
+    ])
 
     wrapper.unmount()
   })
@@ -545,11 +540,15 @@ describe('KLineTradeChart', () => {
       bounding: { width: 800, height: 480 },
     })
 
-    expect(figures.filter((figure) => figure.type === 'rect')).toHaveLength(2)
+    const rects = figures.filter((figure) => figure.type === 'rect')
+    expect(rects).toHaveLength(2)
+    // Fill only: no outline, and no lines of its own (the level lines span the chart).
+    expect(rects.map((figure) => figure.styles)).toEqual([
+      { style: 'fill', color: 'rgba(5, 150, 105, 0.14)' },
+      { style: 'fill', color: 'rgba(220, 38, 38, 0.12)' },
+    ])
     expect(figures.filter((figure) => figure.type === 'text')).toHaveLength(0)
-    expect(figures.find((figure) => figure.type === 'line')).toMatchObject({
-      attrs: { coordinates: [{ x: 40, y: 96 }, { x: 240, y: 96 }] },
-    })
+    expect(figures.some((figure) => figure.type === 'line')).toBe(false)
   })
 
   it('writes money and R:R inside the bands only when level labels are on', () => {
@@ -603,11 +602,83 @@ describe('KLineTradeChart', () => {
     expect(levels).toMatchObject({ name: 'tradePriceLevels', lock: true })
     expect(levels.extendData.levels.map(({ id, label }) => [id, label])).toEqual([
       ['entry', 'Entry'],
-      ['stop', 'Stop -2.97%'],
-      ['target', 'Target +5.94%'],
-      ['exit', 'Exit +5.94%'],
+      ['stop', 'Stop -2.97% · -$75.00'],
+      ['target', 'Target +5.94% · +$150.00'],
+      ['exit', 'Exit +5.94% · +$150.00'],
     ])
-    expect(levels.extendData.drawn_elsewhere).toEqual(['entry', 'stop', 'target', 'exit'])
+    wrapper.unmount()
+  })
+
+  it('fills the window with the chart and closes on the button or Esc', async () => {
+    const wrapper = mount(KLineTradeChart, { props: { chartData }, attachTo: document.body })
+    await vi.waitFor(() => expect(chartMock.setDataLoader).toHaveBeenCalledOnce())
+
+    const button = () => wrapper.get('button[title="Full screen"], button[title="Exit full screen"]')
+    const chartPane = () => wrapper.get('[data-testid="kline-chart-pane"]')
+    expect(button().attributes('aria-pressed')).toBe('false')
+    expect(chartPane().classes()).toContain('h-[480px]')
+
+    // jsdom has no Fullscreen API, so this is the page-covering fallback (iPhone Safari).
+    await button().trigger('click')
+    expect(button().attributes('title')).toBe('Exit full screen')
+    expect(button().attributes('aria-pressed')).toBe('true')
+    expect(wrapper.classes()).toEqual(expect.arrayContaining(['fixed', 'inset-0', 'flex', 'flex-col']))
+    expect(wrapper.classes()).not.toContain('rounded-lg')
+    expect(wrapper.classes()).not.toContain('border')
+    expect(chartPane().classes()).toContain('flex-1')
+    expect(chartPane().classes()).not.toContain('h-[480px]')
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    await wrapper.vm.$nextTick()
+    expect(wrapper.classes()).not.toContain('fixed')
+    expect(button().attributes('title')).toBe('Full screen')
+
+    Object.defineProperty(document, 'fullscreenElement', { configurable: true, value: document.body })
+    document.exitFullscreen = vi.fn()
+    try {
+      await button().trigger('click')
+      await button().trigger('click')
+      expect(document.exitFullscreen).not.toHaveBeenCalled()
+      expect(wrapper.classes()).not.toContain('fixed')
+    } finally {
+      delete document.fullscreenElement
+      delete document.exitFullscreen
+    }
+    wrapper.unmount()
+  })
+
+  it('uses the browser Fullscreen API where it exists', async () => {
+    const wrapper = mount(KLineTradeChart, { props: { chartData }, attachTo: document.body })
+    await vi.waitFor(() => expect(chartMock.setDataLoader).toHaveBeenCalledOnce())
+    const requestFullscreen = vi.fn(() => {
+      Object.defineProperty(document, 'fullscreenElement', { configurable: true, value: wrapper.element })
+      document.dispatchEvent(new Event('fullscreenchange'))
+      return Promise.resolve()
+    })
+    wrapper.element.requestFullscreen = requestFullscreen
+    Object.defineProperty(document, 'fullscreenEnabled', { configurable: true, value: true })
+    const exitFullscreen = vi.fn(() => {
+      Object.defineProperty(document, 'fullscreenElement', { configurable: true, value: null })
+      document.dispatchEvent(new Event('fullscreenchange'))
+      return Promise.resolve()
+    })
+    document.exitFullscreen = exitFullscreen
+
+    await wrapper.get('button[title="Full screen"]').trigger('click')
+    expect(requestFullscreen).toHaveBeenCalledOnce()
+    await wrapper.vm.$nextTick()
+    expect(wrapper.classes()).toEqual(expect.arrayContaining(['flex', 'flex-col']))
+    expect(wrapper.classes()).not.toContain('fixed')
+    expect(wrapper.get('[data-testid="kline-chart-pane"]').classes()).toContain('flex-1')
+
+    await wrapper.get('button[title="Exit full screen"]').trigger('click')
+    expect(exitFullscreen).toHaveBeenCalledOnce()
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get('button[title="Full screen"]').attributes('aria-pressed')).toBe('false')
+
+    delete document.fullscreenEnabled
+    delete document.exitFullscreen
+    delete document.fullscreenElement
     wrapper.unmount()
   })
 
@@ -644,11 +715,10 @@ describe('KLineTradeChart', () => {
     wrapper.unmount()
   })
 
-  it('draws level tags in the pane and prices on the axis, with lines only where nothing else draws one', () => {
+  it('draws a thin dotted line across the pane, a tag and an axis price for each visible level', () => {
     const template = registeredOverlays.get('tradePriceLevels')
     const extendData = {
       price_precision: 2,
-      drawn_elsewhere: ['entry'],
       levels: [
         { id: 'entry', price: 101, color: '#6b7280', label: 'Entry' },
         { id: 'stop', price: 100.9, color: '#dc2626', label: 'Stop -0.10%' },
@@ -660,9 +730,12 @@ describe('KLineTradeChart', () => {
     const pane = template.createPointFigures({ overlay: { extendData }, yAxis, bounding: { width: 800, height: 480 } })
     const lines = pane.filter((figure) => figure.type === 'line')
     const tags = pane.filter((figure) => figure.type === 'text')
-    // The target is off the pane, the entry already has a line.
-    expect(lines).toHaveLength(1)
-    expect(lines[0].styles.color).toBe('#dc2626')
+    // The target is off the pane.
+    expect(lines.map((figure) => figure.styles)).toEqual([
+      { style: 'dashed', size: 1, color: '#6b7280', dashedValue: [2, 4] },
+      { style: 'dashed', size: 1, color: '#dc2626', dashedValue: [2, 4] },
+    ])
+    expect(lines.map((figure) => figure.attrs.coordinates.map(({ x }) => x))).toEqual([[0, 800], [0, 800]])
     expect(tags.map((figure) => figure.attrs.text)).toEqual(['Entry', 'Stop -0.10%'])
     // Entry and stop are 0.4px apart; their tags are pushed a full row apart.
     expect(Math.abs(tags[1].attrs.y - tags[0].attrs.y)).toBeGreaterThanOrEqual(18)
@@ -673,19 +746,7 @@ describe('KLineTradeChart', () => {
     expect(axis[0].attrs).toMatchObject({ x: 0, align: 'left' })
   })
 
-  it('renders the actual exit as a minimal semantic line', () => {
-    const template = registeredOverlays.get('tradeActualExitLine')
-    const figures = template.createPointFigures({
-      coordinates: [{ x: 40, y: 96 }, { x: 240, y: 96 }],
-      overlay: { extendData: { color: '#dc2626' } },
-    })
 
-    expect(figures).toEqual([expect.objectContaining({
-      type: 'line',
-      attrs: { coordinates: [{ x: 40, y: 96 }, { x: 240, y: 96 }] },
-      styles: expect.objectContaining({ color: '#dc2626', size: 2 }),
-    })])
-  })
   it('stacks multiple executions mapped to the same candle into separate lanes', async () => {
     const wrapper = mount(KLineTradeChart, {
       props: {
@@ -747,6 +808,99 @@ describe('KLineTradeChart', () => {
       extendData: expect.objectContaining({ price: 39.11, price_mismatch: true }),
     })
     expect(wrapper.text()).toContain('Recorded fill is outside the provider candle range')
+
+    wrapper.unmount()
+  })
+  it('marks a short entry as a sell above the candle and its cover as a buy below', async () => {
+    const wrapper = mount(KLineTradeChart, {
+      props: {
+        chartData: {
+          ...chartData,
+          trade: {
+            ...chartData.trade,
+            side: 'short',
+            entryPrice: 104,
+            exitPrice: 104,
+            executions: [
+              { action: 'sell', quantity: 50, price: 104, execution_time: '2023-11-14T22:13:20.000Z' },
+              { action: 'buy', quantity: 50, price: 104, execution_time: '2023-11-15T22:13:20.000Z' },
+            ],
+          },
+        },
+      },
+    })
+
+    await vi.waitFor(() => expect(chartMock.setDataLoader).toHaveBeenCalledOnce())
+
+    const markers = chartMock.createOverlay.mock.calls
+      .map(([overlay]) => overlay)
+      .filter((overlay) => overlay.groupId === 'trade-executions')
+
+    expect(markers).toHaveLength(2)
+    expect(markers[0]).toMatchObject({
+      points: [{ timestamp: 1_700_000_000_000, value: 105 }],
+      extendData: expect.objectContaining({ kind: 'entry', action: 'sell', label: 'SHORT 50 @ 104.00' }),
+    })
+    expect(markers[1]).toMatchObject({
+      points: [{ timestamp: 1_700_086_400_000, value: 103 }],
+      extendData: expect.objectContaining({ kind: 'exit', action: 'buy', label: 'COVER 50 @ 104.00' }),
+    })
+
+    wrapper.unmount()
+  })
+
+  it('places a short trade without executions by side too', async () => {
+    const wrapper = mount(KLineTradeChart, {
+      props: {
+        chartData: {
+          ...chartData,
+          trade: { ...chartData.trade, side: 'short', entryPrice: 104, exitPrice: 104 },
+        },
+      },
+    })
+
+    await vi.waitFor(() => expect(chartMock.setDataLoader).toHaveBeenCalledOnce())
+
+    const markers = chartMock.createOverlay.mock.calls
+      .map(([overlay]) => overlay)
+      .filter((overlay) => overlay.groupId === 'trade-executions')
+
+    expect(markers.map((overlay) => [overlay.extendData.action, overlay.points[0].value])).toEqual([
+      ['sell', 105],
+      ['buy', 103],
+    ])
+
+    wrapper.unmount()
+  })
+
+  it('draws buys green below the candle and sells red above it', () => {
+    const template = registeredOverlays.get('tradeExecutionMarker')
+    const render = (extendData) => template.createPointFigures({
+      coordinates: [{ x: 100, y: 200 }],
+      overlay: { extendData },
+    })
+
+    const sell = render({ kind: 'entry', action: 'sell', label: 'SHORT 50' })
+    expect(sell[0].styles.color).toBe('#dc2626')
+    expect(sell[0].attrs.coordinates[0].y).toBeLessThan(200)
+    expect(sell[2].attrs).toMatchObject({ baseline: 'bottom', text: 'SHORT 50' })
+    expect(sell[2].attrs.y).toBeLessThan(200)
+
+    const buy = render({ kind: 'exit', action: 'buy', label: 'COVER 50' })
+    expect(buy[0].styles.color).toBe('#15803d')
+    expect(buy[0].attrs.coordinates[0].y).toBeGreaterThan(200)
+    expect(buy[2].attrs).toMatchObject({ baseline: 'top', text: 'COVER 50' })
+    expect(buy[2].attrs.y).toBeGreaterThan(200)
+  })
+
+  it('hides the last-price line, which only reflects the last loaded candle', async () => {
+    const { init } = await import('klinecharts')
+    const wrapper = mount(KLineTradeChart, { props: { chartData } })
+
+    await vi.waitFor(() => expect(chartMock.setDataLoader).toHaveBeenCalledOnce())
+
+    const options = init.mock.calls.at(-1)[1]
+    expect(options.styles.candle.priceMark.last).toMatchObject({ show: false })
 
     wrapper.unmount()
   })

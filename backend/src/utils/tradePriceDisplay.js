@@ -66,6 +66,19 @@ function attachNativeTradePrices(row) {
 
   Object.assign(row, buildExcursionUnitValues(row, native_rate));
   row.native_prices = snapshot(row);
+  // Stop history uses the stored trade currency. Keep the same array indices
+  // so the chart can project quote prices onto the original timestamps.
+  if (Array.isArray(row.risk_level_history)) {
+    row.native_prices.risk_level_history = row.risk_level_history.map(entry => {
+      if (entry?.type !== 'stop_loss') return {};
+      const prices = {};
+      for (const key of ['old_value', 'new_value']) {
+        const value = positiveNumber(entry[key]);
+        if (value !== null) prices[key] = value * native_rate;
+      }
+      return prices;
+    });
+  }
   row.price_currency = price_currency;
   if (base !== original && price_currency === original) {
     // These originals avoid rounding from the import's USD normalization.

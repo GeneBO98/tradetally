@@ -349,7 +349,12 @@ function restoredResolution() {
 
 function restoreChart() {
   const resolution = restoredResolution()
-  if (!resolution || requiresProUpgrade.value) return
+  if (!resolution || requiresProUpgrade.value) {
+    // Nothing is fetched until the user clicks Load Chart, so don't leave the
+    // initial-load spinner running under the prompt.
+    initialLoading.value = false
+    return
+  }
   selectedResolution.value = resolution
   showChart.value = true
   fetchChartData()

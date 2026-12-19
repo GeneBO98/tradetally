@@ -1610,10 +1610,12 @@
           "original_currency": "JPY", "currency": "USD", "exchange_rate": 0.01,
           "original_entry_price_currency": 150, "original_exit_price_currency": 151,
           "entryPrice": 1.5, "exitPrice": 1.51,
+          "stop_loss": 1.49,
+          "risk_level_history": [{ "type": "stop_loss", "old_value": 1.48, "new_value": 1.49 }],
           "entryTime": "2026-09-01T12:00:00Z", "quantity": 1, "pnl": 1
         }
       },
-      "expected": { "close": 150, "volume": 1000, "candles_currency": "JPY", "effective_currency": "EUR", "price_currency": "JPY", "price_scale": 1, "entry_price": 1.2, "native_entry_price": 150, "pnl": 0.8 }
+      "expected": { "close": 150, "volume": 1000, "candles_currency": "JPY", "effective_currency": "EUR", "price_currency": "JPY", "price_scale": 1, "entry_price": 1.2, "native_entry_price": 150, "native_original_stop": 148, "pnl": 0.8 }
     },
     {
       "id": "jpy_quote_usd_trade",
