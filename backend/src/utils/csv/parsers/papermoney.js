@@ -66,6 +66,8 @@ async function parsePaperMoneyTransactions(records, existingPositions = {}, cont
   };
 
   // First, parse all trade transactions from the filled orders
+  let lastExecTime = '';
+  let lastOrderUnfilled = '';
   for (const [recordIndex, record] of records.entries()) {
     const rowIndex = recordIndex + 1;
     try {
@@ -73,7 +75,16 @@ async function parsePaperMoneyTransactions(records, existingPositions = {}, cont
       const side = record.Side ? record.Side.toLowerCase() : '';
       const quantity = Math.abs(parseNumeric(record.Qty, 0));
       const price = parseNumeric(record.Price ?? record.PRICE ?? record['Net Price'], NaN);
-      const execTime = record['Exec Time'] || record['Time Placed'] || '';
+      // Spread orders list each leg on its own row; only the first leg carries
+      // Exec Time, so later legs inherit the time of the leg above.
+      const ownExecTime = record['Exec Time'] || record['Time Placed'] || '';
+      const looksLikeLeg = !ownExecTime && !cleanString(record.Spread || '') && symbol && side;
+      if (looksLikeLeg && lastOrderUnfilled) {
+        recordSkip(rowIndex, `Order not filled (status: ${lastOrderUnfilled})`, true);
+        continue;
+      }
+      const execTime = ownExecTime || (looksLikeLeg ? lastExecTime : '');
+      if (ownExecTime) { lastExecTime = ownExecTime; lastOrderUnfilled = ''; }
       const posEffect = record['Pos Effect'] || '';
       const type = record.Type || 'STOCK';
       const status = cleanString(record.Status || '').toUpperCase();
@@ -81,6 +92,8 @@ async function parsePaperMoneyTransactions(records, existingPositions = {}, cont
       if (status && !['FILLED', 'EXECUTED'].includes(status)) {
         console.log(`Skipping PaperMoney order with non-filled status: ${status}`);
         recordSkip(rowIndex, `Order not filled (status: ${status})`, true);
+        // Legs listed under an unfilled order did not fill either.
+        if (ownExecTime) { lastExecTime = ''; lastOrderUnfilled = status; }
         continue;
       }
 

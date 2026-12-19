@@ -1,14 +1,169 @@
 const { isExecutionDuplicateMultiKey, isReversalSplitDuplicate } = require('../dedup');
 const { extractAccountFromRecord } = require('../detect');
-const { parseDate, parseDateTime, getExecutionTimeBounds } = require('../shared');
+const { parse } = require('csv-parse/sync');
+const { parseDate, parseDateTime, getExecutionTimeBounds, parseNumeric } = require('../shared');
 const { setImmediate: yieldToEventLoop } = require('node:timers/promises');
 
 const PARSE_TIME_SLICE_MS = 10;
+// The Cash Balance row and the Account Trade History fill for the same spread
+// order can be stamped a few seconds apart.
+const SPREAD_LEG_MATCH_WINDOW_MS = 120 * 1000;
+const MONTHS = {
+  JAN: '01', FEB: '02', MAR: '03', APR: '04', MAY: '05', JUN: '06',
+  JUL: '07', AUG: '08', SEP: '09', OCT: '10', NOV: '11', DEC: '12'
+};
+
+// "12/11/26 09:45:12" -> parseDateTime-friendly "12/11/2026 09:45:12".
+function expandTwoDigitYear(value) {
+  return String(value || '').trim().replace(/^(\d{1,2})\/(\d{1,2})\/(\d{2})(?!\d)/, (_, m, d, y) => {
+    const year = parseInt(y, 10);
+    return `${m}/${d}/${year < 50 ? 2000 + year : 1900 + year}`;
+  });
+}
+
+function parseTosExpiration(value) {
+  const match = String(value || '').toUpperCase().match(/(\d{1,2})\s+([A-Z]{3})\s+(\d{2,4})/);
+  if (!match || !MONTHS[match[2]]) return null;
+  const year = match[3].length === 2 ? 2000 + parseInt(match[3], 10) : parseInt(match[3], 10);
+  return `${year}-${MONTHS[match[2]]}-${match[1].padStart(2, '0')}`;
+}
+
+/**
+ * Pull the per-leg fills out of a thinkorswim Account Statement's "Account
+ * Trade History" section. The Cash Balance section (which the parser reads)
+ * describes a spread as one row with a net price; the trade history lists each
+ * leg with its own price. Continuation legs leave Exec Time and Spread blank,
+ * so those carry forward from the first leg of the order.
+ *
+ * Returns an array of leg groups: { execTime, spread, legs: [...] }.
+ */
+function extractTosTradeHistoryLegGroups(lines) {
+  const titleIndex = lines.findIndex(line => /^\s*"?Account Trade History"?\s*(,|$)/i.test(line));
+  if (titleIndex < 0) return [];
+
+  let headerIndex = -1;
+  for (let i = titleIndex + 1; i < Math.min(lines.length, titleIndex + 4); i++) {
+    if (/exec time/i.test(lines[i]) && /spread/i.test(lines[i])) { headerIndex = i; break; }
+  }
+  if (headerIndex < 0) return [];
+
+  let endIndex = lines.length;
+  for (let i = headerIndex + 1; i < lines.length; i++) {
+    const cells = lines[i].split(',');
+    const isBlank = lines[i].replace(/[,\s"]/g, '') === '';
+    const isTitle = cells[0].trim() !== '' && cells.slice(1).every(cell => cell.trim() === '');
+    if (isBlank || isTitle) { endIndex = i; break; }
+  }
+
+  let records;
+  try {
+    records = parse(lines.slice(headerIndex, endIndex).join('\n'), {
+      columns: header => header.map((name, index) => name.trim() || `_blank_${index}`),
+      skip_empty_lines: true,
+      relax_column_count: true,
+      relax_quotes: true,
+      trim: true
+    });
+  } catch (error) {
+    console.log(`[TOS] Could not read Account Trade History section: ${error.message}`);
+    return [];
+  }
+
+  const groups = [];
+  let current = null;
+  for (const record of records) {
+    const execTime = record['Exec Time'] || '';
+    const symbol = (record.Symbol || '').trim();
+    const side = (record.Side || '').trim().toUpperCase();
+    if (!symbol || !['BUY', 'SELL'].includes(side)) continue;
+
+    if (execTime) {
+      const datetime = parseDateTime(expandTwoDigitYear(execTime));
+      current = { execTime: datetime, spread: (record.Spread || '').trim().toUpperCase(), legs: [], used: false };
+      groups.push(current);
+    }
+    if (!current) continue;
+
+    current.legs.push({
+      side,
+      quantity: Math.abs(parseNumeric(record.Qty, 0)),
+      symbol: symbol.toUpperCase(),
+      expirationDate: parseTosExpiration(record.Exp),
+      strike: parseNumeric(record.Strike, NaN),
+      type: (record.Type || '').trim().toUpperCase(),
+      price: parseNumeric(record.Price, NaN)
+    });
+  }
+
+  return groups.filter(group => group.execTime && group.legs.length > 0);
+}
+
+// "SPY 100 (Weeklys) 20 DEC 26 600/605 CALL" -> [600, 605]
+function parseTosSpreadStrikes(symbolPart) {
+  const match = String(symbolPart || '').toUpperCase().match(/\s(\d+(?:\.\d+)?(?:\/\d+(?:\.\d+)?)*)\s+(?:CALL|PUT)(?:\/(?:CALL|PUT))?\s*$/);
+  return match ? match[1].split('/').map(Number) : null;
+}
+
+// A leg group only belongs to a Cash Balance spread row when it describes the
+// same order: same strikes, whole-number leg ratios, and leg prices that net
+// to the row's @ price (debit for BOT, credit for SOLD).
+function tosLegGroupMatchesRow(group, { strikes, spreadQuantity, netPrice, action }) {
+  if (!strikes || !(spreadQuantity > 0) || !Number.isFinite(netPrice)) return false;
+  let net = 0;
+  for (const leg of group.legs) {
+    if (leg.symbol.startsWith('/')) return false; // futures options are not 100x
+    if (!(leg.quantity > 0) || !Number.isFinite(leg.price)) return false;
+    const ratio = leg.quantity / spreadQuantity;
+    if (Math.abs(ratio - Math.round(ratio)) > 1e-9 || Math.round(ratio) < 1) return false;
+    if (leg.type === 'CALL' || leg.type === 'PUT') {
+      if (!strikes.some(strike => Math.abs(strike - leg.strike) < 1e-9)) return false;
+    }
+    net += (leg.side === 'BUY' ? 1 : -1) * leg.price * ratio;
+  }
+  const expectedNet = action === 'BOT' ? netPrice : -netPrice;
+  return Math.abs(net - expectedNet) <= 0.015;
+}
+
+function findTosSpreadLegGroup(legGroups, { spreadType, underlying, datetime, ...rowDetails }) {
+  const rowTime = Date.parse(datetime);
+  if (!Number.isFinite(rowTime)) return null;
+
+  let best = null;
+  let bestDistance = Infinity;
+  for (const group of legGroups) {
+    if (group.used || group.spread !== spreadType) continue;
+    if (!group.legs.every(leg => leg.symbol === underlying)) continue;
+    if (!tosLegGroupMatchesRow(group, rowDetails)) continue;
+    const distance = Math.abs(Date.parse(group.execTime) - rowTime);
+    if (distance <= SPREAD_LEG_MATCH_WINDOW_MS && distance < bestDistance) {
+      best = group;
+      bestDistance = distance;
+    }
+  }
+  return best;
+}
+
+function buildTosLegInstrumentData(leg) {
+  if (leg.type === 'CALL' || leg.type === 'PUT') {
+    if (!leg.expirationDate || !Number.isFinite(leg.strike)) return null;
+    return {
+      instrumentType: 'option',
+      underlyingSymbol: leg.symbol,
+      strikePrice: leg.strike,
+      expirationDate: leg.expirationDate,
+      optionType: leg.type.toLowerCase(),
+      contractSize: 100
+    };
+  }
+  if (leg.type === 'STOCK' || leg.type === 'ETF') return { instrumentType: 'stock' };
+  return null;
+}
 
 async function parseThinkorswimTransactions(records, existingPositions = {}, context = {}) {
   console.log(`Processing ${records.length} thinkorswim transaction records`);
 
   const transactions = [];
+  const legGroups = context.tosTradeHistoryLegGroups || [];
   const completedTrades = [];
   let nextYieldAt = Date.now() + PARSE_TIME_SLICE_MS;
 
@@ -122,15 +277,65 @@ async function parseThinkorswimTransactions(records, existingPositions = {}, con
       // them with a clear diagnostic rather than truncating into a bogus symbol.
       const spreadMatch = symbolPart.match(/^(VERTICAL|DIAGONAL|CALENDAR|BUTTERFLY|CONDOR|IRON\s+CONDOR|IRON\s+BUTTERFLY|STRADDLE|STRANGLE|COVERED|COLLAR|RATIO|BACK\s+RATIO)\b/i);
       if (spreadMatch) {
-        const spreadType = spreadMatch[1].toUpperCase();
-        console.log(`[TOS] Skipping multi-leg spread (${spreadType}): ${description}`);
-        if (diagnostics) {
-          diagnostics.skippedRows++;
-          diagnostics.skippedReasons.push({
-            row: rowIndex,
-            reason: `Multi-leg option spread (${spreadType}) not supported - import individual legs from a different export or skip these rows`
-          });
+        const spreadType = spreadMatch[1].toUpperCase().replace(/\s+/g, ' ');
+        const underlying = (symbolPart.slice(spreadMatch[0].length).trim().split(/\s+/)[0] || '').toUpperCase();
+        const rowDatetime = parseDateTime(`${expandTwoDigitYear(date)} ${time}`);
+        const legGroup = findTosSpreadLegGroup(legGroups, {
+          spreadType,
+          underlying,
+          datetime: rowDatetime,
+          strikes: parseTosSpreadStrikes(symbolPart),
+          spreadQuantity: quantity,
+          netPrice: price,
+          action: action.toUpperCase()
+        });
+        const legInstruments = legGroup ? legGroup.legs.map(buildTosLegInstrumentData) : [];
+        const legsUsable = legGroup &&
+          legInstruments.every(Boolean) &&
+          legGroup.legs.every(leg => leg.quantity > 0 && Number.isFinite(leg.price) && leg.price >= 0);
+
+        if (!legsUsable) {
+          console.log(`[TOS] No matching trade-history legs for spread (${spreadType}): ${description}`);
+          if (diagnostics) {
+            diagnostics.skippedRows++;
+            diagnostics.skippedReasons.push({
+              row: rowIndex,
+              reason: `Multi-leg option spread (${spreadType}) could not be split into legs - export the full Account Statement so it includes the Account Trade History section`
+            });
+          }
+          continue;
         }
+
+        // Split the order's fees across its legs and import each leg as its own
+        // execution. Each leg gets its own REF so the REF # merge below never
+        // folds different contracts together.
+        legGroup.used = true;
+        const spreadMiscFees = Math.abs(parseFloat((record['Misc Fees'] || '0').replace(/[$,]/g, '')) || 0);
+        const spreadCommissions = Math.abs(parseFloat((record['Commissions & Fees'] || '0').replace(/[$,]/g, '')) || 0);
+        const feePerLeg = (spreadMiscFees + spreadCommissions) / legGroup.legs.length;
+        const spreadAccountIdentifier = context.selectedAccountId
+          ? context.selectedAccountId
+          : context.accountColumnName
+            ? extractAccountFromRecord(record, context.accountColumnName)
+            : (context.tosAccountNumber || null);
+
+        legGroup.legs.forEach((leg, legIndex) => {
+          transactions.push({
+            symbol: leg.symbol.toUpperCase(),
+            date: parseDate(date),
+            datetime: rowDatetime || parseDateTime(`${date} ${time}`),
+            action: leg.side === 'BUY' ? 'buy' : 'sell',
+            quantity: leg.quantity,
+            price: leg.price,
+            fees: feePerLeg,
+            description: `${description} [leg ${legIndex + 1}/${legGroup.legs.length}]`,
+            refNum: refNum ? `${refNum}-L${legIndex + 1}` : '',
+            raw: record,
+            accountIdentifier: spreadAccountIdentifier,
+            instrumentData: legInstruments[legIndex]
+          });
+        });
+        console.log(`[TOS] Split ${spreadType} ${underlying} into ${legGroup.legs.length} legs from Account Trade History`);
         continue;
       }
 
@@ -555,5 +760,6 @@ async function parseThinkorswimTransactions(records, existingPositions = {}, con
 }
 
 module.exports = {
-  parseThinkorswimTransactions
+  parseThinkorswimTransactions,
+  extractTosTradeHistoryLegGroups
 };

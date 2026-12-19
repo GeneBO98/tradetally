@@ -1799,6 +1799,8 @@ class IBKRService {
     // For options: symbol_strike_expiration_type (e.g., "GIS_66_2024-02-23_call")
     // For stocks: just symbol
     const buildPositionKey = (row) => {
+      // CFDs share tickers with stocks; key them apart (see ibkrCfdPositionKey).
+      if (row.instrument_type === 'cfd') return `${row.symbol}__cfd`;
       if (row.instrument_type === 'option' && row.strike_price && row.expiration_date && row.option_type) {
         // Format expiration date consistently (YYYY-MM-DD)
         const expDate = row.expiration_date instanceof Date

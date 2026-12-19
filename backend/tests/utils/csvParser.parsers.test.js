@@ -389,7 +389,7 @@ describe('ThinkorSwim parser', () => {
     }));
     expect(result.diagnostics.skippedReasons).toEqual(expect.arrayContaining([
       expect.objectContaining({
-        reason: expect.stringContaining('Multi-leg option spread (VERTICAL) not supported')
+        reason: expect.stringContaining('Multi-leg option spread (VERTICAL) could not be split into legs')
       })
     ]));
   });

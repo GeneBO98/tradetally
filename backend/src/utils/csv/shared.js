@@ -983,8 +983,12 @@ function parseInstrumentData(symbol) {
       if (pattern.source.includes(':')) {
         // TradingView format
         const [, , contractSymbol] = match;
-        const standardTvMatch = contractSymbol.match(/^([A-Z0-9]+?)([FGHJKMNQUVXZ])(\d{1,4})$/);
-        const continuousTvMatch = contractSymbol.match(/^([A-Z]+)\d+$/);
+        // A trailing "!" marks a TradingView continuous contract (NQ1!, YM1!).
+        // Check it before the month-code pattern, which would otherwise read
+        // "NQ1" as underlying "N", month Q, year 2021.
+        const isContinuousTv = normalizedSymbol.endsWith('!');
+        const standardTvMatch = isContinuousTv ? null : contractSymbol.match(/^([A-Z0-9]+?)([FGHJKMNQUVXZ])(\d{1,4})$/);
+        const continuousTvMatch = contractSymbol.match(isContinuousTv ? /^([A-Z][A-Z0-9]*?)\d+$/ : /^([A-Z]+)\d+$/);
 
         if (standardTvMatch) {
           [, underlying, monthCode, year] = standardTvMatch;
