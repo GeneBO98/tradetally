@@ -29,6 +29,18 @@ node scripts/bench/bench-compare.mjs baseline.json current.json --fail-on-regres
 - `scripts/bench/bench-compare.mjs` — Side-by-side Markdown comparison tables and regression detector.
 - `scripts/bench/run-bench.mjs` — End-to-end runner that boots an isolated backend + gzip static/proxy server on ephemeral ports against your local database.
 
+## Trade processing
+
+Run `node scripts/bench/bench-trade-processing.mjs` to measure backend CPU time for
+5,000 synthetic two-fill trades in America/New_York. Pass another checkout's root
+directory as the first argument to benchmark that version with the same inputs.
+Both checkouts need backend dependencies installed. No database or login is needed.
+
+The script reports the median of seven runs after a warmup. It measures P&L
+calculation, daily aggregation with and without precomputed exit data, and
+conversion of two local CSV timestamps per trade. Input generation is excluded.
+These timings cover only the in-memory steps of a request or import.
+
 ## Environment Variables
 
 - `BENCH_EMAIL` (default `demo@example.com`)

@@ -3224,33 +3224,47 @@ function cleanupManualOptionPrices() {
   if (cleaned) saveManualOptionPrices()
 }
 
-async function fetchOpenTrades(options = {}) {
-  const { fastFirst = true } = options
+function applyOpenPositions(data, positions) {
+  openPositionsAccountCurrency.value = data.account_currency ?? data.accountCurrency ?? openPositionsAccountCurrency.value
+  openTrades.value = positions
+  cacheOpenPositions(positions)
+  migrateManualOptionPriceKeys()
+  cleanupManualOptionPrices()
+}
+
+async function fetchOpenTrades({ fastFirst = true, backgroundQuotes = false } = {}) {
   const requestId = ++openPositionsRequestId
   quotesLoading.value = true
   let fastRequestSucceeded = false
 
-  try {
-    if (fastFirst) {
-      try {
-        const fastResponse = await fetchOpenPositionsRequest({ skipQuotes: true })
-        if (requestId !== openPositionsRequestId) return
-        if (!is_dashboard_positions(fastResponse.data?.positions)) {
-          throw new Error('Invalid dashboard positions response')
-        }
-
-        const fastPositions = preserveExistingQuoteData(fastResponse.data.positions || [])
-        openPositionsAccountCurrency.value = fastResponse.data.account_currency ?? fastResponse.data.accountCurrency ?? openPositionsAccountCurrency.value
-        openTrades.value = fastPositions
-        cacheOpenPositions(openTrades.value)
-        migrateManualOptionPriceKeys()
-        cleanupManualOptionPrices()
-        fastRequestSucceeded = true
-      } catch (fastError) {
-        console.error('Failed to fetch open positions fast path:', fastError)
+  if (fastFirst) {
+    try {
+      const { data } = await fetchOpenPositionsRequest({ skipQuotes: true })
+      if (requestId !== openPositionsRequestId) return
+      if (!is_dashboard_positions(data?.positions)) {
+        throw new Error('Invalid dashboard positions response')
       }
-    }
 
+      applyOpenPositions(data, preserveExistingQuoteData(data.positions))
+      if (data.positions.length === 0) {
+        quotesLoading.value = false
+        return
+      }
+      fastRequestSucceeded = true
+    } catch (error) {
+      if (requestId !== openPositionsRequestId) return
+      console.error('Failed to fetch open positions fast path:', error)
+    }
+  }
+
+  // On first paint the positions are enough. If the fast request failed,
+  // the quote request is the only source of positions, so still wait for it.
+  const quotes = refreshPositionQuotes(requestId, fastRequestSucceeded)
+  if (!backgroundQuotes || !fastRequestSucceeded) await quotes
+}
+
+async function refreshPositionQuotes(requestId, fastRequestSucceeded) {
+  try {
     const response = await fetchOpenPositionsRequest({ skipQuotes: false })
     if (requestId !== openPositionsRequestId) return
     if (!is_dashboard_positions(response.data?.positions)) {
@@ -3261,11 +3275,7 @@ async function fetchOpenTrades(options = {}) {
       console.warn('Real-time quotes not available:', response.data.error)
     }
 
-    openPositionsAccountCurrency.value = response.data.account_currency ?? response.data.accountCurrency ?? openPositionsAccountCurrency.value
-    openTrades.value = response.data.positions || []
-    cacheOpenPositions(openTrades.value)
-    migrateManualOptionPriceKeys()
-    cleanupManualOptionPrices()
+    applyOpenPositions(response.data, response.data.positions)
   } catch (error) {
     console.error('Failed to fetch open trades:', error)
     // Keep existing positions on refresh failure - don't wipe what we have
@@ -3732,7 +3742,7 @@ onMounted(async () => {
   const wrappedRequest = yearWrappedStore.checkBannerStatus()
   const settingsRequest = fetchUserSettings()
   const analyticsRequest = fetchAnalytics()
-  const openTradesRequest = fetchOpenTrades()
+  const openTradesRequest = fetchOpenTrades({ backgroundQuotes: true })
 
   const initialDataRequests = []
   if (!hasCachedAnalytics) initialDataRequests.push(analyticsRequest)

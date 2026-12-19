@@ -1,22 +1,9 @@
 const db = require('../config/database');
+const { getDateFormatter } = require('./dateFormatter');
 
 const USER_TIMEZONE_CACHE_TTL_MS = 60 * 1000;
 const userTimezoneCache = new Map();
 const pendingTimezoneLookups = new Map();
-const dateFormatterCache = new Map();
-
-function getCachedDateTimeFormat(locale, optionsKey, options) {
-  const key = `${locale}|${optionsKey}`;
-  let formatter = dateFormatterCache.get(key);
-  if (!formatter) {
-    formatter = new Intl.DateTimeFormat(locale, options);
-    if (dateFormatterCache.size > 200) {
-      dateFormatterCache.clear();
-    }
-    dateFormatterCache.set(key, formatter);
-  }
-  return formatter;
-}
 
 function invalidateUserTimezoneCache(userId = null) {
   if (userId) {
@@ -118,15 +105,7 @@ function getDateInTimezone(timestamp, timezone = 'UTC', includeTime) {
       includeTime = (typeof timestamp === 'string' && timestamp.includes('T'));
     }
     
-    const options = includeTime
-      ? { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }
-      : { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit' };
-    
-    // Reuse cached Intl.DateTimeFormat instances per timezone/mode
-    const formatter = getCachedDateTimeFormat('en-CA', `${timezone}|${includeTime ? 'dt' : 'd'}`, options);
-    
-    const localDate = formatter.format(date);
-    return localDate;
+    return getDateFormatter(timezone, includeTime).format(date);
   } catch (error) {
     console.error('Error converting timestamp to timezone:', error, { timestamp, timezone });
     // Fallback to UTC
@@ -234,16 +213,8 @@ function localToUTC(naiveDatetime, timezone) {
     const estimateUTC = new Date(Date.UTC(year, month, day, hour, min, sec));
 
     // Get the local representation in the target timezone
-    const parts = new Intl.DateTimeFormat('en-US', {
-      timeZone: timezone,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-      hour12: false
-    }).formatToParts(estimateUTC);
+    const formatter = getDateFormatter(timezone, true, 'en-US');
+    const parts = formatter.formatToParts(estimateUTC);
 
     const getPart = (type) => {
       const p = parts.find(p => p.type === type);
@@ -267,16 +238,7 @@ function localToUTC(naiveDatetime, timezone) {
     const resultUTC = new Date(estimateUTC.getTime() - offsetMs);
 
     // Verify with a second iteration for DST edge cases
-    const verifyParts = new Intl.DateTimeFormat('en-US', {
-      timeZone: timezone,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-      hour12: false
-    }).formatToParts(resultUTC);
+    const verifyParts = formatter.formatToParts(resultUTC);
 
     const getVerifyPart = (type) => {
       const p = verifyParts.find(p => p.type === type);
