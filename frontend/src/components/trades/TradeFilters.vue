@@ -22,9 +22,7 @@
 
       <label v-if="periodOnly" class="sm:col-span-2">
         <span class="label">Time Period</span>
-        <select class="input" :value="selectedPeriod" @change="selectTimePeriod($event.target.value)">
-          <option v-for="option in timePeriodOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
-        </select>
+        <BaseSelect :model-value="selectedPeriod" :options="timePeriodOptions" :searchable="false" aria-label="Time period" @update:model-value="selectTimePeriod" />
       </label>
       <div v-else-if="!hideTimePeriod">
         <label class="label">Time Period</label>
@@ -837,6 +835,7 @@
 </template>
 
 <script setup>
+import BaseSelect from '@/components/common/BaseSelect.vue'
 import { resolveDatePreset, monthPresetOptions } from '@/utils/datePresets'
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'

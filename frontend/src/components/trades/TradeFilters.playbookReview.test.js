@@ -2,6 +2,7 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { computed, ref } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
+import { pick, selectHandle, optionsOf, selectedValue } from '@/test/baseSelect'
 
 const { routeQuery, proState } = vi.hoisted(() => ({
   routeQuery: {},
@@ -58,19 +59,19 @@ describe('TradeFilters', () => {
     localStorage.setItem('tradeFiltersPeriod', 'all')
     const wrapper = await mountFilters()
     await wrapper.setProps({ dialogOpen: true, periodOnly: true })
-    await wrapper.get('select').setValue('custom')
+    await pick(wrapper, '[aria-label="Time period"]', 'custom')
     await wrapper.get('#startDate').setValue('2026-03-01')
     await wrapper.setProps({ dialogOpen: false })
     expect(localStorage.getItem('tradeFiltersPeriod')).toBe('all')
     await wrapper.setProps({ dialogOpen: true })
-    expect(wrapper.get('select').element.value).toBe('all')
+    expect(selectedValue(wrapper, '[aria-label="Time period"]')).toBe('all')
     expect(wrapper.find('#startDate').exists()).toBe(false)
-    await wrapper.get('select').setValue('last_month')
+    await pick(wrapper, '[aria-label="Time period"]', 'last_month')
     await wrapper.get('button.btn-primary').trigger('click')
     await wrapper.setProps({ dialogOpen: false })
     expect(lastEmitted(wrapper).date_preset).toBe('last_month')
     expect(localStorage.getItem('tradeFiltersPeriod')).toBe('last_month')
-    expect(wrapper.get('select').element.value).toBe('last_month')
+    expect(selectedValue(wrapper, '[aria-label="Time period"]')).toBe('last_month')
     wrapper.unmount()
   })
 

@@ -15,27 +15,23 @@
         <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <label>
             <span class="label">Type</span>
-            <select v-model="draft.entryType" class="input">
-              <option value="">All Types</option>
-              <option value="diary">Diary</option>
-              <option value="playbook">Playbook</option>
-            </select>
+            <BaseSelect v-model="draft.entryType" placeholder="All Types" aria-label="Entry type" :options="[
+              { value: 'diary', label: 'Diary' },
+              { value: 'playbook', label: 'Playbook' }
+            ]" />
           </label>
           <label>
             <span class="label">Market Bias</span>
-            <select v-model="draft.marketBias" class="input">
-              <option value="">All Bias</option>
-              <option value="bullish">Bullish</option>
-              <option value="bearish">Bearish</option>
-              <option value="neutral">Neutral</option>
-            </select>
+            <BaseSelect v-model="draft.marketBias" placeholder="All Bias" aria-label="Market bias" :options="[
+              { value: 'bullish', label: 'Bullish' },
+              { value: 'bearish', label: 'Bearish' },
+              { value: 'neutral', label: 'Neutral' }
+            ]" />
           </label>
           <label class="sm:col-span-2">
             <span class="label">Period</span>
-            <select v-model="draft.period" class="input" @change="setPeriodDates">
-              <option value="custom">Custom Range</option>
-              <option v-for="period in monthPresetOptions" :key="period.value" :value="period.value">{{ period.label }}</option>
-            </select>
+            <BaseSelect v-model="draft.period" :searchable="false" aria-label="Period"
+              :options="[{ value: 'custom', label: 'Custom Range' }, ...monthPresetOptions]" @change="setPeriodDates" />
           </label>
           <label>
             <span class="label">Start Date</span>
@@ -540,6 +536,7 @@
 </template>
 
 <script setup>
+import BaseSelect from '@/components/common/BaseSelect.vue'
 import { resolveDatePreset, monthPresetOptions } from '@/utils/datePresets'
 import { ref, computed, onMounted, watch } from 'vue'
 import { useRouter } from 'vue-router'

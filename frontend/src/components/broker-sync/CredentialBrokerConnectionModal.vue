@@ -37,11 +37,7 @@
           <form class="space-y-4" @submit.prevent="handleSubmit">
             <div v-if="provider.environments?.length > 1">
               <label :for="fieldId('environment')" class="label">Environment</label>
-              <select :id="fieldId('environment')" v-model="form.broker_environment" class="input">
-                <option v-for="option in provider.environments" :key="option.value" :value="option.value">
-                  {{ option.label }}
-                </option>
-              </select>
+              <BaseSelect :id="fieldId('environment')" v-model="form.broker_environment" :options="provider.environments" :searchable="false" />
             </div>
 
             <div>
@@ -51,17 +47,13 @@
 
             <div v-for="field in provider.credentialFields" :key="field.key">
               <label :for="fieldId(field.key)" class="label">{{ field.label }}</label>
-              <select
+              <BaseSelect
                 v-if="field.type === 'select'"
                 :id="fieldId(field.key)"
                 v-model="form.credentials[field.key]"
-                class="input"
-                :required="field.required"
-              >
-                <option v-for="option in field.options || []" :key="option.value" :value="option.value">
-                  {{ option.label }}
-                </option>
-              </select>
+                :options="field.options || []"
+                :aria-required="field.required ? 'true' : undefined"
+              />
               <textarea
                 v-else-if="field.type === 'textarea'"
                 :id="fieldId(field.key)"
@@ -145,6 +137,7 @@
 </template>
 
 <script setup>
+import BaseSelect from '@/components/common/BaseSelect.vue'
 import { computed, ref } from 'vue'
 import { syncRangePresets, applyPresetToForm, todayIso } from '@/utils/syncRangePresets'
 

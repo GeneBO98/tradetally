@@ -29,6 +29,7 @@ vi.mock('@/services/api', () => ({
 import TradeFormView from './TradeFormView.vue'
 import BaseSelect from '@/components/common/BaseSelect.vue'
 import { useGlobalAccountFilter, UNSORTED_ACCOUNT } from '@/composables/useGlobalAccountFilter'
+import { pick, selectHandle, optionsOf, selectedValue } from '@/test/baseSelect'
 
 describe('manual trade account assignment', () => {
   let wrapper
@@ -124,7 +125,7 @@ describe('manual trade account assignment', () => {
     })
     await mountForm()
     for (const [unit, expected] of [['r', fixture.r], ['points', fixture.points], ['dollars', fixture.dollars], ['r', fixture.r]]) {
-      await wrapper.get('#excursion_unit').setValue(unit)
+      await pick(wrapper, '#excursion_unit', unit)
       expect(Number(wrapper.get('#mfe').element.value)).toBeCloseTo(expected, 8)
       expect(Number(wrapper.get('#postExitMfe').element.value)).toBeCloseTo(expected, 8)
       expect(wrapper.get('#postExitMae').element.value).toBe('')
@@ -158,7 +159,7 @@ describe('manual trade account assignment', () => {
   it('disables R entry until a stop defines positive risk', async () => {
     mocks.route.params = { id: 'trade-1' }
     await mountForm()
-    expect(wrapper.get('#excursion_unit option[value="r"]').element.disabled).toBe(true)
+    expect(optionsOf(wrapper, '#excursion_unit').find(option => option.value === 'r').disabled).toBe(true)
   })
 
 })

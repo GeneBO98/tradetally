@@ -1,6 +1,7 @@
 import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
 import RetirementCashflowPanel from '@/components/investments/RetirementCashflowPanel.vue'
+import { pick, selectHandle, optionsOf, selectedValue } from '@/test/baseSelect'
 
 const formatCurrency = value => `$${Math.round(Number(value) || 0).toLocaleString()}`
 
@@ -80,8 +81,8 @@ describe('RetirementCashflowPanel', () => {
     expect(payroll.text()).toContain('3 × · Aug 2026 to Oct 2026 · Checking · you')
     expect(payroll.find('p').attributes('title')).toBe('Acme')
 
-    const select = wrapper.get('[data-testid="category-t2"]')
-    expect(select.element.value).toBe('income')
+    const select = selectHandle(wrapper, '[data-testid="category-t2"]')
+    expect(select.value).toBe('income')
     await select.setValue('essential')
     expect(wrapper.emitted('categorize')).toEqual([[{ id: 't2', category: 'essential' }]])
     expect(wrapper.get('[data-testid="group-t1"]').text()).toContain('−$2,400')

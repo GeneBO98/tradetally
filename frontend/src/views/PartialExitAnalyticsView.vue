@@ -12,10 +12,8 @@
         <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
           <label v-for="field in partialFields" :key="field.key">
             <span class="label">{{ field.label }}</span>
-            <select v-model="draftPartials[field.key]" class="input">
-              <option :value="field.empty">Any</option>
-              <option v-for="value in field.options" :key="value" :value="value">{{ value }}</option>
-            </select>
+            <BaseSelect v-model="draftPartials[field.key]" :searchable="false" :aria-label="field.label"
+              :options="[{ value: field.empty, label: 'Any' }, ...field.options.map(value => ({ value, label: String(value) }))]" />
           </label>
         </div>
       </TradeFilters>
@@ -205,6 +203,7 @@
 </template>
 
 <script setup>
+import BaseSelect from '@/components/common/BaseSelect.vue'
 import { resolveMonthlyFilterParams } from '@/utils/datePresets'
 import { ref, computed, onMounted, watch } from 'vue'
 import api from '@/services/api'

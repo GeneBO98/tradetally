@@ -2,6 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import api from '@/services/api'
 import DisciplineSimulator from './DisciplineSimulator.vue'
+import { selectHandle } from '@/test/baseSelect'
 
 const track = vi.hoisted(() => vi.fn())
 vi.mock('@/composables/useAnalytics', () => ({ useAnalytics: () => ({ track }) }))
@@ -89,7 +90,7 @@ const upgraded = {
 const current = () => api.get.mock.calls.at(-1)[1].params
 const exitTable = wrapper => wrapper.get('table[aria-labelledby="exit-comparison-heading"]')
 const exitRow = (wrapper, label) => exitTable(wrapper).findAll('tbody tr').find(row => row.get('th').text().startsWith(label))
-const applyExit = (wrapper, label) => exitRow(wrapper, label).get('button').trigger('click')
+const applyExit = (wrapper, label) => exitRow(wrapper, label).get('td button').trigger('click')
 const maeLabel = 'Count intraday stop-outs'
 const maeCheckbox = wrapper => wrapper.get(`[aria-label="${maeLabel}"]`)
 const verdict = wrapper => wrapper.get('[data-testid="simulator-verdict"]')
@@ -176,7 +177,7 @@ describe('DisciplineSimulator', () => {
     expect(wrapper.text()).toContain('No tested plan beat your actual P&L.')
     expect(wrapper.text()).toContain('fewer than 20% of your winners')
     expect(wrapper.text()).not.toContain('Apply plan')
-    expect(wrapper.find('select[aria-label$="threshold"]').exists()).toBe(false)
+    expect(wrapper.find('[aria-label$="threshold"]').exists()).toBe(false)
     expect(wrapper.text()).toContain('No recorded peak profits for stocks or futures.')
     expect(wrapper.find('table[aria-labelledby="exit-comparison-heading"]').exists()).toBe(false)
   })
@@ -245,42 +246,42 @@ describe('DisciplineSimulator', () => {
     expect(wrapper.find('[aria-label="Profit-taking exit strategy"]').exists()).toBe(false)
     const table = exitTable(wrapper)
     const rows = table.findAll('tbody tr')
-    const strategyLabel = row => row.get('th').text().replace(row.find('select').exists() ? row.get('select').text() : '', '').trim()
+    const strategyLabel = row => row.get('th').text().replace(row.find('th button').exists() ? row.get('th button').text() : '', '').trim()
     expect(rows.map(strategyLabel)).toEqual([
       'Your recorded exits', 'Fixed target', 'Breakeven stop*', 'Partial scale-out (50%)', 'Trailing profit floor*'
     ])
     expect(table.findAll('thead th').slice(4, 6).map(cell => cell.text())).toEqual(['Exit Impact', 'Apply exit'])
-    expect(rows[0].get('button').text()).toBe('Active')
+    expect(rows[0].get('td button').text()).toBe('Active')
     expect(rows[1].findAll('td').slice(3, 5).map(cell => cell.text())).toEqual(['-€25.00', 'Apply'])
     expect(wrapper.text()).toContain('*Best case.')
     expect(wrapper.text()).toContain('1R = your €90.00 stop cap')
-    const fixed = rows[1].get('select')
-    expect(fixed.findAll('option').map(o => o.text())).toEqual(['at 1R', 'at 1.5R', 'at 2R', 'at 2.5R', 'at 3R', 'at 4R'])
-    expect(fixed.element.value).toBe('2')
+    const fixed = selectHandle(rows[1])
+    expect(fixed.labels()).toEqual(['at 1R', 'at 1.5R', 'at 2R', 'at 2.5R', 'at 3R', 'at 4R'])
+    expect(fixed.value).toBe(2)
     track.mockClear()
     api.get.mockClear()
-    await fixed.setValue('3')
+    await fixed.setValue(3)
     expect(rows[1].findAll('td')[3].text()).toBe('-€30.00')
     expect(api.get).not.toHaveBeenCalled()
-    await rows[1].get('button').trigger('click')
+    await rows[1].get('td button').trigger('click')
     await flushPromises()
     expect(current()).toMatchObject({ exitStrategy: 'fixed_target', exitParam: 3 })
-    expect(rows[1].get('button').text()).toBe('Active')
-    expect(rows[1].get('button').element.disabled).toBe(true)
-    expect(rows[0].get('button').text()).toBe('Apply')
+    expect(rows[1].get('td button').text()).toBe('Active')
+    expect(rows[1].get('td button').element.disabled).toBe(true)
+    expect(rows[0].get('td button').text()).toBe('Apply')
     expect(wrapper.text()).toContain('Fixed target at 3R')
     expect(wrapper.text()).not.toContain('upside given up')
-    await fixed.setValue('2.5')
-    await fixed.setValue('2.5')
+    await fixed.setValue(2.5)
+    await fixed.setValue(2.5)
     expect(current()).toMatchObject({ exitStrategy: 'fixed_target', exitParam: 2.5 })
-    await rows[2].get('button').trigger('click')
+    await rows[2].get('td button').trigger('click')
     expect(wrapper.text()).toContain('Winners that returned to breakeven stay unchanged')
-    expect(fixed.element.value).toBe('2.5')
-    await rows[3].get('button').trigger('click')
+    expect(fixed.value).toBe(2.5)
+    await rows[3].get('td button').trigger('click')
     expect(wrapper.text()).toContain('Exit half at +1.5R')
     let finish
     api.get.mockImplementationOnce(() => new Promise(done => { finish = done }))
-    await rows[4].get('button').trigger('click')
+    await rows[4].get('td button').trigger('click')
     expect(current()).toMatchObject({ exitStrategy: 'trailing_stop', exitParam: 35, lockoutLosses: 2, stopCapMultiplier: 3 })
     expect(wrapper.text()).toContain('keeping at least 65%')
     expect(wrapper.text()).toContain('Updating…')
@@ -288,8 +289,8 @@ describe('DisciplineSimulator', () => {
     expect(wrapper.find('canvas').exists()).toBe(true)
     finish(response(upgraded))
     await flushPromises()
-    expect(rows[4].get('button').text()).toBe('Active')
-    await rows[0].get('button').trigger('click')
+    expect(rows[4].get('td button').text()).toBe('Active')
+    await rows[0].get('td button').trigger('click')
     expect(current().exitStrategy).toBe('none')
     expect(track.mock.calls).toEqual([
       ['discipline_simulator_exit_changed', { strategy: 'fixed_target', param: 3 }],
@@ -299,7 +300,7 @@ describe('DisciplineSimulator', () => {
       ['discipline_simulator_exit_changed', { strategy: 'trailing_stop', param: 35 }],
       ['discipline_simulator_exit_changed', { strategy: 'none', param: null }]
     ])
-    await rows[1].get('button').trigger('click')
+    await rows[1].get('td button').trigger('click')
     await wrapper.findAll('button').find(b => b.text() === 'All off').trigger('click')
     expect(current().exitStrategy).toBe('none')
   })
@@ -404,7 +405,7 @@ describe('DisciplineSimulator', () => {
 
     await wrapper.get('[aria-label="Daily Loss Lockout"]').setValue(false)
     expect(current().lockoutLosses).toBe(0)
-    await wrapper.get('[aria-label="Max Loss Per Trade limit"]').setValue('1.5')
+    await selectHandle(wrapper, '[aria-label="Max Loss Per Trade limit"]').setValue(1.5)
     expect(current().stopCapMultiplier).toBe(1.5)
     await wrapper.get('[aria-label="Max Trades Per Day"]').setValue(true)
     expect(current().maxTradesPerDay).toBe(5)
@@ -494,18 +495,18 @@ describe('DisciplineSimulator', () => {
       stop_sweep: { ...result.stop_sweep, mode: 'percent', points, optimal_stop: { ...points[1] } }
     } : result)))
     const wrapper = await render()
-    const select = wrapper.get('[aria-label="Max Loss Per Trade limit"]')
+    const select = selectHandle(wrapper, '[aria-label="Max Loss Per Trade limit"]')
     const click = async label => {
       await wrapper.findAll('button').find(b => b.text() === label).trigger('click')
       await flushPromises()
     }
     expect(current()).toMatchObject({ stopCapMode: 'fixed', stopCapMultiplier: 3, stopCapPercent: 0 })
-    await select.setValue('1.5')
+    await select.setValue(1.5)
     track.mockClear()
     await click('% Position')
     expect(wrapper.get('[aria-label="Stop cap mode"] [aria-pressed="true"]').text()).toBe('% Position')
     expect(current()).toMatchObject({ stopCapMode: 'percent', stopCapPercent: 3, stopCapMultiplier: 0 })
-    expect(select.findAll('option').map(o => o.text())).toEqual([1, 2, 3, 4, 5, 6, 8, 10].map(n => `${n}% of position`))
+    expect(select.labels()).toEqual([1, 2, 3, 4, 5, 6, 8, 10].map(n => `${n}% of position`))
     expect(wrapper.text()).toContain('Limit losses to 3% of the position’s value at entry.')
     expect(wrapper.text()).not.toContain('No losing trades')
     const reality = wrapper.get('[data-testid="stop-reality-check"]')
@@ -514,7 +515,7 @@ describe('DisciplineSimulator', () => {
     expect(reality.text()).not.toContain('×')
     expect(reality.findAll('tbody .badge-success')).toHaveLength(1)
     expect(reality.findAll('tbody tr')[0].text()).toContain('Active')
-    await select.setValue('4')
+    await select.setValue(4)
     expect(current().stopCapPercent).toBe(4)
     await click('Apply 5% of position')
     expect(current().stopCapPercent).toBe(5)
@@ -538,7 +539,7 @@ describe('DisciplineSimulator', () => {
     expect(current()).toMatchObject({ stopCapMode: 'percent', stopCapPercent: 3, lockoutLosses: 0 })
     await click('Median loss')
     expect(current()).toMatchObject({ stopCapMode: 'fixed', stopCapMultiplier: 1.5, stopCapPercent: 0 })
-    expect(select.element.value).toBe('1.5')
+    expect(select.value).toBe(1.5)
     expect(reality.text()).toContain('3× (€90.00)')
   })
 
@@ -663,7 +664,7 @@ describe('adaptive discipline simulator', () => {
     }]
     expect(track.mock.calls).toEqual([view])
     await wrapper.get('[aria-label="Daily Loss Lockout"]').setValue(false)
-    await wrapper.get('[aria-label="Max Loss Per Trade limit"]').setValue('1.5')
+    await selectHandle(wrapper, '[aria-label="Max Loss Per Trade limit"]').setValue(1.5)
     await maeCheckbox(wrapper).setValue(false)
     await wrapper.get('[aria-label="Skip One-Off Tickers"]').setValue(true)
     await wrapper.setProps({ filters: { accounts: 'private account' } })
@@ -717,13 +718,13 @@ describe('adaptive discipline simulator', () => {
       skipSameSymbolAfterLoss: false, lockInBigWinMultiplier: 0 }
     const recommended = { ...reset, lockoutLosses: 2, stopCapMultiplier: 3 }
     expect(current()).toMatchObject(recommended)
-    const select = wrapper.get('[aria-label="Stop After a Big Win limit"]')
-    expect(select.findAll('option').map(item => item.text())).toEqual([
+    const select = selectHandle(wrapper, '[aria-label="Stop After a Big Win limit"]')
+    expect(select.labels()).toEqual([
       '2× typical win (€120.00)', '3× typical win (€180.00)', '5× typical win (€300.00)'
     ])
     await wrapper.get('[aria-label="Skip Same Ticker After Loss"]').setValue(true)
     await wrapper.get('[aria-label="Stop After a Big Win"]').setValue(true)
-    await select.setValue('5')
+    await select.setValue(5)
     expect(wrapper.text()).toContain('after a win of 5× your typical win or more')
     expect(wrapper.text()).toContain('After a big win (≥2×)')
     expect(wrapper.text()).toContain('Entries after wins of €120.00 or more')
@@ -785,8 +786,8 @@ describe('adaptive discipline simulator', () => {
       }
     }))
     const wrapper = await render()
-    const select = wrapper.get('[aria-label="Stop After a Big Win limit"]')
-    expect(select.findAll('option').map(item => item.text())).toEqual(['2× typical win', '3× typical win', '5× typical win'])
+    const select = selectHandle(wrapper, '[aria-label="Stop After a Big Win limit"]')
+    expect(select.labels()).toEqual(['2× typical win', '3× typical win', '5× typical win'])
     expect(wrapper.text()).not.toContain('Big-win giveback and first-trade start')
     expect(wrapper.text()).toContain('You held losers')
     expect(wrapper.text()).not.toMatch(/NaN|undefined|Stock · Intraday|single-symbol account/)

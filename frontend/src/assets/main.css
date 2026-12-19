@@ -13,9 +13,50 @@
 
   :root {
     color-scheme: light;
+    /* Tints any control the browser still draws (range sliders, progress). */
+    accent-color: theme('colors.primary.700');
   }
   .dark {
     color-scheme: dark;
+    accent-color: theme('colors.primary.500');
+  }
+
+  /* Checkboxes and radios are drawn here, not by the browser, so they carry
+     the theme everywhere without a class. `sr-only` inputs (the ones behind
+     `.switch-track`) are left alone. */
+  input[type="checkbox"]:not(.sr-only),
+  input[type="radio"]:not(.sr-only) {
+    @apply h-4 w-4 shrink-0 cursor-pointer appearance-none border border-gray-400 bg-white bg-center bg-no-repeat align-middle transition-colors dark:border-gray-500 dark:bg-gray-900;
+    background-size: 100% 100%;
+    print-color-adjust: exact;
+  }
+  input[type="checkbox"]:not(.sr-only) {
+    @apply rounded;
+  }
+  input[type="radio"]:not(.sr-only) {
+    @apply rounded-full;
+  }
+  input[type="checkbox"]:not(.sr-only):checked,
+  input[type="checkbox"]:not(.sr-only):indeterminate,
+  input[type="radio"]:not(.sr-only):checked {
+    @apply border-primary-700 bg-primary-700 dark:border-primary-600 dark:bg-primary-600;
+  }
+  input[type="checkbox"]:not(.sr-only):checked {
+    background-image: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none'%3e%3cpath stroke='white' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' d='M4 8.5l2.5 2.5L12 5.5'/%3e%3c/svg%3e");
+  }
+  input[type="checkbox"]:not(.sr-only):indeterminate {
+    background-image: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none'%3e%3cpath stroke='white' stroke-width='2' stroke-linecap='round' d='M4.5 8h7'/%3e%3c/svg%3e");
+  }
+  input[type="radio"]:not(.sr-only):checked {
+    background-image: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3e%3ccircle cx='8' cy='8' r='3' fill='white'/%3e%3c/svg%3e");
+  }
+  input[type="checkbox"]:not(.sr-only):focus-visible,
+  input[type="radio"]:not(.sr-only):focus-visible {
+    @apply outline-none ring-2 ring-primary-500 ring-offset-2 dark:ring-offset-gray-900;
+  }
+  input[type="checkbox"]:not(.sr-only):disabled,
+  input[type="radio"]:not(.sr-only):disabled {
+    @apply cursor-not-allowed opacity-50;
   }
 
   body {
@@ -197,7 +238,8 @@
   
   .dark input[type="date"].input::-webkit-calendar-picker-indicator,
   .dark input[type="date"].form-input::-webkit-calendar-picker-indicator {
-    filter: invert(0.8);
+    /* color-scheme: dark already draws this icon white, so dim it slightly. */
+    filter: invert(0.2);
     opacity: 0.9;
   }
   
@@ -342,13 +384,14 @@
   }
 
   /* ---- Checkbox / radio ---------------------------------------------
-     Native controls tinted with the accent and sized to the 16px grid;
-     wrap in a label so the hit area reaches 44px. */
+     The look comes from the base rules at the top of this file, which
+     apply to every checkbox and radio. These classes only fix the size
+     to the 16px grid; wrap in a label so the hit area reaches 44px. */
   .checkbox {
-    @apply h-4 w-4 shrink-0 rounded border-gray-300 text-primary-700 focus:ring-primary-500 focus:ring-offset-0 dark:border-gray-500 dark:bg-gray-900 dark:checked:bg-primary-600;
+    @apply h-4 w-4 shrink-0;
   }
   .radio {
-    @apply h-4 w-4 shrink-0 border-gray-300 text-primary-700 focus:ring-primary-500 focus:ring-offset-0 dark:border-gray-500 dark:bg-gray-900;
+    @apply h-4 w-4 shrink-0;
   }
 
   /* ---- Toggle switch ------------------------------------------------

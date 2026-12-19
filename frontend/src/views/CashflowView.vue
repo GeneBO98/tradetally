@@ -23,10 +23,8 @@
             <div class="flex flex-wrap items-end gap-4">
               <div class="min-w-[160px]">
                 <label class="label" for="cashflow-period">Period</label>
-                <select id="cashflow-period" v-model="selected_date_preset" class="input" @change="applyDateFilter">
-                  <option value="custom">Custom Range</option>
-                  <option v-for="option in monthPresetOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
-                </select>
+                <BaseSelect id="cashflow-period" v-model="selected_date_preset" :searchable="false"
+                  :options="[{ value: 'custom', label: 'Custom Range' }, ...monthPresetOptions]" @change="applyDateFilter" />
               </div>
               <div class="flex-1 min-w-[140px]">
                 <label class="label">Start Date</label>
