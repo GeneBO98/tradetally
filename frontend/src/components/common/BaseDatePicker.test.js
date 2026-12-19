@@ -3,6 +3,14 @@ import { nextTick } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import BaseDatePicker from './BaseDatePicker.vue'
 
+// Pin the locale so the tests read the same on any machine.
+const locale = vi.hoisted(() => ({ dayFirst: false, uses24h: false }))
+vi.mock('@/utils/dateInput', async importOriginal => ({
+  ...(await importOriginal()),
+  localeDayFirst: () => locale.dayFirst,
+  localeUses24h: () => locale.uses24h
+}))
+
 const panel = () => document.querySelector('[data-anchored-panel]')
 const cell = iso => document.querySelector(`[data-date="${iso}"]`)
 const mountPicker = (props = {}, attrs = {}) => mount(BaseDatePicker, {
@@ -25,6 +33,7 @@ describe('BaseDatePicker', () => {
     vi.setSystemTime(new Date(2026, 11, 18, 10))
   })
   afterEach(() => {
+    locale.dayFirst = false
     vi.useRealTimers()
     document.body.innerHTML = ''
   })
@@ -70,6 +79,18 @@ describe('BaseDatePicker', () => {
     expect(input.element.validationMessage).toBe('Enter a date like Dec 18, 2026.')
     expect(wrapper.emitted('update:modelValue')).toBeUndefined()
     wrapper.unmount()
+  })
+
+  it('reads numeric dates in the locale order', async () => {
+    const us = mountPicker()
+    await type(us, '3/4/2026')
+    expect(us.emitted('change')).toEqual([['2026-03-04']])
+    us.unmount()
+    locale.dayFirst = true
+    const gb = mountPicker()
+    await type(gb, '3/4/2026')
+    expect(gb.emitted('change')).toEqual([['2026-04-03']])
+    gb.unmount()
   })
 
   it('marks bad text as invalid until a new value arrives from outside', async () => {

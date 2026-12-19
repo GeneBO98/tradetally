@@ -1,7 +1,17 @@
 import { mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
+import { useAuthStore } from '@/stores/auth'
 import BaseTimePicker from './BaseTimePicker.vue'
+
+// Pin the locale so the tests read the same on any machine.
+const locale = vi.hoisted(() => ({ dayFirst: false, uses24h: false }))
+vi.mock('@/utils/dateInput', async importOriginal => ({
+  ...(await importOriginal()),
+  localeDayFirst: () => locale.dayFirst,
+  localeUses24h: () => locale.uses24h
+}))
 
 const list = () => document.querySelector('[role="listbox"]')
 const mountPicker = (props = {}) => mount(BaseTimePicker, {
@@ -11,7 +21,30 @@ const mountPicker = (props = {}) => mount(BaseTimePicker, {
 })
 
 describe('BaseTimePicker', () => {
-  afterEach(() => { document.body.innerHTML = '' })
+  afterEach(() => {
+    locale.uses24h = false
+    setActivePinia(undefined)
+    document.body.innerHTML = ''
+  })
+
+  it('shows 24-hour time where the locale uses it', () => {
+    locale.uses24h = true
+    const wrapper = mountPicker({ modelValue: '21:05' })
+    expect(wrapper.find('input').element.value).toBe('21:05')
+    wrapper.unmount()
+  })
+
+  it('follows the 12/24-hour choice in Profile over the locale', async () => {
+    setActivePinia(createPinia())
+    useAuthStore().user = { settings: { time_display_format: '24h' } }
+    const wrapper = mountPicker({ modelValue: '21:05' })
+    const input = wrapper.find('input')
+    expect(input.element.value).toBe('21:05')
+    useAuthStore().user = { settings: { time_display_format: '12h' } }
+    await nextTick()
+    expect(input.element.value).toBe('9:05 PM')
+    wrapper.unmount()
+  })
 
   it('shows 12-hour time and keeps id, test id and required on the field', () => {
     const wrapper = mountPicker({ required: true, modelValue: '21:05:00' })

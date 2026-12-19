@@ -7,7 +7,6 @@
       autocomplete="off"
       spellcheck="false"
       aria-autocomplete="none"
-      :inputmode="coarsePointer ? 'none' : undefined"
       :aria-invalid="invalidMessage ? 'true' : undefined"
       :title="invalidMessage || undefined"
       :aria-expanded="open ? 'true' : 'false'"
@@ -73,12 +72,21 @@
 <script setup>
 import { computed, nextTick, ref, useAttrs, watch } from 'vue'
 import { useAnchoredPanel } from '@/composables/useAnchoredPanel'
+import { getActivePinia } from 'pinia'
+import { useAuthStore } from '@/stores/auth'
 import { formatTime, isTime, localeUses24h, parseTimeText } from '@/utils/dateInput'
 
-// Times read the way the browser's locale writes them, as a native time input did.
-const hour12 = !localeUses24h()
-const display = time => formatTime(time, { hour12 })
-const coarsePointer = typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)').matches
+// Times follow the 12/24-hour choice in Profile, like the rest of the app,
+// and the browser's locale when there is no signed-in user. The field keeps
+// the keyboard on touch screens: the list only offers every `step` minutes.
+const auth = getActivePinia() ? useAuthStore() : null
+const hour12 = computed(() => {
+  const format = auth?.user?.settings?.time_display_format
+  if (format === '12h') return true
+  if (format === '24h') return false
+  return !localeUses24h()
+})
+const display = time => formatTime(time, { hour12: hour12.value })
 
 // A themed time field. The value stays HH:MM in 24-hour time ('' when empty),
 // like a native time input. Traders type any time or pick one from the list.
@@ -146,7 +154,7 @@ function setValidity(message) {
 }
 
 // A value set from outside (a preset, Reset) replaces whatever was typed.
-watch(current, value => {
+watch([current, hour12], ([value]) => {
   dirty = false
   text.value = display(value)
   setValidity('')
