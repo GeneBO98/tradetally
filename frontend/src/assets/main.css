@@ -238,7 +238,8 @@
   
   .dark input[type="date"].input::-webkit-calendar-picker-indicator,
   .dark input[type="date"].form-input::-webkit-calendar-picker-indicator {
-    filter: invert(0.8);
+    /* color-scheme: dark already draws this icon white, so dim it slightly. */
+    filter: invert(0.2);
     opacity: 0.9;
   }
   

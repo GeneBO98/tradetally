@@ -311,12 +311,17 @@ function computePosition() {
   const spaceBelow = window.innerHeight - rect.bottom
   const panelMax = 288 // matches max-h-72
   const openUp = spaceBelow < Math.min(panelMax, 260) && rect.top > spaceBelow
+  // The list is at least as wide as the trigger and grows to fit its longest
+  // option, like a native select: up to 20rem, or to the viewport edge when
+  // the trigger itself is sized to its label.
+  const room = window.innerWidth - rect.left - 8
+  const cap = props.autoWidth ? room : Math.min(room, 320)
   panelStyle.value = {
     position: 'fixed',
     left: `${rect.left}px`,
-    ...(props.autoWidth
-      ? { minWidth: `${rect.width}px`, width: 'max-content', maxWidth: `${Math.max(rect.width, window.innerWidth - rect.left - 8)}px` }
-      : { width: `${rect.width}px` }),
+    minWidth: `${rect.width}px`,
+    width: 'max-content',
+    maxWidth: `${Math.max(rect.width, cap)}px`,
     ...(openUp
       ? { bottom: `${window.innerHeight - rect.top + 4}px`, maxHeight: `${Math.min(panelMax, rect.top - 8)}px` }
       : { top: `${rect.bottom + 4}px`, maxHeight: `${Math.min(panelMax, spaceBelow - 8)}px` })
