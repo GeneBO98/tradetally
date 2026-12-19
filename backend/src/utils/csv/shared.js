@@ -402,10 +402,12 @@ function parseTimeOnly(timeStr) {
 function extractDateFromFilename(fileName) {
   if (!fileName || typeof fileName !== 'string') return null;
 
+  // Digit lookarounds instead of \b: "_" is a word character, so \b never
+  // matches inside names like "trades_2026-05-02.csv".
   const patterns = [
-    /\b(20\d{2})[-_](\d{1,2})[-_](\d{1,2})\b/,
-    /\b(\d{1,2})[-_](\d{1,2})[-_](20\d{2})\b/,
-    /\b(20\d{2})(\d{2})(\d{2})\b/
+    /(?<!\d)(20\d{2})[-_](\d{1,2})[-_](\d{1,2})(?!\d)/,
+    /(?<!\d)(\d{1,2})[-_](\d{1,2})[-_](20\d{2})(?!\d)/,
+    /(?<!\d)(20\d{2})(\d{2})(\d{2})(?!\d)/
   ];
 
   for (let index = 0; index < patterns.length; index++) {
