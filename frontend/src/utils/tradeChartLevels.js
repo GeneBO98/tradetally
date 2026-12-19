@@ -2,6 +2,8 @@
 // chart labels them, plus the layout helpers those labels need. Pure: the
 // chart component turns the result into klinecharts figures.
 
+import { calculateChartPnlMeasurement, formatSignedChartCurrency } from './chartPnlMeasurement'
+
 const LEVEL_COLORS = Object.freeze({
   neutral: '#6b7280',
   profit: '#15803d',
@@ -76,9 +78,26 @@ export function buildTradeLevels(trade, { price_comparable = true } = {}) {
 
   const levels = []
   const percent = (price) => directionalPercentFromEntry(entry_price, price, side)
+  // Dollar amount if the trade closed at this level (gross, before commission
+  // and fees), with the same multipliers as the chart's P&L tool. Only when
+  // the trade has a quantity.
+  const quantity = finite(trade.quantity)
+  const dollars = (price) => {
+    if (quantity === null || quantity === 0) return null
+    const measurement = calculateChartPnlMeasurement({
+      entry_price,
+      exit_price: price,
+      quantity,
+      side,
+      instrument_type: trade.instrumentType ?? trade.instrument_type,
+      contract_size: trade.contractSize ?? trade.contract_size,
+      point_value: trade.point_value ?? trade.pointValue,
+    })
+    return measurement ? formatSignedChartCurrency(measurement.dollar_pnl, trade.currency || 'USD') : null
+  }
   const label = (name, price) => {
-    const move = formatSignedPercent(percent(price))
-    return move ? `${name} ${move}` : name
+    const parts = [formatSignedPercent(percent(price)), dollars(price)].filter(Boolean)
+    return parts.length ? `${name} ${parts.join(' · ')}` : name
   }
 
   if (entry_price !== null) {

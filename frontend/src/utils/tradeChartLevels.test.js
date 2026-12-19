@@ -61,6 +61,29 @@ describe('buildTradeLevels', () => {
     expect(levels.find(({ id }) => id === 'exit').label).toBe('Exit +10.00%')
   })
 
+  test('adds the dollar amount at each level when the trade has a quantity', () => {
+    const short_trade = {
+      side: 'short', entryPrice: 100, exitPrice: 98, stop_loss: 99.5, quantity: 10,
+      instrumentType: 'stock', currency: 'USD',
+      risk_level_history: [{ type: 'stop_loss', old_value: 101, new_value: 99.5, timestamp: '2026-01-01T09:00:00Z' }],
+    }
+    expect(buildTradeLevels(short_trade).map(({ id, label }) => [id, label])).toEqual([
+      ['entry', 'Entry'],
+      ['original_stop', 'Original stop -1.00% · -$10.00'],
+      ['stop', 'Stop +0.50% · +$5.00'],
+      ['exit', 'Exit +2.00% · +$20.00'],
+    ])
+  })
+
+  test('uses the futures point value and option contract size for the dollar amount', () => {
+    const future = { ...long_trade, quantity: 2, instrumentType: 'future', point_value: 50 }
+    expect(buildTradeLevels(future).find(({ id }) => id === 'stop').label).toBe('Stop -4.00% · -$200.00')
+    const option = { ...long_trade, quantity: 1, instrumentType: 'option', contractSize: 100 }
+    expect(buildTradeLevels(option).find(({ id }) => id === 'stop').label).toBe('Stop -4.00% · -$200.00')
+    const unknown_future = { ...long_trade, quantity: 2, instrumentType: 'future' }
+    expect(buildTradeLevels(unknown_future).find(({ id }) => id === 'stop').label).toBe('Stop -4.00%')
+  })
+
   test('adds the original stop from the stop history when the stop was moved', () => {
     const history = [
       { type: 'take_profit', old_value: 60, new_value: 58, timestamp: '2026-01-01T10:00:00Z' },

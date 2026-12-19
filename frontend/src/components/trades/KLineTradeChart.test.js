@@ -603,9 +603,9 @@ describe('KLineTradeChart', () => {
     expect(levels).toMatchObject({ name: 'tradePriceLevels', lock: true })
     expect(levels.extendData.levels.map(({ id, label }) => [id, label])).toEqual([
       ['entry', 'Entry'],
-      ['stop', 'Stop -2.97%'],
-      ['target', 'Target +5.94%'],
-      ['exit', 'Exit +5.94%'],
+      ['stop', 'Stop -2.97% · -$75.00'],
+      ['target', 'Target +5.94% · +$150.00'],
+      ['exit', 'Exit +5.94% · +$150.00'],
     ])
     expect(levels.extendData.drawn_elsewhere).toEqual(['entry', 'stop', 'target', 'exit'])
     wrapper.unmount()
