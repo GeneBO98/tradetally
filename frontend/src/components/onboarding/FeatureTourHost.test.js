@@ -242,6 +242,32 @@ describe('FeatureTourHost', () => {
     wrapper.unmount()
   })
 
+  it('closing a replayed tour does not pop the next unseen offer', async () => {
+    api.delete.mockResolvedValue({ data: { success: true } })
+    // perf-tour is unseen, so it would be offered right after test-tour closes.
+    authState.user = { id: 'u1', email: 'trader@example.com', feature_tours: { 'test-tour': { status: 'completed' } } }
+    const router = makeRouter()
+    const wrapper = await mountHost(router, '/dashboard?tour=test-tour')
+    await flushPromises()
+    document.querySelector('[aria-label="Close tour"]').click()
+    await flushPromises()
+    expect(document.querySelector('[data-testid="feature-tour-step"]')).toBeNull()
+    expect(document.querySelector('[data-testid="feature-tour-prompt"]')).toBeNull()
+    expect(track.mock.calls.filter(([name]) => name === 'feature_tour_dismissed')).toHaveLength(1)
+    wrapper.unmount()
+  })
+
+  it('sits above a bottom bar that pads the page, so its buttons stay clickable', async () => {
+    document.body.style.paddingBottom = '96px'
+    const wrapper = await mountHost(makeRouter(), '/dashboard')
+    const prompt = document.querySelector('[data-testid="feature-tour-prompt"]')
+    expect(prompt.style.bottom).toBe('112px')
+    document.body.style.paddingBottom = ''
+    await flushPromises()
+    expect(prompt.style.bottom).toBe('')
+    wrapper.unmount()
+  })
+
   it('?tour= replays a finished tour', async () => {
     api.delete.mockResolvedValue({ data: { success: true } })
     authState.user = { id: 'u1', email: 'trader@example.com', feature_tours: { 'test-tour': { status: 'completed' } } }

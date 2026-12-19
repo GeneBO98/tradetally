@@ -13,7 +13,41 @@ export const useYearWrappedStore = defineStore('yearWrapped', () => {
   const currentSlide = ref(0)
   let bannerCheckedAt = 0
   let bannerCheckInFlight = null
+  let bannerUserId = null
   const BANNER_CHECK_TTL_MS = 5 * 60 * 1000
+  const snapshotKey = userId => `tt-wrapped-banner:${userId}`
+
+  // The last answer for this user, so the dashboard can lay the banner out on
+  // first paint instead of inserting it after the status request returns.
+  function seedBannerStatus(userId) {
+    if (!userId) return false
+    if (bannerUserId !== userId) {
+      bannerUserId = userId
+      bannerCheckedAt = 0
+      showBanner.value = false
+      bannerYear.value = null
+    }
+    try {
+      const saved = JSON.parse(localStorage.getItem(snapshotKey(userId)) || 'null')
+      if (saved && typeof saved.show === 'boolean') {
+        showBanner.value = saved.show && Number.isInteger(saved.year)
+        bannerYear.value = showBanner.value ? saved.year : null
+        return true
+      }
+    } catch {
+      // Storage unavailable or corrupt: wait for the request.
+    }
+    return false
+  }
+
+  function saveBannerSnapshot() {
+    if (!bannerUserId) return
+    try {
+      localStorage.setItem(snapshotKey(bannerUserId), JSON.stringify({ show: showBanner.value, year: bannerYear.value }))
+    } catch {
+      // Storage unavailable: the banner still works for this page view.
+    }
+  }
 
   function hasDisciplineData(data) {
     const d = data?.discipline
@@ -77,6 +111,7 @@ export const useYearWrappedStore = defineStore('yearWrapped', () => {
         if (response.data.success) {
           showBanner.value = response.data.data.show
           bannerYear.value = response.data.data.year
+          saveBannerSnapshot()
         }
         bannerCheckedAt = Date.now()
       } catch (err) {
@@ -181,6 +216,7 @@ export const useYearWrappedStore = defineStore('yearWrapped', () => {
     slideKeys,
     totalSlides,
     checkBannerStatus,
+    seedBannerStatus,
     fetchYearWrapped,
     regenerateYearWrapped,
     dismissBannerForSession,

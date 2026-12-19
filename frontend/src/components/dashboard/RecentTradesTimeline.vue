@@ -91,7 +91,7 @@ import StockLogo from '@/components/common/StockLogo.vue'
 import MdiIcon from '@/components/MdiIcon.vue'
 import { mdiArrowRight } from '@mdi/js'
 import { useCurrencyFormatter } from '@/composables/useCurrencyFormatter'
-import { formatTradeDate } from '@/utils/date'
+import { formatShortTradeDate } from '@/utils/dashboardDates'
 import { formatDecimal, formatQuantity } from '@/utils/formatters'
 
 const props = defineProps({
@@ -112,9 +112,9 @@ function sideClass(side) {
   return 'bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300'
 }
 
+// "Oct 28" this year, "Oct 28, 2025" otherwise.
 function formatDate(d) {
-  if (!d) return ''
-  return formatTradeDate(d, 'MMM d')
+  return formatShortTradeDate(d)
 }
 
 function formatR(r) {

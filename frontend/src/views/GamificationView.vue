@@ -1009,7 +1009,10 @@ import { useRoute, useRouter } from "vue-router";
 import api from "@/services/api";
 import MdiIcon from "@/components/MdiIcon.vue";
 import BaseSelect from "@/components/common/BaseSelect.vue";
-import { hasUnlockPct } from "@/components/gamification/celebration";
+import {
+    hasUnlockPct,
+    staticXpUpdate,
+} from "@/components/gamification/celebration";
 import ChallengesPanel from "@/components/gamification/ChallengesPanel.vue";
 import ProUpgradePrompt from "@/components/ProUpgradePrompt.vue";
 import { useProAccess } from "@/composables/useProAccess";
@@ -1868,18 +1871,18 @@ export default {
                 // We'll show achievements but NOT animate XP increases because:
                 // 1. Achievement points don't always sum to total XP (server uses different formula)
                 // 2. Animating causes level mismatches
-                // Instead, we show achievements with the correct final XP/level displayed
+                // Instead, the bar sits at the current XP/level (old == new), in the
+                // same shape CelebrationOverlay reads from every other xp_update.
                 if (unseen.length > 0) {
                     celebrationQueue.value.push({
                         type: "xp_update",
-                        payload: {
-                            currentXP: currentXP,
-                            currentLevel: currentLevel,
-                            currentLevelMinXP:
-                                levelProgress.current_level_min_xp || 0,
+                        payload: staticXpUpdate({
+                            xp: currentXP,
+                            level: currentLevel,
+                            levelMinXP: levelProgress.current_level_min_xp || 0,
                             nextLevelMinXP:
                                 levelProgress.next_level_min_xp || 100,
-                        },
+                        }),
                     });
                     console.log(
                         `[CELEBRATION] Current XP: ${currentXP}, Level: ${currentLevel}`,

@@ -143,17 +143,23 @@
       </div>
     </div>
 
-    <!-- Review setup waits for closed sessions and a free prompt slot. -->
+    <!-- At most one promotional or guidance banner shows at a time; see
+         activePrompt and utils/dashboardPrompts.js for the priority order.
+         Review setup waits for closed sessions and a free prompt slot. It
+         stays mounted while hidden so it never refetches and reflows. -->
     <PracticeReview
-      v-if="onboardingStatus?.has_imported && !onboardingBusy && !isDemoAccount && !initialLoading"
+      v-if="onboardingStatus?.has_imported && !isDemoAccount"
       :key="authStore.user?.id"
       :first="onboardingStatus.is_new"
       :user-id="authStore.user?.id"
+      :hidden="onboardingBusy || initialLoading"
+      :suppress-setup="activePrompt !== 'review-focus'"
+      @setup-prompt="practiceSetupPrompt = $event"
     />
-    <YearWrappedBanner v-if="!onboardingBusy" />
+    <YearWrappedBanner v-if="activePrompt === 'year-wrapped'" />
 
     <OnboardingCard
-      v-if="resumeStep"
+      v-if="activePrompt === 'resume-tour'"
       :step="authStore.onboardingStep"
       :total-steps="5"
       title="Continue your tour"
@@ -164,7 +170,7 @@
 
     <!-- First real-trade review can resume after the import step. -->
     <OnboardingCard
-      v-if="showFirstAnalyticsGuide"
+      v-if="activePrompt === 'first-analytics'"
       :next-step="3"
       :step="2"
       :total-steps="5"
@@ -222,7 +228,7 @@
 
     <!-- Step one stays actionable until a trade or sample exists. -->
     <div
-      v-if="showActivation"
+      v-if="activePrompt === 'activation'"
       class="card bg-primary-50 dark:bg-primary-900/20 border-primary-200 dark:border-primary-800 mb-6"
     >
       <div class="card-body">
@@ -297,7 +303,7 @@
 
     <!-- Trial countdown: show when on active trial -->
     <div
-      v-if="!initialLoading && !onboardingBusy && billingAvailable && subscription?.trial?.active && !trialBannerDismissed"
+      v-if="activePrompt === 'trial'"
       class="card bg-primary-50 dark:bg-primary-900/20 border-primary-200 dark:border-primary-800 mb-6"
     >
       <div class="card-body">
@@ -334,7 +340,7 @@
 
     <!-- Post-trial expiry: show when trial ended and user is on free tier -->
     <div
-      v-if="!initialLoading && !onboardingBusy && billingAvailable && showPostTrialBanner && !postTrialBannerDismissed"
+      v-if="activePrompt === 'post-trial'"
       class="card bg-gray-50 dark:bg-gray-800/80 border-gray-200 dark:border-gray-700 mb-6"
     >
       <div class="card-body">
@@ -517,6 +523,7 @@
                   <h3 class="heading-card">AI Insight</h3>
                   <ProUpgradePrompt
                     variant="compact"
+                    feature="ai_analysis"
                     description="Get a daily AI insight on your trading patterns with TradeTally Pro."
                   />
                 </div>
@@ -769,6 +776,11 @@
                   v-if="position_bars[getOpenPositionKey(position)]"
                   v-bind="bar_props(position)"
                 />
+                <div v-else-if="position_bar_loading(position)" class="space-y-1.5" aria-busy="true" data-testid="position-range-loading">
+                  <span class="sr-only">Loading 52-week range</span>
+                  <div class="skeleton h-2 w-full rounded-full"></div>
+                  <div class="skeleton h-2.5 w-24 rounded"></div>
+                </div>
                 <span v-else class="text-xs text-gray-500 dark:text-gray-400">{{ position_bar_empty_text(position) }}</span>
               </div>
 
@@ -990,6 +1002,11 @@
                         v-if="position_bars[getOpenPositionKey(position)]"
                         v-bind="bar_props(position)"
                       />
+                      <div v-else-if="position_bar_loading(position)" class="space-y-1.5" aria-busy="true" data-testid="position-range-loading">
+                        <span class="sr-only">Loading 52-week range</span>
+                        <div class="skeleton h-2 w-full rounded-full"></div>
+                        <div class="skeleton h-2.5 w-24 rounded"></div>
+                      </div>
                       <span v-else class="text-xs text-gray-500 dark:text-gray-400">{{ position_bar_empty_text(position) }}</span>
                     </td>
                     <td class="text-right px-3 py-2">
@@ -1181,7 +1198,7 @@
                     </dt>
                     <dd class="mt-1 stat-value whitespace-nowrap" :class="[
                       profitFactorClass(analytics.summary.profitFactor)
-                    ]">
+                    ]" :title="profitFactorTitle(analytics.summary.profitFactor)">
                       {{ formatProfitFactor(analytics.summary.profitFactor) }}
                     </dd>
                     <div class="mt-2 text-xs text-gray-500 dark:text-gray-400">
@@ -1694,7 +1711,7 @@ import { useGlobalAccountFilter } from '@/composables/useGlobalAccountFilter'
 import { useVisibilityPolling } from '@/composables/useVisibilityPolling'
 import { useUserTimezone } from '@/composables/useUserTimezone'
 import { useCurrencyFormatter } from '@/composables/useCurrencyFormatter'
-import { formatDecimal, formatProfitFactor } from '@/utils/formatters'
+import { formatDecimal, formatProfitFactor, profitFactorTitle } from '@/utils/formatters'
 import {
   normalizeTradeFiltersForSharedState,
   loadTradeFiltersFromStorage
@@ -1709,6 +1726,12 @@ import {
 } from '@/utils/positionTotals'
 import { daily_position_pnl } from '@/utils/dailyPositionPnl'
 import { plan_bar, range_bar } from '@/utils/positionRangeBars'
+import { rangeSymbols, sortOpenPositions } from '@/utils/openPositionsOrder'
+import {
+  pickDashboardPrompt,
+  readDashboardStatusSnapshot,
+  writeDashboardStatusSnapshot
+} from '@/utils/dashboardPrompts'
 import draggable from 'vuedraggable'
 
 const { showError } = useNotification()
@@ -1754,9 +1777,13 @@ const openTrades = ref([])
 // the full openTrades array, not the displayed slice).
 const OPEN_TRADES_PREVIEW_COUNT = 5
 const showAllOpenTrades = ref(false)
+// Ordered by cost basis, which quotes never change, so rows do not jump when
+// the quoted response (sorted by unrealized P&L on the server) replaces the
+// fast one. Sorting happens before the preview slice.
+const sortedOpenTrades = computed(() => sortOpenPositions(openTrades.value, getOpenPositionKey))
 const displayedOpenTrades = computed(() => {
-  if (showAllOpenTrades.value) return openTrades.value
-  return openTrades.value.slice(0, OPEN_TRADES_PREVIEW_COUNT)
+  if (showAllOpenTrades.value) return sortedOpenTrades.value
+  return sortedOpenTrades.value.slice(0, OPEN_TRADES_PREVIEW_COUNT)
 })
 const hasMoreOpenTrades = computed(
   () => openTrades.value.length > OPEN_TRADES_PREVIEW_COUNT
@@ -1884,28 +1911,51 @@ function set_open_positions_view(value) {
 }
 
 // 52-week ranges are fetched only while the range view is showing, and only
-// for symbols not already loaded; the backend caches them for a day.
+// for symbols not already loaded or in flight; the backend caches them for a
+// day. Every requested symbol is recorded (null when there is no data), so
+// the row can tell "loading" from "no data".
+const RANGE_REQUEST_LIMIT = 50
+const ranges_in_flight = ref([])
 async function load_position_ranges() {
   if (open_positions_view.value !== 'range') return
-  const symbols = [...new Set(
-    openTrades.value
-      .filter(position => (position.instrumentType ?? position.instrument_type) !== 'option')
-      .map(position => position.symbol)
-      .filter(symbol => symbol && !(symbol in position_ranges.value))
-  )]
+  const symbols = rangeSymbols(openTrades.value)
+    .filter(symbol => !(symbol in position_ranges.value) && !ranges_in_flight.value.includes(symbol))
   if (symbols.length === 0) return
+  ranges_in_flight.value = [...ranges_in_flight.value, ...symbols]
+  const loaded = {}
   try {
-    const response = await api.get('/trades/open-positions-ranges', { params: { symbols: symbols.join(',') } })
-    position_ranges.value = { ...position_ranges.value, ...(response.data?.ranges || {}) }
-  } catch (error) {
-    console.warn('[DASHBOARD] Failed to load 52-week ranges:', error.message)
+    for (let i = 0; i < symbols.length; i += RANGE_REQUEST_LIMIT) {
+      const batch = symbols.slice(i, i + RANGE_REQUEST_LIMIT)
+      try {
+        const response = await api.get('/trades/open-positions-ranges', { params: { symbols: batch.join(',') } })
+        const ranges = response.data?.ranges || {}
+        for (const symbol of batch) loaded[symbol] = ranges[symbol] ?? ranges[symbol.toUpperCase()] ?? null
+      } catch (error) {
+        console.warn('[DASHBOARD] Failed to load 52-week ranges:', error.message)
+        for (const symbol of batch) loaded[symbol] = null
+      }
+    }
+  } finally {
+    position_ranges.value = { ...position_ranges.value, ...loaded }
+    ranges_in_flight.value = ranges_in_flight.value.filter(symbol => !symbols.includes(symbol))
   }
 }
 
+// Keyed on the sorted symbol set, so a reordered refresh of the same
+// positions does not trigger a second request.
 watch(
-  () => [open_positions_view.value, openTrades.value.map(position => position.symbol).join(',')],
+  () => [open_positions_view.value, rangeSymbols(openTrades.value).join(',')],
   () => load_position_ranges()
 )
+
+// Show a placeholder, not "No 52-week data", until the range (and the quote
+// it is drawn against) has had a chance to arrive.
+function position_bar_loading(position) {
+  if ((position.instrumentType ?? position.instrument_type) === 'option') return false
+  if (open_positions_view.value !== 'range') return false
+  if (position.currentPrice === null && quotesLoading.value) return true
+  return !(position.symbol in position_ranges.value)
+}
 
 // One bar per position, keyed like the rows, so the template does not
 // recompute the geometry for every cell that reads it.
@@ -2312,6 +2362,54 @@ const showPostTrialBanner = computed(() => {
     subscription.value.has_used_trial === true &&
     !subscription.value.subscription
 })
+
+// Status-dependent banners start from the last known answer for this user so
+// they are laid out on first paint; the requests in onMounted revalidate.
+const statusSnapshot = readDashboardStatusSnapshot(authStore.user?.id)
+// Only settled states are seeded: during guided onboarding, before the first
+// activation, or while sample trades exist, the next import changes what
+// shows, so those cards wait for fresh status rather than paint a stale one.
+const onboardingStatusSeeded = !!statusSnapshot && !authStore.showOnboardingModal &&
+  !!statusSnapshot.onboarding && !(statusSnapshot.onboarding.is_new && !statusSnapshot.onboarding.has_activated) &&
+  statusSnapshot.sampleData === false
+const billingStatusSeeded = !!statusSnapshot?.billing
+if (onboardingStatusSeeded) {
+  onboardingStatus.value = statusSnapshot.onboarding ?? null
+  hasSampleData.value = statusSnapshot.sampleData === true
+  activationReady.value = true
+}
+if (billingStatusSeeded) {
+  billingAvailable.value = statusSnapshot.billing.billingAvailable === true
+  subscription.value = statusSnapshot.billing.subscription ?? null
+}
+const wrappedStatusSeeded = yearWrappedStore.seedBannerStatus(authStore.user?.id)
+
+// One promotional/guidance banner at a time (priority in utils/dashboardPrompts.js).
+// Each banner keeps its own eligibility rules; this only picks between them.
+const practiceSetupPrompt = ref(false)
+const activePrompt = computed(() => pickDashboardPrompt([
+  {
+    id: 'trial',
+    kind: 'billing',
+    visible: !initialLoading.value && !onboardingBusy.value && billingAvailable.value &&
+      !!subscription.value?.trial?.active && !trialBannerDismissed.value
+  },
+  {
+    id: 'post-trial',
+    kind: 'billing',
+    visible: !initialLoading.value && !onboardingBusy.value && billingAvailable.value &&
+      showPostTrialBanner.value && !postTrialBannerDismissed.value
+  },
+  { id: 'resume-tour', kind: 'onboarding', visible: !!resumeStep.value },
+  { id: 'first-analytics', kind: 'onboarding', visible: showFirstAnalyticsGuide.value },
+  { id: 'activation', kind: 'onboarding', visible: showActivation.value },
+  { id: 'review-focus', kind: 'review-focus', visible: practiceSetupPrompt.value && !onboardingBusy.value && !initialLoading.value },
+  {
+    id: 'year-wrapped',
+    kind: 'year-wrapped',
+    visible: !onboardingBusy.value && yearWrappedStore.showBanner && !!yearWrappedStore.bannerYear
+  }
+]))
 
 // Get section definition by ID
 function getSectionDefinition(id) {
@@ -2881,6 +2979,7 @@ async function fetchOnboardingStatus() {
     if (uid) {
       dashboardStatusCache.onboarding = response.data
       dashboardStatusCache.onboardingAt = Date.now()
+      writeDashboardStatusSnapshot(uid, { onboarding: response.data ?? null })
     }
   } catch (err) {
     console.warn('[Dashboard] Could not fetch onboarding status:', err?.message)
@@ -2899,6 +2998,7 @@ async function checkSampleData() {
     if (uid) {
       dashboardStatusCache.sampleData = response.data.has_sample_data
       dashboardStatusCache.sampleDataAt = Date.now()
+      writeDashboardStatusSnapshot(uid, { sampleData: response.data.has_sample_data === true })
     }
   } catch (err) {
     console.warn('[Dashboard] Could not check sample data:', err?.message)
@@ -2914,6 +3014,7 @@ async function loadSampleData() {
     hasSampleData.value = true
     dashboardStatusCache.sampleData = true
     dashboardStatusCache.sampleDataAt = Date.now()
+    writeDashboardStatusSnapshot(authStore.user?.id, { sampleData: true })
     fetchAnalytics()
     fetchOpenTrades()
     fetchRecentTrades()
@@ -2933,6 +3034,7 @@ async function removeSampleData() {
     hasSampleData.value = false
     dashboardStatusCache.sampleData = false
     dashboardStatusCache.sampleDataAt = Date.now()
+    writeDashboardStatusSnapshot(authStore.user?.id, { sampleData: false })
     // Refresh dashboard data
     fetchAnalytics()
     fetchOpenTrades()
@@ -2940,6 +3042,17 @@ async function removeSampleData() {
     console.error('[Dashboard] Failed to remove sample data:', err)
   } finally {
     removingSampleData.value = false
+  }
+}
+
+// Only what the trial banners read is remembered on the device.
+function bannerSubscriptionFields(sub) {
+  if (!sub) return null
+  return {
+    tier: sub.tier ?? null,
+    has_used_trial: sub.has_used_trial === true,
+    subscription: sub.subscription ? true : null,
+    trial: sub.trial ? { active: !!sub.trial.active, days_remaining: sub.trial.days_remaining ?? null } : null
   }
 }
 
@@ -2954,9 +3067,11 @@ async function fetchBillingAndSubscription() {
     const statusRes = await api.get('/billing/status')
     billingAvailable.value = statusRes.data?.data?.billing_available === true
     if (!billingAvailable.value) {
+      subscription.value = null
       if (uid) {
         dashboardStatusCache.billing = { billingAvailable: false, subscription: null }
         dashboardStatusCache.billingAt = Date.now()
+        writeDashboardStatusSnapshot(uid, { billing: dashboardStatusCache.billing })
       }
       return
     }
@@ -2965,6 +3080,7 @@ async function fetchBillingAndSubscription() {
     if (uid) {
       dashboardStatusCache.billing = { billingAvailable: true, subscription: subscription.value }
       dashboardStatusCache.billingAt = Date.now()
+      writeDashboardStatusSnapshot(uid, { billing: { billingAvailable: true, subscription: bannerSubscriptionFields(subscription.value) } })
     }
   } catch (err) {
     if (err.response?.status !== 400 && err.response?.data?.error !== 'billing_unavailable') {
@@ -3607,9 +3723,13 @@ onMounted(async () => {
 
   // Launch settings, analytics, and open positions in parallel instead of
   // gating everything behind a sequential GET /settings waterfall.
-  Promise.allSettled([fetchOnboardingStatus(), checkSampleData()]).then(() => {
+  const onboardingRequest = Promise.allSettled([fetchOnboardingStatus(), checkSampleData()]).then(() => {
     activationReady.value = true
   })
+  // Banner status (billing, Year Wrapped) loads alongside the core data so a
+  // banner is never inserted above the stats after they have painted.
+  const billingRequest = fetchBillingAndSubscription()
+  const wrappedRequest = yearWrappedStore.checkBannerStatus()
   const settingsRequest = fetchUserSettings()
   const analyticsRequest = fetchAnalytics()
   const openTradesRequest = fetchOpenTrades()
@@ -3617,6 +3737,11 @@ onMounted(async () => {
   const initialDataRequests = []
   if (!hasCachedAnalytics) initialDataRequests.push(analyticsRequest)
   if (!hasCachedPositions) initialDataRequests.push(openTradesRequest)
+  // Without a remembered status (first visit on this device), hold the
+  // loader until banner eligibility is known instead of shifting the page.
+  if (!onboardingStatusSeeded) initialDataRequests.push(onboardingRequest)
+  if (!billingStatusSeeded) initialDataRequests.push(billingRequest)
+  if (!wrappedStatusSeeded) initialDataRequests.push(wrappedRequest)
 
   if (initialDataRequests.length > 0) {
     // Wait for uncached core data (and settings if not already seeded from authStore)
@@ -3637,12 +3762,6 @@ onMounted(async () => {
   fetchAiInsight()
   fetchBehavioralSummary()
   fetchRecentTrades()
-
-  // Check Year Wrapped banner status (non-blocking)
-  yearWrappedStore.checkBannerStatus()
-
-  // Billing/subscription for trial countdown and post-trial banner (non-blocking)
-  fetchBillingAndSubscription()
 
   // Set initial refresh timestamp
   lastRefresh.value = new Date()

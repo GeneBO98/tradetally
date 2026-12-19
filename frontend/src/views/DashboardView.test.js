@@ -132,6 +132,7 @@ vi.mock('@/components/trades/TradeFilters.vue', () => ({
 }))
 
 import DashboardView from '@/views/DashboardView.vue'
+import { writeDashboardStatusSnapshot } from '@/utils/dashboardPrompts'
 import { useTradesStore } from '@/stores/trades'
 import { useAuthStore } from '@/stores/auth'
 
@@ -568,6 +569,162 @@ describe('DashboardView loading and advanced filter wiring', () => {
     expect(wrapper.findAll('pre')).toHaveLength(0)
     expect(wrapper.findComponent({ name: 'draggable' }).element).toBe(dashboard_element)
     expect(wrapper.text()).toContain('PLTR')
+  })
+
+  describe('one banner at a time', () => {
+    const practice = { data: { profile: null, sessions: [{ day: '2026-12-12', net: 40, trades: 2, wins: 1, stops: 2, kept: null }] } }
+
+    function bannerMocks({ trial = true } = {}) {
+      apiMock.get.mockImplementation(url => {
+        if (url === '/users/onboarding-status') return Promise.resolve({ data: { is_new: true, has_imported: true, has_activated: true } })
+        if (url === '/trades/sample-data/check') return Promise.resolve({ data: { has_sample_data: false } })
+        if (url === '/billing/status') return Promise.resolve({ data: { data: { billing_available: true } } })
+        if (url === '/billing/subscription') return Promise.resolve({ data: { data: { trial: { active: trial, days_remaining: 9 } } } })
+        if (url === '/year-wrapped/banner-status') return Promise.resolve({ data: { success: true, data: { show: true, year: 2026 } } })
+        if (url === '/playbooks/practice') return Promise.resolve(practice)
+        return defaultGetImplementation(url)
+      })
+    }
+
+    it('shows trial, then review setup, then Wrapped, never stacked', async () => {
+      useAuthStore().user = { id: 'prio', onboarding_completed: true, onboarding_step: 6 }
+      bannerMocks()
+      wrapper = await mountDashboard()
+
+      expect(wrapper.text()).toContain('Pro Trial')
+      expect(wrapper.text()).not.toContain('Set your review focus')
+      expect(wrapper.find('[data-stub="YearWrappedBanner"]').exists()).toBe(false)
+
+      const trial = wrapper.findAll('.card').find(card => card.text().includes('Pro Trial'))
+      await trial.get('button[aria-label="Dismiss"]').trigger('click')
+      expect(wrapper.text()).toContain('Set your review focus')
+      expect(wrapper.find('[data-stub="YearWrappedBanner"]').exists()).toBe(false)
+
+      await wrapper.findAll('button').find(button => button.text() === 'Maybe later').trigger('click')
+      expect(wrapper.text()).not.toContain('Set your review focus')
+      expect(wrapper.find('[data-stub="YearWrappedBanner"]').exists()).toBe(true)
+    })
+
+    it('lays out remembered banners on first paint while status revalidates', async () => {
+      const auth = useAuthStore()
+      auth.user = { id: 'seeded', onboarding_completed: true, onboarding_step: 6 }
+      bannerMocks()
+      wrapper = await mountDashboard()
+      expect(wrapper.text()).toContain('Pro Trial')
+      wrapper.unmount()
+      wrapper = null
+
+      // Next visit: the status requests hang, yet the banner is already there
+      // and the dashboard is not held behind the loader for them.
+      setActivePinia(pinia = createPinia())
+      useAuthStore().user = { id: 'seeded', onboarding_completed: true, onboarding_step: 6 }
+      const pending = new Promise(() => {})
+      apiMock.get.mockImplementation(url => {
+        if (url.startsWith('/billing') || url.startsWith('/users/onboarding-status') || url.startsWith('/year-wrapped')) return pending
+        return defaultGetImplementation(url)
+      })
+      wrapper = await mountDashboard()
+      expect(wrapper.find('.spinner.spinner-lg').exists()).toBe(false)
+      expect(wrapper.text()).toContain('Pro Trial')
+    })
+
+    it('does not paint a remembered onboarding state that the next import can change', async () => {
+      useAuthStore().user = { id: 'stale', onboarding_completed: true, onboarding_step: 6 }
+      writeDashboardStatusSnapshot('stale', {
+        onboarding: { is_new: true, has_imported: false, has_activated: false },
+        sampleData: true,
+        billing: { billingAvailable: false, subscription: null }
+      })
+      let resolveOnboarding
+      apiMock.get.mockImplementation(url => {
+        if (url === '/users/onboarding-status') return new Promise(resolve => { resolveOnboarding = resolve })
+        if (url === '/trades/sample-data/check') return Promise.resolve({ data: { has_sample_data: false } })
+        return defaultGetImplementation(url)
+      })
+      wrapper = await mountDashboard()
+      expect(wrapper.find('.spinner.spinner-lg').exists()).toBe(true)
+      expect(wrapper.text()).not.toContain('Get started with TradeTally')
+      resolveOnboarding({ data: { is_new: true, has_imported: true, has_activated: true } })
+      await flushPromises()
+      expect(wrapper.find('.spinner.spinner-lg').exists()).toBe(false)
+      expect(wrapper.text()).not.toContain('Get started with TradeTally')
+      expect(wrapper.find('[data-testid="sample-data-banner"]').exists()).toBe(false)
+    })
+
+    it('holds the loader for banner status on a first visit instead of inserting it later', async () => {
+      useAuthStore().user = { id: 'fresh', onboarding_completed: true, onboarding_step: 6 }
+      let resolveBilling
+      apiMock.get.mockImplementation(url => {
+        if (url === '/billing/status') return new Promise(resolve => { resolveBilling = resolve })
+        if (url === '/billing/subscription') return Promise.resolve({ data: { data: { trial: { active: true, days_remaining: 3 } } } })
+        return defaultGetImplementation(url)
+      })
+      wrapper = await mountDashboard()
+      expect(wrapper.find('.spinner.spinner-lg').exists()).toBe(true)
+      resolveBilling({ data: { data: { billing_available: true } } })
+      await flushPromises()
+      expect(wrapper.find('.spinner.spinner-lg').exists()).toBe(false)
+      expect(wrapper.text()).toContain('3 days left')
+    })
+  })
+
+  describe('open positions', () => {
+    const position = (symbol, totalCost, currentPrice) => ({
+      symbol, position_key: symbol, side: 'long', instrumentType: 'stock', currency: 'USD',
+      totalQuantity: 10, totalCost, avgPrice: totalCost / 10, currentPrice,
+      currentValue: currentPrice === null ? null : currentPrice * 10,
+      unrealizedPnL: currentPrice === null ? null : currentPrice * 10 - totalCost,
+      trades: [{ id: symbol + '-1', quantity: 10, entry_price: totalCost / 10 }]
+    })
+
+    function symbolOrder(w) {
+      const text = w.text()
+      return ['NVDA', 'VOO'].sort((a, b) => text.indexOf(a) - text.indexOf(b))
+    }
+
+    it('keeps rows in place when quotes arrive and requests each range set once', async () => {
+      // A reload restores the last list (ordered by P&L) before refreshing it.
+      wrapper = await mountDashboard()
+      const cacheKey = wrapper.vm.getOpenPositionsCacheKey()
+      wrapper.unmount()
+      wrapper = null
+      sessionStorage.setItem(cacheKey, JSON.stringify([position('NVDA', 1500, 180), position('VOO', 5000, 520)]))
+      localStorage.setItem('openPositionsView', 'range')
+      apiMock.get.mockClear()
+      let resolveQuotes
+      let resolveRanges
+      apiMock.get.mockImplementation((url, config) => {
+        if (url === '/trades/open-positions-quotes') {
+          if (config?.params?.skipQuotes) {
+            // Unquoted refresh in yet another order than the cached list.
+            return Promise.resolve({ data: { positions: [position('VOO', 5000, null), position('NVDA', 1500, null)] } })
+          }
+          return new Promise(resolve => { resolveQuotes = resolve })
+        }
+        if (url === '/trades/open-positions-ranges') return new Promise(resolve => { resolveRanges = resolve })
+        return defaultGetImplementation(url)
+      })
+
+      wrapper = await mountDashboard()
+      expect(symbolOrder(wrapper)).toEqual(['VOO', 'NVDA'])
+      expect(wrapper.findAll('[data-testid="position-range-loading"]').length).toBeGreaterThan(0)
+      expect(wrapper.text()).not.toContain('No 52-week data')
+
+      // The quoted response comes back in a different order (by P&L).
+      resolveQuotes({ data: { positions: [position('NVDA', 1500, 180), position('VOO', 5000, 520)] } })
+      await flushPromises()
+      expect(symbolOrder(wrapper)).toEqual(['VOO', 'NVDA'])
+
+      const rangeCalls = apiMock.get.mock.calls.filter(([url]) => url === '/trades/open-positions-ranges')
+      expect(rangeCalls).toHaveLength(1)
+      expect(rangeCalls[0][1]).toEqual({ params: { symbols: 'NVDA,VOO' } })
+
+      resolveRanges({ data: { ranges: { VOO: { week_52_high: 600, week_52_low: 400 } } } })
+      await flushPromises()
+      expect(wrapper.find('[data-testid="position-range-loading"]').exists()).toBe(false)
+      // NVDA had no data in the response: now it says so.
+      expect(wrapper.text()).toContain('No 52-week data')
+    })
   })
 
   describe('Pro gating', () => {

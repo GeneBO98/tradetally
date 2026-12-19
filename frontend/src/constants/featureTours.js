@@ -34,8 +34,11 @@
  *    dates and that every target exists somewhere in src/.
  *
  * WHO SEES A TOUR
- * - Every signed-in user, new or existing, who has not completed or dismissed
- *   it. New signups get it just like everyone else.
+ * - Signed-in users who have not completed or dismissed it and whose account
+ *   existed before the tour's releasedAt day. Anyone who signed up on or after
+ *   that day already got the current product, so it is not news to them.
+ * - Not during an account's first NEW_ACCOUNT_TOUR_GRACE_DAYS days, so new
+ *   traders finish getting started first.
  * - Not the shared demo account (demo@example.com).
  * - Not while the onboarding tour (steps 3-5) is in progress; it waits until
  *   that tour is finished or skipped.
@@ -256,6 +259,21 @@ export function stepsForUser(tour, { isPro = false } = {}) {
     if (audience === 'free') return !isPro
     return true
   })
+}
+
+export const NEW_ACCOUNT_TOUR_GRACE_DAYS = 3
+
+/**
+ * Whether a release announcement is news to an account created at
+ * `createdAt`. An unknown creation date counts as an older account.
+ */
+export function isTourForAccount(tour, createdAt, now = new Date()) {
+  if (!tour) return false
+  if (!createdAt) return true
+  const created = new Date(createdAt)
+  if (Number.isNaN(created.getTime())) return true
+  if (tour.releasedAt && localDateKey(created) >= tour.releasedAt) return false
+  return now.getTime() - created.getTime() >= NEW_ACCOUNT_TOUR_GRACE_DAYS * 86400000
 }
 
 /** Whether a tour is live on a given day (released and not past showUntil). */

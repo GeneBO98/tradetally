@@ -110,3 +110,64 @@ export class ParticleBudget {
     return Math.max(0, Math.min(available, Math.max(1, Math.floor(count * this.limit / 180))))
   }
 }
+
+const finiteNumber = value => {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null
+  if (typeof value === 'string' && value.trim() !== '') {
+    const parsed = Number(value)
+    return Number.isFinite(parsed) ? parsed : null
+  }
+  return null
+}
+
+/**
+ * Validate an xp_update payload before the overlay draws a level bar from it.
+ * Returns null for anything incomplete so the modal falls back to the plain
+ * "Total earned" display instead of rendering "Level undefined" or "+NaN XP".
+ */
+export function normalizeLevelData(payload) {
+  if (!payload || typeof payload !== 'object') return null
+  const oldXP = finiteNumber(payload.oldXP)
+  const newXP = finiteNumber(payload.newXP)
+  const oldLevel = finiteNumber(payload.oldLevel)
+  const newLevel = finiteNumber(payload.newLevel)
+  const levelMin = finiteNumber(payload.currentLevelMinXPBefore)
+  const levelMax = finiteNumber(payload.nextLevelMinXPBefore)
+  if ([oldXP, newXP, oldLevel, newLevel, levelMin, levelMax].includes(null)) return null
+  if (oldLevel < 1 || newLevel < oldLevel || newXP < oldXP || levelMax <= levelMin) return null
+  return {
+    ...payload,
+    oldXP,
+    newXP,
+    oldLevel,
+    newLevel,
+    currentLevelMinXPBefore: levelMin,
+    nextLevelMinXPBefore: levelMax,
+    xpPerLevel: levelMax - levelMin
+  }
+}
+
+/** Percent of the current level's range filled at `xp` (0-100). */
+export function levelBarPercent(levelData, xp) {
+  const range = levelData.xpPerLevel
+  const within = (((xp - levelData.currentLevelMinXPBefore) % range) + range) % range
+  return Math.min(100, (within / range) * 100)
+}
+
+/**
+ * xp_update payload for a celebration that shows the user's current level
+ * without animating a gain (e.g. achievements earned while away).
+ */
+export function staticXpUpdate({ xp, level, levelMinXP, nextLevelMinXP }) {
+  return {
+    oldXP: xp,
+    newXP: xp,
+    deltaXP: 0,
+    oldLevel: level,
+    newLevel: level,
+    currentLevelMinXPBefore: levelMinXP,
+    nextLevelMinXPBefore: nextLevelMinXP,
+    currentLevelMinXPAfter: levelMinXP,
+    nextLevelMinXPAfter: nextLevelMinXP
+  }
+}

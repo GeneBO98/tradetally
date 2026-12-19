@@ -55,6 +55,15 @@ describe('feature tour store', () => {
     expect(store.pendingTour.id).toBe('tour-a')
   })
 
+  it('does not announce releases to accounts created on or after the release', () => {
+    setUser({ created_at: '2026-01-15T10:00:00Z' })
+    // tour-a (Jan 1) predates the account; tour-b (Feb 1) is news to it.
+    expect(useFeatureTourStore().pendingTour.id).toBe('tour-b')
+    setActivePinia(createPinia())
+    setUser({ created_at: new Date().toISOString() })
+    expect(useFeatureTourStore().pendingTour).toBeNull()
+  })
+
   it('shows nothing while tour state is unknown', () => {
     setUser({ feature_tours: null })
     expect(useFeatureTourStore().pendingTour).toBeNull()

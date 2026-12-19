@@ -6,19 +6,26 @@
       · {{ (100 * Number(summary.winningTrades || 0) / summary.totalTrades).toFixed(1) }}% win rate
     </p>
     <p v-else-if="summary" class="mb-3">Your results will appear when you close a trade.</p>
+    <!-- Every state is one line of text over one row of small buttons, so the
+         card's own buttons below stay put when the walkthrough opens or closes. -->
     <template v-if="!level">
       <p class="font-semibold">Optional metric walkthrough · How much trading experience do you have?</p>
       <div class="mt-2 flex flex-wrap gap-2" role="group" aria-label="Trading experience">
         <button v-for="option in levels" :key="option.id" type="button" class="btn-secondary btn-sm" @click="choose(option.id)">{{ option.label }}</button>
       </div>
     </template>
-    <template v-else-if="finished">
-      <p ref="done" role="status" tabindex="-1">Dashboard tour complete. Continue below when you’re ready.</p>
-      <button type="button" class="btn-link mt-2" @click="reset">Change level</button>
+    <template v-else>
+      <p v-if="finished" ref="done" role="status" tabindex="-1" class="focus:outline-none">Metric walkthrough complete. Continue when you’re ready.</p>
+      <p v-else-if="idle">Optional metric walkthrough · Set for {{ levelLabel }} traders.</p>
+      <p v-else>Metric walkthrough in progress. Follow the highlighted card.</p>
+      <div class="mt-2 flex flex-wrap gap-2">
+        <button v-if="idle || finished" type="button" class="btn-secondary btn-sm" @click="restart">{{ finished ? 'Replay walkthrough' : 'Start walkthrough' }}</button>
+        <button type="button" class="btn-secondary btn-sm" @click="reset">Change level</button>
+      </div>
     </template>
-    <section v-else class="popover fixed z-40 p-3" :class="cardPlacement.className" :style="cardPlacement.style" aria-label="Dashboard metrics tour" data-testid="metric-tour-card" @keydown.esc.stop="finish">
+    <section v-if="level && !finished && !idle" class="popover fixed z-40 p-3" :class="cardPlacement.className" :style="cardPlacement.style" aria-label="Dashboard metrics walkthrough" data-testid="metric-tour-card" @keydown.esc.stop="finish">
       <div class="flex items-center justify-between gap-2">
-        <p class="text-xs text-gray-600 dark:text-gray-400">Dashboard metrics · {{ index + 1 }} of {{ steps.length }}</p>
+        <p class="text-xs text-gray-600 dark:text-gray-400">Metric {{ index + 1 }} of {{ steps.length }}</p>
         <button type="button" class="btn-ghost btn-sm" @click="finish">Close</button>
       </div>
       <h3 ref="heading" tabindex="-1" class="heading-card focus:outline-none" aria-live="polite">{{ metric.label }}</h3>
@@ -38,6 +45,8 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 
 import { useCurrencyFormatter } from '@/composables/useCurrencyFormatter'
+import { useAuthStore } from '@/stores/auth'
+import { readTourExperience, saveTourExperience } from '@/utils/tourExperience'
 
 const { formatSignedCurrency } = useCurrencyFormatter()
 const props = defineProps({ summary: { type: Object, default: null }, rMode: Boolean })
@@ -54,7 +63,13 @@ const levels = [
   { id: 'intermediate', label: 'Intermediate' },
   { id: 'advanced', label: 'Advanced' }
 ]
-const level = ref(null)
+const authStore = useAuthStore()
+// Reuse an earlier answer (this tour or another) instead of asking again. A
+// remembered answer waits for "Start walkthrough" rather than popping the
+// card open and scrolling the page on every visit.
+const level = ref(readTourExperience(authStore.user?.id))
+const idle = ref(!!level.value)
+const levelLabel = computed(() => levels.find(option => option.id === level.value)?.label.toLowerCase() || '')
 const index = ref(0)
 const finished = ref(false)
 const guide = ref(null)
@@ -73,7 +88,7 @@ const steps = computed(() => level.value === 'intermediate'
   ? metrics.value.filter(item => ['profit-factor', 'score'].includes(item.id))
   : metrics.value)
 const metric = computed(() => steps.value[index.value])
-const target = computed(() => level.value && !finished.value ? metric.value?.id : null)
+const target = computed(() => level.value && !finished.value && !idle.value ? metric.value?.id : null)
 const targetRect = ref(null)
 const viewport = ref({ width: window.innerWidth, height: window.innerHeight })
 let targetEl = null
@@ -158,11 +173,20 @@ watch(target, async (id, _old, onCleanup) => {
 function choose(id) {
   index.value = 0
   level.value = id
+  idle.value = false
+  finished.value = false
+  saveTourExperience(authStore.user?.id, id)
+}
+
+function restart() {
+  index.value = 0
+  idle.value = false
   finished.value = false
 }
 
 async function reset() {
   level.value = null
+  saveTourExperience(authStore.user?.id, null)
   await nextTick()
   guide.value?.querySelector('button')?.focus()
 }

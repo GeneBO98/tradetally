@@ -4,7 +4,7 @@
 import { describe, it, expect } from 'vitest'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import { FEATURE_TOURS, stepsForUser, isTourLive } from './featureTours'
+import { FEATURE_TOURS, stepsForUser, isTourForAccount, isTourLive } from './featureTours'
 
 const SRC = join(__dirname, '..')
 function walk(dir, out = []) {
@@ -67,5 +67,16 @@ describe('feature tour registry', () => {
     expect(isTourLive({ releasedAt: '2026-11-25' }, '2026-11-24')).toBe(false)
     expect(isTourLive({ releasedAt: '2026-11-25' }, '2030-01-01')).toBe(true)
     expect(isTourLive({ releasedAt: '2026-11-25', showUntil: '2026-12-31' }, '2027-01-01')).toBe(false)
+  })
+
+  it('only announces a release to accounts that predate it and are past their first days', () => {
+    const tour = { releasedAt: '2026-11-25' }
+    const now = new Date(2026, 11, 19, 12)
+    expect(isTourForAccount(tour, new Date(2026, 5, 1).toISOString(), now)).toBe(true)
+    expect(isTourForAccount(tour, new Date(2026, 10, 25, 9).toISOString(), now)).toBe(false)
+    expect(isTourForAccount(tour, new Date(2026, 11, 19, 8).toISOString(), now)).toBe(false)
+    expect(isTourForAccount({ releasedAt: '2026-12-19' }, new Date(2026, 11, 17, 12).toISOString(), now)).toBe(false)
+    expect(isTourForAccount({ releasedAt: '2026-12-19' }, new Date(2026, 11, 10, 12).toISOString(), now)).toBe(true)
+    expect(isTourForAccount(tour, null, now)).toBe(true)
   })
 })

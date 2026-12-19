@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { CandleReward, candleFrame, cardDelay, choreography, emblem, hasUnlockPct, ParticleBudget, rarityFor } from './celebration'
+import { CandleReward, candleFrame, cardDelay, choreography, emblem, hasUnlockPct, levelBarPercent, normalizeLevelData, ParticleBudget, rarityFor, staticXpUpdate } from './celebration'
 
 describe('reward candles', () => {
   it('uses only positive XP and the destination level', () => {
@@ -81,5 +81,24 @@ describe('unlock presentation', () => {
     expect(cardDelay(1, 6)).toBe(50)
     expect(cardDelay(999, 1000)).toBe(550)
     expect(choreography(1000)).toEqual({ cannon_delay: 850, xp_start: 1250, xp_duration: 1100 })
+  })
+})
+
+describe('xp_update payloads', () => {
+  it('rejects the legacy current-state shape and incomplete or invalid values', () => {
+    expect(normalizeLevelData({ currentXP: 300, currentLevel: 4, currentLevelMinXP: 250, nextLevelMinXP: 400 })).toBeNull()
+    expect(normalizeLevelData(null)).toBeNull()
+    const valid = staticXpUpdate({ xp: 300, level: 4, levelMinXP: 250, nextLevelMinXP: 400 })
+    expect(normalizeLevelData({ ...valid, newLevel: undefined })).toBeNull()
+    expect(normalizeLevelData({ ...valid, oldXP: NaN })).toBeNull()
+    expect(normalizeLevelData({ ...valid, nextLevelMinXPBefore: 250 })).toBeNull()
+    expect(normalizeLevelData({ ...valid, newXP: 200 })).toBeNull()
+  })
+
+  it('fills the bar from the start of the current level, not from zero', () => {
+    const data = normalizeLevelData(staticXpUpdate({ xp: 300, level: 4, levelMinXP: 250, nextLevelMinXP: 400 }))
+    expect(data).toMatchObject({ oldXP: 300, newXP: 300, oldLevel: 4, newLevel: 4, xpPerLevel: 150 })
+    expect(levelBarPercent(data, 300)).toBeCloseTo(100 / 3)
+    expect(levelBarPercent(data, 250)).toBe(0)
   })
 })
