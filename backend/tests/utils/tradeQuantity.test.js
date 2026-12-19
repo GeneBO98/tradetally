@@ -28,3 +28,13 @@ describe('import quantity precision', () => {
 test('rejects a balance that would silently lose a one-unit change', () => {
   expect(() => addQuantity(1e9, -1e-8)).toThrow(RangeError);
 });
+
+test.each([
+  [1e20, 1],
+  [Number.MAX_SAFE_INTEGER, 2],
+  [999999999999, 1.00000001],
+  [1e12, 1e-8],
+  [-999999999999, -1]
+])('rejects quantities outside NUMERIC(20, 8) for %s plus %s', (balance, delta) => {
+  expect(() => addQuantity(balance, delta)).toThrow(RangeError);
+});
