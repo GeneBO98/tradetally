@@ -31,6 +31,34 @@ function context() {
 }
 
 describe('Firstrade fractional share round trips', () => {
+  const reversals = require('../../../tests/fixtures/trading-calculation-contracts.json').firstrade_fractional_reversals;
+
+  test.each(reversals)('keeps the short balance after selling $sell', async ({ sell, short_quantity }) => {
+    const trades = await parseFirstradeTransactions([
+      row('BUY', '0.1', '200', '2025-11-14'),
+      row('BUY', '0.2', '200', '2025-11-14'),
+      row('SELL', sell, '210', '2025-11-17')
+    ], {}, null, context());
+
+    expect(trades).toHaveLength(2);
+    expect(trades[0].pnl).toBeCloseTo(3, 8);
+    expect(trades[1]).toMatchObject({ side: 'short', quantity: short_quantity, exitTime: null });
+  });
+
+  test('adds to an existing fractional position and accounts for stored costs', async () => {
+    const existing = {
+      AAPL: { side: 'long', quantity: '0.1', entryPrice: '200', commission: '0.25', fees: '0.05' }
+    };
+    const trades = await parseFirstradeTransactions([
+      row('BUY', '0.2', '200', '2025-11-14'),
+      row('SELL', '0.3', '210', '2025-11-17')
+    ], existing, null, context());
+
+    expect(trades).toHaveLength(1);
+    expect(trades[0].quantity).toBe(0.3);
+    expect(trades[0].pnl).toBeCloseTo(2.7, 8);
+  });
+
   test('closes a long position built from fractional fills', async () => {
     const trades = await parseFirstradeTransactions([
       row('BUY', '0.1', '200.00', '2025-11-14'),

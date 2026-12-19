@@ -1,4 +1,8 @@
 {
+  "firstrade_fractional_reversals": [
+    { "sell": "0.5", "short_quantity": 0.2 },
+    { "sell": "0.30000001", "short_quantity": 0.00000001 }
+  ],
   "generic_fractional_balances": [
     { "opening": "0.3", "closing": "0.29999999", "remaining": 0.00000001 },
     { "opening": "0.00000001", "closing": "0.00000001", "remaining": 0 }
