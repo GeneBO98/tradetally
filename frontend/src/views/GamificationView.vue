@@ -217,7 +217,7 @@
                                         <dt
                                             class="text-sm font-medium text-gray-500 dark:text-gray-400 truncate"
                                         >
-                                            Current Streak
+                                            Trading Day Streak
                                         </dt>
                                         <dd
                                             class="text-lg font-medium text-gray-900 dark:text-white"

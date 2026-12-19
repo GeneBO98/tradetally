@@ -20,6 +20,10 @@ const { buildTradeDateRangeClause } = require('../utils/tradeDateFilter');
 const { buildExecutionDailyPnlRows } = require('../utils/executionPnlByDate');
 const { fxUsd } = require('../utils/tradeFx');
 const { restrictFiltersToTier } = require('../utils/tradeFilters');
+const { computeStreaks, buildStreakRowsSql } = require('./winLossStreaks');
+
+// v2: adds `streaks` (canonical win/loss streaks).
+const ANALYTICS_PAYLOAD_VERSION = 'v2';
 
 async function timedDbQuery(label, query, values = []) {
   const startedAt = Date.now();
@@ -713,6 +717,41 @@ class TradeQueries {
     return { series, maxDrawdown };
   }
 
+  // Win/loss streaks (current + longest, by trade and by day) for any caller
+  // outside getAnalytics: Risk Signals, Analytics overview, AI context, Year
+  // Wrapped. Same query, rules and settings as getAnalytics().streaks. Pass
+  // `settings` when the caller already loaded them to skip the lookups.
+  static async getStreaks(userId, filters = {}, settings = {}) {
+    const User = require('../models/User');
+    const { configFromSettings } = require('../utils/breakeven');
+    const { POSITION_GROUP_KEY } = require('../utils/positionGrouping');
+
+    let { breakevenConfig, groupByPosition, timezone } = settings;
+    if (breakevenConfig === undefined || groupByPosition === undefined) {
+      let userSettings = null;
+      try {
+        userSettings = await User.getSettings(userId);
+      } catch (error) {
+        console.warn('Could not fetch user settings for streaks, using defaults:', error.message);
+      }
+      if (breakevenConfig === undefined) breakevenConfig = configFromSettings(userSettings);
+      if (groupByPosition === undefined) groupByPosition = userSettings?.analytics_position_grouping === true;
+    }
+    if (!timezone) timezone = await getReportTimezone(userId);
+
+    const { whereClause, values } = await this._buildWhereClause(userId, {
+      ...filters,
+      breakevenToleranceConfig: breakevenConfig
+    }, timezone);
+    const result = await timedDbQuery('streaks.streakRowsQuery', buildStreakRowsSql({
+      whereClause,
+      groupByPosition,
+      breakevenConfig,
+      positionGroupKey: POSITION_GROUP_KEY
+    }), values);
+    return computeStreaks(result.rows, { timezone, breakevenConfig });
+  }
+
   static async getAnalytics(userId, filters = {}) {
     const analyticsStartedAt = Date.now();
     console.log('Getting analytics for user:', userId, 'with filters:', filters);
@@ -898,7 +937,7 @@ class TradeQueries {
       dailyWinRateResult,
       topTradesResult,
       bestWorstResult,
-      recentTradePnlsResult
+      streakRowsResult
     ] = await Promise.all([
       timedDbQuery('analytics.executionCountQuery', executionCountQuery, values),
       timedDbQuery('analytics.analyticsQuery', analyticsQuery, values),
@@ -1121,30 +1160,19 @@ class TradeQueries {
           LIMIT 1
         )
       `, values),
-      // Recent closed-trade P&Ls (chronological) for per-trade streak detection
-      // on the dashboard StreakMomentumCard. Capped at 500 — far more than any
-      // realistic winning/losing run, but still a small payload (~5 KB).
-      timedDbQuery('analytics.recentTradePnlsQuery', `
-        SELECT pnl, trade_date, exit_time
-        FROM (
-          SELECT ${fxUsd('pnl')} as pnl, trade_date, entry_time, exit_time
-          FROM trades t
-          ${whereClause}
-            AND pnl IS NOT NULL
-            AND exit_price IS NOT NULL
-          ORDER BY exit_time DESC NULLS LAST,
-                   trade_date DESC,
-                   entry_time DESC NULLS LAST
-          LIMIT 500
-        ) recent
-        ORDER BY exit_time ASC NULLS LAST,
-                 trade_date ASC,
-                 entry_time ASC NULLS LAST
-      `, values)
+      // Classified closed trades in exit-time order: the single source for
+      // win/loss streaks (see services/winLossStreaks.js).
+      timedDbQuery('analytics.streakRowsQuery', buildStreakRowsSql({
+        whereClause,
+        groupByPosition,
+        breakevenConfig,
+        positionGroupKey: POSITION_GROUP_KEY
+      }), values)
     ]);
 
     const executionCount = parseInt(executionResult.rows[0].execution_count) || 0;
     const analytics = analyticsResult.rows[0];
+    const streaks = computeStreaks(streakRowsResult.rows, { timezone: userTimezone, breakevenConfig });
     const dailyPnlValues = dailyPnlRows.map((row) => Number(row.daily_pnl) || 0);
     const executionMaxDailyGain = dailyPnlValues.length > 0
       ? Math.max(...dailyPnlValues)
@@ -1209,7 +1237,15 @@ class TradeQueries {
       performanceBySymbol: symbolResult.rows,
       dailyPnL: dailyPnlRows,
       dailyWinRate: dailyWinRateResult.rows,
-      recentTradePnls: recentTradePnlsResult.rows,
+      streaks,
+      // Kept for API clients; the dashboard reads `streaks`. Each row carries
+      // the canonical outcome so breakeven trades are never colored as W/L.
+      recentTradePnls: streakRowsResult.rows.slice(-500).map(row => ({
+        pnl: Number(row.pnl) || 0,
+        trade_date: row.trade_day,
+        exit_time: row.exit_time,
+        outcome: row.outcome
+      })),
       topTrades: {
         best: topTradesResult.rows.filter(t => t.type === 'best'),
         worst: topTradesResult.rows.filter(t => t.type === 'worst')
@@ -1235,7 +1271,9 @@ class TradeQueries {
         canonical[k] = v;
       }
     }
-    return `analytics:user_${userId}:${JSON.stringify(canonical)}`;
+    // Bump ANALYTICS_PAYLOAD_VERSION when the payload shape changes so
+    // persisted (analytics_cache, 24h) entries from older code are not served.
+    return `analytics:user_${userId}:${ANALYTICS_PAYLOAD_VERSION}:${JSON.stringify(canonical)}`;
   }
 }
 

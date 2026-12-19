@@ -248,18 +248,19 @@ class AITraderContext {
          WHERE user_id = $1 AND COALESCE(win_streak_end_date, created_at) >= NOW() - ($2 * INTERVAL '1 day')`,
         [userId, windowDays]
       ),
-      db.query(
-        `SELECT streak_type, current_length, total_pnl, last_trade_date
-         FROM win_loss_streaks
-         WHERE user_id = $1 AND is_active = true
-         ORDER BY updated_at DESC LIMIT 1`,
-        [userId]
-      )
+      // Current win/loss run from the canonical calculation, so "N losses in
+      // a row" matches the dashboard (win_loss_streaks is the overconfidence
+      // detector's own bookkeeping and can disagree).
+      require('./tradeQueries').getStreaks(userId, {}).catch(error => {
+        console.warn('[AI-CONTEXT] Could not load streaks:', error.message);
+        return null;
+      })
     ]);
 
     const revengeRow = revenge.rows[0] || {};
     const overRow = overconfidence.rows[0] || {};
-    const streak = streaks.rows[0] || null;
+    const run = streaks?.byTrade?.current;
+    const streak = run && run.type && run.length > 0 ? run : null;
     const hasData = patterns.rows.length > 0 || revengeRow.events > 0 || overRow.events > 0 || streak;
     if (!hasData) return null;
 
@@ -288,10 +289,10 @@ class AITraderContext {
         last_event: this.isoDate(overRow.last_event)
       } : null,
       active_streak: streak ? {
-        type: streak.streak_type,
-        length: streak.current_length,
-        total_pnl_usd: this.toNumber(streak.total_pnl),
-        last_trade_date: this.isoDate(streak.last_trade_date)
+        type: streak.type,
+        length: streak.length,
+        total_pnl_usd: this.toNumber(streak.pnl),
+        last_trade_date: streak.endDate || null
       } : null
     };
   }

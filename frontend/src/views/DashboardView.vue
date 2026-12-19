@@ -576,8 +576,8 @@
             <template v-if="element.id === 'momentum-and-risk'">
               <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
                 <StreakMomentumCard
+                  :streaks="analytics?.streaks || null"
                   :daily-pn-l="analytics?.dailyPnL || []"
-                  :recent-trade-pnls="analytics?.recentTradePnls || []"
                 />
                 <BehavioralAlertsCard
                   :summary="behavioralSummary"
