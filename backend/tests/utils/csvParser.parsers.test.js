@@ -2109,3 +2109,75 @@ describe('Localization layer', () => {
     expect(result.trades.length).toBeGreaterThanOrEqual(1);
   });
 });
+
+// Exercise each file format through detection, parsing and position repair.
+describe.each(calculationContracts.import_quantities)('fractional CSV fills totaling $total', ({ first, second, total, net_pnl }) => {
+  const formats = {
+    generic: [
+      'Symbol,Date,Side,Quantity,Price,Commission',
+      'AAPL,01/0{day}/2025,Buy,{qty},200,0', 'AAPL,01/03/2025,Sell,{qty},210,0'
+    ],
+    lightspeed: [
+      'Trade Number,Trade Date,Execution Time,Symbol,Side,Qty,Price,Commission Amount,FeeSEC,Buy/Sell,Principal Amount,NET Amount',
+      '100{day},01/0{day}/2025,09:30,AAPL,B,{qty},200,0,0,Long Buy,0,0', '1003,01/03/2025,10:00,AAPL,S,{qty},210,0,0,Long Sell,0,0'
+    ],
+    schwab: [
+      'Date,Action,Symbol,Description,Quantity,Price,Fees & Comm,Amount',
+      '01/0{day}/2025,Buy,AAPL,Apple,{qty},200,0,0', '01/03/2025,Sell,AAPL,Apple,{qty},210,0,0'
+    ],
+    firstrade: [
+      'Symbol,Quantity,Price,Action,Description,TradeDate,Amount,Commission,Fee,CUSIP,RecordType',
+      'AAPL,{qty},200,BUY,Apple,2025-01-0{day},0,0,0,,Trade', 'AAPL,{qty},210,SELL,Apple,2025-01-03,0,0,0,,Trade'
+    ],
+    ibkr: [
+      'Symbol,Date/Time,Quantity,Price,Commission,Fees',
+      'AAPL,2025010{day};093000,{qty},200,0,0', 'AAPL,20250103;100000,-{qty},210,0,0'
+    ],
+    thinkorswim: [
+      'DATE,TIME,TYPE,REF #,DESCRIPTION,Misc Fees,Commissions & Fees,Amount,Balance',
+      '01/0{day}/2025,09:30:00,TRD,100{day},BOT +{qty} AAPL @200,0,0,0,0', '01/03/2025,10:00:00,TRD,1003,SOLD -{qty} AAPL @210,0,0,0,0'
+    ],
+    papermoney: [
+      'Exec Time,Spread,Side,Qty,Pos Effect,Symbol,Exp,Strike,Type,Price,Net Price,Order Type',
+      '1/{day}/25 09:30:00,SINGLE,BUY,{qty},TO OPEN,AAPL,,,STOCK,200,200,LIMIT', '1/3/25 10:00:00,SINGLE,SELL,{qty},TO CLOSE,AAPL,,,STOCK,210,210,LIMIT'
+    ],
+    webull: [
+      'Name,Symbol,Side,Status,Filled,Price,Time-in-Force,Placed Time,Filled Time',
+      'Apple,AAPL,Buy,Filled,{qty},200,Day,01/0{day}/2025 09:30:00,01/0{day}/2025 09:30:00',
+      'Apple,AAPL,Sell,Filled,{qty},210,Day,01/03/2025 10:00:00,01/03/2025 10:00:00'
+    ],
+    questrade: [
+      'Symbol,Action,Fill Qty,Fill Price,Exec Time,Commission',
+      'AAPL,Buy,{qty},200,01/0{day}/2025 09:30:00,0', 'AAPL,Sell,{qty},210,01/03/2025 10:00:00,0'
+    ],
+    tastytrade: [
+      'Date,Type,Action,Symbol,Instrument Type,Description,Value,Quantity,Average Price,Commissions,Fees',
+      '01/0{day}/2025,Trade,Buy to Open,AAPL,Equity,Apple,0,{qty},200,0,0',
+      '01/03/2025,Trade,Sell to Close,AAPL,Equity,Apple,0,{qty},210,0,0'
+    ],
+    tradestation: [
+      'Account,T/D,S/D,Exec Time,Symbol,Side,Qty,Price,Gross Proceeds,Net Proceeds',
+      '123,01/0{day}/2025,01/03/2025,09:30,AAPL,Buy,{qty},200,0,0', '123,01/03/2025,01/04/2025,10:00,AAPL,Sell,{qty},210,0,0'
+    ],
+    tradingview: [
+      'Symbol,Side,Qty,Fill Price,Order ID,Leverage,Placing Time,Closing Time,Status',
+      'AAPL,Buy,{qty},200,100{day},1,2025-01-0{day} 09:30:00,2025-01-0{day} 09:30:00,Filled',
+      'AAPL,Sell,{qty},210,1003,1,2025-01-03 10:00:00,2025-01-03 10:00:00,Filled'
+    ]
+  };
+
+  test.each(Object.keys(formats))('%s closes once at the correct size', async broker => {
+    const [header, buy, sell] = formats[broker];
+    const csv = [
+      header,
+      buy.replaceAll('{day}', '1').replace('{qty}', first),
+      buy.replaceAll('{day}', '2').replace('{qty}', second),
+      sell.replace('{qty}', total.toFixed(8))
+    ].join('\n');
+    const { trades } = await parseCSV(buf(csv), broker, { tradeGroupingSettings: { enabled: false } });
+    expect(trades).toHaveLength(1);
+    expect(trades[0].exitTime).toBeTruthy();
+    expect(trades[0].quantity).toBe(total);
+    expect(trades[0].pnl).toBeCloseTo(net_pnl, 10);
+  });
+});

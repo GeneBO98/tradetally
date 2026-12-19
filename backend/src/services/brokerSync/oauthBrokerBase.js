@@ -1,3 +1,4 @@
+const { normalizePositionQuantity, addQuantity, quantitiesMatch } = require('../../utils/tradeQuantity');
 const { realTradeSql } = require('../../utils/sampleDataSql');
 const axios = require('axios');
 const Trade = require('../../models/Trade');
@@ -366,7 +367,7 @@ class OAuthBrokerBase {
     return {
       symbol: cycle.symbol,
       side: cycle.side,
-      quantity: sigfig(entries.reduce((sum, fill) => sum + fill.quantity, 0)),
+      quantity: entries.reduce((sum, fill) => addQuantity(sum, fill.quantity), 0),
       entryPrice: weightedAverage(entries),
       exitPrice: cycle.closedAt ? weightedAverage(exits) : null,
       entryTime: cycle.openedAt,
@@ -545,7 +546,7 @@ class OAuthBrokerBase {
       const rowDate = toDateOnly(row.trade_date);
       if (rowDate !== trade.tradeDate && rowDate !== exitDate) continue;
       const near = (a, b) => Math.abs(Number(a || 0) - Number(b || 0)) < 0.0001;
-      if (near(row.quantity, trade.quantity) && near(row.entry_price, trade.entryPrice) && near(row.exit_price, trade.exitPrice)) {
+      if (quantitiesMatch(row.quantity, trade.quantity) && near(row.entry_price, trade.entryPrice) && near(row.exit_price, trade.exitPrice)) {
         return { duplicate: true };
       }
     }
@@ -598,7 +599,7 @@ class OAuthBrokerBase {
       const key = `${String(fill.symbol).toUpperCase()}|${fill.accountIdentifier || ''}`;
       if (!openLots.has(key)) openLots.set(key, []);
       const lots = openLots.get(key);
-      let remaining = Number(fill.quantity);
+      let remaining = normalizePositionQuantity(fill.quantity);
 
       while (remaining > 0 && lots.length > 0 && lots[0].action !== fill.action) {
         const lot = lots[0];
@@ -636,9 +637,9 @@ class OAuthBrokerBase {
           ]
         });
 
-        remaining -= quantity;
-        lot.remainingQuantity -= quantity;
-        if (lot.remainingQuantity <= 0.000001) lots.shift();
+        remaining = addQuantity(remaining, -quantity);
+        lot.remainingQuantity = addQuantity(lot.remainingQuantity, -quantity);
+        if (lot.remainingQuantity <= 0) lots.shift();
       }
 
       if (remaining > 0) {
@@ -802,7 +803,7 @@ class OAuthBrokerBase {
       if (existing.side !== newTrade.side) return false;
       if (toDateOnly(existing.trade_date) !== toDateOnly(newTrade.tradeDate)) return false;
 
-      const qtyMatch = Math.abs(Number(existing.quantity) - Number(newTrade.quantity)) < 0.0001;
+      const qtyMatch = quantitiesMatch(existing.quantity, newTrade.quantity);
       const entryMatch = Math.abs(Number(existing.entry_price || 0) - Number(newTrade.entryPrice || 0)) < 0.0001;
       const exitMatch = Math.abs(Number(existing.exit_price || 0) - Number(newTrade.exitPrice || 0)) < 0.0001;
       if (qtyMatch && entryMatch && exitMatch) return true;

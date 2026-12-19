@@ -30,6 +30,7 @@
  * the OANDA sync does, so P&L is gross of commission and swap.
  */
 
+const { normalizePositionQuantity, addQuantity } = require('../../utils/tradeQuantity');
 const axios = require('axios');
 const OAuthBrokerBase = require('./oauthBrokerBase');
 const BrokerConnection = require('../../models/BrokerConnection');
@@ -479,8 +480,8 @@ class TradeLockerService extends OAuthBrokerBase {
    */
   isIncompletePosition(fills, currentLots, { useIsOpen }) {
     if (currentLots !== null && currentLots !== undefined) {
-      const net = fills.reduce((total, fill) => total + (fill.action === 'buy' ? fill.lots : -fill.lots), 0);
-      return Math.abs(net - currentLots) > 1e-6;
+      const net = fills.reduce((total, fill) => addQuantity(total, fill.action === 'buy' ? fill.lots : -fill.lots), 0);
+      return normalizePositionQuantity(net) !== normalizePositionQuantity(currentLots);
     }
     return useIsOpen && !fills[0].isOpen;
   }
@@ -498,7 +499,7 @@ class TradeLockerService extends OAuthBrokerBase {
 
     const lotSize = Number(instrument.lotSize);
     const trades = [];
-    let position = seed ? (seed.side === 'long' ? 1 : -1) * Number(seed.quantity) : 0;
+    let position = seed ? (seed.side === 'long' ? 1 : -1) * normalizePositionQuantity(seed.quantity) : 0;
     let current = seed
       ? { side: seed.side, executions: [...seedExecutions], existingTradeId: seed.id, isUpdate: true }
       : null;
@@ -508,10 +509,11 @@ class TradeLockerService extends OAuthBrokerBase {
       const entries = current.executions.filter(execution => (current.side === 'long') === (execution.action === 'buy'));
       const exits = current.executions.filter(execution => (current.side === 'long') !== (execution.action === 'buy'));
       const sum = (list, field) => list.reduce((total, execution) => total + Number(execution[field] || 0), 0);
-      const entryQty = sum(entries, 'quantity');
-      const exitQty = sum(exits, 'quantity');
+      const sumQuantity = list => list.reduce((total, execution) => addQuantity(total, execution.quantity), 0);
+      const entryQty = sumQuantity(entries);
+      const exitQty = sumQuantity(exits);
       const vwap = list => list.reduce((total, execution) => total + Number(execution.quantity) * Number(execution.price), 0)
-        / sum(list, 'quantity');
+        / sumQuantity(list);
       const entryTime = current.executions[0].datetime;
       const exitTime = open ? null : current.executions[current.executions.length - 1].datetime;
       const entryPrice = entryQty > 0 ? round(vwap(entries)) : null;
@@ -543,14 +545,14 @@ class TradeLockerService extends OAuthBrokerBase {
 
     for (const fill of fresh) {
       const signed = fill.action === 'buy' ? 1 : -1;
-      let remaining = fill.lots * lotSize;
-      while (remaining > 1e-9) {
+      let remaining = normalizePositionQuantity(fill.lots * lotSize);
+      while (remaining > 0) {
         if (position === 0) current = { side: signed > 0 ? 'long' : 'short', executions: [] };
         const closing = Math.sign(position) === -signed;
         const quantity = closing ? Math.min(remaining, Math.abs(position)) : remaining;
         current.executions.push({
           action: fill.action,
-          quantity: round(quantity, 6),
+          quantity,
           price: round(fill.price * quoteUsd),
           datetime: new Date(fill.timeMs).toISOString(),
           commission: 0,
@@ -558,11 +560,11 @@ class TradeLockerService extends OAuthBrokerBase {
           execution_id: executionId(fill),
           tradelocker_order_id: fill.orderId,
           tradelocker_position_id: fill.positionId,
-          lots: round(fill.lots * (quantity / (fill.lots * lotSize)), 6),
+          lots: normalizePositionQuantity(quantity / lotSize),
           native_price: fill.price
         });
-        position = round(position + signed * quantity, 6);
-        remaining = round(remaining - quantity, 6);
+        position = addQuantity(position, signed * quantity);
+        remaining = addQuantity(remaining, -quantity);
         if (position === 0) finish(false);
       }
     }

@@ -1,5 +1,5 @@
 const { brokerParsers } = require('../brokerParsers');
-const { parseDateTime, parseNumeric, isValidTrade } = require('../shared');
+const { parseQuantity, parseDateTime, parseNumeric, isValidTrade } = require('../shared');
 const { extractAccountFromRecord } = require('../detect');
 
 function hasTradingViewHistoryHeaders(headers) {
@@ -38,12 +38,12 @@ function parseTradingViewHistory(records, context) {
     const entry = entries[0].fields;
     const exit = exits[0].fields;
     const side = entry.type.toLowerCase().replace('entry ', '');
-    const quantity = parseNumeric(entry['size (qty)']);
+    const quantity = parseQuantity(entry['size (qty)']);
     const entry_time = parseDateTime(entry['date and time']);
     const exit_time = parseDateTime(exit['date and time']);
     if (!entry['trade number'] || !entry_time || !exit_time ||
         exit.type.toLowerCase() !== `exit ${side}` ||
-        quantity <= 0 || Math.abs(quantity - parseNumeric(exit['size (qty)'])) > 1e-8 ||
+        quantity <= 0 || quantity !== parseQuantity(exit['size (qty)']) ||
         Date.parse(exit_time) < Date.parse(entry_time)) {
       reject(rows, 'TradingView entry and exit have inconsistent direction, quantity, or timestamps.');
       continue;

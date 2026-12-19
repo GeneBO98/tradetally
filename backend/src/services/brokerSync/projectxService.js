@@ -26,6 +26,7 @@
  * handles duplicates per account, open-position updates and exclusions.
  */
 
+const { addQuantity } = require('../../utils/tradeQuantity');
 const axios = require('axios');
 const OAuthBrokerBase = require('./oauthBrokerBase');
 const BrokerConnection = require('../../models/BrokerConnection');
@@ -506,7 +507,7 @@ class ProjectXService extends OAuthBrokerBase {
           if (open <= 0) { orphaned++; continue; }
           if (size > open) { orphaned++; size = open; }
         }
-        walk.position += signed * size;
+        walk.position = addQuantity(walk.position, signed * size);
 
         let group = walk.groups.get(entry.baseKey);
         if (!group) {
@@ -524,7 +525,7 @@ class ProjectXService extends OAuthBrokerBase {
           walk.groups.set(entry.baseKey, group);
         }
         const fraction = size / entry.size;
-        group.quantity += size;
+        group.quantity = addQuantity(group.quantity, size);
         group.notional += size * entry.price;
         group.fees += Math.abs(Number(entry.leg.fees) || 0) * fraction;
         group.commissions += Math.abs(Number(entry.leg.commissions) || 0) * fraction;
@@ -532,7 +533,7 @@ class ProjectXService extends OAuthBrokerBase {
         group.legIds.push(String(entry.leg.id));
 
         if (entry.historical) {
-          if (Math.abs(walks.history.position) < 1e-9) {
+          if (walks.history.position === 0) {
             walks.history.position = 0;
             walks.history.sinceFlat.clear();
           } else {

@@ -40,9 +40,11 @@ jest.mock('../../../src/config/database', () => {
   };
 });
 
+const { addQuantity: mockAddQuantity } = require('../../../src/utils/tradeQuantity');
+
 function mockTotals(trade) {
   const entryAction = trade.side === 'long' ? 'buy' : 'sell';
-  const sum = action => trade.executions.filter(e => e.action === action).reduce((t, e) => t + parseFloat(e.quantity), 0);
+  const sum = action => trade.executions.filter(e => e.action === action).reduce((t, e) => mockAddQuantity(t, e.quantity), 0);
   return { entry: sum(entryAction), exit: sum(entryAction === 'buy' ? 'sell' : 'buy') };
 }
 
@@ -69,7 +71,7 @@ jest.mock('../../../src/controllers/trade.controller', () => ({
     const trade = mockState.trades.find(t => t.id === req.params.id);
     const { entry, exit } = mockTotals(trade);
     const isEntry = (trade.side === 'long') === (req.body.action === 'buy');
-    if (!isEntry && exit + req.body.quantity > entry) {
+    if (!isEntry && mockAddQuantity(exit, req.body.quantity) > entry) {
       return res.status(400).json({ error: 'Exit quantity would exceed entry quantity' });
     }
     trade.executions.push({ ...req.body });

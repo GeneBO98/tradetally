@@ -3,13 +3,7 @@ const cusipQueue = require('../../cusipQueue');
 const db = require('../../../config/database');
 const { extractAccountFromRecord } = require('../detect');
 const { normalizeExecutionCollections } = require('../grouping');
-const { parseDate, getExecutionTimeBounds, cleanString, parseInstrumentData, parseNumeric } = require('../shared');
-
-// Match the eight decimal places stored for trade quantities. A reversal
-// can legitimately leave a single unit of the smallest supported size.
-function roundShareQuantity(quantity) {
-  return Number(quantity.toFixed(8));
-}
+const { normalizePositionQuantity, addQuantity, parseQuantity, parseDate, getExecutionTimeBounds, cleanString, parseInstrumentData, parseNumeric } = require('../shared');
 
 async function parseFirstradeTransactions(records, existingPositions = {}, userId = null, context = {}) {
   console.log(`\n=== FIRSTRADE TRANSACTION PARSER ===`);
@@ -195,7 +189,7 @@ async function parseFirstradeTransactions(records, existingPositions = {}, userI
       const treasurySymbol = treasury ? parseTreasurySymbol(description, rawCusip) : null;
       const resolvedSymbol = rawSymbol || optionData?.symbol || resolvedCusipSymbol || treasurySymbol || rawCusip;
 
-      const quantity = roundShareQuantity(Math.abs(parseNumeric(record.Quantity, 0)));
+      const quantity = Math.abs(parseQuantity(record.Quantity));
       const rawPrice = parseNumeric(record.Price, 0);
       const rawAmount = parseNumeric(record.Amount, 0);
       const tradeDate = parseDate(record.TradeDate || record['Trade Date']);
@@ -374,7 +368,7 @@ async function parseFirstradeTransactions(records, existingPositions = {}, userI
       entryTime: existingPosition?.entryTime || transaction.datetime,
       side: existingPosition?.side || (transaction.action === 'buy' ? 'long' : 'short'),
       executions: existingExecutions,
-      totalQuantity: Number(existingPosition?.quantity || 0),
+      totalQuantity: normalizePositionQuantity(existingPosition?.quantity),
       totalCommission: Number(existingPosition?.commission || 0),
       totalFees: Number(existingPosition?.fees || 0),
       entryValue: (existingPosition?.quantity || 0) * (existingPosition?.entryPrice || 0) * valueMultiplier,
@@ -479,24 +473,24 @@ async function parseFirstradeTransactions(records, existingPositions = {}, userI
         appendExecution(currentTrade, transaction, consumeQty, commissionPortion, feePortion);
 
         if (transaction.action === 'buy') {
-          currentPosition = roundShareQuantity(currentPosition + consumeQty);
+          currentPosition = addQuantity(currentPosition, consumeQty);
           if (currentTrade.side === 'long') {
             currentTrade.entryValue += consumeQty * transaction.price * valueMultiplier;
-            currentTrade.totalQuantity = roundShareQuantity(currentTrade.totalQuantity + consumeQty);
+            currentTrade.totalQuantity = addQuantity(currentTrade.totalQuantity, consumeQty);
           } else {
             currentTrade.exitValue += consumeQty * transaction.price * valueMultiplier;
           }
         } else {
-          currentPosition = roundShareQuantity(currentPosition - consumeQty);
+          currentPosition = addQuantity(currentPosition, -consumeQty);
           if (currentTrade.side === 'short') {
             currentTrade.entryValue += consumeQty * transaction.price * valueMultiplier;
-            currentTrade.totalQuantity = roundShareQuantity(currentTrade.totalQuantity + consumeQty);
+            currentTrade.totalQuantity = addQuantity(currentTrade.totalQuantity, consumeQty);
           } else {
             currentTrade.exitValue += consumeQty * transaction.price * valueMultiplier;
           }
         }
 
-        remainingQty = roundShareQuantity(remainingQty - consumeQty);
+        remainingQty = addQuantity(remainingQty, -consumeQty);
         remainingCommission -= commissionPortion;
         remainingFees -= feePortion;
 
