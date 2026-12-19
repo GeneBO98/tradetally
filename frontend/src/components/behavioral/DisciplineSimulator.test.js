@@ -121,7 +121,7 @@ describe('DisciplineSimulator', () => {
     expect(plan.element.compareDocumentPosition(presets.element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(plan.text()).toContain('+€250.00 vs. actual')
     expect(plan.text()).not.toContain('-€150.00')
-    expect(plan.text()).toContain('Stops checked on 3/3 winners')
+    expect(plan.text()).toContain('(stops checked on 3/3 winners)')
     expect(presets.classes()).toContain('segmented')
     expect(presets.get('.segment-active[aria-pressed="true"]').text()).toBe('Loss limits')
     expect(plan.text()).toContain([
@@ -163,7 +163,7 @@ describe('DisciplineSimulator', () => {
       best_plan: { ...upgraded.best_plan, rules: { ...upgraded.best_plan.rules, stop_cap_percent: percent } }
     }))
     const plan = (await render()).get('[aria-labelledby="plan-title"]')
-    expect(plan.text().includes('Stops checked on')).toBe(showCoverage)
+    expect(plan.text().includes('stops checked on')).toBe(showCoverage)
     if (showCoverage) expect(plan.text()).toContain('1/5 winners')
   })
 
@@ -314,7 +314,7 @@ describe('DisciplineSimulator', () => {
       'Actual P&L', '-€150.00', 'With rules', '€50.00', 'Flips Profitable!', '+€200.00',
       '3 skipped · 1 loss capped · 1 winner stopped', 'Profit Factor 0.7 → 1.1',
       '3× (€90.00)',
-      'Select a rule’s P&L change to test it on its own.', 'Compare stop sizes',
+      'Each amount is that rule on its own, not added to the others. Select an amount to test only that rule.', 'Compare stop sizes',
       '3/3 winners checked', '+€220.00', '-€65.00',
       'Best stop alone · 5× (€150.00) · +€180.00', 'Apply 5× (€150.00)',
       'After wins and losses', 'After 2+ losses in a row',
@@ -326,15 +326,15 @@ describe('DisciplineSimulator', () => {
     }
     const chart = wrapper.getComponent({ name: 'Line' })
     expect(chart.props('data').datasets.map(d => d.data)).toEqual([[-150], [50]])
-    expect(chart.props('options').scales.y.ticks.callback(100)).toBe('€100.00')
+    expect([25000, 0.5].map(chart.props('options').scales.y.ticks.callback)).toEqual(['€25,000', '€0.50'])
   })
 
   it('compares post-loss targets below the streaks and flags weaker same-ticker results in display currency', async () => {
     const wrapper = await render()
     const section = tiltCard(wrapper).get('section')
-    expect(section.get('h4').text()).toBe('After a Loss: Same Ticker vs. Switching')
+    expect(section.get('h4').text()).toBe('After a loss: same ticker vs. switching')
     expect(section.get('p').text()).toBe(
-      'Watch for revenge trading — same-ticker re-entries averaged -€30.00 per trade (33.3% win rate, -€90.00 total) vs. +€5.25 per trade (33.3% win rate) when switching.'
+      'Watch for revenge trading: going back into the same ticker after a loss did worse than switching.'
     )
     expect(reentryTable(wrapper)).toEqual([
       ['Post-Loss Target', 'Trades', 'Win Rate', 'Avg P&L', 'Total P&L'],
@@ -347,19 +347,21 @@ describe('DisciplineSimulator', () => {
     const { same_symbol, different_symbol } = result.diagnostics.post_loss_reentry
     const wrapper = await renderReentry({ same_symbol: different_symbol, different_symbol: same_symbol })
     expect(wrapper.text()).toContain(
-      'You stayed composed on same-ticker re-entries, averaging +€5.25 per trade (33.3% win rate, +€15.75 total) vs. -€30.00 per trade (33.3% win rate) when switching.'
+      'You stayed composed: same-ticker re-entries after a loss did at least as well as switching.'
     )
   })
 
   it.each([
-    [8.2, 'Watch for revenge trading — same-ticker re-entries averaged'],
-    [8.1, 'Same-ticker re-entries averaged']
-  ])('applies the five-point threshold when both averages are positive and switching wins %s%%', async (win_rate, lead) => {
+    [8.2, true], [8.1, false]
+  ])('applies the five-point threshold when both averages are positive and switching wins %s%%', async (win_rate, flagged) => {
     const wrapper = await renderReentry({
       same_symbol: { trades: 31, win_rate: 3.2, avg_pnl: 1, total_pnl: 31 },
       different_symbol: { trades: 1000, win_rate, avg_pnl: 2, total_pnl: 2000 }
     })
-    expect(wrapper.text()).toContain(`${lead} +€1.00 per trade (3.2% win rate, +€31.00 total) vs. +€2.00 per trade (${win_rate}% win rate) when switching.`)
+    const section = tiltCard(wrapper).get('section')
+    expect(section.text().includes('Watch for revenge trading: going back into the same ticker after a loss did worse than switching.')).toBe(flagged)
+    expect(section.find('p').exists()).toBe(flagged)
+    expect(wrapper.text()).not.toContain('per trade (')
   })
 
   it.each([[2, 3], [3, 2]])('withholds a verdict with only %i same-ticker trades and %i switches', async (same, switched) => {
@@ -380,7 +382,7 @@ describe('DisciplineSimulator', () => {
   it('keeps the original streak table for legacy diagnostics without re-entry data', async () => {
     const wrapper = await renderReentry(undefined)
     expect(wrapper.text()).toContain('After 2+ losses in a row')
-    expect(wrapper.text()).not.toContain('After a Loss: Same Ticker vs. Switching')
+    expect(wrapper.text()).not.toContain('After a loss: same ticker vs. switching')
   })
 
   it('sends current limits including MAE toggle, applies sweet spot, and isolates a single rule', async () => {
@@ -559,7 +561,7 @@ describe('DisciplineSimulator', () => {
     // While the refresh is still in flight, the verdict, KPIs, and chart stay mounted
     expect(wrapper.find('[data-testid="simulator-verdict"]').exists()).toBe(true)
     expect(wrapper.find('canvas').exists()).toBe(true)
-    expect(wrapper.text()).toContain('After a Loss: Same Ticker vs. Switching')
+    expect(wrapper.text()).toContain('After a loss: same ticker vs. switching')
     expect(wrapper.get('[role="status"]').classes()).toContain('opacity-100')
     finishRefresh(response(result))
     await flushPromises()
@@ -749,7 +751,7 @@ describe('adaptive discipline simulator', () => {
   it('shows the profile, highlighted session and fatigue results, giveback, sizing and exit coaching', async () => {
     const wrapper = await render()
     for (const text of [
-      'Stock · Intraday (18m med)', 'Session Edge & Trade Fatigue', 'Times shown in America/Chicago', '09:00–11:00',
+      'Stock · Intraday (18m med)', 'Session edge and trade fatigue', 'Times shown in America/Chicago', '09:00–11:00',
       '11:00–13:30 was your weakest window at -€90.00', 'Trades 6–10 averaged -€30.00',
       'Wins and position sizing', 'After a big win (≥2×)', 'After a normal win',
       'Rest of day after green start', 'Rest of day after red start', 'Entries after wins of €120.00',
@@ -758,7 +760,7 @@ describe('adaptive discipline simulator', () => {
       'Ran another +100% after exit', '50%', 'gave back over half of your open profit before exiting'
     ]) expect(wrapper.text()).toContain(text)
     expect(wrapper.findAll('article th span').map(span => span.text())).toEqual(['Best', 'Worst', 'Cliff'])
-    expect(wrapper.text()).not.toContain('Options Breakdown')
+    expect(wrapper.text()).not.toContain('Options breakdown')
     expect(wrapper.text()).not.toContain('exiting winners early')
     expect(wrapper.text()).not.toContain('kept running well past your exit')
   })
@@ -785,7 +787,7 @@ describe('adaptive discipline simulator', () => {
     const wrapper = await render()
     const select = wrapper.get('[aria-label="Stop After a Big Win limit"]')
     expect(select.findAll('option').map(item => item.text())).toEqual(['2× typical win', '3× typical win', '5× typical win'])
-    expect(wrapper.text()).not.toContain('Big-Win Giveback & First-Trade Start')
+    expect(wrapper.text()).not.toContain('Big-win giveback and first-trade start')
     expect(wrapper.text()).toContain('You held losers')
     expect(wrapper.text()).not.toMatch(/NaN|undefined|Stock · Intraday|single-symbol account/)
   })
@@ -847,7 +849,7 @@ describe('adaptive discipline simulator', () => {
     }))
     const wrapper = await render()
     for (const text of ['Options (Seller) · Multi-day Swing (2.1d med)', 'credit selling and rolling',
-      'Options Breakdown: Direction, DTE & Overnight', 'Long Options', 'Short Options', '0DTE',
+      'Options breakdown: direction, DTE and overnight', 'Long Options', 'Short Options', '0DTE',
       '1–7 DTE', '8–30 DTE', '31+ DTE', 'Intraday', 'Overnight', '0DTE contracts totaled -€90.00']) {
       expect(wrapper.text()).toContain(text)
     }
@@ -864,7 +866,7 @@ describe('adaptive discipline simulator', () => {
     }))
     const wrapper = await render()
     expect(wrapper.text().includes('Holding time and exits')).toBe(visible)
-    expect(wrapper.text()).toContain('Options Breakdown')
+    expect(wrapper.text()).toContain('Options breakdown')
     expect(wrapper.text()).not.toContain('Ran another +100% after exit')
   })
 })

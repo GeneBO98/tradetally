@@ -42,10 +42,10 @@
               <h3 id="plan-title" class="heading-sub">{{ bestPlan.available ? 'Best tested plan' : 'Plan comparison' }}</h3>
               <template v-if="bestPlan.available">
                 <strong :class="tone(bestPlan.delta_pnl)">{{ signed(bestPlan.delta_pnl) }} vs. actual</strong>
-                <span v-if="planHasStop && summary.total_winners" class="text-data-secondary">
-                  Stops checked on {{ summary.mae_covered_winners }}/{{ summary.total_winners }} winners
-                </span>
                 <span class="text-data-secondary">{{ planLabels.join(' · ') }}</span>
+                <span v-if="planHasStop && summary.total_winners" class="text-data-secondary">
+                  (stops checked on {{ summary.mae_covered_winners }}/{{ summary.total_winners }} winners)
+                </span>
               </template>
               <span v-else class="text-data-secondary">No tested plan beat your actual P&amp;L.</span>
             </div>
@@ -74,7 +74,7 @@
                 :aria-pressed="activePreset === key" @click="preset(key)">{{ label }}</button>
             </div>
           </div>
-          <p class="text-data-secondary my-2">Select a rule’s P&amp;L change to test it on its own.</p>
+          <p class="text-data-secondary my-2">Each amount is that rule on its own, not added to the others. Select an amount to test only that rule.</p>
           <div class="divide-y divide-gray-100 dark:divide-gray-700">
             <div v-for="{ rule, impact } in ruleRows" :key="rule.key" class="grid grid-cols-[1fr_auto] items-center gap-x-2 py-1.5 @lg:grid-cols-[auto_1fr_auto]">
               <label class="flex min-h-9 cursor-pointer items-center gap-2 font-medium" :title="rule.help(limits[rule.limitKey || rule.key])">
@@ -87,8 +87,8 @@
                 :aria-label="'Test only ' + rule.label + ' ' + (impact.setting || '') + ', ' + signed(impact.delta)"
                 :title="[impact.setting, impact.impactNote].filter(Boolean).join(' · ')"
                 @click="isolateRule(rule.key)">
-                <span v-if="impact === impacts[0] && impact.delta > 0" class="badge-success hidden @sm:inline-flex">Best</span>
-                <span :class="tone(impact.delta) || 'text-gray-500 dark:text-gray-400'">{{ signed(impact.delta) }}</span>
+                <span v-if="impact === impacts[0] && impact.delta > 0" class="badge-success hidden @sm:inline-flex">Top rule</span>
+                <span class="underline decoration-dotted underline-offset-4" :class="tone(impact.delta) || 'text-gray-500 dark:text-gray-400'">{{ signed(impact.delta) }}</span>
               </button>
               <p :id="rule.key + '-help'" class="col-span-full text-xs text-gray-600 dark:text-gray-400"
                 :class="{ 'sr-only': rule.values }">
@@ -101,7 +101,8 @@
                 {{ impact.setting }}
               </span>
               <div v-if="rule.values" v-show="enabled[rule.key]"
-                class="col-span-full flex min-w-0 flex-wrap items-center gap-2 @lg:col-span-1 @lg:col-start-2 @lg:row-start-1">
+                class="col-span-full flex min-w-0 flex-wrap items-center gap-2"
+                :class="rule.key === 'stopCapMultiplier' ? '@2xl:col-span-1 @2xl:col-start-2 @2xl:row-start-1' : '@lg:col-span-1 @lg:col-start-2 @lg:row-start-1'">
                 <div v-if="rule.key === 'stopCapMultiplier'" class="segmented" role="group" aria-label="Stop cap mode">
                   <button v-for="(label, mode) in stopModes" :key="mode" type="button" class="segment"
                     :class="{ 'segment-active': stopCapMode === mode }"
@@ -292,7 +293,7 @@
             <ChevronDownIcon class="h-5 w-5 shrink-0 group-open:rotate-180" aria-hidden="true" />
           </summary>
           <p v-if="data.profile" class="text-data-secondary mt-3">{{ profileLabel(data.profile) }}</p>
-          <div class="mt-3 grid gap-5 lg:grid-cols-2">
+          <div class="mt-3 gap-x-5 lg:columns-2 [&>article]:mb-5 [&>article]:break-inside-avoid">
             <!-- Diagnostic 1: Tilt Spiral -->
             <article class="min-w-0">
               <div class="border-t border-gray-200 pt-3 dark:border-gray-700">
@@ -318,8 +319,8 @@
                   </table>
                 </div>
                 <section v-if="reentry && (reentry.same_symbol.trades || reentry.different_symbol.trades)" class="mt-4 border-t border-gray-200 pt-4 dark:border-gray-700">
-                  <h4 class="heading-sub">After a Loss: Same Ticker vs. Switching</h4>
-                  <p class="mt-1 text-sm text-gray-700 dark:text-gray-300">{{ reentrySummary }}</p>
+                  <h4 class="heading-sub">After a loss: same ticker vs. switching</h4>
+                  <p v-if="reentrySummary" class="mt-1 text-sm text-gray-700 dark:text-gray-300">{{ reentrySummary }}</p>
                   <div class="@container mt-3 overflow-x-auto">
                     <table class="w-full text-right text-xs @lg:text-sm">
                       <thead class="table-head">
@@ -373,10 +374,10 @@
               <div class="border-t border-gray-200 pt-3 dark:border-gray-700 space-y-4">
                 <div>
                   <h3 class="heading-card">Largest loss vs. largest win</h3>
-                  <p class="mt-1 text-sm text-gray-700 dark:text-gray-300">{{ tailSummary }}</p>
+                  <p v-if="riskRatio == null" class="mt-1 text-sm text-gray-700 dark:text-gray-300">This comparison needs both wins and losses.</p>
                 </div>
                 <div class="rounded-lg bg-gray-50 p-3.5 dark:bg-gray-900/50">
-                  <p class="text-xs font-medium uppercase tracking-wide text-gray-500 dark:text-gray-400">Worst Single Loss ÷ Biggest Single Win (Target: ≤ 1.0×)</p>
+                  <p class="text-xs font-medium uppercase tracking-wide text-gray-500 dark:text-gray-400">Worst loss ÷ biggest win (target: 1.0× or less)</p>
                   <p class="stat-value my-1" :class="riskTone">{{ riskRatio == null ? '—' : riskRatio + '×' }}</p>
                   <p class="text-data-secondary">Worst loss {{ money(tail.worst_loss) }} vs. biggest win {{ money(tail.biggest_win) }}</p>
                 </div>
@@ -402,7 +403,7 @@
                   <dl class="mt-2.5 space-y-1.5 text-sm">
                     <div v-for="step in funnel" :key="step.label" class="flex justify-between gap-2">
                       <dt class="text-gray-600 dark:text-gray-400">{{ step.label }}</dt>
-                      <dd class="font-medium">{{ step.count }} ({{ step.pct }}%)</dd>
+                      <dd class="shrink-0 whitespace-nowrap font-medium">{{ step.count }} ({{ step.pct }}%)</dd>
                     </div>
                   </dl>
                 </div>
@@ -411,7 +412,7 @@
                 </p>
 
                 <div class="border-t border-gray-200 pt-4 dark:border-gray-700">
-                  <h4 class="heading-sub">Journal Note Balance</h4>
+                  <h4 class="heading-sub">Journal note balance</h4>
                   <div class="mt-2 grid grid-cols-2 gap-3">
                     <div class="rounded-lg bg-gray-50 px-3 py-2 dark:bg-gray-900/50">
                       <p class="text-xs text-gray-500 dark:text-gray-400">Trades with notes ({{ notes.noted_trades }})</p>
@@ -946,7 +947,8 @@ const chartOptions = {
         }
       }
     },
-    y: { ticks: { callback: value => money(value) } }
+    // Whole amounts drop the cents; a small account whose axis steps in cents keeps them.
+    y: { ticks: { callback: value => Number.isInteger(value) ? formatCurrency(value, { currency: currency.value, minimumFractionDigits: 0, maximumFractionDigits: 0 }) : money(value) } }
   },
   plugins: { tooltip: { callbacks: { label: ctx => ctx.dataset.label + ': ' + money(ctx.parsed.y) } } }
 }
@@ -983,17 +985,16 @@ const reentrySummary = computed(() => {
     return 'Not enough trades to compare yet — each group needs at least 3 post-loss trades.'
   }
 
-  const comparison = `${signed(same.avg_pnl)} per trade (${same.win_rate}% win rate, ${signed(same.total_pnl)} total) ` +
-    `vs. ${signed(switched.avg_pnl)} per trade (${switched.win_rate}% win rate) when switching`
   // Rates arrive in tenths of a percentage point. Keep exact five-point gaps at the threshold.
   const winRateGap = Math.round((switched.win_rate - same.win_rate) * 10) / 10
   if (same.avg_pnl < switched.avg_pnl && (same.avg_pnl < 0 || winRateGap >= 5)) {
-    return `Watch for revenge trading — same-ticker re-entries averaged ${comparison}.`
+    return 'Watch for revenge trading: going back into the same ticker after a loss did worse than switching.'
   }
   if (same.avg_pnl >= 0 && same.avg_pnl >= switched.avg_pnl) {
-    return `You stayed composed on same-ticker re-entries, averaging ${comparison}.`
+    return 'You stayed composed: same-ticker re-entries after a loss did at least as well as switching.'
   }
-  return `Same-ticker re-entries averaged ${comparison}.`
+  // Mixed results (for example, both lose but same-ticker loses less): the table speaks for itself.
+  return ''
 })
 
 const focus = computed(() => diagnostics.value.ticker_focus)
@@ -1006,11 +1007,6 @@ const tail = computed(() => diagnostics.value.tail_risk)
 const riskRatio = computed(() => tail.value.worst_loss_to_best_win_ratio)
 const riskTone = computed(() => riskRatio.value == null ? '' : riskRatio.value <= 1 ? gain
   : riskRatio.value <= 1.5 ? 'text-yellow-700 dark:text-yellow-400' : loss)
-
-const tailSummary = computed(() => {
-  if (riskRatio.value == null) return 'This comparison needs both wins and losses.'
-  return `Your worst loss was ${riskRatio.value}× the size of your biggest win.`
-})
 
 const notes = computed(() => diagnostics.value.journaling_balance)
 const green = computed(() => diagnostics.value.green_to_red)
