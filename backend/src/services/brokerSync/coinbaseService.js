@@ -21,9 +21,10 @@
  * by the nautilus-trader Coinbase adapter; not verified against a live key).
  * `commission` is in the quote currency.
  */
+const { normalizePositionQuantity } = require('../../utils/tradeQuantity');
 const axios = require('axios');
 const crypto = require('crypto');
-const { CryptoExchangeBase, normalizeAsset, settlementCurrency, safeError, toIso, sigfig } = require('./cryptoExchangeBase');
+const { CryptoExchangeBase, normalizeAsset, settlementCurrency, safeError, toIso } = require('./cryptoExchangeBase');
 
 const API_HOST = 'api.coinbase.com';
 const API_BASE = `https://${API_HOST}`;
@@ -221,7 +222,8 @@ class CoinbaseService extends CryptoExchangeBase {
     const time = toIso(fill.trade_time);
     const action = String(fill.side || '').toLowerCase();
     if (!(price > 0) || !(size > 0) || !time || !['buy', 'sell'].includes(action)) return null;
-    const quantity = fill.size_in_quote === true ? sigfig(size / price) : size;
+    const quantity = normalizePositionQuantity(fill.size_in_quote === true ? size / price : size);
+    if (!quantity) return null;
     const commission = Number(fill.commission ?? fill.commission_detail_total?.total_commission ?? 0);
 
     return {

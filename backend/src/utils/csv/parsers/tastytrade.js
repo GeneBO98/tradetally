@@ -1,6 +1,6 @@
 const { isExecutionDuplicate, isReversalSplitDuplicate, openQuantityFromStoredExecutions } = require('../dedup');
 const { extractAccountFromRecord } = require('../detect');
-const { cleanString, parseDateTime, parseNumeric, parseInteger, parseInstrumentData } = require('../shared');
+const { normalizePositionQuantity, addQuantity, parseQuantity, cleanString, parseDateTime, parseNumeric, parseInteger, parseInstrumentData } = require('../shared');
 
 
 /**
@@ -62,7 +62,7 @@ async function parseTastytradeTransactions(records, existingPositions = {}, cont
       const subType = cleanString(record['Sub Type'] || record['sub type'] || '');
       const rawSymbol = cleanString(record.Symbol || record.symbol || record.Symbol_Type || record.symbol_type || '');
       const instrumentType = cleanString(record['Instrument Type'] || record['instrument type'] || '');
-      const quantity = Math.abs(parseInteger(record.Quantity || record.quantity || record.Quantity_Type || record.quantity_type || 0));
+      const quantity = Math.abs(parseQuantity(record.Quantity || record.quantity || record.Quantity_Type || record.quantity_type || 0));
       const commission = Math.abs(parseNumeric(record.Commissions || record.commissions || 0));
       const fees = Math.abs(parseNumeric(record.Fees || record.fees || 0));
       const multiplier = parseInteger(record.Multiplier || record.multiplier || 1);
@@ -124,6 +124,11 @@ async function parseTastytradeTransactions(records, existingPositions = {}, cont
       let symbol, instrumentData;
       const isOption = instrumentType.toLowerCase().includes('option');
       const isFuture = instrumentType.toLowerCase().includes('future');
+
+      if ((isOption || isFuture) && !Number.isInteger(quantity)) {
+        console.warn('[TASTYTRADE] Skipping fractional contract quantity', rawSymbol, quantity);
+        continue;
+      }
 
       if (isOption) {
         // Parse option details from columns or OCC symbol
@@ -279,7 +284,7 @@ async function parseTastytradeTransactions(records, existingPositions = {}, cont
     const existingPosition = existingPositions[firstTx.symbol] || existingPositions[symbolKey];
     if (existingPosition) {
       // trades.quantity is the total entered; start from what is still open.
-      const openQuantity = openQuantityFromStoredExecutions(existingPosition.executions, existingPosition.side) ?? existingPosition.quantity;
+      const openQuantity = openQuantityFromStoredExecutions(existingPosition.executions, existingPosition.side) ?? normalizePositionQuantity(existingPosition.quantity);
       currentPosition = existingPosition.side === 'long' ? openQuantity : -openQuantity;
       console.log(`  → Starting with existing ${existingPosition.side} position: ${openQuantity} @ $${existingPosition.entryPrice}`);
 
@@ -291,8 +296,8 @@ async function parseTastytradeTransactions(records, existingPositions = {}, cont
         entryPrice: existingPosition.entryPrice,
         quantity: openQuantity,
         side: existingPosition.side,
-        commission: existingPosition.commission || 0,
-        fees: existingPosition.fees || 0,
+        commission: Number(existingPosition.commission || 0),
+        fees: Number(existingPosition.fees || 0),
         broker: existingPosition.broker || 'Tastytrade',
         currency: firstTx.currency,
         accountIdentifier: firstTx.accountIdentifier,
@@ -322,7 +327,7 @@ async function parseTastytradeTransactions(records, existingPositions = {}, cont
 
       const signedQty = transaction.action === 'buy' ? transaction.quantity : -transaction.quantity;
       const prevPosition = currentPosition;
-      currentPosition += signedQty;
+      currentPosition = addQuantity(currentPosition, signedQty);
 
       console.log(`  ${transaction.action.toUpperCase()} ${transaction.quantity} @ $${transaction.price.toFixed(2)} → Position: ${prevPosition} → ${currentPosition}`);
 
@@ -358,7 +363,7 @@ async function parseTastytradeTransactions(records, existingPositions = {}, cont
           // Adding to existing position - calculate weighted average entry
           const prevValue = currentTrade.entryPrice * currentTrade.quantity;
           const newValue = transaction.price * Math.abs(signedQty);
-          const totalQty = currentTrade.quantity + Math.abs(signedQty);
+          const totalQty = addQuantity(currentTrade.quantity, Math.abs(signedQty));
           currentTrade.entryPrice = (prevValue + newValue) / totalQty;
           currentTrade.quantity = totalQty;
           currentTrade.commission += transaction.commission;
@@ -378,7 +383,7 @@ async function parseTastytradeTransactions(records, existingPositions = {}, cont
       else if ((prevPosition > 0 && signedQty < 0) || (prevPosition < 0 && signedQty > 0)) {
         if (currentTrade) {
           const closeQty = Math.min(Math.abs(signedQty), Math.abs(prevPosition));
-          const remainingQty = Math.abs(prevPosition) - closeQty;
+          const remainingQty = addQuantity(Math.abs(prevPosition), -closeQty);
           const isPartialClose = remainingQty > 0;
 
           // Calculate P&L for the closed portion
@@ -439,7 +444,7 @@ async function parseTastytradeTransactions(records, existingPositions = {}, cont
 
             // Handle reversal
             if (Math.abs(signedQty) > Math.abs(prevPosition)) {
-              const reversalQty = Math.abs(signedQty) - Math.abs(prevPosition);
+              const reversalQty = addQuantity(Math.abs(signedQty), -Math.abs(prevPosition));
               const newSide = signedQty > 0 ? 'long' : 'short';
               currentTrade = {
                 symbol: transaction.symbol,

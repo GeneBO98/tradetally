@@ -1,4 +1,4 @@
-const { cleanString, parseNumeric } = require('../shared');
+const { parseQuantity, cleanString, parseNumeric } = require('../shared');
 
 function buildOccOptionSymbol(underlying, expiry, optionType, strike) {
   const cleanUnderlying = cleanString(underlying).replace(/[^A-Z0-9.]/gi, '').toUpperCase();
@@ -55,7 +55,7 @@ function normalizeEtradeRecord(record) {
   const activityType = cleanString(
     record['Activity Type'] || record['Transaction Type'] || record.action || record.Action
   );
-  const rawQuantity = parseNumeric(record['Quantity #'] ?? record.Quantity ?? record.quantity, 0);
+  const rawQuantity = parseQuantity(record['Quantity #'] ?? record.Quantity ?? record.quantity);
   const activityLower = activityType.toLowerCase();
   let side = null;
 
@@ -119,7 +119,7 @@ function normalizeFidelityRecord(record) {
     Symbol: normalizeFidelitySymbol(record),
     'Trade Date': normalizeFidelityRunDate(record['Run Date']),
     Side: side,
-    Quantity: Math.abs(parseNumeric(record.Quantity, 0)),
+    Quantity: Math.abs(parseQuantity(record.Quantity)),
     Price: parseNumeric(record['Price ($)'] ?? record.Price, 0),
     Commission: Math.abs(parseNumeric(record['Commission ($)'] ?? record.Commission, 0)),
     Fees: Math.abs(parseNumeric(record['Fees ($)'] ?? record.Fees, 0)),
@@ -135,7 +135,7 @@ function normalizeProjectXOrderRecord(record) {
 
   if (isOrderHistoryExport && status !== 'filled') return null;
 
-  const rawQuantity = parseNumeric(isOrderHistoryExport ? record.Size : record.qty_done, 0);
+  const rawQuantity = parseQuantity(isOrderHistoryExport ? record.Size : record.qty_done);
   const price = parseNumeric(isOrderHistoryExport ? record.ExecutePrice : record.price_done, NaN);
   const rawSymbol = cleanString(
     isOrderHistoryExport ? record.ContractName : (record.trading_symbol || record.symbol)
@@ -210,7 +210,7 @@ function normalizeWealthsimpleRecord(record) {
     Symbol: symbol,
     'Trade Date': time ? `${date} ${time}` : date,
     Side: side,
-    Quantity: Math.abs(parseNumeric(record.quantity, 0)),
+    Quantity: Math.abs(parseQuantity(record.quantity)),
     Price: isOption ? unitPrice / 100 : unitPrice,
     Commission: Math.abs(parseNumeric(record.commission, 0)),
     Fees: 0,

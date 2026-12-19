@@ -1,3 +1,4 @@
+const { normalizePositionQuantity, addQuantity, quantitiesMatch } = require('../tradeQuantity');
 
 
 // CUSIP resolution is now handled by the cusipQueue module
@@ -58,7 +59,7 @@ function openQuantityFromStoredExecutions(executions, positionSide) {
   let net = 0;
   for (const execution of executions) {
     if (!execution) continue;
-    const quantity = Math.abs(Number(execution.quantity));
+    const quantity = Math.abs(normalizePositionQuantity(execution.quantity));
     if (!Number.isFinite(quantity) || quantity === 0) continue;
     const label = String(execution.action || execution.side || '').trim().toLowerCase();
 
@@ -69,16 +70,16 @@ function openQuantityFromStoredExecutions(executions, positionSide) {
       const hasExit = hasValue(execution.exitTime) || hasValue(execution.exit_time);
       if (!hasEntry && !hasExit) return null;
       if (hasEntry && hasExit) continue;
-      net += hasEntry ? quantity : -quantity;
+      net = addQuantity(net, hasEntry ? quantity : -quantity);
     } else if (/\b(buy|bot|cover)\b/.test(label)) {
-      net += side === 'long' ? quantity : -quantity;
+      net = addQuantity(net, side === 'long' ? quantity : -quantity);
     } else if (/\b(sell|sold|sld)\b/.test(label)) {
-      net += side === 'short' ? quantity : -quantity;
+      net = addQuantity(net, side === 'short' ? quantity : -quantity);
     } else {
       return null;
     }
   }
-  return net > 1e-9 ? net : null;
+  return net > 0 ? net : null;
 }
 
 /**
@@ -123,8 +124,8 @@ function isReversalSplitDuplicate(execution, keys, context) {
     });
     if (legs.length < 2) return false;
 
-    const legTotal = legs.reduce((sum, leg) => sum + (Number(leg.quantity) || 0), 0);
-    return Math.abs(legTotal - Number(execution.quantity)) < 1e-6;
+    const legTotal = legs.reduce((sum, leg) => addQuantity(sum, leg.quantity), 0);
+    return quantitiesMatch(legTotal, execution.quantity);
   });
 }
 
@@ -173,7 +174,7 @@ function isExecutionDuplicate(execution, symbol, context) {
         return !isNaN(existingTime) &&
                !isNaN(newTime) &&
                Math.abs(existingTime - newTime) <= 1000 &&
-               Number(existingFill.quantity) === Number(execution.quantity) &&
+               quantitiesMatch(existingFill.quantity, execution.quantity) &&
                Math.abs((existingFill.price || 0) - (execution.price || 0)) < 0.01;
       });
     }
@@ -211,7 +212,7 @@ function isExecutionDuplicate(execution, symbol, context) {
 
       // Allow up to 1 second difference in timestamps (some brokers round differently)
       return Math.abs(existingTime - newTime) <= 1000 &&
-             existingFill.quantity === execution.quantity &&
+             quantitiesMatch(existingFill.quantity, execution.quantity) &&
              Math.abs((existingFill.price || 0) - (execution.price || 0)) < 0.01;
     });
   });
@@ -269,8 +270,8 @@ function executionIdentityMatches(left, right) {
   const rightQuantity = Number(right.quantity);
   const leftPrice = Number(left.price ?? left.entryPrice ?? left.entry_price);
   const rightPrice = Number(right.price ?? right.entryPrice ?? right.entry_price);
-  const quantitiesMatch = Number.isFinite(leftQuantity) && Number.isFinite(rightQuantity)
-    ? Math.abs(leftQuantity - rightQuantity) < 0.0001
+  const sameQuantity = Number.isFinite(leftQuantity) && Number.isFinite(rightQuantity)
+    ? quantitiesMatch(leftQuantity, rightQuantity)
     : true;
   const pricesMatch = Number.isFinite(leftPrice) && Number.isFinite(rightPrice)
     ? Math.abs(leftPrice - rightPrice) < 0.01
@@ -280,5 +281,5 @@ function executionIdentityMatches(left, right) {
   const rightConid = right.conid;
   const conidsMatch = !leftConid || !rightConid || String(leftConid) === String(rightConid);
 
-  return quantitiesMatch && pricesMatch && actionsMatch && conidsMatch;
+  return sameQuantity && pricesMatch && actionsMatch && conidsMatch;
 }

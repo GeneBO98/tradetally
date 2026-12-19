@@ -11,6 +11,7 @@
  * 4. Manual re-authentication every 7 days (refresh token limitation)
  */
 
+const { normalizePositionQuantity, addQuantity, quantitiesMatch } = require('../../utils/tradeQuantity');
 const { realTradeSql } = require('../../utils/sampleDataSql');
 const axios = require('axios');
 const Trade = require('../../models/Trade');
@@ -657,8 +658,8 @@ class SchwabService {
       if (exits.length > 0) {
         if (exits.some(execution => this._executionOrderId(execution))) continue;
         if (this._isOpenRow(row)) continue;
-        const exitQuantity = exits.reduce((sum, execution) => sum + Number(execution.quantity || 0), 0);
-        if (Math.abs(exitQuantity - Number(row.quantity)) > 0.0001) continue;
+        const exitQuantity = exits.reduce((sum, execution) => addQuantity(sum, execution.quantity), 0);
+        if (normalizePositionQuantity(exitQuantity) !== normalizePositionQuantity(row.quantity)) continue;
         // Only when the hand close falls inside this fetch: a lot whose broker
         // close predates the window would otherwise sit in the queue and
         // swallow a later close of the same contract. A day of slack covers
@@ -667,8 +668,8 @@ class SchwabService {
         const latestExit = Math.max(...exits.map(execution => new Date(execution.datetime).getTime()));
         if (!window || !Number.isFinite(latestExit) || latestExit < window.from - 24 * 60 * 60 * 1000) continue;
       }
-      const entryQuantity = entries.reduce((sum, execution) => sum + Number(execution.quantity || 0), 0);
-      if (Math.abs(entryQuantity - Number(row.quantity)) > 0.0001) continue;
+      const entryQuantity = entries.reduce((sum, execution) => addQuantity(sum, execution.quantity), 0);
+      if (normalizePositionQuantity(entryQuantity) !== normalizePositionQuantity(row.quantity)) continue;
 
       const instrumentType = row.instrument_type || 'stock';
       const lots = entries.map(execution => {
@@ -846,8 +847,8 @@ class SchwabService {
             ]
           });
 
-          remainingCloseQty -= matchQty;
-          openPos.qty -= matchQty;
+          remainingCloseQty = addQuantity(remainingCloseQty, -matchQty);
+          openPos.qty = addQuantity(openPos.qty, -matchQty);
           openPos.commission = Math.max(0, (openPos.commission || 0) - entryCommission);
           openPos.fees = Math.max(0, (openPos.fees || 0) - entryFees);
 
@@ -906,7 +907,7 @@ class SchwabService {
     for (const [positionKey, positions] of Object.entries(openPositions)) {
       for (const pos of positions) {
         // A stored lot nothing closed is already in the database as is.
-        if (pos.seeded && Math.abs(pos.qty - pos.originalQty) < 0.0001) continue;
+        if (pos.seeded && quantitiesMatch(pos.qty, pos.originalQty)) continue;
         if (pos.qty > 0) {
           console.log(`[SCHWAB] Remaining open position: ${positionKey} qty=${pos.qty} side=${pos.side} time=${pos.time}`);
           rawTrades.push({
@@ -1018,13 +1019,13 @@ class SchwabService {
       const group = groupedMap.get(key);
 
       // Aggregate quantities and values
-      group.totalQuantity += trade.quantity;
+      group.totalQuantity = addQuantity(group.totalQuantity, trade.quantity);
       group.totalCommission += trade.commission || 0;
       group.totalFees += trade.fees || 0;
 
       if (trade.entryPrice !== null) {
         group.totalEntryValue += trade.entryPrice * trade.quantity;
-        group.entryQuantity += trade.quantity;
+        group.entryQuantity = addQuantity(group.entryQuantity, trade.quantity);
         group.hasEntry = true;
         if (!group.earliestEntryTime || new Date(trade.entryTime) < new Date(group.earliestEntryTime)) {
           group.earliestEntryTime = trade.entryTime;
@@ -1033,7 +1034,7 @@ class SchwabService {
 
       if (trade.exitPrice !== null) {
         group.totalExitValue += trade.exitPrice * trade.quantity;
-        group.exitQuantity += trade.quantity;
+        group.exitQuantity = addQuantity(group.exitQuantity, trade.quantity);
         group.hasExit = true;
         if (!group.latestExitTime || new Date(trade.exitTime) > new Date(group.latestExitTime)) {
           group.latestExitTime = trade.exitTime;
@@ -1260,7 +1261,7 @@ class SchwabService {
       instrumentType = 'future';
     }
 
-    const quantity = Math.abs(amount);
+    const quantity = Math.abs(normalizePositionQuantity(amount));
     const time = this._getTransactionTime(tx);
 
     // Costs and net amount are filled in by parseTransactionLegs.
@@ -1866,7 +1867,7 @@ class SchwabService {
         if (trade.exitPrice == null) {
           stillOpen.add(key);
         } else {
-          closedQuantities.set(key, (closedQuantities.get(key) || 0) + Number(execution.quantity));
+          closedQuantities.set(key, addQuantity(closedQuantities.get(key) || 0, execution.quantity));
         }
       }
     }
@@ -1893,7 +1894,7 @@ class SchwabService {
       const fullyClosed = entries.every(execution => {
         const key = `${row.symbol}|${row.account_identifier || ''}|${execution.orderId}`;
         return !stillOpen.has(key) &&
-          (closedQuantities.get(key) || 0) >= Number(execution.quantity) - 0.0001;
+          (closedQuantities.get(key) || 0) >= normalizePositionQuantity(execution.quantity);
       });
       if (!fullyClosed) continue;
 
@@ -1906,7 +1907,7 @@ class SchwabService {
           AND exit_time IS NOT NULL AND executions @> $5::jsonb
       `, [userId, connectionId, row.symbol, row.account_identifier,
         JSON.stringify([{ type: 'entry', orderId: entries[0].orderId }])]);
-      if (Number(closed.rows[0]?.quantity || 0) < Number(row.quantity) - 0.0001) continue;
+      if (normalizePositionQuantity(closed.rows[0]?.quantity) < normalizePositionQuantity(row.quantity)) continue;
 
       await db.query(`
         DELETE FROM trades
@@ -2076,7 +2077,7 @@ class SchwabService {
         const existingExitPrice = parseFloat(existing.exit_price);
 
         // Quantity must match exactly
-        if (Math.abs(existingQty - newQty) < 0.001) {
+        if (quantitiesMatch(existingQty, newQty)) {
           // Entry price within 1%
           const entryPriceMatch = !newEntryPrice || !existingEntryPrice ||
             Math.abs(existingEntryPrice - newEntryPrice) / existingEntryPrice < 0.01;

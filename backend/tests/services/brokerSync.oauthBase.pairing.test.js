@@ -217,6 +217,33 @@ const f = (orderId, action, quantity, price, time, extra = {}) => ({
 const tradesFor = (broker = 'fakebroker') => store.rows.filter(row => row.broker === broker);
 
 describe('oauthBrokerBase position cycles', () => {
+  const { import_quantities } = require('../../../tests/fixtures/trading-calculation-contracts.json');
+
+  test.each(import_quantities)('closes fractional fills totaling $total and retries cleanly', async ({ first, second, total, net_pnl }) => {
+    const fills = [
+      f('B1', 'buy', Number(first), 200, '2026-10-01T14:00:00Z'),
+      f('B2', 'buy', Number(second), 200, '2026-10-01T14:05:00Z'),
+      f('S1', 'sell', total, 210, '2026-10-02T15:00:00Z')
+    ];
+    const broker = new FakeBroker().queue(fills);
+    await broker.syncTrades(connection, {});
+    await broker.queue(fills).syncTrades(connection, {});
+
+    const rows = tradesFor();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ quantity: total, closed: true });
+    expect(rows[0].pnl).toBeCloseTo(net_pnl, 8);
+  });
+
+  test('keeps the last unit of a partial close on a large position', async () => {
+    const broker = new FakeBroker().queue([
+      f('B1', 'buy', 100, 200, '2026-10-01T14:00:00Z'),
+      f('S1', 'sell', 99.99999999, 210, '2026-10-02T15:00:00Z')
+    ]);
+    await broker.syncTrades(connection, {});
+    expect(tradesFor()).toMatchObject([{ closed: false }]);
+  });
+
   test('scale-in then scale-out becomes one trade with each fill and fee counted once', async () => {
     const broker = new FakeBroker().queue([
       f('B1', 'buy', 50, 100, '2026-10-01T14:00:00Z', { commission: 1, fees: 0.1 }),

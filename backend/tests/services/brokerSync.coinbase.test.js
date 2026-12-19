@@ -138,3 +138,8 @@ describe('sync', () => {
     expect(coinbase.mapFill(cbFill({ product_id: 'BTC-USDC' }), connection).marketKey).toBe('BTC-USD');
   });
 });
+
+test('quantizes base-denominated fills before pairing', () => {
+  expect(coinbase.mapFill(cbFill({ size: '0.000000005', size_in_quote: false }), connection).quantity).toBe(0.00000001);
+  expect(coinbase.mapFill(cbFill({ size: '0.000000004', size_in_quote: false }), connection)).toBeNull();
+});

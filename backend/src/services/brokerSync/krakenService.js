@@ -24,9 +24,10 @@
  * computed from fills and does not include rollover fees. Kraken Futures is a
  * separate API (futures.kraken.com) and is not synced.
  */
+const { normalizePositionQuantity } = require('../../utils/tradeQuantity');
 const axios = require('axios');
 const crypto = require('crypto');
-const { CryptoExchangeBase, normalizeAsset, settlementCurrency, safeError, sigfig } = require('./cryptoExchangeBase');
+const { CryptoExchangeBase, normalizeAsset, settlementCurrency, safeError } = require('./cryptoExchangeBase');
 
 const API_BASE = 'https://api.kraken.com';
 const TRADES_PATH = '/0/private/TradesHistory';
@@ -301,7 +302,7 @@ class KrakenService extends CryptoExchangeBase {
   }
 
   mapTrade(trade, pair, currency, sequence = 0) {
-    const quantity = Number(trade.vol);
+    const quantity = normalizePositionQuantity(trade.vol);
     const price = Number(trade.price);
     const seconds = Number(trade.time);
     const action = String(trade.type || '').toLowerCase();
@@ -314,7 +315,7 @@ class KrakenService extends CryptoExchangeBase {
       symbol: pair.base,
       currency,
       action,
-      quantity: sigfig(quantity),
+      quantity,
       price,
       time: new Date(Math.round(seconds * 1000)).toISOString(),
       fees: Number.isFinite(fee) ? fee : 0,

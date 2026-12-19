@@ -1,7 +1,7 @@
 const { getFuturesPointValue, getFuturesTickSize, extractUnderlyingFromFuturesSymbol } = require('../../futuresUtils');
 const { isExecutionDuplicate } = require('../dedup');
 const { extractAccountFromRecord, hasTradovateFillHeaders } = require('../detect');
-const { parseDate, parseDateTime, getExecutionTimeBounds, cleanString, parseInstrumentData, parseNumeric, parseInteger } = require('../shared');
+const { normalizePositionQuantity, addQuantity, parseDate, parseDateTime, getExecutionTimeBounds, cleanString, parseInstrumentData, parseNumeric, parseInteger } = require('../shared');
 
 
 /**
@@ -414,16 +414,16 @@ async function parseTradovateTransactions(records, existingPositions = {}, conte
 
     // Track position and round-trip trades
     const existingPosition = existingPositions[symbol];
-    let currentPosition = existingPosition ?
-      (existingPosition.side === 'long' ? existingPosition.quantity : -existingPosition.quantity) : 0;
+    let currentPosition = normalizePositionQuantity(existingPosition ?
+      (existingPosition.side === 'long' ? Number(existingPosition.quantity) : -existingPosition.quantity) : 0);
     let currentTrade = existingPosition ? {
       symbol: symbol,
       entryTime: existingPosition.entryTime,
       tradeDate: existingPosition.tradeDate,
       side: existingPosition.side,
       executions: existingPosition.executions || [],
-      totalQuantity: existingPosition.quantity,
-      totalFees: existingPosition.commission || 0,
+      totalQuantity: normalizePositionQuantity(existingPosition.quantity),
+      totalFees: Number(existingPosition.commission || 0),
       entryValue: existingPosition.quantity * existingPosition.entryPrice * valueMultiplier,
       exitValue: 0,
       broker: existingPosition.broker || 'tradovate',
@@ -555,18 +555,18 @@ async function parseTradovateTransactions(records, existingPositions = {}, conte
     const applyTradovateExecution = (transaction, quantity) => {
       const valueDelta = quantity * transaction.price * valueMultiplier;
       if (transaction.action === 'buy') {
-        currentPosition += quantity;
+        currentPosition = addQuantity(currentPosition, quantity);
         if (currentTrade && currentTrade.side === 'long') {
           currentTrade.entryValue += valueDelta;
-          currentTrade.totalQuantity += quantity;
+          currentTrade.totalQuantity = addQuantity(currentTrade.totalQuantity, quantity);
         } else if (currentTrade && currentTrade.side === 'short') {
           currentTrade.exitValue += valueDelta;
         }
       } else if (transaction.action === 'sell') {
-        currentPosition -= quantity;
+        currentPosition = addQuantity(currentPosition, -quantity);
         if (currentTrade && currentTrade.side === 'short') {
           currentTrade.entryValue += valueDelta;
-          currentTrade.totalQuantity += quantity;
+          currentTrade.totalQuantity = addQuantity(currentTrade.totalQuantity, quantity);
         } else if (currentTrade && currentTrade.side === 'long') {
           currentTrade.exitValue += valueDelta;
         }
@@ -607,7 +607,7 @@ async function parseTradovateTransactions(records, existingPositions = {}, conte
         }
 
         applyTradovateExecution(transaction, consumeQty);
-        remainingQty -= consumeQty;
+        remainingQty = addQuantity(remainingQty, -consumeQty);
         remainingFees -= feesForExecution;
 
         console.log(`  Position: ${previousPosition} -> ${currentPosition}`);

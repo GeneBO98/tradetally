@@ -1,4 +1,9 @@
 {
+  "import_quantities": [
+    { "first": "0.1", "second": "0.2", "total": 0.3, "net_pnl": 3 },
+    { "first": "0.00000001", "second": "0.00000002", "total": 0.00000003, "net_pnl": 0.0000003 },
+    { "first": "50000000.1", "second": "50000000.2", "total": 100000000.3, "net_pnl": 1000000003 }
+  ],
   "firstrade_fractional_reversals": [
     { "sell": "0.5", "short_quantity": 0.2 },
     { "sell": "0.30000001", "short_quantity": 0.00000001 }

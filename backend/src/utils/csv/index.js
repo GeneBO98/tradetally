@@ -23,7 +23,7 @@ const { hasTradingViewHistoryHeaders, parseTradingViewHistory } = require('./par
 const { parseTradovatePerformanceReport, parseTradovateTransactions } = require('./parsers/tradovate');
 const { parseWebullTransactions } = require('./parsers/webull');
 const { normalizeSupportedBrokerRows, hasEditedOptionTransactionHeaders, normalizeEditedOptionTransactionRecord } = require('./parsers/normalizedBrokerRows');
-const { parseDate, extractDateFromFilename, parseDateTime, parseSide, normalizeRecord, parseInstrumentData, parseNumeric, isValidTrade, cleanString, parseInteger } = require('./shared');
+const { parseQuantity, parseDate, extractDateFromFilename, parseDateTime, parseSide, normalizeRecord, parseInstrumentData, parseNumeric, isValidTrade, cleanString, parseInteger } = require('./shared');
 const { decodeIBKRFlexReport } = require('../ibkrFlexReport');
 const { normalizeCsvBuffer, stripNullCharacters } = require('./encoding');
 
@@ -1368,7 +1368,7 @@ async function parseCSVForBroker(fileBuffer, broker = 'generic', context = {}) {
       });
 
       parser = (row) => {
-        const quantity = parseNumeric(row[mapping.quantity_column]);
+        const quantity = parseQuantity(row[mapping.quantity_column]);
 
         // Infer side from quantity if no side column specified
         let side;

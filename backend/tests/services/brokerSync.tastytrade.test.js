@@ -184,6 +184,15 @@ describe('tastytrade descriptor and credentials', () => {
 });
 
 describe('tastytrade sync', () => {
+  test('preserves fractional equity fills through the CSV adapter', async () => {
+    mockApi({ pages: [[
+      tx({ symbol: 'AAPL', action: 'Buy to Open', quantity: '0.125', price: '150', 'executed-at': '2025-01-02T15:00:00Z' }),
+      tx({ symbol: 'AAPL', action: 'Sell to Close', quantity: '0.125', price: '155', 'executed-at': '2025-01-03T15:00:00Z' })
+    ]] });
+    const result = await runSync();
+    expect(result.trades).toMatchObject([{ symbol: 'AAPL', quantity: 0.125, exitPrice: 155 }]);
+  });
+
   test('paginates ascending Trade transactions from the account open date', async () => {
     mockApi({
       pages: [

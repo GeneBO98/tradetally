@@ -1,3 +1,4 @@
+const { normalizePositionQuantity, addQuantity, quantitiesMatch } = require('../tradeQuantity');
 const { getFuturesPointValue, extractUnderlyingFromFuturesSymbol } = require('../futuresUtils');
 
 const MONTH_NAME_NUMBERS = {
@@ -779,11 +780,8 @@ function parseSide(sideStr) {
   return 'long';
 }
 
-const POSITION_CLOSE_TOLERANCE = 1e-8;
-
-function normalizePositionQuantity(quantity) {
-  const numericQuantity = Number(quantity || 0);
-  return Math.abs(numericQuantity) <= POSITION_CLOSE_TOLERANCE ? 0 : numericQuantity;
+function parseQuantity(value) {
+  return normalizePositionQuantity(parseNumeric(value));
 }
 
 function parseTradervueSide(sideStr) {
@@ -1168,8 +1166,10 @@ module.exports = {
   compareCanonicalDateTimes,
   getExecutionTimeBounds,
   parseSide,
-  POSITION_CLOSE_TOLERANCE,
+  parseQuantity,
   normalizePositionQuantity,
+  addQuantity,
+  quantitiesMatch,
   parseTradervueSide,
   cleanString,
   parseTagList,
