@@ -291,6 +291,7 @@
             <ChevronDownIcon class="h-5 w-5 shrink-0 group-open:rotate-180" aria-hidden="true" />
           </summary>
           <p v-if="data.profile" class="text-data-secondary mt-3">{{ profileLabel(data.profile) }}</p>
+          <PatternSummary :summary="data.pattern_summary" :filters="summaryFilters" />
           <div class="mt-3 gap-x-5 lg:columns-2 [&>article]:mb-5 [&>article]:break-inside-avoid">
             <!-- Diagnostic 1: Tilt Spiral -->
             <article class="min-w-0">
@@ -494,6 +495,7 @@ import { useCurrencyFormatter } from '@/composables/useCurrencyFormatter'
 import { resolveMonthlyFilterParams } from '@/utils/datePresets'
 import api from '@/services/api'
 import { diagnosticCards, profileLabel, worded } from './disciplineDiagnostics'
+import PatternSummary from './PatternSummary.vue'
 
 const props = defineProps({ filters: { type: Object, default: () => ({}) } })
 const { track } = useAnalytics()
@@ -697,6 +699,12 @@ const params = computed(() => {
     skipSameSymbolAfterLoss: enabled.skipSameSymbolAfterLoss,
     lockInBigWinMultiplier: enabled.lockInBigWinMultiplier ? limits.lockInBigWinMultiplier : 0
   }
+})
+
+// The AI summary covers the patterns in the trades, which the rule settings do not change.
+const summaryFilters = computed(() => {
+  const { startDate, endDate, accounts } = params.value
+  return { startDate, endDate, accounts }
 })
 
 let requestId = 0

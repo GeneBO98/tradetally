@@ -215,6 +215,24 @@ export const FEATURE_TOURS = [
         fallbackBody: 'Open a trade, attach screenshots and choose Analyze Trade. Vision-capable Ollama, LM Studio, Local and Custom providers now support images. Configure your provider in Settings under AI & Integrations.'
       }
     ]
+  },
+  {
+    id: '2026-12-simulator-ai-summary',
+    releasedAt: '2026-12-19',
+    title: 'Pattern checks and an AI summary',
+    summary: 'The What-If Simulator now checks each pattern against chance before stating it, and AI can explain the ones that pass.',
+    steps: [
+      {
+        id: 'simulator-ai-summary',
+        route: { name: 'behavioral-analytics', query: { tab: 'simulator' } },
+        target: 'simulator-ai-summary',
+        targetRequiresInteraction: true,
+        audience: 'pro',
+        title: 'An AI summary of the patterns your trades support',
+        body: 'Open Patterns in your actual trades. Each pattern is now checked against chance before it is stated, and weaker ones say so. Summarize with AI explains the patterns that passed and suggests what to test.',
+        fallbackBody: 'In the What-If Simulator, open Patterns in your actual trades. Patterns are checked against chance before they are stated. When at least one passes and an AI provider is set up, Summarize with AI explains them and suggests what to test.'
+      }
+    ]
   }
 ]
 
