@@ -62,3 +62,14 @@ reconciling quantities, timestamps and net P&L. It cannot reconstruct edits
 that were never persisted. The PostgreSQL regression test in
 `tests/integration/tradeQueries.analytics.int.test.js` runs the repair inside
 a rolled-back transaction against the integration database.
+
+## Import quantities
+
+CSV, broker sync, and webhook imports use `src/utils/tradeQuantity.js` for quantities.
+Round each fill to eight decimal places, with ties away from zero, before matching.
+Use `addQuantity` for balances and subtract by passing a negative delta.
+A balance of `0.00000001` is still open. Only zero is flat.
+Instrument-specific whole-contract validation still applies.
+
+Run the `import_quantities` cases from the shared fixture through new fill-based
+importers. Check the final quantity, close state, and P&L for each round trip.

@@ -7,8 +7,11 @@
       :anchor="dashboardHeaderRef"
       :extra-chips="stickyBarRangeChips"
       :include-dates="false"
-      @open="showFiltersModal = true"
-    />
+      v-model:overlay-open="showFiltersModal"
+      overlay
+    >
+      <TradeFilters :auto-apply-on-mount="false" :hide-time-period="true" @filter="handleAdvancedFilter" />
+    </StickyFilterBar>
 
     <!-- Header with Filters -->
     <div ref="dashboardHeaderRef" class="mb-8">
@@ -81,45 +84,24 @@
 
           <!-- Custom Date Range Inputs -->
           <div v-if="filters.timeRange === 'custom'" class="flex gap-2">
-            <input
-              type="date"
+            <BaseDatePicker
               v-model="filters.startDate"
               @change="applyFilters"
-              @keydown.enter="applyFilters"
-              class="input input-sm"
-              placeholder="Start Date"
-            />
-            <input
-              type="date"
+              placeholder="Start Date" size="sm" />
+            <BaseDatePicker
               v-model="filters.endDate"
               @change="applyFilters"
-              @keydown.enter="applyFilters"
-              class="input input-sm"
-              placeholder="End Date"
-            />
+              placeholder="End Date" size="sm" />
           </div>
 
-          <!-- Advanced filters (tags, strategies, brokers, etc.) — opens the
-               shared TradeFilters panel in a modal. Subtle icon-only button to
-               match the rest of the header; shows the active filter count when
-               anything beyond the time range is set. -->
-          <button
-            @click="showFiltersModal = true"
-            class="relative h-10 px-3 inline-flex items-center justify-center gap-1.5 rounded-md border bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300 border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors text-sm font-medium"
-            type="button"
+          <FilterButton
+            :open="showFiltersModal"
+            :count="activeAdvancedFilterCount"
+            icon-on-mobile
             :title="activeAdvancedFilterCount > 0 ? `${activeAdvancedFilterCount} filter${activeAdvancedFilterCount === 1 ? '' : 's'} active` : 'More filters'"
             aria-label="More filters"
-          >
-            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 4a1 1 0 011-1h16a1 1 0 011 1v2.586a1 1 0 01-.293.707l-6.414 6.414a1 1 0 00-.293.707V17l-4 4v-6.586a1 1 0 00-.293-.707L3.293 7.293A1 1 0 013 6.586V4z" />
-            </svg>
-            <span class="hidden sm:inline">Filters</span>
-            <span
-              v-if="activeAdvancedFilterCount > 0"
-              class="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 inline-flex items-center justify-center rounded-full bg-primary-700 text-white text-xs font-semibold ring-2 ring-white dark:ring-gray-900"
-              aria-hidden="true"
-            >{{ activeAdvancedFilterCount }}</span>
-          </button>
+            @click="showFiltersModal = true"
+          />
 
           <button
             data-tour="session-wrap-up"
@@ -1667,51 +1649,12 @@
       </div>
     </div>
 
-    <!-- Advanced filters modal -->
-    <div
-      v-if="showFiltersModal"
-      class="fixed inset-0 z-50 overflow-y-auto"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="dashboard-filters-modal-title"
-    >
-      <div class="flex min-h-full items-start justify-center p-4 sm:p-6">
-        <div
-          class="modal-backdrop"
-          @click="showFiltersModal = false"
-        ></div>
-        <div class="modal-panel w-full max-w-5xl">
-          <div class="flex items-center justify-between px-6 py-4 border-b border-gray-200 dark:border-gray-700">
-            <h3 id="dashboard-filters-modal-title" class="modal-title">Filter dashboard</h3>
-            <div class="flex items-center gap-2">
-              <button
-                type="button"
-                @click="showFiltersModal = false"
-                class="btn-icon p-1"
-                aria-label="Close filters"
-              >
-                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
-                </svg>
-              </button>
-            </div>
-          </div>
-          <div class="px-6 py-5">
-            <!-- :auto-apply-on-mount="false" prevents the mount-time emit
-                 from immediately closing the modal we just opened.
-                 No max-h/overflow here — would clip TradeFilters' absolutely
-                 positioned dropdowns. Outer modal (`overflow-y-auto`) scrolls. -->
-            <TradeFilters :auto-apply-on-mount="false" :hide-time-period="true" @filter="handleAdvancedFilter" />
-          </div>
-        </div>
-      </div>
-    </div>
-
     <SessionWrapUpModal v-if="showSessionWrapUp" v-model="showSessionWrapUp" @saved="journalRefreshKey += 1" />
   </div>
 </template>
 
 <script setup>
+import BaseDatePicker from '@/components/common/BaseDatePicker.vue'
 import { winRateClass, profitFactorClass, pnlClass } from '@/utils/metricTone'
 import { tradePriceFractionDigits } from '@/composables/useTradePriceFormatter'
 import { resolveDatePreset, monthPresetOptions } from '@/utils/datePresets'
@@ -1720,12 +1663,14 @@ import { useAuthStore } from '@/stores/auth'
 import { useProAccess } from '@/composables/useProAccess'
 import { isProTradeFilterKey } from '@/utils/proTradeFilters'
 import { formatDateRange } from '@/utils/filterSummary'
+import FilterButton from '@/components/common/FilterButton.vue'
 import StickyFilterBar from '@/components/common/StickyFilterBar.vue'
 import ProUpgradePrompt from '@/components/ProUpgradePrompt.vue'
 import { useRouter } from 'vue-router'
 import { format } from 'date-fns'
 import { formatTradeDate, formatLocalDate } from '@/utils/date'
 import api from '@/services/api'
+import { useNotification } from '@/composables/useNotification'
 // Above-the-fold sections stay statically imported so they render on the
 // first paint without a chunk-fetch waterfall.
 import TodaysJournalEntry from '@/components/diary/TodaysJournalEntry.vue'
@@ -1787,6 +1732,8 @@ import {
 import { daily_position_pnl } from '@/utils/dailyPositionPnl'
 import { plan_bar, range_bar } from '@/utils/positionRangeBars'
 import draggable from 'vuedraggable'
+
+const { showError } = useNotification()
 
 const authStore = useAuthStore()
 const { isProUser, showProLock } = useProAccess()
@@ -3300,7 +3247,7 @@ function navigateToTrade(tradeId) {
   console.log('navigateToTrade called with:', tradeId)
   if (!tradeId) {
     console.error('Trade ID is missing! Cannot navigate.')
-    alert('This trade cannot be opened - ID is missing. The backend needs to be updated.')
+    showError('Trade unavailable', 'This trade cannot be opened because its ID is missing.')
     return
   }
   router.push({

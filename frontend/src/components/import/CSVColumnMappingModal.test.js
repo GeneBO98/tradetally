@@ -2,6 +2,7 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import CSVColumnMappingModal from './CSVColumnMappingModal.vue'
 import api from '@/services/api'
+import { pick, selectHandle, optionsOf, selectedValue } from '@/test/baseSelect'
 
 vi.mock('@/services/api', () => ({ default: { get: vi.fn(), post: vi.fn() } }))
 vi.mock('@/composables/useNotification', () => ({
@@ -26,7 +27,7 @@ function mountModal(csv = CSV) {
 
 const selectFor = (wrapper, header) => {
   const row = wrapper.findAll('.divide-y > div').find(r => r.text().startsWith(header))
-  return row.find('select').element.value
+  return selectHandle(row).value
 }
 
 async function settle() {
@@ -89,7 +90,7 @@ describe('CSVColumnMappingModal AI column match', () => {
     await settle()
 
     const openRow = wrapper.findAll('.divide-y > div').find(r => r.text().startsWith('Open'))
-    await openRow.find('select').setValue('entry_price_column')
+    await selectHandle(openRow).setValue('entry_price_column')
     await wrapper.find('form').trigger('submit')
     await settle()
 
@@ -205,7 +206,7 @@ describe('CSVColumnMappingModal AI column match', () => {
     expect(wrapper.find('[data-testid="ai-match-status"]').exists()).toBe(true)
 
     const openRow = wrapper.findAll('.divide-y > div').find(r => r.text().startsWith('Open'))
-    await openRow.find('select').setValue('exit_price_column')
+    await selectHandle(openRow).setValue('exit_price_column')
 
     resolveSuggest({
       data: { success: true, data: { mapping: { quantity_column: 'Lots', entry_price_column: 'Open', exit_price_column: 'Close' }, date_format: null } }

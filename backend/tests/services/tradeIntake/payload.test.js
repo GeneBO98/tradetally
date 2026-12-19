@@ -18,6 +18,12 @@ function expectValidationError(fn, matcher) {
 }
 
 describe('trade intake payload normalization', () => {
+  test('rounds to the smallest stored quantity and rejects anything that rounds to zero', () => {
+    const fill = { symbol: 'AAPL', action: 'buy', price: 100 };
+    expect(normalizeDelivery({ ...fill, quantity: '0.000000005' })[0].quantity).toBe(1e-8);
+    expectValidationError(() => normalizeDelivery({ ...fill, quantity: '0.000000004' }));
+  });
+
   test('accepts a TradingView strategy alert body with string values', () => {
     const [item] = normalizeDelivery({
       symbol: 'NASDAQ:AAPL',

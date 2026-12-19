@@ -2,7 +2,7 @@ export const thresholds = {
   lockout_losses: [1, 2, 3, 4],
   stop_cap_percent: [1, 2, 3, 4, 5, 6, 8, 10],
   stop_cap_multiplier: [1.5, 2, 2.5, 3, 4, 5, 6, 8, 10],
-  max_trades_per_day: [1, 2, 3, 5, 10],
+  max_trades_per_day: [1, 2, 3, 5, 8, 10],
   lock_in_big_win_multiplier: [2, 3, 5]
 }
 export const signalLabels = {

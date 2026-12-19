@@ -9,6 +9,205 @@ const rows = (pnls, day = '2026-04-01', symbol = 'A') => pnls.map((pnl, i) => ({
   exit_time: `${day}T10:${String(i).padStart(2, '0')}:30Z`
 }));
 const off = { lockoutLosses: 0, stopCapMultiplier: 0 };
+// One session per entry of `days`; each session's P&Ls are entered a minute apart.
+const sessions = days => days.flatMap((pnls, d) =>
+  rows(pnls, new Date(Date.UTC(2026, 0, 5 + d)).toISOString().slice(0, 10)).map((row, i) => ({ ...row, id: `${d}-${i}` })));
+
+describe('best discipline plan', () => {
+  test('combines complementary rules, breaks ties toward fewer rules and reproduces the recommendation', () => {
+    const trades = [
+      ...rows([10, 10, 10, -80]), ...rows([10, 10, 10, -80], '2026-04-02'),
+      ...rows([-60], '2026-04-03', 'B')
+    ];
+    const { best_plan: plan } = simulateTrades(trades);
+    expect(plan).toMatchObject({
+      available: true, stop_excluded_for_low_mae: true, mae_verified: false, simulated_pnl: 60,
+      delta_pnl: 220, flipped_profitable: true, trades_kept: 6, trades_removed: 3,
+      rules: { exclude_one_off_tickers: true, max_trades_per_day: 3, lockout_losses: 0, stop_cap_multiplier: 0 }
+    });
+    // The UI names how many combinations the plan was picked from.
+    expect(Number.isInteger(plan.plans_tested)).toBe(true);
+    expect(plan.plans_tested).toBeGreaterThan(10);
+    const options = Object.fromEntries(Object.entries(plan.rules).map(([k, v]) => [k.replace(/_(.)/g, (_, c) => c.toUpperCase()), v]));
+    const replayed = simulateTrades(trades.reverse(), options);
+    expect(replayed.best_plan).toEqual(plan);
+    expect(replayed.summary.simulated_pnl).toBe(plan.simulated_pnl);
+  });
+
+  test('retains at least five and at least a quarter, even when skipping more would help', () => {
+    const trades = rows(Array(24).fill(-10));
+    expect(simulateTrades(trades).best_plan).toMatchObject({ available: true, trades_kept: 8, trades_removed: 16 });
+    expect(simulateTrades(trades.slice(0, 5)).best_plan).toMatchObject({ available: false, trades_kept: 5, delta_pnl: 0 });
+    expect(simulateTrades(rows([5, 5, 5, 5, 5, 5])).best_plan.available).toBe(false);
+  });
+
+  test('retains more trades when two daily caps tie on profit and rule count', () => {
+    const { best_plan: plan } = simulateTrades(rows([5, 5, 5, 5, 5, 0, 0, 0, -10]));
+    expect(plan).toMatchObject({ delta_pnl: 10, trades_kept: 8, rules: { max_trades_per_day: 8 } });
+  });
+
+  test('can switch from fixed to a percentage cap using each trade’s position size', () => {
+    const trades = [-100, -100, -200, 200, 50].map((pnl, i) => ({
+      trade_date: '2026-04-0' + (i + 1), symbol: 'A', entry_price: 100, quantity: i === 2 ? 20 : 10,
+      pnl, mae: i === 3 ? 24 : 5
+    }));
+    expect(simulateTrades(trades).best_plan).toMatchObject({
+      delta_pnl: 280, trades_kept: 5, losses_capped: 3, winners_stopped_out: 0,
+      rules: { stop_cap_mode: 'percent', stop_cap_percent: 3, stop_cap_multiplier: 0 }
+    });
+  });
+
+  test('allows stops without any winners and tests the tightest percentage cap', () => {
+    const trades = rows([-10, -10, -10, -200, -300]).map(t => ({ ...t, entry_price: 100, quantity: 10 }));
+    const result = simulateTrades(trades, { stopCapMode: 'percent' });
+    expect(result.summary.total_winners).toBe(0);
+    expect(result.best_plan).toMatchObject({
+      available: true, stop_excluded_for_low_mae: false, simulated_pnl: -50,
+      rules: { stop_cap_percent: 1, include_mae_stopouts: true }
+    });
+  });
+
+  test.each([
+    ['fixed', 10, 100, 25, { stop_cap_multiplier: 2.5 }],
+    ['percent', 100, 10, 35, { stop_cap_percent: 4 }]
+  ])('matches or beats every eligible %s Sweet Spot point', (mode, loss, quantity, mae, settings) => {
+    const trades = rows([-loss, -loss, -300, 500, 500]).map(t => ({ ...t, entry_price: 100, quantity, mae }));
+    const { best_plan, stop_sweep } = simulateTrades(trades, { stopCapMode: mode });
+    expect(best_plan).toMatchObject({ mae_verified: true, rules: settings });
+    expect(best_plan.simulated_pnl).toBeGreaterThanOrEqual(Math.max(...stop_sweep.points.map(p => p.simulated_pnl)));
+  });
+
+  test('gates caps below 20% and charges recovering winners at the boundary even with hindsight selected', () => {
+    const trades = [-10, -10, -200, 80, 10, 10, 10, 10, 10].map((pnl, i) => ({
+      trade_date: '2026-04-0' + (i + 1), symbol: 'A', entry_price: 100, quantity: 10, pnl, mae: i === 3 ? 50 : null
+    }));
+    const opts = { ...off, includeMaeStopouts: false };
+    expect(simulateTrades(trades, opts).best_plan).toMatchObject({
+      available: false, stop_excluded_for_low_mae: true, rules: { stop_cap_multiplier: 0, stop_cap_percent: 0 }
+    });
+    expect(simulateTrades(trades.slice(0, 8), opts).best_plan).toMatchObject({
+      available: true, stop_excluded_for_low_mae: false, delta_pnl: 150, mae_verified: false,
+      rules: { include_mae_stopouts: true, stop_cap_multiplier: 5 }, winners_stopped_out: 0
+    });
+    trades[3].mae = 101;
+    expect(simulateTrades(trades.slice(0, 8), opts).best_plan).toMatchObject({
+      delta_pnl: 100, winners_stopped_out: 1, rules: { stop_cap_percent: 1 }
+    });
+  });
+});
+
+describe('profit-taking exits', () => {
+  const trades = rows([-10, 50, -10, 10, -10]).map((row, i) => ({
+    ...row, entry_price: 100, quantity: 10, mfe: [30, 60, 5, 10, 5][i]
+  }));
+  test.each([
+    ['fixed_target', 2, 30, 30, 2, 30],
+    ['breakeven_stop', 1, 10, 0, 1, 40],
+    ['partial_scale', 1.5, 12.5, 17.5, 2, 25],
+    ['trailing_stop', 35, 29.5, 0, 1, 59.5]
+  ])('%s uses its default, accounts for both sides and updates the curve', (exitStrategy, param, gains, capped, count, net) => {
+    const result = simulateTrades(trades, { ...off, exitStrategy });
+    expect(result.rules.exit_param).toBe(param);
+    expect(result.summary).toMatchObject({
+      simulated_pnl: net, trades_affected: count, exit_trades_modified: count, exit_gains_added: gains, exit_upside_capped: capped
+    });
+    expect(result.simulated_equity_curve[0].daily_pnl).toBe(net);
+  });
+  test.each([
+    ['fixed_target', 320], ['partial_scale', 160]
+  ])('%s caps stock and futures runners even with missing or understated MFE', (exitStrategy, cost) => {
+    const runners = rows([100, 100, 100, 100, 100, -10]).map((row, i) => ({
+      ...row, entry_price: 100, quantity: 10, point_value: 5,
+      instrument_type: ['stock', 'stock', 'future', 'future', 'option', 'stock'][i],
+      mfe: [null, 15, null, 15, 120, null][i]
+    }));
+    const result = simulateTrades(runners, { ...off, exitStrategy, exitParam: 2 });
+    expect(result.summary).toMatchObject({
+      simulated_pnl: 490 - cost, exit_trades_modified: 4, exit_upside_capped: cost, exit_gains_added: 0
+    });
+    expect(result.exit_comparison.mfe_covered_trades).toBe(2);
+  });
+
+  test.each(['fixed_target', 'trailing_stop', 'partial_scale', 'breakeven_stop'])('%s respects MAE breaches on inside-cap losers and futures winners', exitStrategy => {
+    const breached = rows([-5, -5, 50, -10, -10, -10, 50]).map((row, i) => ({
+      ...row, entry_price: 100, quantity: 10, point_value: 5, mae: 50, mfe: 100,
+      instrument_type: ['stock', 'future', 'future', 'stock', 'stock', 'stock', 'option'][i]
+    }));
+    const options = { ...off, stopCapMultiplier: 2, exitStrategy };
+    const result = simulateTrades(breached, options);
+    expect(result.summary).toMatchObject({
+      simulated_pnl: -10, mae_covered_winners: 1, total_winners: 2, winners_stopped_out: 1,
+      losses_capped: 0, exit_trades_modified: 0, trades_affected: 1
+    });
+    expect(result.exit_comparison.models.every(m => m.exit_delta_pnl === 0)).toBe(true);
+    expect(simulateTrades(breached, { ...options, includeMaeStopouts: false }).summary.exit_gains_added).toBeGreaterThan(0);
+  });
+
+  test.each(['fixed_target', 'trailing_stop', 'partial_scale', 'breakeven_stop'])('%s cannot rescue either kind of stop', exitStrategy => {
+    const stopped = trades.map((t, i) => i === 0 ? { ...t, pnl: -100, mfe: 200 } : { ...t, mae: i === 1 ? 21 : 0 });
+    const options = { ...off, exitStrategy, stopCapMultiplier: 2 };
+    const result = simulateTrades(stopped, options);
+    expect(result.summary).toMatchObject({
+      simulated_pnl: -50, losses_capped: 1, winners_stopped_out: 1, exit_trades_modified: 0, trades_affected: 2
+    });
+    expect(result.exit_comparison.models.every(m => m.trades_modified === 0)).toBe(true);
+    const hindsight = simulateTrades(stopped, { ...options, includeMaeStopouts: false });
+    expect(hindsight.exit_comparison.models.find(m => m.strategy === 'fixed_target' && m.param === 2))
+      .toMatchObject({ trades_modified: 1, upside_capped: 10 });
+  });
+  test('only validated positive stock and futures MFE counts toward comparison coverage', () => {
+    const mixed = [
+      { ...trades[0], instrument_type: 'option' }, { ...trades[1], mfe: 3100 }, { ...trades[2], mfe: null },
+      { ...trades[3], mfe: 0 }, { ...trades[0], instrument_type: 'future', point_value: 5 }
+    ];
+    const result = simulateTrades(mixed, { ...off, exitStrategy: 'fixed_target' });
+    expect(result.exit_comparison).toMatchObject({ available: false, mfe_covered_trades: 1, total_trades: 5 });
+    expect(result.exit_comparison.models).toHaveLength(17);
+    expect(result.summary).toMatchObject({ exit_gains_added: 30, exit_trades_modified: 2, exit_upside_capped: 30 });
+    expect(result.diagnostics.green_to_red.losing_trades_analyzed).toBe(0);
+  });
+  test('compares every offered threshold against actual using the same active rules as an applied model', () => {
+    const options = { lockoutLosses: 1, stopCapMultiplier: 1.5 };
+    const guardrailsNet = simulateTrades(trades, options).summary.simulated_pnl;
+    const { exit_comparison: comparison } = simulateTrades(trades, { ...options, exitStrategy: 'fixed_target' });
+    expect(comparison).toMatchObject({ available: true, mfe_covered_trades: 5, total_trades: 5, unit_r_amount: 15 });
+    expect(comparison.models.map(m => [m.strategy, m.param])).toEqual([
+      ...[1, 1.5, 2, 2.5, 3, 4].map(n => ['fixed_target', n]), ...[0.5, 1, 1.5, 2].map(n => ['breakeven_stop', n]),
+      ...[1, 1.5, 2, 3].map(n => ['partial_scale', n]), ...[25, 35, 50].map(n => ['trailing_stop', n])
+    ]);
+    expect(comparison.models.filter(m => m.default).map(m => [m.strategy, m.param, m.label, m.path_caveat])).toEqual([
+      ['fixed_target', 2, 'Fixed Target (2R)', false], ['breakeven_stop', 1, 'Breakeven Stop (+1R → breakeven)', true],
+      ['partial_scale', 1.5, 'Partial Scale-Out (50% at 1.5R)', false], ['trailing_stop', 35, 'Trailing Floor (35% max giveback)', true]
+    ]);
+    for (const m of comparison.models) {
+      const { summary } = simulateTrades(trades, { ...options, exitStrategy: m.strategy, exitParam: m.param });
+      expect(m).toMatchObject({
+        exit_delta_pnl: summary.simulated_pnl - guardrailsNet,
+        delta_pnl: summary.delta_pnl, simulated_pnl: summary.simulated_pnl, trades_modified: summary.exit_trades_modified,
+        gains_added: summary.exit_gains_added, upside_capped: summary.exit_upside_capped
+      });
+    }
+  });
+  test('uses per-position R without a median and skips missing risk units', () => {
+    const wins = trades.map((t, i) => ({ ...t, pnl: 5, mfe: 50, quantity: i + 1 }));
+    const options = { ...off, exitStrategy: 'fixed_target' };
+    const fixed = simulateTrades(wins, options);
+    expect(fixed.exit_comparison.available).toBe(false);
+    expect(fixed.summary.exit_trades_modified).toBe(0);
+    const pct = simulateTrades(wins, { ...options, stopCapMode: 'percent', stopCapPercent: 5 });
+    expect(pct.exit_comparison).toMatchObject({ available: true, unit_r_amount: null });
+    expect(pct.summary.simulated_pnl).toBe(150);
+  });
+  test.each([
+    ['fixed_target', '12', 10], ['partial_scale', '-1', 0.5], ['breakeven_stop', 6, 5],
+    ['trailing_stop', '0', 10], ['trailing_stop', 98, 75], ['fixed_target', ['7'], 2]
+  ])('clamps %s parameter %s', (exitStrategy, exitParam, value) => {
+    expect(simulateTrades(trades, { ...off, exitStrategy, exitParam }).rules.exit_param).toBe(value);
+  });
+  test('unknown or omitted strategies leave results unchanged', () => {
+    expect(simulateTrades(trades, { ...off, exitStrategy: 'constructor', exitParam: 3 })).toEqual(simulateTrades(trades, off));
+  });
+});
 
 describe('discipline replay', () => {
   test.each([[1, 1, -10], [2, 3, -25], [3, 4, -55]])('locks after %i realized losses per session', (limit, count, net) => {
@@ -42,7 +241,8 @@ describe('discipline replay', () => {
     // Only B has closed at a loss by 10:03. A joins the streak before the 10:04 entry.
     expect(result.diagnostics.post_loss_reentry).toEqual({
       same_symbol: { trades: 1, win_rate: 100, avg_pnl: 10, total_pnl: 10 },
-      different_symbol: { trades: 1, win_rate: 100, avg_pnl: 8, total_pnl: 8 }
+      different_symbol: { trades: 1, win_rate: 100, avg_pnl: 8, total_pnl: 8 },
+      evidence: 'none'
     });
   });
 
@@ -55,7 +255,7 @@ describe('discipline replay', () => {
       actual_avg_win: 100, actual_avg_loss: 58.75, median_loss: 15, payoff_ratio: 1.7,
       trades_removed: 0, losses_capped: 1, loss_cap_savings: 155,
       winners_stopped_out: 0, winner_stopout_cost: 0, mae_covered_winners: 0, total_winners: 1,
-      trades_affected: 1
+      exit_trades_modified: 0, exit_gains_added: 0, exit_upside_capped: 0, trades_affected: 1
     });
     expect(simulateTrades(rows([-10, -10, -30, 12, 15]), { lockoutLosses: 0 }).summary.losses_capped).toBe(0);
   });
@@ -197,6 +397,7 @@ describe('discipline replay', () => {
   test('requires five closed trades', () => {
     expect(simulateTrades(rows([1, 2, 3, 4]))).toEqual({
       ready: false, profile: null, trade_count: 4, min_trades_required: 5, rules: expect.any(Object), summary: null,
+      best_plan: null, exit_analysis: null, exit_comparison: null,
       actual_equity_curve: [], simulated_equity_curve: [], individual_rules: null, stop_sweep: null, diagnostics: null
     });
   });
@@ -238,7 +439,8 @@ describe('baseline diagnostics', () => {
     // The NVDA win clears the streak, so the final NVDA entry is a switch from TSLA.
     expect(post_loss_reentry).toEqual({
       same_symbol: { trades: 2, win_rate: 50, avg_pnl: 5, total_pnl: 10 },
-      different_symbol: { trades: 3, win_rate: 33.3, avg_pnl: -5, total_pnl: -15 }
+      different_symbol: { trades: 3, win_rate: 33.3, avg_pnl: -5, total_pnl: -15 },
+      evidence: 'none'
     });
     expect(post_loss_reentry.same_symbol.trades + post_loss_reentry.different_symbol.trades)
       .toBe(tilt_spiral.after_one_loss.trades + tilt_spiral.after_two_plus_losses.trades);
@@ -250,7 +452,8 @@ describe('baseline diagnostics', () => {
     trades[3].symbol = 'C';
     expect(computeDiagnostics(trades).post_loss_reentry).toEqual({
       same_symbol: { trades: 0, win_rate: 0, avg_pnl: 0, total_pnl: 0 },
-      different_symbol: { trades: 2, win_rate: 50, avg_pnl: 7.5, total_pnl: 15 }
+      different_symbol: { trades: 2, win_rate: 50, avg_pnl: 7.5, total_pnl: 15 },
+      evidence: 'none'
     });
   });
 
@@ -279,13 +482,38 @@ describe('baseline diagnostics', () => {
     expect(computeDiagnostics(trades.slice(1)).green_to_red.available).toBe(false);
   });
 
-  test('flags note bias only with both samples large enough', () => {
-    const trades = rows([-10, -10, -10, 10, 10, 10, 10, 10, 10, -10]).map((row, i) => ({ ...row, has_notes: i < 5 }));
-    expect(computeDiagnostics(trades).journaling_balance).toEqual({
-      noted_trades: 5, noted_win_rate: 40, noted_pnl: -10, unnoted_trades: 5,
-      unnoted_win_rate: 80, unnoted_pnl: 30, loss_note_bias: true
+  test('grades the journal gap on how often winners and losers get a note', () => {
+    const noted = (wins, winsNoted, losses, lossesNoted) => computeDiagnostics(sessions([
+      ...Array(wins).fill(0).map((_, i) => ({ pnl: 10, has_notes: i < winsNoted })),
+      ...Array(losses).fill(0).map((_, i) => ({ pnl: -10, has_notes: i < lossesNoted }))
+    ].map(({ pnl }) => [pnl])).map((row, i) => ({ ...row, has_notes: i < wins ? i < winsNoted : i - wins < lossesNoted })))
+      .journaling_balance;
+
+    // 494 of 499 trades have a note, and the five without are all losers.
+    expect(noted(290, 290, 209, 204)).toMatchObject({
+      noted_trades: 494, unnoted_trades: 5, winning_trades: 290, winners_noted_pct: 100,
+      losing_trades: 209, losers_noted: 204, losers_noted_pct: 97.6, note_gap_evidence: 'none'
     });
-    expect(computeDiagnostics(trades.slice(1)).journaling_balance.loss_note_bias).toBe(false);
+    // A ten-point gap on five-trade groups was enough before.
+    expect(noted(5, 2, 5, 4).note_gap_evidence).toBe('none');
+    expect(noted(15, 6, 15, 12)).toMatchObject({ winners_noted_pct: 40, losers_noted_pct: 80, note_gap_evidence: 'weak' });
+    expect(noted(100, 40, 100, 80).note_gap_evidence).toBe('strong');
+    // Large samples with a gap too small to matter.
+    expect(noted(400, 300, 400, 324).note_gap_evidence).toBe('none');
+    expect(noted(5, 2, 5, 4)).not.toHaveProperty('loss_note_bias');
+  });
+
+  test('grades same-ticker re-entries and the losing-streak win rate only on enough trades', () => {
+    // Each session: a loss on A, a same-ticker re-entry that loses, then a switch to B that wins.
+    const day = d => rows([-10, -9 - d % 3, 12 + d % 3], new Date(Date.UTC(2026, 0, 5 + d)).toISOString().slice(0, 10))
+      .map((row, i) => ({ ...row, id: `${d}-${i}`, symbol: i === 2 ? 'B' : 'A' }));
+    const run = count => computeDiagnostics(Array.from({ length: count }, (_, d) => day(d)).flat());
+
+    expect(run(3).post_loss_reentry.evidence).toBe('none');
+    expect(run(3).tilt_spiral.comparison).toEqual({ reference: 'fresh_day', evidence: 'none' });
+    expect(run(12).post_loss_reentry).toMatchObject({ same_symbol: { trades: 12 }, different_symbol: { trades: 12 }, evidence: 'weak' });
+    expect(run(30).post_loss_reentry.evidence).toBe('strong');
+    expect(run(30).tilt_spiral.comparison).toEqual({ reference: 'fresh_day', evidence: 'strong' });
   });
 });
 
@@ -434,12 +662,32 @@ describe('adaptive diagnostics', () => {
         ['before_09', 'Before 09:00', 2], ['h09_11', '09:00–11:00', 3], ['h11_1330', '11:00–13:30', 2],
         ['h1330_16', '13:30–16:00', 3], ['after_16', '16:00+', 1]
       ]);
-      expect(best_window).toEqual(windows[1]);
-      expect(best_window).not.toBe(windows[1]);
-      expect(worst_window).toEqual(windows[3]);
-      expect(worst_window).not.toBe(windows[3]);
+      // Three trades in a window are not enough to call it the best or the worst.
+      expect(windows.map(w => w.evidence)).toEqual(Array(5).fill('none'));
+      expect(best_window).toBeNull();
+      expect(worst_window).toBeNull();
     }
   );
+
+  test('names a best or worst window only when it stands apart from the rest', () => {
+    const at = (time, pnls) => pnls.map((pnl, i) => ({
+      id: `${time}-${i}`, pnl: String(pnl), symbol: 'A', trade_date: '2026-01-05',
+      entry_time: new Date(Date.UTC(2026, 0, 5 + i, ...time.split(':').map(Number))),
+      exit_time: new Date(Date.UTC(2026, 0, 5 + i, ...time.split(':').map(Number), 30))
+    }));
+    const swing = (base, count) => Array.from({ length: count }, (_, i) => base + (i % 2 ? 2 : -2));
+    const clear = computeDiagnostics([...at('09:30', swing(10, 30)), ...at('12:00', swing(0, 30)), ...at('14:00', swing(-10, 30))]).session_windows;
+    expect(clear.best_window).toMatchObject({ key: 'h09_11', trades: 30, evidence: 'strong', vs_rest: 'higher' });
+    expect(clear.worst_window).toMatchObject({ key: 'h1330_16', trades: 30, evidence: 'strong', vs_rest: 'lower' });
+    expect(clear.best_window).not.toBe(clear.windows[0]);
+
+    // The same spread of results in every window: one is still lowest, but not by more than chance.
+    const noise = computeDiagnostics([...at('09:30', [1, ...swing(0, 29)]), ...at('12:00', swing(0, 30)), ...at('14:00', [-5, ...swing(0, 29)])]).session_windows;
+    expect(noise.windows.map(w => w.total_pnl)).toEqual([-1, 0, -7]);
+    expect(noise.windows.map(w => w.evidence)).toEqual(['none', 'none', 'none']);
+    expect(noise.best_window).toBeNull();
+    expect(noise.worst_window).toBeNull();
+  });
 
   test('flags tied entry times and handles missing times or invalid zones', () => {
     const trade = rows([10])[0];
@@ -448,16 +696,22 @@ describe('adaptive diagnostics', () => {
       .toEqual({ timezone: 'UTC', has_tied_entries: false, windows: [], best_window: null, worst_window: null });
   });
 
-  test('requires a negative fatigue cliff worse than the weighted average of all earlier trades', () => {
-    const { buckets, cliff_bucket } = computeDiagnostics(rows([10, 10, -2, -2, -2, -5, -5, -5, -5, -5, 1])).trade_fatigue;
-    expect(buckets.map(b => b.trades)).toEqual([2, 3, 5, 1]);
-    expect(cliff_bucket).toEqual(buckets[1]);
-    expect(cliff_bucket).not.toBe(buckets[1]);
-    expect(computeDiagnostics(rows([-500, -500, -1, -1, -1])).trade_fatigue.cliff_bucket).toBeNull();
+  test('requires a losing fatigue cliff clearly below every earlier trade', () => {
+    // Trades 1-5 make money every session and the sixth loses.
+    const day = d => [10 + d % 3, 10 - d % 3, 9 + d % 2, 9 - d % 2, 8, -15 - d % 4];
+    const fatigue = count => computeDiagnostics(sessions(Array.from({ length: count }, (_, d) => day(d)))).trade_fatigue;
+
+    const { buckets, cliff_bucket } = fatigue(30);
+    expect(buckets.map(b => [b.key, b.trades])).toEqual([['trades_1_2', 60], ['trades_3_5', 90], ['trades_6_10', 30]]);
+    expect(cliff_bucket).toMatchObject({ key: 'trades_6_10', trades: 30, evidence: 'strong' });
+    expect(cliff_bucket).not.toBe(buckets[2]);
+    expect(fatigue(12).cliff_bucket).toMatchObject({ key: 'trades_6_10', evidence: 'weak' });
+    // Three sessions used to be enough.
+    expect(fatigue(3).cliff_bucket).toBeNull();
+    // A later group that loses less than the earlier trades is not a cliff.
+    expect(computeDiagnostics(sessions(Array.from({ length: 30 }, (_, d) => [-50 - d % 3, -50 + d % 3, -1, -2, -1])))
+      .trade_fatigue.cliff_bucket).toBeNull();
     expect(computeDiagnostics(rows([-5, -5, -5, -5, -5])).trade_fatigue.cliff_bucket).toBeNull();
-    // Earlier average is -4, not the unweighted average of -5.
-    expect(computeDiagnostics(rows([-10, -10, 0, 0, 0, -5, -5, -5])).trade_fatigue.cliff_bucket.key).toBe('trades_6_10');
-    expect(computeDiagnostics(rows([-5, -5, -1, -1, -1, -9, -9, -9])).trade_fatigue.cliff_bucket.key).toBe('trades_6_10');
   });
 
   test('clamps capture and counts only another full realized gain above both MFE and realized P&L', () => {
@@ -468,7 +722,8 @@ describe('adaptive diagnostics', () => {
     expect(simulateTrades(trades).diagnostics.hold_asymmetry).toEqual({
       available: true, median_win_minutes: 12, median_loss_minutes: 30, loss_to_win_ratio: 2.5,
       is_option_seller: false, mfe_capture_winners: 3, median_mfe_capture_pct: 50,
-      post_exit_winners: 3, ran_2x_after_exit_count: 1, ran_2x_after_exit_pct: 33.3
+      post_exit_winners: 3, ran_2x_after_exit_count: 1, ran_2x_after_exit_pct: 33.3,
+      hold_evidence: 'none', capture_evidence: 'none', runner_evidence: 'none'
     });
     expect(computeDiagnostics(trades.slice(0, 2)).hold_asymmetry).toMatchObject({
       available: false, loss_to_win_ratio: null, median_loss_minutes: null, median_mfe_capture_pct: null
@@ -508,6 +763,51 @@ describe('adaptive diagnostics', () => {
     });
   });
 
+  test('grades hold, capture, runner, sizing and big-win findings on sample size and gap', () => {
+    // Winners held about 12 minutes and losers about 35. Winners keep 40% of
+    // their peak and run on after the exit. Each loss is followed by a larger losing entry.
+    const day = d => rows([10, -5, -8 - d % 3], new Date(Date.UTC(2026, 0, 5 + d)).toISOString().slice(0, 10)).map((row, i) => {
+      const entry = Date.parse(row.entry_time) + i * 3600000; // an hour apart, so each closes before the next opens
+      return {
+        ...row, id: `${d}-${i}`, instrument_type: 'stock', quantity: i === 2 ? 2 : 1, entry_price: 100,
+        mfe: i === 0 ? 25 : null, post_exit_mfe: i === 0 ? 60 : null,
+        entry_time: new Date(entry), exit_time: new Date(entry + (i === 0 ? 12 + d % 3 : 35 + d % 5) * 60000)
+      };
+    });
+    const run = count => computeDiagnostics(Array.from({ length: count }, (_, d) => day(d)).flat());
+
+    const few = run(3);
+    expect(few.hold_asymmetry).toMatchObject({ available: true, hold_evidence: 'none', capture_evidence: 'none', runner_evidence: 'none' });
+    expect(few.post_loss_sizing).toMatchObject({ sized_up: { trades: 3 }, sized_up_evidence: 'none', sized_up_vs_same: 'same' });
+    expect(few.big_win_giveback).toMatchObject({ big_win_evidence: 'none', start_evidence: 'none' });
+
+    const many = run(30);
+    expect(many.hold_asymmetry).toMatchObject({
+      loss_to_win_ratio: 2.85, median_mfe_capture_pct: 40, ran_2x_after_exit_pct: 100,
+      hold_evidence: 'strong', capture_evidence: 'strong', runner_evidence: 'strong'
+    });
+    // Nothing was entered at the same size, so there is nothing to compare the larger entries with.
+    expect(many.post_loss_sizing).toMatchObject({ sized_up: { trades: 30 }, same_size: { trades: 0 }, sized_up_evidence: 'none' });
+  });
+
+  test('compares sized-up entries with same-size ones on return, not on dollars', () => {
+    // Each session: a loss, then one more entry at the same size (even days) or double size (odd days).
+    const run = largerLoss => computeDiagnostics(Array.from({ length: 60 }, (_, d) => {
+      const doubled = d % 2 === 1;
+      const next = (doubled ? largerLoss : -2) + (d % 3 - 1) * (doubled ? 2 : 1);
+      return rows([-5, next], new Date(Date.UTC(2026, 0, 5 + d)).toISOString().slice(0, 10)).map((row, i) => ({
+        ...row, id: `${d}-${i}`, instrument_type: 'stock', entry_price: 100, quantity: i === 1 && doubled ? 2 : 1
+      }));
+    }).flat()).post_loss_sizing;
+
+    // Twice the size and twice the loss is the same return: no finding.
+    expect(run(-4)).toMatchObject({
+      sized_up: { trades: 30, avg_pnl: -4 }, same_size: { trades: 30, avg_pnl: -2 }, sized_up_evidence: 'none', sized_up_vs_same: 'same'
+    });
+    expect(run(-16)).toMatchObject({ sized_up: { avg_pnl: -16 }, sized_up_evidence: 'strong', sized_up_vs_same: 'lower' });
+    expect(run(8)).toMatchObject({ sized_up_evidence: 'strong', sized_up_vs_same: 'higher' });
+  });
+
   test('distinguishes paired spread legs from a seller in a stock-primary account', () => {
     const options = rows(Array(10).fill(10)).map((row, i) => ({ ...row, instrument_type: 'option', side: i < 5 ? 'short' : 'long' }));
     expect(simulateTrades(options).profile.is_option_seller).toBe(false);
@@ -533,7 +833,8 @@ describe('adaptive diagnostics', () => {
       by_dte: [{ key: 'dte_0', trades: 1, total_pnl: 10 }, { key: 'dte_1_7', trades: 2 }, { key: 'dte_8_30', trades: 2 }, { key: 'dte_31_plus', trades: 1 }]
     });
     expect(simulateTrades(trades.slice(0, 9)).profile.is_option_seller).toBe(false);
-    expect(computeDiagnostics(trades.slice(0, 4)).options_breakdown).toEqual({ available: false, by_direction: null, by_dte: [], by_hold: null });
+    expect(computeDiagnostics(trades.slice(0, 4)).options_breakdown)
+      .toEqual({ available: false, by_direction: null, by_dte: [], by_hold: null, overnight_evidence: 'none' });
   });
 });
 

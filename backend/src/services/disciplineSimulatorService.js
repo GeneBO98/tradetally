@@ -3,6 +3,7 @@ const TradeQueries = require('./tradeQueries');
 const { getFuturesPointValue, resolveFuturesRoot } = require('../utils/futuresUtils');
 const { fxUsd } = require('../utils/tradeFx');
 const { getDateInTimezone, getUserTimezone } = require('../utils/timezone');
+const { MIN_GROUP, compareRates, compareMeans, majority, compareRanks } = require('./insightEvidence');
 
 const MIN_TRADES = 5;
 const STOP_SWEEP_MULTIPLIERS = [1.5, 2, 2.5, 3, 4, 5, 6, 8, 10];
@@ -85,12 +86,34 @@ function profileFor(counts, total, shortOptions, holds, dominantCount) {
   };
 }
 
+const exitLimits = {
+  fixed_target: { min: 0.5, max: 10, initial: 2 },
+  breakeven_stop: { min: 0.5, max: 5, initial: 1 },
+  partial_scale: { min: 0.5, max: 10, initial: 1.5 },
+  trailing_stop: { min: 10, max: 75, initial: 35 }
+};
+
+function exitRules({ exitStrategy, exitParam }) {
+  if (typeof exitStrategy !== 'string' || !Object.hasOwn(exitLimits, exitStrategy)) {
+    return { exit_strategy: 'none', exit_param: null };
+  }
+  const { min, max, initial } = exitLimits[exitStrategy];
+  const param = typeof exitParam === 'string' && exitParam.trim() ? Number(exitParam) : exitParam;
+  return {
+    exit_strategy: exitStrategy,
+    exit_param: Number.isFinite(param) ? Math.min(max, Math.max(min, param)) : initial
+  };
+}
+
 function rulesFor(options, medianLoss, medianWin) {
   const bigWin = limit(options.lockInBigWinMultiplier, 0, 1.5, 10, false);
   const paired = options.stop_loss_percent != null && options.take_profit_percent != null;
   const isPercent = !paired && options.stopCapMode === 'percent';
   const multiplier = paired || isPercent ? 0 : limit(options.stopCapMultiplier, 3, 1.5, 10, false);
   return {
+    // A paired stop and target decide every exit, so they replace the
+    // exit-strategy models rather than stacking on top of them.
+    ...(paired ? { exit_strategy: 'none', exit_param: null } : exitRules(options)),
     ...(paired && {
       stop_loss_percent: Number(options.stop_loss_percent),
       take_profit_percent: Number(options.take_profit_percent)
@@ -125,7 +148,7 @@ function prepare(trades, userTimezone) {
   const symbols = new Map();
   const sessions = new Map();
   const losses = [];
-  let maeCoveredWinners = 0;
+  let maeCoveredWinners = 0, mfeCoveredTrades = 0;
   for (const [index, row] of trades.entries()) {
     const pnl = Number(row.pnl);
     const entry = row.entry_time ?? row.exit_time;
@@ -135,16 +158,16 @@ function prepare(trades, userTimezone) {
     const instrument = instrumentOf(row);
     const notional = entryNotional(row, instrument);
     // Option excursions can reflect underlying candles rather than the premium.
-    // Stop-outs and the green-to-red loss funnel remain stock-only.
-    const validMae = instrument === 'stock' ? validExcursion(row.mae, notional) : null;
-    const useMfe = instrument === 'stock' || (pnl > 0 && instrument === 'future');
-    const validMfe = useMfe ? validExcursion(row.mfe, notional) : null;
+    const exitEligible = instrument === 'stock' || instrument === 'future';
+    const validMae = exitEligible ? validExcursion(row.mae, notional) : null;
+    const validMfe = exitEligible ? validExcursion(row.mfe, notional) : null;
+    if (validMfe > 0) mfeCoveredTrades++;
     const validPostExitMfe = pnl > 0 && validMfe !== null ? validExcursion(row.post_exit_mfe, notional) : null;
     counts[instrument]++;
     if (instrument === 'option' && row.side === 'short') shortOptions++;
     const hold = row.entry_time != null ? (closed - opened) / 60000 : 0;
     if (hold > 0) holds.push(hold);
-    const trade = { row, pnl, opened, closed, validMae, validMfe, validPostExitMfe, notional, instrument, hold };
+    const trade = { row, pnl, opened, closed, exitEligible, validMae, validMfe, validPostExitMfe, notional, instrument, hold };
     if (!sessions.has(date)) sessions.set(date, []);
     sessions.get(date).push({ time: opened, trade, exit: false }, { time: closed, trade, exit: true });
     const symbolCount = (symbols.get(row.symbol) || 0) + 1;
@@ -164,18 +187,19 @@ function prepare(trades, userTimezone) {
     return { date, events };
   });
   return {
-    days, symbols, median: medianOf(losses), medianWin: medianOf(wins), totalWinners: wins.length, maeCoveredWinners,
+    days, symbols, median: medianOf(losses), medianWin: medianOf(wins), totalWinners: wins.length, maeCoveredWinners, mfeCoveredTrades,
     timezone, profile: profileFor(counts, trades.length, shortOptions, holds, dominantCount)
   };
 }
 
 function stats() {
-  return { trades: 0, wins: 0, losses: 0, grossWin: 0, grossLoss: 0, net: 0 };
+  return { trades: 0, wins: 0, losses: 0, grossWin: 0, grossLoss: 0, net: 0, sq: 0 };
 }
 
 function record(s, pnl) {
   s.trades++;
   s.net += pnl;
+  s.sq += pnl * pnl;
   if (pnl > 0) {
     s.wins++;
     s.grossWin += pnl;
@@ -233,7 +257,23 @@ function pairedExit(trade, rules, counts) {
   return net;
 }
 
-function replay({ days, symbols, medianWin, timezone }, rules = {}, capFor = null, withCurve = false, includeMaeStopouts = true) {
+function exitPnl({ pnl, validMfe }, unitR, { exit_strategy, exit_param }) {
+  // A realized gain proves a target was reached, even with missing or
+  // understated MFE. Path-dependent stops still require measured MFE.
+  const targetExit = exit_strategy === 'fixed_target' || exit_strategy === 'partial_scale';
+  const peak = targetExit ? Math.max(validMfe ?? 0, pnl) : validMfe;
+  if (peak === null || peak <= 0) return pnl;
+  if (exit_strategy === 'trailing_stop') {
+    return peak >= unitR ? Math.max(pnl, peak * (1 - exit_param / 100)) : pnl;
+  }
+  const target = exit_param * unitR;
+  if (peak < target) return pnl;
+  if (exit_strategy === 'breakeven_stop') return Math.max(0, pnl);
+  if (exit_strategy === 'partial_scale') return 0.5 * target + 0.5 * pnl;
+  return target;
+}
+
+function replay({ days, symbols, median, medianWin, timezone }, rules = {}, capFor = null, withCurve = false, includeMaeStopouts = true) {
   const bigWin = rules.lock_in_big_win_multiplier && medianWin ? rules.lock_in_big_win_multiplier * medianWin : null;
   const { entry_start, entry_end, entry_side } = rules;
   const clock = entry_start && new Intl.DateTimeFormat('en-US', {
@@ -248,6 +288,7 @@ function replay({ days, symbols, medianWin, timezone }, rules = {}, capFor = nul
   let lossCapSavings = 0;
   let winnersStoppedOut = 0;
   let winnerStopoutCost = 0;
+  let exitTradesModified = 0, exitGainsAdded = 0, exitUpsideCapped = 0;
   for (const { date, events } of days) {
     // Keep simulated outcomes until exit. Skipped entries never affect later decisions.
     const pending = trackExits ? new Map() : null;
@@ -294,15 +335,28 @@ function replay({ days, symbols, medianWin, timezone }, rules = {}, capFor = nul
       const tradeCap = capFor?.(trade) ?? null;
       if (rules.stop_loss_percent) {
         pnl = pairedExit(trade, rules, exits);
-      } else if (tradeCap !== null) {
-        if (trade.pnl < -tradeCap) {
+      } else {
+        const maeBreach = tradeCap !== null && includeMaeStopouts && trade.validMae !== null && trade.validMae > tradeCap;
+        if (tradeCap !== null && trade.pnl < -tradeCap) {
           pnl = -tradeCap;
           capped++;
           lossCapSavings += (-trade.pnl - tradeCap);
-        } else if (includeMaeStopouts && trade.pnl >= 0 && trade.validMae !== null && trade.validMae > tradeCap) {
+        } else if (maeBreach && trade.pnl >= 0) {
           pnl = -tradeCap;
           winnersStoppedOut++;
           winnerStopoutCost += (trade.pnl + tradeCap);
+        }
+        // Even a loser that closed inside the cap may have breached it first.
+        // Summary excursions cannot put a profit exit ahead of that stop.
+        if (rules.exit_param && trade.exitEligible && pnl === trade.pnl && !maeBreach) {
+          const unitR = tradeCap ?? median;
+          if (unitR > 0) {
+            pnl = exitPnl(trade, unitR, rules);
+            const change = pnl - trade.pnl;
+            if (change !== 0) exitTradesModified++;
+            if (change > 0) exitGainsAdded += change;
+            if (change < 0) exitUpsideCapped -= change;
+          }
         }
       }
       pending?.set(trade, pnl);
@@ -319,6 +373,9 @@ function replay({ days, symbols, medianWin, timezone }, rules = {}, capFor = nul
     lossCapSavings: round(lossCapSavings),
     winnersStoppedOut,
     winnerStopoutCost: round(winnerStopoutCost),
+    exitTradesModified,
+    exitGainsAdded: round(exitGainsAdded),
+    exitUpsideCapped: round(exitUpsideCapped),
     curve
   };
 }
@@ -344,15 +401,28 @@ const expirationBands = [
   [31, 'dte_8_30', '8–30 DTE'], [Infinity, 'dte_31_plus', '31+ DTE']
 ];
 
+// The P&L sample the evidence grader needs from a stats() total.
+const sample = s => ({ n: s.trades, sum: s.net, sq: s.sq });
+const without = (all, s) => ({ n: all.trades - s.trades, sum: all.net - s.net, sq: all.sq - s.sq });
+
 function groupedStats(bands) {
   const groups = bands.map(([end, key, label]) => ({ end, key, label, totals: stats() }));
+  const all = stats();
   return {
     add(value, pnl) {
       record(groups.find(group => value < group.end).totals, pnl);
+      record(all, pnl);
     },
+    groups() {
+      return groups.filter(group => group.totals.trades);
+    },
+    // Each row is graded against every other trade in the table. A table always
+    // has a best and a worst row, so the grade says whether that row stands out.
     rows() {
-      return groups.filter(group => group.totals.trades)
-        .map(({ key, label, totals }) => ({ key, label, ...bucket(totals) }));
+      return this.groups().map(({ key, label, totals }) => {
+        const { strength, direction } = compareMeans(sample(totals), without(all, totals), 'picked');
+        return { key, label, ...bucket(totals), evidence: strength, vs_rest: direction };
+      });
     }
   };
 }
@@ -363,23 +433,30 @@ function buckets(groups) {
 
 // The currency converter walks each path, so highlights must own their money fields.
 function sessionWindows(timezone, windows) {
-  const eligible = windows.filter(row => row.trades >= 3).sort((a, b) => a.total_pnl - b.total_pnl);
-  const best = eligible.at(-1), worst = eligible[0];
+  const stands = (direction, sign) => windows
+    .filter(row => row.evidence !== 'none' && row.vs_rest === direction && row.total_pnl * sign > 0)
+    .sort((a, b) => (b.total_pnl - a.total_pnl) * sign)[0];
+  const best = stands('higher', 1), worst = stands('lower', -1);
   return {
     timezone, windows,
-    best_window: best?.total_pnl > 0 ? { ...best } : null,
-    worst_window: worst?.total_pnl < 0 ? { ...worst } : null
+    best_window: best ? { ...best } : null,
+    worst_window: worst ? { ...worst } : null
   };
 }
 
-function tradeFatigue(buckets) {
-  let earlierNet = 0, earlierTrades = 0;
-  for (const row of buckets) {
-    if (row.key !== 'trades_1_2' && row.trades >= 3 && row.avg_pnl < 0 && row.avg_pnl < earlierNet / earlierTrades) {
-      return { buckets, cliff_bucket: { ...row } };
+// The cliff is the first later group that loses money and is clearly below
+// everything entered before it.
+function tradeFatigue(fatigue) {
+  const buckets = fatigue.rows();
+  const earlier = stats();
+  for (const { key, totals } of fatigue.groups()) {
+    if (earlier.trades && totals.net < 0) {
+      const { strength, direction } = compareMeans(sample(totals), sample(earlier), 'picked');
+      if (strength !== 'none' && direction === 'lower') {
+        return { buckets, cliff_bucket: { ...buckets.find(row => row.key === key), evidence: strength } };
+      }
     }
-    earlierNet += row.total_pnl;
-    earlierTrades += row.trades;
+    for (const field of ['trades', 'net', 'sq']) earlier[field] += totals[field];
   }
   return { buckets, cliff_bucket: null };
 }
@@ -409,9 +486,11 @@ function optionStats(profile, timezone) {
       }
     },
     result() {
+      const overnight = compareMeans(sample(hold.overnight), sample(hold.intraday));
       return {
         available, by_direction: available ? buckets(direction) : null,
-        by_dte: dte.rows(), by_hold: available ? buckets(hold) : null
+        by_dte: dte.rows(), by_hold: available ? buckets(hold) : null,
+        overnight_evidence: overnight.direction === 'lower' ? overnight.strength : 'none'
       };
     }
   };
@@ -419,12 +498,16 @@ function optionStats(profile, timezone) {
 
 function holdStats(profile) {
   const winners = [], losers = [], captures = [];
-  let postExit = 0, runners = 0;
+  let postExit = 0, runners = 0, gaveBackHalf = 0;
   return {
     add({ pnl, hold, validMfe, validPostExitMfe }) {
       if (hold > 0 && pnl !== 0) (pnl > 0 ? winners : losers).push(hold);
       if (pnl <= 0 || validMfe === null) return;
-      if (validMfe > 0) captures.push(Math.min(100, pnl / validMfe * 100));
+      if (validMfe > 0) {
+        const kept = Math.min(100, pnl / validMfe * 100);
+        captures.push(kept);
+        if (kept < 50) gaveBackHalf++;
+      }
       if (validPostExitMfe !== null) {
         // The extended window starts at entry, so subtract the high already reached.
         const postExitExtension = Math.max(0, validPostExitMfe - Math.max(validMfe, pnl));
@@ -435,7 +518,15 @@ function holdStats(profile) {
     result() {
       const available = winners.length >= 3 && losers.length >= 3;
       const win = medianOf(winners), loss = medianOf(losers);
+      const longer = compareRanks(losers, winners);
+      const gaveBack = majority(gaveBackHalf, captures.length);
+      const ran = majority(runners, postExit);
       return {
+        // Each grade covers one sentence: losers held longer than winners, most
+        // winners gave back over half their peak, most winners kept running.
+        hold_evidence: longer.direction === 'higher' ? longer.strength : 'none',
+        capture_evidence: gaveBack.direction === 'higher' ? gaveBack.strength : 'none',
+        runner_evidence: ran.direction === 'higher' ? ran.strength : 'none',
         available, median_win_minutes: win ? round1(win) : null, median_loss_minutes: loss ? round1(loss) : null,
         loss_to_win_ratio: available ? ratio(loss, win) : null, is_option_seller: profile.is_option_seller,
         mfe_capture_winners: captures.length,
@@ -452,6 +543,8 @@ function diagnostics({ days, symbols, median, medianWin, timezone, profile }) {
   const holds = holdStats(profile), options = optionStats(profile, timezone);
   const giveback = { after_big_win: stats(), after_normal_win: stats(), after_green_start: stats(), after_red_start: stats() };
   const sizing = { sized_up: stats(), same_size: stats(), sized_down: stats() };
+  // P&L grows with position size, so sizes are compared on return per dollar of position.
+  const sizingReturn = { sized_up: stats(), same_size: stats() };
   const tilt = { fresh_day: stats(), after_win: stats(), after_one_loss: stats(), after_two_plus_losses: stats() };
   const postLossSameSymbol = stats(), postLossDiffSymbol = stats();
   const core = stats(), oneOff = stats(), noted = stats(), unnoted = stats();
@@ -500,7 +593,9 @@ function diagnostics({ days, symbols, median, medianWin, timezone, profile }) {
       if (streak >= 1) {
         if (lastLoss.instrument === trade.instrument && lastLoss.notional && trade.notional) {
           const size = trade.notional / lastLoss.notional;
-          record(size >= 1.5 ? sizing.sized_up : size <= 0.67 ? sizing.sized_down : sizing.same_size, pnl);
+          const group = size >= 1.5 ? 'sized_up' : size <= 0.67 ? 'sized_down' : 'same_size';
+          record(sizing[group], pnl);
+          if (sizingReturn[group]) record(sizingReturn[group], pnl / trade.notional);
         }
         record(streakSymbols.has(row.symbol) ? postLossSameSymbol : postLossDiffSymbol, pnl);
       }
@@ -515,7 +610,7 @@ function diagnostics({ days, symbols, median, medianWin, timezone, profile }) {
         outliers++;
         outlierLoss -= pnl;
       }
-      if (validMfe !== null) {
+      if (trade.instrument === 'stock' && validMfe !== null) {
         analyzed++;
         if (validMfe > 0) green++;
         if (validMfe >= -pnl / 2) half++;
@@ -527,17 +622,34 @@ function diagnostics({ days, symbols, median, medianWin, timezone, profile }) {
   const total = noted.trades + unnoted.trades;
   const notedRate = percent(noted.wins, noted.trades);
   const unnotedRate = percent(unnoted.wins, unnoted.trades);
+  const winners = noted.wins + unnoted.wins, losers = noted.losses + unnoted.losses;
+  const tiltReference = tilt.after_win.trades >= MIN_GROUP.weak ? 'after_win' : 'fresh_day';
+  const sizedUp = compareMeans(sample(sizingReturn.sized_up), sample(sizingReturn.same_size));
   return {
-    big_win_giveback: { big_win_threshold: medianWin ? round(2 * medianWin) : null, ...buckets(giveback) },
-    post_loss_sizing: buckets(sizing),
+    big_win_giveback: {
+      big_win_threshold: medianWin ? round(2 * medianWin) : null, ...buckets(giveback),
+      big_win_evidence: compareMeans(sample(giveback.after_big_win), sample(giveback.after_normal_win)).strength,
+      start_evidence: compareMeans(sample(giveback.after_green_start), sample(giveback.after_red_start)).strength
+    },
+    // Return on position size for sized-up entries against same-size entries.
+    post_loss_sizing: { ...buckets(sizing), sized_up_evidence: sizedUp.strength, sized_up_vs_same: sizedUp.direction },
     session_windows: { ...sessionWindows(timezone, windows.rows()), has_tied_entries: hasTiedEntries },
-    trade_fatigue: tradeFatigue(fatigue.rows()),
+    trade_fatigue: tradeFatigue(fatigue),
     hold_asymmetry: holds.result(),
     options_breakdown: options.result(),
-    tilt_spiral: buckets(tilt),
+    tilt_spiral: {
+      ...buckets(tilt),
+      // Win rate after 2+ losses against the calmer reference state.
+      comparison: {
+        reference: tiltReference,
+        evidence: compareRates(tilt.after_two_plus_losses.wins, tilt.after_two_plus_losses.trades,
+          tilt[tiltReference].wins, tilt[tiltReference].trades).strength
+      }
+    },
     post_loss_reentry: {
       same_symbol: bucket(postLossSameSymbol),
-      different_symbol: bucket(postLossDiffSymbol)
+      different_symbol: bucket(postLossDiffSymbol),
+      evidence: compareMeans(sample(postLossSameSymbol), sample(postLossDiffSymbol)).strength
     },
     ticker_focus: {
       unique_symbols: symbols.size,
@@ -562,7 +674,11 @@ function diagnostics({ days, symbols, median, medianWin, timezone, profile }) {
     journaling_balance: {
       noted_trades: noted.trades, noted_win_rate: notedRate, noted_pnl: round(noted.net),
       unnoted_trades: unnoted.trades, unnoted_win_rate: unnotedRate, unnoted_pnl: round(unnoted.net),
-      loss_note_bias: noted.trades >= 5 && unnoted.trades >= 5 && unnotedRate - notedRate >= 10
+      // How often a winner gets a note against how often a loser does. This is
+      // what "journaling balance" means; the win rates above cannot show it.
+      winning_trades: winners, winners_noted: noted.wins, winners_noted_pct: percent(noted.wins, winners),
+      losing_trades: losers, losers_noted: noted.losses, losers_noted_pct: percent(noted.losses, losers),
+      note_gap_evidence: compareRates(noted.losses, losers, noted.wins, winners).strength
     }
   };
 }
@@ -606,6 +722,111 @@ function buildStopSweep(baseline, actualNet, includeMaeStopouts, mode) {
   return { ...base, optimal_stop: bestPositive ? { ...bestPositive } : null, points };
 }
 
+const stopChoice = (multiplier, percent = 0) => ({
+  stop_cap_mode: percent ? 'percent' : 'fixed',
+  stop_cap_multiplier: multiplier,
+  stop_cap_percent: percent
+});
+// The first value in each dimension is off. Both stop modes share one
+// dimension so a candidate cannot accidentally enable two caps.
+const planDimensions = [
+  [0, 1, 2, 3, 4].map(lockout_losses => ({ lockout_losses })),
+  [false, true].map(skip_same_symbol_after_loss => ({ skip_same_symbol_after_loss })),
+  [false, true].map(exclude_one_off_tickers => ({ exclude_one_off_tickers })),
+  [0, 2, 3, 5].map(lock_in_big_win_multiplier => ({ lock_in_big_win_multiplier })),
+  [0, 3, 5, 8, 10].map(max_trades_per_day => ({ max_trades_per_day })),
+  [stopChoice(0), ...STOP_SWEEP_MULTIPLIERS.map(x => stopChoice(x)), ...STOP_SWEEP_PERCENTS.map(x => stopChoice(0, x))]
+];
+
+function findBestPlan(baseline, actual) {
+  const { totalWinners, maeCoveredWinners, median } = baseline;
+  const allowStops = totalWinners === 0 || maeCoveredWinners / totalWinners >= 0.2;
+  const dimensions = allowStops ? planDimensions : planDimensions.slice(0, -1);
+  const minRetained = Math.max(MIN_TRADES, Math.ceil(actual.trades * 0.25));
+  const off = planDimensions.map(() => 0);
+  const rulesForPlan = choices => Object.assign({ include_mae_stopouts: true },
+    ...choices.map((choice, i) => planDimensions[i][choice]));
+  const initial = { choices: off, rules: rulesForPlan(off), count: 0, result: actual };
+
+  const evaluated = new Map([[off.join(','), initial]]);
+  function evaluate(choices) {
+    const key = choices.join(',');
+    if (evaluated.has(key)) return evaluated.get(key);
+    const rules = rulesForPlan(choices);
+    const setting = rules.stop_cap_multiplier || rules.stop_cap_percent;
+    const capFor = setting ? stopCap(rules.stop_cap_mode, setting, median).capFor : null;
+    const result = replay(baseline, { ...rules, max_one_off_count: 2 }, capFor);
+    const candidate = { choices, rules, count: choices.filter(Boolean).length, result };
+    evaluated.set(key, candidate);
+    return candidate;
+  }
+  function better(candidate, best) {
+    if (candidate.result.trades < minRetained) return false;
+    if (candidate.result.net !== best.result.net) return candidate.result.net > best.result.net;
+    if (candidate.count !== best.count) return candidate.count < best.count;
+    return candidate.result.trades > best.result.trades;
+  }
+  function optimizeDimension(seed, i) {
+    let best = seed;
+    for (let j = 0; j < dimensions[i].length; j++) {
+      if (j === seed.choices[i]) continue;
+      const choices = seed.choices.slice();
+      choices[i] = j;
+      const candidate = evaluate(choices);
+      if (better(candidate, best)) best = candidate;
+    }
+    return best;
+  }
+
+  // Include every eligible standalone sweep point, then try two passes
+  // from each seed. Reuse overlapping candidates across both searches.
+  let bestSingle = initial;
+  for (let i = 0; i < dimensions.length; i++) {
+    const single = optimizeDimension(initial, i);
+    if (better(single, bestSingle)) bestSingle = single;
+  }
+  let best = bestSingle;
+  for (const seed of new Set([initial, bestSingle])) {
+    let current = seed;
+    for (let pass = 0; pass < 2; pass++) {
+      const start = current;
+      for (let i = 0; i < dimensions.length; i++) current = optimizeDimension(current, i);
+      if (current === start) break;
+    }
+    if (better(current, best)) best = current;
+  }
+  const { rules, result } = best;
+  const delta = round(result.net - actual.net);
+  return {
+    available: best.count > 0 && delta > 0,
+    mae_verified: Boolean(rules.stop_cap_multiplier || rules.stop_cap_percent) &&
+      totalWinners > 0 && maeCoveredWinners === totalWinners,
+    stop_excluded_for_low_mae: !allowStops,
+    // Rule combinations replayed in the search, not counting "no rules". The
+    // winner is picked on the same trades it is scored on, so the UI says so.
+    plans_tested: evaluated.size - 1,
+    rules,
+    simulated_pnl: result.net,
+    delta_pnl: delta,
+    flipped_profitable: actual.net <= 0 && result.net > 0,
+    trades_kept: result.trades,
+    trades_removed: actual.trades - result.trades,
+    losses_capped: result.capped,
+    winners_stopped_out: result.winnersStoppedOut
+  };
+}
+
+// Every threshold the simulator offers. The comparison table runs each one so a
+// row's threshold picker can show real numbers without another request.
+const exitModels = [
+  { strategy: 'fixed_target', values: [1, 1.5, 2, 2.5, 3, 4], label: n => `Fixed Target (${n}R)` },
+  { strategy: 'breakeven_stop', values: [0.5, 1, 1.5, 2], label: n => `Breakeven Stop (+${n}R → breakeven)` },
+  { strategy: 'partial_scale', values: [1, 1.5, 2, 3], label: n => `Partial Scale-Out (50% at ${n}R)` },
+  { strategy: 'trailing_stop', values: [25, 35, 50], label: n => `Trailing Floor (${n}% max giveback)` }
+].flatMap(({ strategy, values, label }) => values.map(param => ({
+  strategy, param, label: label(param), default: param === exitLimits[strategy].initial
+})));
+
 function simulateTrades(trades, options = {}) {
   const baseline = prepare(trades, options.timezone);
   const { median, symbols, totalWinners, maeCoveredWinners } = baseline;
@@ -613,6 +834,7 @@ function simulateTrades(trades, options = {}) {
   if (trades.length < MIN_TRADES) {
     return {
       ready: false, profile: null, trade_count: trades.length, min_trades_required: MIN_TRADES, rules, summary: null,
+      best_plan: null, exit_comparison: null, exit_analysis: null,
       actual_equity_curve: [], simulated_equity_curve: [], individual_rules: null, stop_sweep: null, diagnostics: null
     };
   }
@@ -647,6 +869,13 @@ function simulateTrades(trades, options = {}) {
   const standaloneCap = setting ? activeCap : stopCap(mode, enabledValue, median);
   const stopped = replay(baseline, {}, standaloneCap.capFor, false, rules.include_mae_stopouts);
   const stopSweep = buildStopSweep(baseline, actual.net, rules.include_mae_stopouts, mode);
+  const exitAnalysis = { mfe_covered_trades: baseline.mfeCoveredTrades, total_trades: trades.length };
+  const exitsApply = baseline.mfeCoveredTrades > 0 && (median > 0 || (mode === 'percent' && setting > 0));
+  const compareExits = exitsApply && baseline.mfeCoveredTrades >= 5;
+
+  const guardrailsNet = exitsApply && rules.exit_param
+    ? replay(baseline, { ...rules, exit_strategy: 'none', exit_param: null }, activeCap.capFor, false, rules.include_mae_stopouts).net
+    : simulated.net;
 
   return {
     ready: true, profile: baseline.profile, trade_count: trades.length, trading_days: baseline.days.length, rules,
@@ -658,6 +887,25 @@ function simulateTrades(trades, options = {}) {
         target_first_curve: alternate.curve
       }
     }),
+    best_plan: findBestPlan(baseline, actual),
+    exit_analysis: exitAnalysis,
+    exit_comparison: {
+      ...exitAnalysis,
+      available: compareExits && !rules.stop_loss_percent,
+      unit_r_amount: mode === 'percent' ? null : activeCap.amount ?? round(median),
+      models: exitsApply && !rules.stop_loss_percent ? exitModels.map(model => {
+        const { strategy, param } = model;
+        const modelRules = { ...rules, exit_strategy: strategy, exit_param: param };
+        const result = replay(baseline, modelRules, activeCap.capFor, false, rules.include_mae_stopouts);
+        return {
+          ...model, ...impact(result), exit_delta_pnl: round(result.net - guardrailsNet),
+          trades_modified: result.exitTradesModified,
+          gains_added: result.exitGainsAdded,
+          upside_capped: result.exitUpsideCapped,
+          path_caveat: strategy === 'breakeven_stop' || strategy === 'trailing_stop'
+        };
+      }) : []
+    },
     summary: {
       actual_pnl: actual.net, ...impact(simulated),
       actual_win_rate: percent(actual.wins, actual.trades), simulated_win_rate: percent(simulated.wins, simulated.trades),
@@ -672,7 +920,10 @@ function simulateTrades(trades, options = {}) {
       winner_stopout_cost: simulated.winnerStopoutCost,
       mae_covered_winners: maeCoveredWinners,
       total_winners: totalWinners,
-      trades_affected: actual.trades - simulated.trades + simulated.capped + simulated.winnersStoppedOut + simulated.exits.changed
+      exit_trades_modified: simulated.exitTradesModified,
+      exit_gains_added: simulated.exitGainsAdded,
+      exit_upside_capped: simulated.exitUpsideCapped,
+      trades_affected: actual.trades - simulated.trades + simulated.capped + simulated.winnersStoppedOut + simulated.exitTradesModified + simulated.exits.changed
     },
     actual_equity_curve: actual.curve, simulated_equity_curve: simulated.curve,
     individual_rules: {

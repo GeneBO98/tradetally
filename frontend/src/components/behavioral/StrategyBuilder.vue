@@ -4,56 +4,48 @@
       <label class="sm:col-span-2">Strategy name
         <input v-model.trim="draft.name" maxlength="80" class="input mt-1 w-full" placeholder="My strategy">
       </label>
-      <label>Direction
-        <select v-model="draft.entry_side" class="input mt-1 w-full">
-          <option :value="undefined">Either side</option><option value="long">Long</option><option value="short">Short</option>
-        </select>
-      </label>
+      <div>Direction
+        <BaseSelect v-model="draft.entry_side" class="mt-1 w-full" aria-label="Direction" placeholder="Either side"
+          :searchable="false" :options="[{ value: 'long', label: 'Long' }, { value: 'short', label: 'Short' }]" />
+      </div>
       <div class="flex gap-2">
-        <label class="min-w-0">From<input v-model="draft.entry_start" type="time" class="input mt-1 w-full"></label>
-        <label class="min-w-0">Until<input v-model="draft.entry_end" type="time" class="input mt-1 w-full"></label>
+        <div class="min-w-0">From<BaseTimePicker v-model="draft.entry_start" class="mt-1 w-full" aria-label="From" placeholder="Any time" /></div>
+        <div class="min-w-0">Until<BaseTimePicker v-model="draft.entry_end" class="mt-1 w-full" aria-label="Until" placeholder="Any time" /></div>
       </div>
     </div>
     <fieldset>
       <legend class="heading-sub">Entry conditions</legend>
       <p class="text-data-secondary">All selected conditions must hold on the last completed one-minute bar. Times above use your profile timezone. Indicators start at 9:30 a.m. New York time.</p>
       <div class="mt-2 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <label v-for="(label, index) in indicators" :key="label">{{ label }}
-          <select v-model="selected[index]" class="input mt-1 w-full">
-            <option value="">Off</option>
-            <option v-for="key in keys.slice(index * 2, index * 2 + 2)" :key="key" :value="key">{{ signalLabels[key] }}</option>
-          </select>
-        </label>
+        <div v-for="(label, index) in indicators" :key="label">{{ label }}
+          <BaseSelect v-model="selected[index]" class="mt-1 w-full" :aria-label="label" placeholder="Off" :searchable="false"
+            :options="keys.slice(index * 2, index * 2 + 2).map(key => ({ value: key, label: signalLabels[key] }))" />
+        </div>
       </div>
     </fieldset>
     <fieldset>
       <legend class="heading-sub">Exits and limits</legend>
       <div class="mt-2 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <label>Exit rule
-          <select v-model="mode" class="input mt-1 w-full">
-            <option value="">Recorded exit</option><option value="paired">Stop and target</option>
-            <option value="stop_cap_percent">Position cap</option><option value="stop_cap_multiplier">Typical loss cap</option>
-          </select>
-        </label>
+        <div>Exit rule
+          <BaseSelect v-model="mode" class="mt-1 w-full" aria-label="Exit rule" placeholder="Recorded exit" :searchable="false"
+            :options="[{ value: 'paired', label: 'Stop and target' }, { value: 'stop_cap_percent', label: 'Position cap' }, { value: 'stop_cap_multiplier', label: 'Typical loss cap' }]" />
+        </div>
         <template v-if="mode === 'paired'">
           <label>Stop loss (%)<input v-model.number="draft.stop_loss_percent" type="number" step="any" class="input mt-1 w-full"></label>
           <label>Profit target (%)<input v-model.number="draft.take_profit_percent" type="number" step="any" class="input mt-1 w-full"></label>
           <label class="flex items-center gap-2"><input v-model="draft.candle_replay" class="checkbox" type="checkbox">Check cached candles first</label>
         </template>
         <template v-else-if="mode">
-          <label>Cap {{ mode === 'stop_cap_percent' ? '(%)' : '(×)' }}
-            <select v-model="draft[mode]" class="input mt-1 w-full">
-              <option v-for="n in thresholds[mode]" :key="n" :value="n">{{ n }}</option>
-            </select>
-          </label>
+          <div>Cap {{ mode === 'stop_cap_percent' ? '(%)' : '(×)' }}
+            <BaseSelect v-model="draft[mode]" class="mt-1 w-full" aria-label="Cap" :clearable="false" :searchable="false"
+              :options="thresholds[mode].map(n => ({ value: n, label: String(n) }))" />
+          </div>
           <label class="flex items-center gap-2"><input v-model="draft.include_mae_stopouts" class="checkbox" type="checkbox">Count MAE stop-outs</label>
         </template>
-        <label v-for="(label, key) in limits" :key="key">{{ label }}
-          <select v-model="draft[key]" class="input mt-1 w-full">
-            <option :value="undefined">Off</option>
-            <option v-for="n in thresholds[key]" :key="n" :value="n">{{ n }}</option>
-          </select>
-        </label>
+        <div v-for="(label, key) in limits" :key="key">{{ label }}
+          <BaseSelect v-model="draft[key]" class="mt-1 w-full" :aria-label="label" placeholder="Off" :searchable="false"
+            :options="thresholds[key].map(n => ({ value: n, label: String(n) }))" />
+        </div>
       </div>
       <div class="mt-3 flex flex-wrap gap-4">
         <label class="flex items-center gap-2"><input v-model="draft.exclude_one_off_tickers" class="checkbox" type="checkbox">Skip one-off tickers</label>
@@ -73,6 +65,8 @@
 
 <script setup>
 import { reactive, ref } from 'vue'
+import BaseSelect from '@/components/common/BaseSelect.vue'
+import BaseTimePicker from '@/components/common/BaseTimePicker.vue'
 import { signalLabels, thresholds, parseStrategy } from './strategyImport'
 
 const props = defineProps({ initial: { type: Object, required: true } })
@@ -91,6 +85,8 @@ const draft = reactive({
 function submit(action) {
   const spec = { ...draft, version: 1, signals: selected.value.filter(Boolean) }
   if (!spec.signals.length) delete spec.signals
+  // The shared select clears to null; an unset rule is simply absent.
+  for (const key of ['entry_side', ...Object.keys(limits)]) if (spec[key] == null) delete spec[key]
   if (!spec.entry_start) delete spec.entry_start
   if (!spec.entry_end) delete spec.entry_end
   for (const key of ['stop_cap_percent', 'stop_cap_multiplier']) if (key !== mode.value) delete spec[key]

@@ -17,23 +17,21 @@
       <fieldset v-for="field in fields" :key="field.key" class="rounded-lg border border-gray-200 p-4 dark:border-gray-700">
         <legend class="px-1 text-sm font-semibold text-gray-900 dark:text-gray-100">{{ field.label }}</legend>
         <div class="grid gap-3 sm:grid-cols-[10rem_minmax(0,1fr)]">
-          <select v-model="modes[field.key]" class="input" :aria-label="`${field.label} action`">
-            <option value="keep">Keep unchanged</option>
-            <option value="set">Set value</option>
-            <option value="clear">{{ field.key === 'account_identifier' ? 'No account' : 'Clear value' }}</option>
-          </select>
+          <BaseSelect v-model="modes[field.key]" :searchable="false" :aria-label="`${field.label} action`" :options="[
+            { value: 'keep', label: 'Keep unchanged' },
+            { value: 'set', label: 'Set value' },
+            { value: 'clear', label: field.key === 'account_identifier' ? 'No account' : 'Clear value' }
+          ]" />
 
-          <select
+          <BaseSelect
             v-if="field.key === 'account_identifier' && modes[field.key] === 'set'"
             v-model="values[field.key]"
-            class="input"
             aria-label="Account value"
-          >
-            <option value="" disabled>Select an account</option>
-            <option v-for="account in availableAccounts" :key="account.id" :value="account.accountIdentifier">
-              {{ account.accountName }} ({{ account.accountIdentifier }})
-            </option>
-          </select>
+            placeholder="Select an account"
+            :clearable="false"
+            noun="accounts"
+            :options="availableAccounts.map(account => ({ value: account.accountIdentifier, label: `${account.accountName} (${account.accountIdentifier})` }))"
+          />
           <div v-else-if="modes[field.key] === 'set'" class="relative">
             <input
               v-model="values[field.key]"
@@ -79,6 +77,7 @@
 </template>
 
 <script setup>
+import BaseSelect from '@/components/common/BaseSelect.vue'
 import { computed, reactive, ref, watch } from 'vue'
 import BaseModal from '@/components/common/BaseModal.vue'
 import api from '@/services/api'

@@ -1,3 +1,4 @@
+const { normalizePositionQuantity, addQuantity } = require('../../utils/tradeQuantity');
 const axios = require('axios');
 const OAuthBrokerBase = require('./oauthBrokerBase');
 const BrokerConnection = require('../../models/BrokerConnection');
@@ -176,7 +177,7 @@ class TradovateService extends OAuthBrokerBase {
     const startMs = startDate ? new Date(startDate).getTime() : null;
     const endMs = endDate ? new Date(`${String(endDate).slice(0, 10)}T23:59:59.999Z`).getTime() : null;
     const inWindow = (Array.isArray(fills) ? fills : []).filter(fill => {
-      if (!fill || fill.active === false || !(Number(fill.qty) > 0)) return false;
+      if (!fill || fill.active === false || !(normalizePositionQuantity(fill.qty) > 0)) return false;
       const time = new Date(fill.timestamp).getTime();
       if (Number.isNaN(time)) return false;
       return (startMs === null || time >= startMs) && (endMs === null || time <= endMs);
@@ -228,12 +229,12 @@ class TradovateService extends OAuthBrokerBase {
       const accountId = order?.accountId;
       const key = String(fill.orderId);
       const existing = recordsByOrder.get(key);
-      const qty = Number(fill.qty);
+      const qty = normalizePositionQuantity(fill.qty);
       const fee = sumFillFee(fees.get(fill.id));
 
       if (existing) {
         existing._notional += qty * Number(fill.price);
-        existing.filledQty += qty;
+        existing.filledQty = addQuantity(existing.filledQty, qty);
         existing.Commission += fee;
         if (new Date(fill.timestamp) < new Date(existing['Fill Time'])) existing['Fill Time'] = fill.timestamp;
         continue;

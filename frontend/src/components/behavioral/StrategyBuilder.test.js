@@ -3,18 +3,21 @@ import { describe, expect, it, vi } from 'vitest'
 import api from '@/services/api'
 import StrategyImport from './StrategyImport.vue'
 import { parseStrategy } from './strategyImport'
+import BaseSelect from '@/components/common/BaseSelect.vue'
 
 vi.mock('@/services/api', () => ({ default: { get: vi.fn(), post: vi.fn() } }))
 const button = (wrapper, name) => wrapper.findAll('button').find(b => b.text() === name).trigger('click')
 const field = (wrapper, name) => wrapper.findAll('label').find(l => l.text().startsWith(name)).get('input, select')
+const pick = (wrapper, name, value) => wrapper.findAllComponents(BaseSelect)
+  .find(select => select.vm.$attrs['aria-label'] === name).vm.$emit('update:modelValue', value)
 const spec = { name: 'Opening', version: 1, signals: ['ema_bull'], stop_loss_percent: 1, take_profit_percent: 2, candle_replay: true }
 
 describe('strategy workspace', () => {
   it('builds a replay with candles and no JSON editing', async () => {
     const wrapper = mount(StrategyImport)
     await field(wrapper, 'Strategy name').setValue('Opening')
-    await field(wrapper, 'EMA').setValue('ema_bull')
-    await field(wrapper, 'Exit rule').setValue('paired')
+    await pick(wrapper, 'EMA', 'ema_bull')
+    await pick(wrapper, 'Exit rule', 'paired')
     await field(wrapper, 'Check cached').setValue(true)
     await button(wrapper, 'Run strategy')
     expect(wrapper.emitted('apply')[0][0]).toEqual(spec)

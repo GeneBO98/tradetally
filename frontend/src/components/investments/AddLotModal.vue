@@ -49,12 +49,9 @@
           <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
             Purchase Date
           </label>
-          <input
+          <BaseDatePicker
             v-model="form.purchaseDate"
-            type="date"
-            required
-            class="input"
-          />
+            required />
         </div>
 
         <!-- Account -->
@@ -91,6 +88,7 @@
 </template>
 
 <script setup>
+import BaseDatePicker from '@/components/common/BaseDatePicker.vue'
 import { ref, computed, onMounted } from 'vue'
 import { useInvestmentsStore } from '@/stores/investments'
 import { useAccountsStore } from '@/stores/accounts'

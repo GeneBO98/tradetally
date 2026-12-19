@@ -22,6 +22,7 @@
  * This module requires neither base class; broker specifics (symbols,
  * currencies, execution shape, legacy duplicate rules) come in as hooks.
  */
+const { normalizePositionQuantity, addQuantity } = require('../../utils/tradeQuantity');
 const { realTradeSql } = require('../../utils/sampleDataSql');
 const crypto = require('crypto');
 const Trade = require('../../models/Trade');
@@ -32,8 +33,8 @@ const { dateInTimezone } = require('../pnlEngine');
 
 const sigfig = value => Number(Number(value).toPrecision(12));
 
-function isNearZero(value, reference = 0) {
-  return Math.abs(value) <= Math.max(1e-12, Math.abs(reference) * 1e-9);
+function isNearZero(value) {
+  return normalizePositionQuantity(value) === 0;
 }
 
 function toIso(value) {
@@ -51,7 +52,7 @@ function portion(fill, quantity, tag) {
   const share = fill.quantity > 0 ? quantity / fill.quantity : 0;
   const part = {
     ...fill,
-    quantity: sigfig(quantity),
+    quantity: normalizePositionQuantity(quantity),
     fees: fill.fees * share,
     executionId: `${fill.executionId}:${tag}`,
     closedPnl: tag === 'close' ? fill.closedPnl : (fill.closedPnl == null ? null : 0)
@@ -103,7 +104,9 @@ function buildPositionCycles(fills) {
   };
 
   for (const original of sorted) {
-    let fill = original;
+    const quantity = normalizePositionQuantity(original.quantity);
+    if (quantity <= 0) continue;
+    let fill = { ...original, quantity };
     let delta = fill.action === 'buy' ? fill.quantity : -fill.quantity;
     let state = markets.get(fill.marketKey);
     if (!state) {
@@ -111,18 +114,18 @@ function buildPositionCycles(fills) {
       markets.set(fill.marketKey, state);
       // A perp whose first visible fill starts from a non-zero position was
       // opened before the available history; its entries are unknown.
-      if (fill.startPosition != null && !isNearZero(fill.startPosition, fill.quantity)) {
+      if (fill.startPosition != null && !isNearZero(fill.startPosition)) {
         state.orphan = true;
-        state.position = fill.startPosition;
+        state.position = normalizePositionQuantity(fill.startPosition);
       }
     } else if (fill.startPosition != null && !state.orphan
-      && !isNearZero(state.position - fill.startPosition, fill.quantity)) {
+      && state.position !== normalizePositionQuantity(fill.startPosition)) {
       stats.positionMismatches++;
     }
 
     if (state.orphan) {
-      const next = sigfig(state.position + delta);
-      const crossed = isNearZero(next, fill.quantity) || Math.sign(next) !== Math.sign(state.position);
+      const next = addQuantity(state.position, delta);
+      const crossed = next === 0 || Math.sign(next) !== Math.sign(state.position);
       stats.orphanFills++;
       if (!crossed) {
         state.position = next;
@@ -130,7 +133,7 @@ function buildPositionCycles(fills) {
       }
       state.orphan = false;
       state.position = 0;
-      if (isNearZero(next, fill.quantity)) continue;
+      if (next === 0) continue;
       fill = portion(fill, Math.abs(next), 'open');
       delta = Math.sign(next) * fill.quantity;
     }
@@ -138,7 +141,7 @@ function buildPositionCycles(fills) {
     if (!state.cycle) {
       if (delta < 0 && !fill.allowShort) {
         stats.unmatchedSellFills++;
-        stats.unmatchedSellQuantity += fill.quantity;
+        stats.unmatchedSellQuantity = addQuantity(stats.unmatchedSellQuantity, fill.quantity);
         continue;
       }
       openCycle(state, fill, delta);
@@ -147,27 +150,27 @@ function buildPositionCycles(fills) {
 
     if (Math.sign(delta) === Math.sign(state.position)) {
       state.cycle.fills.push(fill);
-      state.position = sigfig(state.position + delta);
+      state.position = addQuantity(state.position, delta);
       continue;
     }
 
     const open = Math.abs(state.position);
-    if (fill.quantity <= open || isNearZero(fill.quantity - open, open)) {
+    if (fill.quantity <= open) {
       state.cycle.fills.push(fill);
-      const next = sigfig(state.position + delta);
-      if (isNearZero(next, open) || Math.sign(next) !== Math.sign(state.position)) closeCycle(state, fill.time);
+      const next = addQuantity(state.position, delta);
+      if (next === 0) closeCycle(state, fill.time);
       else state.position = next;
       continue;
     }
 
     state.cycle.fills.push(portion(fill, open, 'close'));
     closeCycle(state, fill.time);
-    const rest = sigfig(fill.quantity - open);
+    const rest = addQuantity(fill.quantity, -open);
     if (fill.allowShort) {
       openCycle(state, portion(fill, rest, 'open'), Math.sign(delta) * rest);
     } else {
       stats.unmatchedSellFills++;
-      stats.unmatchedSellQuantity += rest;
+      stats.unmatchedSellQuantity = addQuantity(stats.unmatchedSellQuantity, rest);
     }
   }
 
@@ -200,7 +203,7 @@ function stampSyncIdentity(executions, cycle) {
 }
 
 function weightedAverage(fills) {
-  const quantity = fills.reduce((sum, fill) => sum + fill.quantity, 0);
+  const quantity = fills.reduce((sum, fill) => addQuantity(sum, fill.quantity), 0);
   if (!quantity) return null;
   return fills.reduce((sum, fill) => sum + fill.price * fill.quantity, 0) / quantity;
 }

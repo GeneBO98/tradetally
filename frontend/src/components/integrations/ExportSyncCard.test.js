@@ -12,6 +12,7 @@ const { apiMock } = vi.hoisted(() => ({
 vi.mock('@/services/api', () => ({ default: apiMock }))
 
 import ExportSyncCard from './ExportSyncCard.vue'
+import { pick, selectHandle, optionsOf, selectedValue } from '@/test/baseSelect'
 
 function status(providers) {
   return { data: { enabled: true, providers } }
@@ -159,8 +160,8 @@ describe('ExportSyncCard', () => {
     const wrapper = mount(ExportSyncCard)
     await flushPromises()
 
-    const select = wrapper.get('#export-sync-notion-page')
-    expect(select.text()).toContain('Journal')
+    const select = selectHandle(wrapper, '#export-sync-notion-page')
+    expect(select.labels()).toContain('Journal')
     await select.setValue('22222222-2222-2222-2222-222222222222')
     await wrapper.findAll('button').find(button => button.text() === 'Create database').trigger('click')
     await flushPromises()

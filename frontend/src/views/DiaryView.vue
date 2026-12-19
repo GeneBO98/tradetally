@@ -1,72 +1,120 @@
 <template>
   <div class="content-wrapper py-8">
-    <!-- Header -->
-    <div class="mb-8">
-      <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 class="heading-page">Trading Journal</h1>
-          <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
-            Track your daily market thoughts, trading plans, and reflections
-          </p>
+    <StickyFilterBar
+      v-if="showsEntries"
+      v-model:overlay-open="filterOverlayOpen"
+      :anchor="titleRowRef"
+      :filters="filters"
+      :include-account="false"
+      :extra-chips="entryChips"
+      empty-label="All entries"
+      overlay
+      compact-overlay
+    >
+      <form class="space-y-4" @submit.prevent="applyFilters">
+        <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <label>
+            <span class="label">Type</span>
+            <BaseSelect v-model="draft.entryType" placeholder="All Types" aria-label="Entry type" :options="[
+              { value: 'diary', label: 'Diary' },
+              { value: 'playbook', label: 'Playbook' }
+            ]" />
+          </label>
+          <label>
+            <span class="label">Market Bias</span>
+            <BaseSelect v-model="draft.marketBias" placeholder="All Bias" aria-label="Market bias" :options="[
+              { value: 'bullish', label: 'Bullish' },
+              { value: 'bearish', label: 'Bearish' },
+              { value: 'neutral', label: 'Neutral' }
+            ]" />
+          </label>
+          <label class="sm:col-span-2">
+            <span class="label">Period</span>
+            <BaseSelect v-model="draft.period" :searchable="false" aria-label="Period"
+              :options="[{ value: 'custom', label: 'Custom Range' }, ...monthPresetOptions]" @change="setPeriodDates" />
+          </label>
+          <label>
+            <span class="label">Start Date</span>
+            <BaseDatePicker v-model="draft.startDate" :max="draft.endDate" @change="draft.period = 'custom'" />
+          </label>
+          <label>
+            <span class="label">End Date</span>
+            <BaseDatePicker v-model="draft.endDate" :min="draft.startDate" @change="draft.period = 'custom'" />
+          </label>
         </div>
-        
-        <div class="mt-4 sm:mt-0 flex flex-col sm:flex-row items-stretch sm:items-center gap-3 w-full sm:w-auto">
-          <!-- View Toggle -->
-          <div class="overflow-x-auto -mx-2 px-2 sm:mx-0 sm:px-0">
-            <div class="flex bg-gray-100 dark:bg-gray-700 rounded-lg p-1 min-w-max">
-              <button class="btn-link"
-                @click="currentView = 'list'"
-                :class="[ 'px-4 py-2 text-sm font-medium rounded-md transition-colors whitespace-nowrap flex items-center', currentView === 'list' ? 'bg-white dark:bg-gray-800 text-gray-900 dark:text-white shadow-sm' : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300' ]"
-              >
-                <ListBulletIcon class="w-4 h-4 mr-1" />
-                List
-              </button>
-              <button class="btn-link"
-                @click="currentView = 'calendar'"
-                :class="[ 'px-4 py-2 text-sm font-medium rounded-md transition-colors whitespace-nowrap flex items-center', currentView === 'calendar' ? 'bg-white dark:bg-gray-800 text-gray-900 dark:text-white shadow-sm' : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300' ]"
-              >
-                <CalendarDaysIcon class="w-4 h-4 mr-1" />
-                Calendar
-              </button>
-              <button class="btn-link"
-                @click="currentView = 'templates'"
-                :class="[ 'px-4 py-2 text-sm font-medium rounded-md transition-colors whitespace-nowrap flex items-center', currentView === 'templates' ? 'bg-white dark:bg-gray-800 text-gray-900 dark:text-white shadow-sm' : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300' ]"
-              >
-                <DocumentTextIcon class="w-4 h-4 mr-1" />
-                Templates
-              </button>
-              <button class="btn-link"
-                @click="currentView = 'analysis'"
-                :class="[ 'px-4 py-2 text-sm font-medium rounded-md transition-colors whitespace-nowrap flex items-center', currentView === 'analysis' ? 'bg-white dark:bg-gray-800 text-gray-900 dark:text-white shadow-sm' : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300' ]"
-              >
-                <SparklesIcon class="w-4 h-4 mr-1" />
-                AI Analysis
-                <span
-                  v-if="showProLock"
-                  class="badge ml-1.5 bg-primary-100 text-primary-700 dark:bg-primary-900/30 dark:text-primary-300"
-                >Pro</span>
-              </button>
+        <div>
+          <label for="diary-filter-search" class="label">Search</label>
+          <div class="relative">
+            <input id="diary-filter-search" v-model="draft.search" type="search" class="input pl-10"
+              placeholder="Search entries or #tag..." autocomplete="off"
+              @input="showTagSuggestions = true" @focus="showTagSuggestions = true" @blur="hideTagSuggestions" />
+            <MagnifyingGlassIcon class="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" aria-hidden="true" />
+            <div v-if="showTagSuggestions && filteredTags.length"
+              class="dropdown-menu absolute top-full z-50 mt-1 max-h-48 w-full overflow-y-auto">
+              <button v-for="tag in filteredTags" :key="tag" type="button" class="menu-item w-full text-left"
+                @mousedown.prevent @click="selectTag(tag)">#{{ tag }}</button>
             </div>
           </div>
-
-          <!-- Quick Session Wrap-Up Button -->
-          <button
-            type="button"
-            class="btn-secondary flex-shrink-0"
-            @click="showSessionWrapUp = true"
-          >
-            Wrap up today
-          </button>
-
-          <!-- Create Entry Button -->
-          <router-link
-            to="/diary/new"
-            class="btn-primary flex-shrink-0"
-          >
-            <PlusIcon class="w-4 h-4 mr-2" />
-            New Entry
-          </router-link>
         </div>
+        <div class="flex justify-end gap-3">
+          <button type="button" class="btn-secondary" @click="clearFilters">Reset</button>
+          <button type="submit" class="btn-primary">Apply Filters</button>
+        </div>
+      </form>
+    </StickyFilterBar>
+
+    <div ref="titleRowRef" class="mb-4 flex flex-wrap items-end justify-between gap-4">
+      <div>
+        <h1 class="heading-page">Trading Journal</h1>
+        <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
+          Track your daily market thoughts, trading plans, and reflections
+        </p>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <FilterButton v-if="showsEntries" :open="filterOverlayOpen" :has-active-filters="hasActiveFilters"
+          @click="filterOverlayOpen = true" />
+        <button type="button" class="btn-secondary" @click="showSessionWrapUp = true">Wrap up today</button>
+        <router-link to="/diary/new" class="btn-primary">
+          <PlusIcon class="mr-2 h-4 w-4" /> New Entry
+        </router-link>
+      </div>
+    </div>
+
+    <!-- View Toggle -->
+    <div class="mb-6 overflow-x-auto -mx-2 px-2 sm:mx-0 sm:px-0">
+      <div class="flex bg-gray-100 dark:bg-gray-700 rounded-lg p-1 min-w-max">
+        <button class="btn-link"
+          @click="currentView = 'list'"
+          :class="[ 'px-4 py-2 text-sm font-medium rounded-md transition-colors whitespace-nowrap flex items-center', currentView === 'list' ? 'bg-white dark:bg-gray-800 text-gray-900 dark:text-white shadow-sm' : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300' ]"
+        >
+          <ListBulletIcon class="w-4 h-4 mr-1" />
+          List
+        </button>
+        <button class="btn-link"
+          @click="currentView = 'calendar'"
+          :class="[ 'px-4 py-2 text-sm font-medium rounded-md transition-colors whitespace-nowrap flex items-center', currentView === 'calendar' ? 'bg-white dark:bg-gray-800 text-gray-900 dark:text-white shadow-sm' : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300' ]"
+        >
+          <CalendarDaysIcon class="w-4 h-4 mr-1" />
+          Calendar
+        </button>
+        <button class="btn-link"
+          @click="currentView = 'templates'"
+          :class="[ 'px-4 py-2 text-sm font-medium rounded-md transition-colors whitespace-nowrap flex items-center', currentView === 'templates' ? 'bg-white dark:bg-gray-800 text-gray-900 dark:text-white shadow-sm' : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300' ]"
+        >
+          <DocumentTextIcon class="w-4 h-4 mr-1" />
+          Templates
+        </button>
+        <button class="btn-link"
+          @click="currentView = 'analysis'"
+          :class="[ 'px-4 py-2 text-sm font-medium rounded-md transition-colors whitespace-nowrap flex items-center', currentView === 'analysis' ? 'bg-white dark:bg-gray-800 text-gray-900 dark:text-white shadow-sm' : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300' ]"
+        >
+          <SparklesIcon class="w-4 h-4 mr-1" />
+          AI Analysis
+          <span
+            v-if="showProLock"
+            class="badge ml-1.5 bg-primary-100 text-primary-700 dark:bg-primary-900/30 dark:text-primary-300"
+          >Pro</span>
+        </button>
       </div>
     </div>
 
@@ -81,121 +129,6 @@
       cta-label="Next: Accounts"
       cta-route="accounts"
     />
-
-    <!-- Filters -->
-    <div class="card mb-6 p-4">
-      <div class="flex flex-col sm:flex-row gap-4">
-        <!-- Entry Type Filter -->
-        <div>
-          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-            Type
-          </label>
-          <div class="text-sm">
-            <BaseSelect
-              v-model="filters.entryType"
-              placeholder="All Types"
-              :options="[
-                { value: 'diary', label: 'Diary' },
-                { value: 'playbook', label: 'Playbook' }
-              ]"
-            />
-          </div>
-        </div>
-
-        <!-- Market Bias Filter -->
-        <div>
-          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-            Market Bias
-          </label>
-          <div class="text-sm">
-            <BaseSelect
-              v-model="filters.marketBias"
-              placeholder="All Bias"
-              :options="[
-                { value: 'bullish', label: 'Bullish' },
-                { value: 'bearish', label: 'Bearish' },
-                { value: 'neutral', label: 'Neutral' }
-              ]"
-            />
-          </div>
-        </div>
-
-        <!-- Date Range Filter -->
-        <div>
-          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Period</label>
-          <BaseSelect v-model="selected_date_preset" :options="[{ value: 'custom', label: 'Custom Range' }, ...monthPresetOptions]" @change="applyFilters" />
-        </div>
-        <div>
-          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-            Start Date
-          </label>
-          <input
-            type="date"
-            v-model="filters.startDate"
-            @input="selected_date_preset = 'custom'"
-            @change="selected_date_preset = 'custom'"
-            class="input input-sm"
-          />
-        </div>
-
-        <div>
-          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-            End Date
-          </label>
-          <input
-            type="date"
-            v-model="filters.endDate"
-            @input="selected_date_preset = 'custom'"
-            @change="selected_date_preset = 'custom'"
-            class="input input-sm"
-          />
-        </div>
-
-        <!-- Search -->
-        <div class="flex-1">
-          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-            Search
-          </label>
-          <div class="relative">
-            <input
-              type="text"
-              v-model="searchQuery"
-              @input="debounceSearch"
-              @focus="showTagSuggestions = searchQuery.includes('#')"
-              @blur="hideTagSuggestions"
-              placeholder="Search entries or #tag..."
-              class="input input-sm pl-10"
-            />
-            <MagnifyingGlassIcon class="w-4 h-4 text-gray-400 absolute left-3 top-1/2 transform -translate-y-1/2" />
-
-            <!-- Tag Suggestions Dropdown -->
-            <div
-              v-if="showTagSuggestions && filteredTags.length > 0"
-              class="dropdown-menu absolute z-50 top-full mt-1 w-full max-h-48 overflow-y-auto"
-            >
-              <button
-                v-for="tag in filteredTags"
-                :key="tag"
-                @mousedown.prevent="selectTag(tag)"
-                class="w-full text-left px-3 py-2 text-sm hover:bg-gray-100 dark:hover:bg-gray-700 text-gray-900 dark:text-white"
-              >
-                #{{ tag }}
-              </button>
-            </div>
-          </div>
-        </div>
-
-        <!-- Clear Filters -->
-        <div class="flex items-end">
-          <button
-            @click="clearFilters"
-            class="btn-secondary"
-          >
-            Clear
-          </button>
-        </div>
-      </div>
-    </div>
 
     <!-- Content Area -->
     <div class="min-h-96 relative">
@@ -603,6 +536,8 @@
 </template>
 
 <script setup>
+import BaseDatePicker from '@/components/common/BaseDatePicker.vue'
+import BaseSelect from '@/components/common/BaseSelect.vue'
 import { resolveDatePreset, monthPresetOptions } from '@/utils/datePresets'
 import { ref, computed, onMounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
@@ -611,7 +546,8 @@ import { useDiaryStore } from '@/stores/diary'
 import { useUiPreferencesStore } from '@/stores/uiPreferences'
 import { format, parseISO, startOfMonth, endOfMonth, eachDayOfInterval, isSameDay, isToday, addMonths, subMonths, startOfWeek, endOfWeek } from 'date-fns'
 import { formatTradeDate } from '@/utils/date'
-import { debounce } from '@/utils/debounce'
+import FilterButton from '@/components/common/FilterButton.vue'
+import StickyFilterBar from '@/components/common/StickyFilterBar.vue'
 import { parseMarkdown, truncateHtml as truncateHtmlUtil } from '@/utils/markdown'
 import DiaryAnalysis from '@/components/diary/DiaryAnalysis.vue'
 import ProUpgradePrompt from '@/components/ProUpgradePrompt.vue'
@@ -622,7 +558,6 @@ import SessionWrapUpModal from '@/components/diary/SessionWrapUpModal.vue'
 import LinkedTradesList from '@/components/diary/LinkedTradesList.vue'
 import WatchlistSymbol from '@/components/diary/WatchlistSymbol.vue'
 import OnboardingCard from '@/components/onboarding/OnboardingCard.vue'
-import BaseSelect from '@/components/common/BaseSelect.vue'
 import {
   PlusIcon,
   PencilIcon,
@@ -661,13 +596,31 @@ const previewImage = ref(null)
 const calendarDate = ref(new Date())
 
 // Filters - load from localStorage
-const savedFilters = localStorage.getItem('diaryFilters')
-const filters = ref(savedFilters ? JSON.parse(savedFilters) : {
-  entryType: '',
-  marketBias: '',
-  startDate: '',
-  endDate: ''
+const emptyFilters = { entryType: '', marketBias: '', startDate: '', endDate: '' }
+const filters = ref({ ...emptyFilters, ...JSON.parse(localStorage.getItem('diaryFilters') || '{}') })
+const period = ref(localStorage.getItem('diaryDatePreset') || 'custom')
+const titleRowRef = ref(null)
+const filterOverlayOpen = ref(false)
+const showsEntries = computed(() => ['list', 'calendar'].includes(currentView.value))
+const entryChips = computed(() => [
+  filters.value.entryType === 'diary' ? 'Diary' : filters.value.entryType === 'playbook' ? 'Playbook' : '',
+  filters.value.marketBias && `Bias: ${filters.value.marketBias}`,
+  searchQuery.value && `Search: ${searchQuery.value}`
+].filter(Boolean))
+
+// Keep edits local until Apply. Dismissing the dialog leaves results and saved filters untouched.
+const draft = ref({})
+watch(filterOverlayOpen, open => {
+  showTagSuggestions.value = false
+  if (open) draft.value = { ...filters.value, period: period.value, search: searchQuery.value }
 })
+
+function setPeriodDates() {
+  if (draft.value.period === 'custom') return
+  const range = resolveDatePreset(draft.value.period)
+  draft.value.startDate = range.start_date
+  draft.value.endDate = range.end_date
+}
 
 // Computed properties
 const entries = computed(() => diaryStore.entries)
@@ -690,11 +643,11 @@ const hasActiveFilters = computed(() => {
 })
 
 const filteredTags = computed(() => {
-  if (!searchQuery.value.includes('#')) return []
+  if (!draft.value.search?.includes('#')) return []
 
   // Extract the tag query after the last #
-  const lastHashIndex = searchQuery.value.lastIndexOf('#')
-  const tagQuery = searchQuery.value.substring(lastHashIndex + 1).toLowerCase()
+  const lastHashIndex = draft.value.search.lastIndexOf('#')
+  const tagQuery = draft.value.search.substring(lastHashIndex + 1).toLowerCase()
 
   if (!tagQuery) return allTags.value
 
@@ -832,73 +785,39 @@ const entryIsTruncatable = (entry) => {
     isTruncated(entry.lessons_learned, SIDE_PREVIEW_LENGTH)
 }
 
-const selected_date_preset = ref(localStorage.getItem('diaryDatePreset') || 'custom')
-let suppressFilterWatch = false
-
-const applyFilters = async () => {
-  localStorage.setItem('diaryDatePreset', selected_date_preset.value)
-  // Save filters to localStorage
-  localStorage.setItem('diaryFilters', JSON.stringify(filters.value))
-  uiPreferencesStore.notifyChanged('diaryFilters', filters.value)
-  diaryStore.updateFilters(filters.value)
-  await loadEntries()
+function applyFilters() {
+  const { period: preset, search, ...fields } = draft.value
+  period.value = preset
+  searchQuery.value = search.trim()
+  filters.value = fields
+  filterOverlayOpen.value = false
+  localStorage.setItem('diaryDatePreset', preset)
+  localStorage.setItem('diaryFilters', JSON.stringify(fields))
+  uiPreferencesStore.notifyChanged('diaryFilters', fields)
+  if (searchQuery.value) localStorage.setItem('diarySearchQuery', searchQuery.value)
+  else localStorage.removeItem('diarySearchQuery')
+  uiPreferencesStore.notifyChanged('diarySearchQuery', searchQuery.value || null)
+  loadEntries()
 }
 
-const clearFilters = async () => {
-  suppressFilterWatch = true
-  selected_date_preset.value = 'custom'
-  localStorage.removeItem('diaryDatePreset')
-  filters.value = {
-    entryType: '',
-    marketBias: '',
-    startDate: '',
-    endDate: ''
-  }
+function clearFilters() {
+  period.value = 'custom'
+  filters.value = { ...emptyFilters }
   searchQuery.value = ''
-  // Clear from localStorage
+  filterOverlayOpen.value = false
+  localStorage.removeItem('diaryDatePreset')
   localStorage.removeItem('diaryFilters')
   localStorage.removeItem('diarySearchQuery')
   uiPreferencesStore.notifyChanged('diaryFilters', null)
   uiPreferencesStore.notifyChanged('diarySearchQuery', null)
   diaryStore.resetFilters()
-  suppressFilterWatch = false
-  await loadEntries()
+  loadEntries()
 }
 
-const debounceSearch = () => {
-  // Show tag suggestions if # is typed
-  if (searchQuery.value.includes('#')) {
-    showTagSuggestions.value = true
-  } else {
-    showTagSuggestions.value = false
-  }
-
-  // Save search query to localStorage
-  if (searchQuery.value.trim()) {
-    localStorage.setItem('diarySearchQuery', searchQuery.value)
-    uiPreferencesStore.notifyChanged('diarySearchQuery', searchQuery.value)
-  } else {
-    localStorage.removeItem('diarySearchQuery')
-    uiPreferencesStore.notifyChanged('diarySearchQuery', null)
-  }
-
-  debouncedRunSearch()
-}
-
-const debouncedRunSearch = debounce(async () => {
-  if (searchQuery.value.trim().length >= 2) {
-    await diaryStore.searchEntries(searchQuery.value, filters.value)
-  } else if (searchQuery.value.trim().length === 0) {
-    await loadEntries()
-  }
-}, 300)
-
-const selectTag = (tag) => {
-  // Replace everything after the last # with the selected tag
-  const lastHashIndex = searchQuery.value.lastIndexOf('#')
-  searchQuery.value = searchQuery.value.substring(0, lastHashIndex + 1) + tag
+function selectTag(tag) {
+  const query = draft.value.search
+  draft.value.search = query.substring(0, query.lastIndexOf('#') + 1) + tag
   showTagSuggestions.value = false
-  debounceSearch()
 }
 
 const hideTagSuggestions = () => {
@@ -946,9 +865,8 @@ const goToEntry = (entry) => {
 const showDayEntries = (date) => {
   // Switch to list view and filter by the selected date
   const dateString = format(date, 'yyyy-MM-dd')
-  selected_date_preset.value = 'custom'
-  filters.value.startDate = dateString
-  filters.value.endDate = dateString
+  draft.value = { ...filters.value, startDate: dateString, endDate: dateString, period: 'custom', search: searchQuery.value }
+  applyFilters()
   currentView.value = 'list'
 }
 
@@ -999,16 +917,13 @@ const getEntryTooltip = (entry) => {
 }
 
 const loadEntries = async () => {
-  if (selected_date_preset.value !== 'custom') {
-    const range = resolveDatePreset(selected_date_preset.value)
-    if (filters.value.startDate !== range.start_date || filters.value.endDate !== range.end_date) {
-      suppressFilterWatch = true
-      filters.value.startDate = range.start_date
-      filters.value.endDate = range.end_date
-      suppressFilterWatch = false
-    }
-    diaryStore.updateFilters(filters.value)
+  if (period.value !== 'custom') {
+    const range = resolveDatePreset(period.value)
+    filters.value.startDate = range.start_date
+    filters.value.endDate = range.end_date
   }
+  // The entries endpoint accepts dates and text together and keeps them through pagination.
+  diaryStore.updateFilters({ ...filters.value, search: searchQuery.value || null })
   try {
     await diaryStore.fetchEntries({ page: 1 })
   } catch (error) {
@@ -1079,12 +994,6 @@ onMounted(async () => {
   ])
   allTags.value = tags || []
 })
-
-// Watch for filter changes
-watch(filters, () => {
-  if (suppressFilterWatch) return
-  applyFilters()
-}, { deep: true })
 
 // Watch for view changes to persist to localStorage
 watch(currentView, (newView) => {

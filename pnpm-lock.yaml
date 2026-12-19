@@ -89,6 +89,9 @@ importers:
       csv-parse:
         specifier: ^7.0.2
         version: 7.0.2
+      decimal.js:
+        specifier: ^10.6.0
+        version: 10.6.0
       dotenv:
         specifier: ^17.4.2
         version: 17.4.2

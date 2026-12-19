@@ -1,3 +1,4 @@
+const { normalizePositionQuantity, addQuantity } = require('../utils/tradeQuantity');
 const db = require('../config/database');
 const { insertRestTrade } = require('../services/restTradeCreation');
 const AchievementService = require('../services/achievementService');
@@ -703,7 +704,7 @@ class Trade {
     const values = [
       userId, symbol.toUpperCase(), finalTradeDate, finalEntryTime, cleanExitTime,
       roundToDbPrecision(computedEntryPrice), roundToDbPrecision(computedExitPrice),
-      roundToDbPrecision(computedQuantity), side,
+      normalizePositionQuantity(computedQuantity), side,
       roundToDbPrecision(computedCommission) || 0, roundToDbPrecision(entryCommission) || 0, roundToDbPrecision(exitCommission) || 0,
       roundToDbPrecision(computedFees) || 0, roundToDbPrecision(pnl), roundToDbPrecision(pnlPercent), notes, isPublic || false,
       broker, finalStrategy, setup, tags || [], JSON.stringify(annotatedExecutions),
@@ -742,7 +743,7 @@ class Trade {
         exit_time: cleanExitTime,
         entry_price: roundToDbPrecision(computedEntryPrice),
         exit_price: roundToDbPrecision(computedExitPrice),
-        quantity: roundToDbPrecision(computedQuantity),
+        quantity: normalizePositionQuantity(computedQuantity),
         side,
         commission: roundToDbPrecision(computedCommission) || 0,
         fees: roundToDbPrecision(computedFees) || 0,
@@ -997,15 +998,15 @@ class Trade {
       }
 
       // Validate: exit quantity cannot exceed entry quantity
-      const totalEntryQty = entryFills.reduce((sum, e) => sum + parseFloat(e.quantity), 0);
+      const totalEntryQty = entryFills.reduce((sum, e) => addQuantity(sum, e.quantity), 0);
       const existingExitFills = executions.filter(e => {
         const eAction = e.action;
         return (trade.side === 'long' && eAction === 'sell') ||
                (trade.side === 'short' && eAction === 'buy');
       });
-      const totalExitQty = existingExitFills.reduce((sum, e) => sum + parseFloat(e.quantity), 0);
+      const totalExitQty = existingExitFills.reduce((sum, e) => addQuantity(sum, e.quantity), 0);
 
-      if (roundToDbPrecision(totalExitQty + Number(quantity)) > roundToDbPrecision(totalEntryQty)) {
+      if (addQuantity(totalExitQty, quantity) > totalEntryQty) {
         const error = new Error(`Exit quantity (${totalExitQty + Number(quantity)}) would exceed entry quantity (${totalEntryQty})`);
         error.status = 400;
         throw error;
@@ -1079,7 +1080,7 @@ class Trade {
       JSON.stringify(annotated),
       roundToDbPrecision(aggregates.entry_price),
       roundToDbPrecision(aggregates.exit_price),
-      roundToDbPrecision(aggregates.quantity),
+      normalizePositionQuantity(aggregates.quantity),
       aggregates.entry_time,
       aggregates.exit_time,
       aggregates.trade_date,

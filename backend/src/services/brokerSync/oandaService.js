@@ -1,3 +1,4 @@
+const { normalizePositionQuantity, addQuantity } = require('../../utils/tradeQuantity');
 const axios = require('axios');
 const https = require('https');
 const { createHash } = require('crypto');
@@ -144,8 +145,8 @@ class OandaService {
       throw new Error(`OANDA instrument metadata is unavailable for ${snapshot.instrument}`);
     }
     const signed_units = number(snapshot.initialUnits, 'initial units');
-    const quantity = Math.abs(signed_units);
-    const remaining = Math.abs(number(snapshot.currentUnits, 'current units'));
+    const quantity = Math.abs(normalizePositionQuantity(signed_units));
+    const remaining = Math.abs(normalizePositionQuantity(number(snapshot.currentUnits, 'current units')));
     if (!quantity || remaining > quantity) throw new Error('OANDA returned inconsistent trade units');
     if (snapshot.state === 'CLOSED' && remaining !== 0) throw new Error('OANDA closed trade still has open units');
     if (!Number.isFinite(Date.parse(snapshot.openTime))) throw new Error('OANDA returned an invalid opening time');
@@ -180,7 +181,7 @@ class OandaService {
       if (!Number.isFinite(Date.parse(fill.time)) || new Date(fill.time) < new Date(snapshot.openTime)) {
         throw new Error('OANDA returned an invalid closing time');
       }
-      const units = Math.abs(number(reduction.units, 'closed units'));
+      const units = Math.abs(normalizePositionQuantity(number(reduction.units, 'closed units')));
       reported_total += number(reduction.realizedPL, 'realized P&L');
       const exit_price = round(number(reduction.price ?? fill.price ?? fill.fullVWAP, 'exit price') * quote_usd);
       const home_usd = await rate(home_currency, date_only(fill.time));
@@ -203,9 +204,10 @@ class OandaService {
         broker_pnl: { source: 'oanda', entry_price, exit_price, quantity: units, side, gross_pnl: round(gross_pnl) }
       };
       executions.push(leg);
-      closed_units += units;
+      closed_units = addQuantity(closed_units, units);
     }
-    if (Math.abs(closed_units + remaining - quantity) > 1e-7) throw new Error('OANDA closing history is incomplete');
+    // Validate the independent broker snapshot without using its tolerance to close lots.
+    if (Math.abs(addQuantity(addQuantity(closed_units, remaining), -quantity)) > 1e-7) throw new Error('OANDA closing history is incomplete');
     if (Math.abs(reported_total - number(snapshot.realizedPL, 'trade realized P&L')) > 0.00001) {
       throw new Error('OANDA closing P&L does not reconcile with the trade total');
     }

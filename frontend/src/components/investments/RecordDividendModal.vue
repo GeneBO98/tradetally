@@ -43,12 +43,9 @@
           <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
             Payment Date
           </label>
-          <input
+          <BaseDatePicker
             v-model="form.paymentDate"
-            type="date"
-            required
-            class="input"
-          />
+            required />
         </div>
 
         <!-- Dividend Type -->
@@ -81,6 +78,7 @@
 </template>
 
 <script setup>
+import BaseDatePicker from '@/components/common/BaseDatePicker.vue'
 import { ref, computed } from 'vue'
 import { useInvestmentsStore } from '@/stores/investments'
 import { useCurrencyFormatter } from '@/composables/useCurrencyFormatter'

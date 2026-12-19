@@ -614,11 +614,11 @@
 
           <div class="sm:col-span-2">
             <label for="excursion_unit" class="label">MAE/MFE units</label>
-            <select id="excursion_unit" :value="active_excursion_unit" class="input sm:w-auto" @change="changeExcursionUnit">
-              <option value="dollars">{{ form.originalCurrency || 'USD' }}</option>
-              <option value="points" :disabled="!can_enter_points">Points</option>
-              <option value="r" :disabled="!can_enter_r">R multiples</option>
-            </select>
+            <BaseSelect id="excursion_unit" :model-value="active_excursion_unit" class="sm:w-auto" auto-width :searchable="false" :options="[
+              { value: 'dollars', label: form.originalCurrency || 'USD' },
+              { value: 'points', label: 'Points', disabled: !can_enter_points },
+              { value: 'r', label: 'R multiples', disabled: !can_enter_r }
+            ]" @update:model-value="changeExcursionUnit" />
             <p class="mt-2 text-xs text-gray-500 dark:text-gray-400">
               Points measure price movement per share or contract. R divides the excursion by risk to the current stop. Values are saved in the trade's currency.
             </p>
@@ -889,13 +889,10 @@
 
           <div>
             <label for="expirationDate" class="label">Expiration Date *</label>
-            <input
+            <BaseDatePicker
               id="expirationDate"
               v-model="form.expirationDate"
-              type="date"
-              :required="form.instrumentType === 'option'"
-              class="input"
-            />
+              :required="form.instrumentType === 'option'" />
           </div>
 
           <div>
@@ -1462,6 +1459,7 @@
 </template>
 
 <script setup>
+import BaseDatePicker from '@/components/common/BaseDatePicker.vue'
 import { getExcursionScale, normalizeExcursionDollars, getExcursionFormSource } from '@/utils/excursionUnits'
 import { pnlClass } from '@/utils/metricTone'
 import { ref, computed, onMounted, watch, nextTick } from 'vue'
@@ -1630,15 +1628,12 @@ const excursion_scale = computed(() => getExcursionScale(excursion_form_source.v
 const can_enter_points = computed(() => getExcursionScale(excursion_form_source.value, 'points') != null)
 const can_enter_r = computed(() => getExcursionScale(excursion_form_source.value, 'r') != null)
 
-function changeExcursionUnit(event) {
-  const next_unit = event.target.value
+function changeExcursionUnit(next_unit) {
   const previous_scale = excursion_scale.value
   const next_scale = getExcursionScale(excursion_form_source.value, next_unit)
   const has_values = ['mae', 'mfe', 'postExitMae', 'postExitMfe'].some(field => form.value[field] != null && form.value[field] !== '')
-  if (next_scale == null || (previous_scale == null && has_values)) {
-    event.target.value = active_excursion_unit.value
-    return
-  }
+  // The picker is driven by active_excursion_unit, so returning here keeps the old unit selected.
+  if (next_scale == null || (previous_scale == null && has_values)) return
   for (const field of ['mae', 'mfe', 'postExitMae', 'postExitMfe']) {
     const value = form.value[field]
     if (value !== null && value !== undefined && value !== '') {

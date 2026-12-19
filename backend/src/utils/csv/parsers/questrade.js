@@ -1,6 +1,6 @@
 const { isExecutionDuplicate, isReversalSplitDuplicate, openQuantityFromStoredExecutions } = require('../dedup');
 const { extractAccountFromRecord } = require('../detect');
-const { cleanString, parseDateTime, parseNumeric, parseInteger } = require('../shared');
+const { normalizePositionQuantity, addQuantity, parseQuantity, cleanString, parseDateTime, parseNumeric } = require('../shared');
 
 
 /**
@@ -152,7 +152,7 @@ async function parseQuestradeTransactions(records, existingPositions = {}, conte
       // Get fields from Questrade columns
       const symbol = cleanString(record.Symbol || record.symbol);
       const action = cleanString(record.Action || record.action).toUpperCase();
-      const fillQty = parseInteger(record['Fill qty'] || record['fill qty'] || record.Quantity || record.quantity || record.Filled || 0);
+      const fillQty = Math.abs(parseQuantity(record['Fill qty'] || record['fill qty'] || record.Quantity || record.quantity || record.Filled || 0));
       const fillPrice = parseNumeric(record['Fill price'] || record['fill price'] || record.Price || record.price || 0);
       const currency = cleanString(record.Currency || record.currency || 'USD');
       const execTime = record['Exec time'] || record['exec time'] || record['Transaction Date'] || record['transaction date'] || '';
@@ -298,7 +298,7 @@ async function parseQuestradeTransactions(records, existingPositions = {}, conte
     const existingPosition = existingPositions[firstTx.symbol] || existingPositions[symbolKey];
     if (existingPosition) {
       // trades.quantity is the total entered; start from what is still open.
-      const openQuantity = openQuantityFromStoredExecutions(existingPosition.executions, existingPosition.side) ?? existingPosition.quantity;
+      const openQuantity = openQuantityFromStoredExecutions(existingPosition.executions, existingPosition.side) ?? normalizePositionQuantity(existingPosition.quantity);
       currentPosition = existingPosition.side === 'long' ? openQuantity : -openQuantity;
       console.log(`  → Starting with existing ${existingPosition.side} position: ${openQuantity} @ $${existingPosition.entryPrice}`);
 
@@ -311,7 +311,7 @@ async function parseQuestradeTransactions(records, existingPositions = {}, conte
         entryPrice: existingPosition.entryPrice,
         quantity: openQuantity,
         side: existingPosition.side,
-        commission: existingPosition.commission || 0,
+        commission: Number(existingPosition.commission || 0),
         fees: 0,
         broker: existingPosition.broker || 'Questrade',
         currency: firstTx.currency,
@@ -354,7 +354,7 @@ async function parseQuestradeTransactions(records, existingPositions = {}, conte
 
       const signedQty = transaction.action === 'buy' ? transaction.quantity : -transaction.quantity;
       const prevPosition = currentPosition;
-      currentPosition += signedQty;
+      currentPosition = addQuantity(currentPosition, signedQty);
 
       console.log(`  ${transaction.action.toUpperCase()} ${transaction.quantity} @ $${transaction.price.toFixed(2)} → Position: ${prevPosition} → ${currentPosition}`);
 
@@ -390,7 +390,7 @@ async function parseQuestradeTransactions(records, existingPositions = {}, conte
           // Adding to existing position - calculate weighted average entry
           const prevValue = currentTrade.entryPrice * currentTrade.quantity;
           const newValue = transaction.price * Math.abs(signedQty);
-          const totalQty = currentTrade.quantity + Math.abs(signedQty);
+          const totalQty = addQuantity(currentTrade.quantity, Math.abs(signedQty));
           currentTrade.entryPrice = (prevValue + newValue) / totalQty;
           currentTrade.quantity = totalQty;
           currentTrade.commission += transaction.commission;
@@ -409,7 +409,7 @@ async function parseQuestradeTransactions(records, existingPositions = {}, conte
       else if ((prevPosition > 0 && signedQty < 0) || (prevPosition < 0 && signedQty > 0)) {
         if (currentTrade) {
           const closeQty = Math.min(Math.abs(signedQty), Math.abs(prevPosition));
-          const remainingQty = Math.abs(prevPosition) - closeQty;
+          const remainingQty = addQuantity(Math.abs(prevPosition), -closeQty);
           const isPartialClose = remainingQty > 0;
 
           // Calculate P&L for the closed portion
@@ -473,7 +473,7 @@ async function parseQuestradeTransactions(records, existingPositions = {}, conte
 
             // Handle reversal (closing more than position - start new position in opposite direction)
             if (Math.abs(signedQty) > Math.abs(prevPosition)) {
-              const reversalQty = Math.abs(signedQty) - Math.abs(prevPosition);
+              const reversalQty = addQuantity(Math.abs(signedQty), -Math.abs(prevPosition));
               const newSide = signedQty > 0 ? 'long' : 'short';
               currentTrade = {
                 symbol: transaction.symbol,

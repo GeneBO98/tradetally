@@ -109,12 +109,9 @@
 
               <div>
                 <label for="initialBalanceDate" class="label">Balance Start Date</label>
-                <input
+                <BaseDatePicker
                   id="initialBalanceDate"
-                  v-model="form.initialBalanceDate"
-                  type="date"
-                  class="input"
-                />
+                  v-model="form.initialBalanceDate" />
               </div>
 
               <div class="flex items-center">
@@ -436,6 +433,7 @@
 </template>
 
 <script setup>
+import BaseDatePicker from '@/components/common/BaseDatePicker.vue'
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'
 import api from '@/services/api'

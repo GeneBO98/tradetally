@@ -1,3 +1,4 @@
+const { quantitiesMatch } = require('./tradeQuantity');
 /**
  * Duplicate detection for CSV trade imports.
  *
@@ -216,7 +217,7 @@ function evaluateCandidate(tradeData, ctx, candidate, logger) {
   if (!tradeData.exitPrice && !existing.exit_price) {
     const isMatch = (
       Math.abs(parseFloat(existing.entry_price) - parseFloat(tradeData.entryPrice)) < 0.01 &&
-      existing.quantity === tradeData.quantity &&
+      quantitiesMatch(existing.quantity, tradeData.quantity) &&
       existing.side === tradeData.side &&
       Math.abs(new Date(existing.entry_time) - new Date(tradeData.entryTime)) < 1000
     );

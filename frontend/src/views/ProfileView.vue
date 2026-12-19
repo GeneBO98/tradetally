@@ -1555,7 +1555,7 @@ watch(activeTab, (tab) => {
 });
 
 const authStore = useAuthStore();
-const { showSuccess, showError, showDangerConfirmation } = useNotification();
+const { showSuccess, showError, showDangerConfirmation, askConfirmation, askText } = useNotification();
 
 // Webhook destinations (a notification delivery channel) require Pro. On
 // self-hosted instances billing is disabled, so everyone has access.
@@ -2087,7 +2087,11 @@ async function addPasskey() {
         console.log("[PASSKEY] Registration response received");
 
         // Ask for device name
-        const deviceName = prompt("Name this passkey (e.g., MacBook Touch ID):") || "Unnamed passkey";
+        const enteredName = await askText("Name this passkey", "A name helps you tell your passkeys apart.", {
+            placeholder: "MacBook Touch ID",
+            maxLength: 100,
+        });
+        const deviceName = enteredName?.trim() || "Unnamed passkey";
 
         // Verify with server
         await api.post("/auth/passkey/register/verify", {
@@ -2109,9 +2113,10 @@ async function addPasskey() {
     }
 }
 
-function deletePasskeyConfirm(pk) {
+async function deletePasskeyConfirm(pk) {
     passkeyToDelete.value = pk;
-    if (confirm(`Delete passkey "${pk.device_name}"? This cannot be undone.`)) {
+    const confirmed = await askConfirmation("Delete passkey?", `"${pk.device_name}" will be removed. This cannot be undone.`, { danger: true });
+    if (confirmed) {
         deletePasskey(pk.id);
     }
     passkeyToDelete.value = null;

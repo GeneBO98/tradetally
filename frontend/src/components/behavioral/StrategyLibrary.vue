@@ -26,6 +26,7 @@
 <script setup>
 import { onMounted, ref } from 'vue'
 import api from '@/services/api'
+import { useNotification } from '@/composables/useNotification'
 import { signalLabels } from './strategyImport'
 defineEmits(['review'])
 const path = '/behavioral-analytics/strategies'
@@ -52,9 +53,10 @@ async function load(label, append = false) {
   } catch { error.value = 'Could not load the library. Select the tab to retry.' }
   finally { busy.value = false }
 }
+const { askConfirmation } = useNotification()
 async function change(item, remove) {
   const action = remove ? 'Delete this saved strategy?' : 'Share this name and its rules with all members? Others may save a copy.'
-  if ((remove || !item.shared) && !window.confirm(action)) return
+  if ((remove || !item.shared) && !(await askConfirmation(action, '', remove ? { danger: true } : { confirmText: 'Share' }))) return
   busy.value = true
   try {
     if (remove) await api.delete(path + '/' + item.id)

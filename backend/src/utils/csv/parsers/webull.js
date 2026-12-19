@@ -1,7 +1,7 @@
 const { isExecutionDuplicate } = require('../dedup');
 const { extractAccountFromRecord } = require('../detect');
 const { normalizeExecutionCollections } = require('../grouping');
-const { parseDate, parseDateTime, getExecutionTimeBounds, cleanString, parseInstrumentData, parseNumeric } = require('../shared');
+const { normalizePositionQuantity, addQuantity, parseQuantity, parseDate, parseDateTime, getExecutionTimeBounds, cleanString, parseInstrumentData, parseNumeric } = require('../shared');
 
 
 /**
@@ -47,7 +47,7 @@ async function parseWebullTransactions(records, existingPositions = {}, context 
       const side = sideRaw.toLowerCase();
       const status = cleanString(record.Status || record.status);
       // Support both "Filled" (old) and "Filled Qty" (alternate)
-      const filled = Math.abs(parseNumeric(
+      const filled = Math.abs(parseQuantity(
         record.Filled || record.filled || record['Filled Qty'] || record['filled qty'] || record.Quantity || 0
       ));
       // Support both "Avg Price" (old) and "Filled Avg Price" / "Filled AVG Price" (alternate, may have $ prefix)
@@ -250,8 +250,8 @@ async function parseWebullTransactions(records, existingPositions = {}, context 
       }
     }
 
-    let currentPosition = existingPosition ?
-      (existingPosition.side === 'long' ? existingPosition.quantity : -existingPosition.quantity) : 0;
+    let currentPosition = normalizePositionQuantity(existingPosition ?
+      (existingPosition.side === 'long' ? Number(existingPosition.quantity) : -existingPosition.quantity) : 0);
     const existingExecutions = normalizeExecutionCollections([{
       executions: Array.isArray(existingPosition?.executions)
         ? existingPosition.executions
@@ -263,8 +263,8 @@ async function parseWebullTransactions(records, existingPositions = {}, context 
       tradeDate: existingPosition.tradeDate,
       side: existingPosition.side,
       executions: existingExecutions,
-      totalQuantity: existingPosition.quantity,
-      totalFees: existingPosition.commission || 0,
+      totalQuantity: normalizePositionQuantity(existingPosition.quantity),
+      totalFees: Number(existingPosition.commission || 0),
       entryValue: existingPosition.quantity * existingPosition.entryPrice * valueMultiplier,
       exitValue: 0,
       broker: existingPosition.broker || 'webull',
@@ -347,20 +347,20 @@ async function parseWebullTransactions(records, existingPositions = {}, context 
 
       // Update position and values (only for non-duplicate transactions)
       if (transaction.action === 'buy') {
-        currentPosition += qty;
+        currentPosition = addQuantity(currentPosition, qty);
 
         if (currentTrade && currentTrade.side === 'long') {
           currentTrade.entryValue += qty * transaction.price * valueMultiplier;
-          currentTrade.totalQuantity += qty;
+          currentTrade.totalQuantity = addQuantity(currentTrade.totalQuantity, qty);
         } else if (currentTrade && currentTrade.side === 'short') {
           currentTrade.exitValue += qty * transaction.price * valueMultiplier;
         }
       } else if (transaction.action === 'sell') {
-        currentPosition -= qty;
+        currentPosition = addQuantity(currentPosition, -qty);
 
         if (currentTrade && currentTrade.side === 'short') {
           currentTrade.entryValue += qty * transaction.price * valueMultiplier;
-          currentTrade.totalQuantity += qty;
+          currentTrade.totalQuantity = addQuantity(currentTrade.totalQuantity, qty);
         } else if (currentTrade && currentTrade.side === 'long') {
           currentTrade.exitValue += qty * transaction.price * valueMultiplier;
         }

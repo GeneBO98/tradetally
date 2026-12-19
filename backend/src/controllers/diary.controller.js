@@ -4,6 +4,7 @@ const { validate, schemas } = require('../middleware/validation');
 const upload = require('../middleware/upload');
 const multer = require('multer');
 const aiService = require('../utils/aiService');
+const { EVIDENCE_RULES } = require('../utils/aiEvidenceRules');
 const ensureString = require('../utils/ensureString');
 const db = require('../config/database');
 const imageProcessor = require('../utils/imageProcessor');
@@ -832,28 +833,32 @@ ${entry.tags && entry.tags.length > 0 ? `Tags: ${entry.tags.join(', ')}` : ''}
     ? `${dossierText}\n\n${AITraderContext.focusGuidelines()}\n\n`
     : '';
 
-  return `You are an experienced trading mentor analyzing a trader's journal entries. Please provide a comprehensive analysis and actionable recommendations.
+  return `You are an experienced trading mentor analyzing a trader's journal entries. Give an analysis and practical suggestions grounded in what the entries actually say.
 
-${dossierSection}JOURNAL ENTRIES (${startDate} to ${endDate}):
+${dossierSection}JOURNAL ENTRIES (${startDate} to ${endDate}, ${journalData.length} ${journalData.length === 1 ? 'entry' : 'entries'}):
 ${entriesText}
 
-Please analyze these journal entries and provide:
+${EVIDENCE_RULES}
+- Treat something as a pattern only when it shows up in several entries, and say how many. With only a few entries, say the period is too short to show patterns.
+- Feelings and motives belong to the trader: describe them only as the trader wrote them, quoting or paraphrasing their words. Do not diagnose them.
 
-1. **SUMMARY**: A brief overview of the trading period and overall patterns observed
+Please analyze these journal entries and provide the sections below. Keep a section to one line when the entries support nothing more:
 
-2. **STRENGTHS**: What the trader is doing well based on their entries
+1. **SUMMARY**: A brief overview of the period and of patterns that recur across entries
 
-3. **AREAS FOR IMPROVEMENT**: Specific weaknesses or patterns that need attention
+2. **WHAT IS WORKING**: Up to 3 things the entries show the trader doing well, with how many entries show each
 
-4. **KEY INSIGHTS**: Important observations about their trading psychology, discipline, and decision-making
+3. **WHAT TO REVIEW**: Up to 3 recurring issues, with how many entries show each
 
-5. **ACTIONABLE RECOMMENDATIONS**: 3-5 specific, practical steps the trader should take to improve their performance
+4. **KEY OBSERVATIONS**: What the entries say about discipline and decision-making, in the trader's own terms
 
-6. **RISK MANAGEMENT ASSESSMENT**: Analysis of their risk management approach based on journal entries
+5. **SUGGESTIONS**: Up to 3 specific things to try or check
 
-7. **EMOTIONAL DISCIPLINE**: Assessment of emotional control and psychological factors
+6. **RISK MANAGEMENT**: What the entries say about risk management
 
-Please be specific, constructive, and focus on actionable advice. Where the journal entries confirm or contradict the trader's dossier (their goals, known tendencies, playbook rules), say so explicitly. Use a professional but encouraging tone. Format your response clearly with the sections above.`;
+7. **EMOTIONS AND DISCIPLINE**: What the trader wrote about their emotions and plan-following, in their words, without judging their character
+
+Please be specific, constructive, and focus on actionable advice. Where the journal entries confirm or contradict the trader's dossier (their goals, flagged patterns, playbook rules), say so explicitly. Use a professional but encouraging tone. Format your response clearly with the sections above.`;
 };
 
 // General Notes functions

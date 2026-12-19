@@ -51,53 +51,35 @@
     </Transition>
   </div>
 
-  <!--
-    Overlay for pages whose filter panel lives inline: the page teleports its
-    own TradeFilters instance into #FILTER_OVERLAY_TARGET while this is open,
-    so there is one filter state and the reader keeps their scroll position.
-    No inner max-height: it would clip TradeFilters' absolutely positioned
-    dropdowns, so the overlay itself scrolls.
-  -->
-  <Teleport v-if="overlay" to="body">
-    <div
-      v-show="overlayOpen"
-      class="modal-overlay overflow-y-auto px-4 py-8"
-      @click.self="closeOverlay"
-    >
-      <div
-        class="modal-panel mx-auto w-full max-w-5xl"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="sticky-filter-overlay-title"
-      >
-        <div class="flex items-center justify-between border-b border-gray-200 px-5 py-3 dark:border-gray-700">
-          <h2 id="sticky-filter-overlay-title" class="modal-title">Filters</h2>
-          <button type="button" class="btn-icon p-1" aria-label="Close filters" @click="closeOverlay">
-            <XMarkIcon class="h-5 w-5" aria-hidden="true" />
-          </button>
-        </div>
-        <div :id="FILTER_OVERLAY_TARGET" class="p-5"></div>
-      </div>
-    </div>
-  </Teleport>
+  <BaseModal
+    v-if="overlay"
+    title="Filters"
+    :model-value="overlayOpen"
+    :keep-mounted="keepMounted"
+    :size="compactOverlay ? 'lg' : '4xl'"
+    @update:model-value="emit('update:overlayOpen', $event)"
+  >
+    <template #header>
+      <h2 class="modal-title flex items-center gap-2">
+        <FunnelIcon class="h-5 w-5 text-primary-700 dark:text-primary-400" aria-hidden="true" />
+        Filters
+      </h2>
+    </template>
+    <slot />
+  </BaseModal>
 </template>
-
-<script>
-// Pages wrap their inline TradeFilters in
-// <Teleport defer :to="`#${FILTER_OVERLAY_TARGET}`" :disabled="!overlayOpen">
-export const FILTER_OVERLAY_TARGET = 'sticky-filter-overlay-target'
-</script>
 
 <script setup>
 import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
-import { FunnelIcon, ArrowUpIcon, XMarkIcon } from '@heroicons/vue/24/outline'
+import { FunnelIcon, ArrowUpIcon } from '@heroicons/vue/24/outline'
+import BaseModal from './BaseModal.vue'
 import { describeTradeFilters } from '@/utils/filterSummary'
 import { useGlobalAccountFilter } from '@/composables/useGlobalAccountFilter'
 
 const props = defineProps({
   // Applied filters (TradeFilters' clean shape or a page superset of it)
   filters: { type: Object, default: () => ({}) },
-  // The page's filter card (element or component); the bar shows once it
+  // The page header (element or component). The bar shows once it
   // has scrolled above the viewport
   anchor: { type: [Object, null], default: null },
   // Extra leading chips for page-specific controls (e.g. dashboard range)
@@ -108,6 +90,9 @@ const props = defineProps({
   // false: clicking Filters emits `open` and the page shows its own modal
   overlay: { type: Boolean, default: false },
   overlayOpen: { type: Boolean, default: false },
+  keepMounted: { type: Boolean, default: false },
+  includeAccount: { type: Boolean, default: true },
+  compactOverlay: { type: Boolean, default: false },
   emptyLabel: { type: String, default: 'All trades' }
 })
 
@@ -125,7 +110,7 @@ const chips = computed(() => {
   const ownAccounts = Array.isArray(own) ? own.join(',') : (own || '')
   const effective = {
     ...(props.filters || {}),
-    accounts: ownAccounts || selectedAccount.value || ''
+    accounts: props.includeAccount ? ownAccounts || selectedAccount.value || '' : ''
   }
   const extras = props.extraChips
     .filter(Boolean)
@@ -147,29 +132,10 @@ function openFilters() {
   }
 }
 
-function closeOverlay() {
-  emit('update:overlayOpen', false)
-}
-
 function scrollToTop() {
   const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
   window.scrollTo({ top: 0, behavior: reduce ? 'auto' : 'smooth' })
 }
-
-function onKeydown(event) {
-  if (event.key === 'Escape' && props.overlayOpen) closeOverlay()
-}
-
-// Lock page scroll behind the overlay; the overlay scrolls on its own
-watch(() => props.overlayOpen, (open) => {
-  if (!props.overlay) return
-  document.body.style.overflow = open ? 'hidden' : ''
-  if (open) {
-    document.addEventListener('keydown', onKeydown)
-  } else {
-    document.removeEventListener('keydown', onKeydown)
-  }
-})
 
 let observer = null
 
@@ -195,9 +161,5 @@ function observe() {
 watch(() => props.anchor, observe)
 onMounted(observe)
 
-onBeforeUnmount(() => {
-  observer?.disconnect()
-  document.removeEventListener('keydown', onKeydown)
-  if (props.overlay && props.overlayOpen) document.body.style.overflow = ''
-})
+onBeforeUnmount(() => observer?.disconnect())
 </script>

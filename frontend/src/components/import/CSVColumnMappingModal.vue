@@ -73,32 +73,17 @@
                   {{ getSampleText(header) || '—' }}
                 </div>
                 <div>
-                  <select
-                    :value="getMappedField(header)"
-                    @change="setMappedField(header, $event.target.value)"
+                  <BaseSelect
+                    size="sm"
                     class="row-select"
                     :class="rowSelectClass(header)"
-                  >
-                    <option value="">— Skip —</option>
-                    <optgroup label="Required">
-                      <option
-                        v-for="opt in requiredFieldOptions"
-                        :key="opt.value"
-                        :value="opt.value"
-                      >
-                        {{ opt.label }}
-                      </option>
-                    </optgroup>
-                    <optgroup label="Optional">
-                      <option
-                        v-for="opt in optionalFieldOptions"
-                        :key="opt.value"
-                        :value="opt.value"
-                      >
-                        {{ opt.label }}
-                      </option>
-                    </optgroup>
-                  </select>
+                    :aria-label="`Field for ${header}`"
+                    placeholder="— Skip —"
+                    noun="fields"
+                    :model-value="getMappedField(header)"
+                    :options="mappingFieldGroups"
+                    @update:model-value="setMappedField(header, $event)"
+                  />
                 </div>
               </div>
             </div>
@@ -266,6 +251,10 @@ const FIELD_OPTIONS = [
 
 const requiredFieldOptions = computed(() => FIELD_OPTIONS.filter(f => f.required))
 const optionalFieldOptions = computed(() => FIELD_OPTIONS.filter(f => !f.required))
+const mappingFieldGroups = computed(() => [
+  { label: 'Required', options: requiredFieldOptions.value },
+  { label: 'Optional', options: optionalFieldOptions.value }
+])
 const COLUMN_FIELD_NAMES = FIELD_OPTIONS.map(f => f.value)
 const REQUIRED_FIELD_NAMES = FIELD_OPTIONS.filter(f => f.required).map(f => f.value)
 
@@ -729,62 +718,23 @@ async function saveMapping() {
   color: rgb(209 213 219);
 }
 
-/* Per-row mapping select — compact, themed by mapping state */
-.row-select {
-  display: block;
-  width: 100%;
-  /* Mirrors .input.input-sm: 16px on phones (no iOS zoom), 14px from sm up. */
-  padding: 0.25rem 0.5rem;
-  min-height: 32px;
-  font-size: 16px;
-  line-height: 1.25rem;
-  background-color: white;
-  border: 1px solid rgb(209 213 219);
-  border-radius: 0.375rem;
-}
-
-@media (min-width: 640px) {
-  .row-select {
-    font-size: 0.875rem;
-  }
-}
-
-.row-select:focus {
-  outline: none;
-  border-color: var(--color-primary-500);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-primary-500) 25%, transparent);
-}
-
-.dark .row-select {
-  background-color: rgb(31 41 55);
-  border-color: rgb(75 85 99);
-  color: rgb(243 244 246);
-}
-
-.row-select.is-unmapped {
+/* Per-row mapping picker: the shared BaseSelect trigger, tinted by mapping state */
+.row-select.is-unmapped :deep(button) {
   color: rgb(107 114 128);
 }
 
-.dark .row-select.is-unmapped {
+.dark .row-select.is-unmapped :deep(button) {
   color: rgb(156 163 175);
 }
 
-.row-select.is-required {
+.row-select.is-required :deep(button) {
   color: rgb(189 79 19);
   font-weight: 500;
   border-color: rgb(252 208 152);
 }
 
-.dark .row-select.is-required {
+.dark .row-select.is-required :deep(button) {
   color: rgb(250 176 91);
   border-color: rgb(151 63 23);
-}
-
-.row-select.is-optional {
-  color: rgb(31 41 55);
-}
-
-.dark .row-select.is-optional {
-  color: rgb(229 231 235);
 }
 </style>
