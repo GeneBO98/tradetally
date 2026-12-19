@@ -75,7 +75,7 @@ const upgraded = {
   ...result,
   summary: { ...result.summary, exit_gains_added: 110, exit_upside_capped: 35, exit_trades_modified: 3 },
   best_plan: {
-    available: true, mae_verified: true, flipped_profitable: true, delta_pnl: 250, simulated_pnl: 100,
+    available: true, mae_verified: true, flipped_profitable: true, delta_pnl: 250, simulated_pnl: 100, plans_tested: 48,
     rules: {
       lockout_losses: 3, stop_cap_mode: 'percent', stop_cap_percent: 5, stop_cap_multiplier: 0,
       include_mae_stopouts: true, exclude_one_off_tickers: true, max_trades_per_day: 8,
@@ -126,7 +126,8 @@ describe('DisciplineSimulator', () => {
     const wrapper = await render()
     const plan = wrapper.get('[aria-labelledby="plan-title"]')
     const presets = wrapper.get('[aria-label="Rule presets"]')
-    expect(plan.get('h3').text()).toBe('Best tested plan')
+    expect(plan.get('h3').text()).toBe('Best of 48 rule combinations tested')
+    expect(plan.text()).toContain('Picked with hindsight on these same trades, so new trades will likely gain less.')
     expect(plan.element.compareDocumentPosition(presets.element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(plan.text()).toContain('+€250.00 vs. actual')
     expect(plan.text()).not.toContain('-€150.00')
@@ -328,7 +329,8 @@ describe('DisciplineSimulator', () => {
       'Best stop alone · 5× (€150.00) · +€180.00', 'Apply 5× (€150.00)',
       'After wins and losses', 'After 2+ losses in a row',
       'Core vs. one-off tickers', 'Largest loss vs. largest win', '2.45×',
-      'Reversals and journal notes', '4 of 5 losing stock trades (80%) were profitable first',
+      'Reversals and journal notes', '5 losing stock trades checked against intraday prices',
+      'Up by at least half the eventual loss first', '3 (60%)', 'Up by at least the full eventual loss (+1R) first', '1 (20%)',
       '42 of 80 trades have a note', 'Winning trades with a note', '12 of 40', 'Losing trades with a note', '30 of 40',
       'Your losing trades get a note more often than your winning ones (75% vs. 30%). Notes on winners show what to repeat.',
       '33.3% win rate after 2+ losses (3 trades) vs. 60% after a win.'

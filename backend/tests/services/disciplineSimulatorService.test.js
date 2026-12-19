@@ -25,6 +25,9 @@ describe('best discipline plan', () => {
       delta_pnl: 220, flipped_profitable: true, trades_kept: 6, trades_removed: 3,
       rules: { exclude_one_off_tickers: true, max_trades_per_day: 3, lockout_losses: 0, stop_cap_multiplier: 0 }
     });
+    // The UI names how many combinations the plan was picked from.
+    expect(Number.isInteger(plan.plans_tested)).toBe(true);
+    expect(plan.plans_tested).toBeGreaterThan(10);
     const options = Object.fromEntries(Object.entries(plan.rules).map(([k, v]) => [k.replace(/_(.)/g, (_, c) => c.toUpperCase()), v]));
     const replayed = simulateTrades(trades.reverse(), options);
     expect(replayed.best_plan).toEqual(plan);
