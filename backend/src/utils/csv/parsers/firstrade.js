@@ -3,7 +3,7 @@ const cusipQueue = require('../../cusipQueue');
 const db = require('../../../config/database');
 const { extractAccountFromRecord } = require('../detect');
 const { normalizeExecutionCollections } = require('../grouping');
-const { parseDate, getExecutionTimeBounds, cleanString, parseInstrumentData, parseNumeric } = require('../shared');
+const { parseDate, getExecutionTimeBounds, cleanString, parseInstrumentData, parseNumeric, normalizePositionQuantity } = require('../shared');
 
 
 async function parseFirstradeTransactions(records, existingPositions = {}, userId = null, context = {}) {
@@ -475,7 +475,7 @@ async function parseFirstradeTransactions(records, existingPositions = {}, userI
         appendExecution(currentTrade, transaction, consumeQty, commissionPortion, feePortion);
 
         if (transaction.action === 'buy') {
-          currentPosition += consumeQty;
+          currentPosition = normalizePositionQuantity(currentPosition + consumeQty);
           if (currentTrade.side === 'long') {
             currentTrade.entryValue += consumeQty * transaction.price * valueMultiplier;
             currentTrade.totalQuantity += consumeQty;
@@ -483,7 +483,7 @@ async function parseFirstradeTransactions(records, existingPositions = {}, userI
             currentTrade.exitValue += consumeQty * transaction.price * valueMultiplier;
           }
         } else {
-          currentPosition -= consumeQty;
+          currentPosition = normalizePositionQuantity(currentPosition - consumeQty);
           if (currentTrade.side === 'short') {
             currentTrade.entryValue += consumeQty * transaction.price * valueMultiplier;
             currentTrade.totalQuantity += consumeQty;
@@ -492,7 +492,7 @@ async function parseFirstradeTransactions(records, existingPositions = {}, userI
           }
         }
 
-        remainingQty -= consumeQty;
+        remainingQty = normalizePositionQuantity(remainingQty - consumeQty);
         remainingCommission -= commissionPortion;
         remainingFees -= feePortion;
 
