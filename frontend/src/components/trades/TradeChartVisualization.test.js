@@ -241,6 +241,33 @@ describe('TradeChartVisualization resolutions', () => {
     ])
   })
 
+  it('shows the load prompt without a spinner when no chart is restored', async () => {
+    const wrapper = mount(TradeChartVisualization, {
+      props: { tradeId: 'trade-not-opened' },
+      global: { stubs: { KLineTradeChart: true, ProUpgradePrompt: true } },
+    })
+
+    await wrapper.vm.$nextTick()
+    expect(wrapper.text()).toContain('Open interactive chart')
+    expect(wrapper.find('.spinner').exists()).toBe(false)
+    expect(apiGet).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('shows a spinner while a restored chart is loading', async () => {
+    sessionStorage.setItem('trade_chart_loaded:trade-restoring', '1')
+    apiGet.mockReturnValue(new Promise(() => {}))
+
+    const wrapper = mount(TradeChartVisualization, {
+      props: { tradeId: 'trade-restoring' },
+      global: { stubs: { KLineTradeChart: true, ProUpgradePrompt: true } },
+    })
+
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('.spinner').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
   it('restores an opened chart and its resolution after a page refresh', async () => {
     localStorage.setItem('trade_chart_default_resolution', '5')
     sessionStorage.setItem('trade_chart_loaded:trade-4', '15')
