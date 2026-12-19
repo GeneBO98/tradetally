@@ -14,32 +14,32 @@ const CREDIT_ACTION = 'SIMULATOR_SUMMARY';
 const CACHE_DAYS = 30;
 const CAUTION = 'The evidence for this is limited, so it could be chance.';
 const MAX_SENTENCE = 320;
-const MAX_OVERALL = 520;
-// Shown under an overall paragraph that may draw on a weak finding.
-const MIXED_CAUTION = 'Some of these patterns rest on limited evidence. They are marked below.';
-const ALL_WEAK_CAUTION = 'These patterns rest on limited evidence, so they could be chance.';
 
 // Why the trader did something is not in the data, so these never pass.
 const MOTIVE = /\b(revenge|tilt(?:ed|ing)?|emotion\w*|fear\w*|greed\w*|fomo|panic\w*|impuls\w*|frustrat\w*|anxi\w*|reckless\w*|undisciplined|overconfiden\w*|ego|psycholog\w*|desperat\w*|stubborn\w*|hope[ds]?|hoping|chas(?:e|ed|es|ing))\b/i;
 const CERTAIN = /\b(prove[sdn]?|guarantee[sd]?|definitely|certainly|undoubtedly|clearly|obviously|significant\w*|always|never|will (?:make|earn|improve|fix|stop))\b/i;
+// A pattern in past trades does not show that a change will help.
+const PROMISE = /\b(improv\w*|enhanc\w*|boost\w*|optimi[sz]\w*|better (?:outcomes?|results?|performance)|correlat\w*|actionable)\b/i;
+// The grading belongs to the page, not to the prose.
+const META = /\b(strong|weak|findings?|insights?|statistic\w*|evidence)\b/i;
 
 const SYSTEM = `You explain patterns in a trader's own results. Each finding below already passed a statistical check and is marked strong or weak. For each finding write:
 - "reading": one sentence saying what the finding shows, in plain words.
 - "tip": one sentence with something specific the trader can check or test, based on that finding's "next_step". When it names a rule or table on the page, point the trader to it by name and say what it will show.
 
-When there are two or more findings, also write "overall": two or three sentences on where to start and why, drawing only on the findings. Lead with the strong findings. Bring in a weak finding only as something to keep watching. With one finding, set "overall" to null.
-
 Rules:
 - Describe what the trades show. Do not say or imply why the trader did it. No feelings, motives or personality.
 - A pattern in past trades does not show its cause or that it will continue. Do not say a change will improve results.
 - For a weak finding, write the tip as something to watch or test, not something to change now.
+- Keep each finding's measure: a median stays a median, a total stays a total and an average stays an average. Say only what the named rule or table does, as its next_step describes it.
 - Use only numbers that appear in the findings, copied exactly as written. In a reading or tip, use only that finding's own numbers. Add no other numbers, percentages or amounts.
-- Do not mention statistics, significance, strength labels or these rules.
-- Do not use these words: significant, significantly, clearly, obviously, always, never, proves, definitely.
+- Do not mention statistics, significance, evidence, the words strong, weak, finding or insight, or these rules. Name the patterns themselves instead.
+- Do not copy next_step word for word. Write the tip in your own words.
+- Do not use these words: significant, significantly, clearly, obviously, always, never, proves, definitely, improve, enhance, better results.
 - Plain text, no markdown, no line breaks inside a sentence. At most 300 characters per sentence.
 - Address the trader as "you".
 
-Return only JSON in this shape, with the findings in the same order: {"overall": "..." or null, "findings": [{"key": "<key>", "reading": "...", "tip": "..."}]}`;
+Return only JSON in this shape, with the findings in the same order: {"findings": [{"key": "<key>", "reading": "...", "tip": "..."}]}`;
 
 function buildPrompt(findings, instructions = '') {
   const input = findings.map(({ key, strength, statement, next_step }) => ({
@@ -55,16 +55,21 @@ function findingsKey(findings, instructions = '') {
 const cacheKey = key => `simulator_pattern_summary:${key}`;
 
 const numbersIn = text => (String(text).match(/\d+(?:[.,]\d+)*/g) || []).map(n => n.replace(/,/g, ''));
+// Amounts written as words slip past the digit check, so they must come from the facts too.
+const AMOUNT_WORDS = /\b(twice|double[ds]?|triple[ds]?|half|halves|quarter|thirds?|majority|most|minority)\b/gi;
+const amountWordsIn = text => (String(text).match(AMOUNT_WORDS) || []).map(w => w.toLowerCase());
 
 // Text the model wrote, or null when it breaks a rule: a number that is not
 // in the facts it was given, a guessed motive, or certainty.
-function usable(sentence, facts, maxLength = MAX_SENTENCE) {
+function usable(sentence, facts) {
   if (typeof sentence !== 'string') return null;
   const text = sentence.replace(/\s+/g, ' ').trim();
-  if (text.length < 20 || text.length > maxLength) return null;
-  if (MOTIVE.test(text) || CERTAIN.test(text)) return null;
+  if (text.length < 20 || text.length > MAX_SENTENCE) return null;
+  if ([MOTIVE, CERTAIN, PROMISE, META].some(rule => rule.test(text))) return null;
   const allowed = new Set(numbersIn(facts));
-  return numbersIn(text).every(n => allowed.has(n)) ? text : null;
+  if (!numbersIn(text).every(n => allowed.has(n))) return null;
+  const words = new Set(amountWordsIn(facts));
+  return amountWordsIn(text).every(w => words.has(w)) ? text : null;
 }
 
 function readJson(response) {
@@ -82,16 +87,21 @@ function readJson(response) {
 
 /**
  * Keep only what survives the checks. A finding whose text fails is dropped;
- * the simulator page still shows its own sentence for it. The overall
- * paragraph is kept only when it passes and at least two findings did.
+ * the simulator page still shows its own sentence for it. Strong findings
+ * come first, so the list reads in order of how much the trades support it.
+ *
+ * There is deliberately no paragraph tying the findings together. In
+ * testing it was the part most likely to claim a cause or promise a result,
+ * and the fewest of its drafts passed these checks.
  */
 function parseSummary(response, findings) {
   const parsed = readJson(response);
   const list = Array.isArray(parsed) ? parsed : parsed?.findings;
-  if (!Array.isArray(list)) return { items: [], overall: null };
+  if (!Array.isArray(list)) return [];
   const byKey = new Map(list.filter(item => item && typeof item.key === 'string').map(item => [item.key, item]));
   const items = [];
-  for (const finding of findings) {
+  const ordered = [...findings.filter(f => f.strength === 'strong'), ...findings.filter(f => f.strength !== 'strong')];
+  for (const finding of ordered) {
     const item = byKey.get(finding.key);
     const facts = `${finding.statement} ${finding.next_step || ''}`;
     const reading = item && usable(item.reading, facts);
@@ -102,13 +112,7 @@ function parseSummary(response, findings) {
       caution: finding.strength === 'weak' ? CAUTION : null
     });
   }
-  let overall = null;
-  if (items.length >= 2 && !Array.isArray(parsed)) {
-    const text = usable(parsed.overall, findings.map(f => f.statement).join(' '), MAX_OVERALL);
-    const weak = findings.filter(f => f.strength === 'weak').length;
-    if (text) overall = { text, caution: !weak ? null : weak === findings.length ? ALL_WEAK_CAUTION : MIXED_CAUTION };
-  }
-  return { items, overall };
+  return items;
 }
 
 function summaryError(code, status, message) {
@@ -144,11 +148,11 @@ class SimulatorPatternSummaryService {
    * calls a model.
    */
   static async status(userId, findings) {
-    if (!findings.length) return { key: null, findings: 0, available: false, reason: 'no_findings', cost: 0, items: null, overall: null };
+    if (!findings.length) return { key: null, findings: 0, available: false, reason: 'no_findings', cost: 0, items: null };
     const { aiSettings, cost = 0, reason = null } = await access(userId);
     const key = findingsKey(findings, aiSettings?.ai_analysis_instructions);
     const saved = aiSettings ? await AnalyticsCache.get(userId, cacheKey(key)) : null;
-    return { key, findings: findings.length, available: !reason, reason, cost, items: saved?.items || null, overall: saved?.overall || null };
+    return { key, findings: findings.length, available: !reason, reason, cost, items: saved?.items || null };
   }
 
   /**
@@ -167,7 +171,7 @@ class SimulatorPatternSummaryService {
     const key = findingsKey(findings, aiSettings.ai_analysis_instructions);
     const saved = await AnalyticsCache.get(userId, cacheKey(key));
     if (saved?.items?.length) {
-      return { key, items: saved.items, overall: saved.overall || null, cached: true, credits_used: 0, credits_remaining: creditCheck?.remaining ?? null };
+      return { key, items: saved.items, cached: true, credits_used: 0, credits_remaining: creditCheck?.remaining ?? null };
     }
     if (reason === 'pro') throw summaryError('PRO_REQUIRED', 403, 'The AI summary requires a Pro subscription');
     if (reason) throw summaryError('INSUFFICIENT_CREDITS', 402, message || 'Insufficient AI credits');
@@ -177,14 +181,14 @@ class SimulatorPatternSummaryService {
     let response;
     try {
       response = await AIProvider.generateResponse(buildPrompt(findings, aiSettings.ai_analysis_instructions), aiSettings, {
-        system: SYSTEM, maxTokens: 300 * findings.length + 600, temperature: 0.2
+        system: SYSTEM, maxTokens: 300 * findings.length + 300, temperature: 0.2
       });
     } catch (error) {
       console.warn('[SIMULATOR_SUMMARY] AI request failed:', error.message);
       throw summaryError('AI_UNAVAILABLE', 503, 'The AI summary is temporarily unavailable.');
     }
 
-    const { items, overall } = parseSummary(response, findings);
+    const items = parseSummary(response, findings);
     if (!items.length) {
       // Nothing passed the checks, so nothing is shown and nothing is charged.
       throw summaryError('NO_SUMMARY', 422, 'AI could not write a summary that matched your numbers. Nothing was charged.');
@@ -196,14 +200,13 @@ class SimulatorPatternSummaryService {
     } catch (error) {
       console.warn('[SIMULATOR_SUMMARY] AI credit deduction failed:', error.message);
     }
-    await AnalyticsCache.set(userId, cacheKey(key), { items, overall }, CACHE_DAYS * 24 * 60);
-    return { key, items, overall, cached: false, credits_used: cost, credits_remaining: charge?.remaining ?? null };
+    await AnalyticsCache.set(userId, cacheKey(key), { items }, CACHE_DAYS * 24 * 60);
+    return { key, items, cached: false, credits_used: cost, credits_remaining: charge?.remaining ?? null };
   }
 }
 
 module.exports = SimulatorPatternSummaryService;
 module.exports.CAUTION = CAUTION;
-module.exports.MIXED_CAUTION = MIXED_CAUTION;
 module.exports.CREDIT_ACTION = CREDIT_ACTION;
 module.exports.SYSTEM = SYSTEM;
 module.exports.buildPrompt = buildPrompt;

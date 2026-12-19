@@ -7,8 +7,7 @@ const track = vi.hoisted(() => vi.fn())
 vi.mock('@/composables/useAnalytics', () => ({ useAnalytics: () => ({ track }) }))
 vi.mock('@/services/api', () => ({ default: { post: vi.fn() } }))
 
-const offer = { key: 'k1', findings: 2, available: true, reason: null, cost: 2, items: null, overall: null }
-const overall = { text: 'Start with the profit your winners gave back.', caution: 'Some of these patterns rest on limited evidence. They are marked below.' }
+const offer = { key: 'k1', findings: 2, available: true, reason: null, cost: 2, items: null }
 const items = [
   { key: 'profit_given_back', title: 'Open profit given back', strength: 'strong', reading: 'Most of your 120 winners gave back over half.', tip: 'Test a trailing stop in the exits table.', caution: null },
   { key: 'same_ticker_reentry', title: 'Re-entering the same ticker after a loss', strength: 'weak', reading: 'Same-ticker re-entries averaged less.', tip: 'Watch whether the gap holds.', caution: 'The evidence for this is limited, so it could be chance.' }
@@ -29,9 +28,8 @@ describe('PatternSummary', () => {
 
     await wrapper.get('[data-summary-write]').trigger('click')
     expect(wrapper.get('[data-summary-write]').text()).toBe('Writing…')
-    finish({ data: { data: { key: 'k1', items, overall, cached: false, credits_used: 2 } } })
+    finish({ data: { data: { key: 'k1', items, cached: false, credits_used: 2 } } })
     await flushPromises()
-    expect(wrapper.get('[data-summary-overall]').text()).toBe(`${overall.text}${overall.caution}`)
     // Only the date and account filters are sent; the server works out the patterns.
     expect(api.post).toHaveBeenCalledWith('/behavioral-analytics/discipline-simulator/summary', filters)
     const rows = wrapper.findAll('[data-summary-items] li')
@@ -54,8 +52,6 @@ describe('PatternSummary', () => {
   it('shows a saved summary straight away, without a button', () => {
     const wrapper = render({ ...offer, items })
     expect(wrapper.findAll('[data-summary-items] li')).toHaveLength(2)
-    // No overall paragraph was kept for this one, so none is shown.
-    expect(wrapper.find('[data-summary-overall]').exists()).toBe(false)
     expect(wrapper.find('[data-summary-write]').exists()).toBe(false)
     expect(api.post).not.toHaveBeenCalled()
   })

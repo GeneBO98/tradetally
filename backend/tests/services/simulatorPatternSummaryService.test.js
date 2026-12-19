@@ -11,9 +11,7 @@ const AISessionService = require('../../src/services/aiSessionService');
 const AIProvider = require('../../src/utils/aiProvider');
 const AnalyticsCache = require('../../src/services/analyticsCache');
 const Summary = require('../../src/services/simulatorPatternSummaryService');
-const { buildPrompt, findingsKey, CAUTION, MIXED_CAUTION, SYSTEM } = Summary;
-// The readings that survive, for the checks that are about single findings.
-const parseSummary = (response, findings) => Summary.parseSummary(response, findings).items;
+const { parseSummary, buildPrompt, findingsKey, CAUTION, SYSTEM } = Summary;
 
 const STRONG = {
   key: 'profit_given_back', title: 'Open profit given back', strength: 'strong',
@@ -24,8 +22,7 @@ const WEAK = {
   key: 'same_ticker_reentry', title: 'Re-entering the same ticker after a loss', strength: 'weak',
   statement: 'Same-ticker re-entries after a loss averaged -$42.50 across 35 trades, below +$1,812.00 across 50 trades that switched tickers.'
 };
-const OVERALL = 'Start with the open profit your 120 measured winners gave back, since that pattern shows up across most of them. Keep an eye on same-ticker re-entries as more trades come in.';
-const reply = (items, overall = OVERALL) => JSON.stringify({ overall, findings: items });
+const reply = items => JSON.stringify({ findings: items });
 const GOOD = [
   { key: 'profit_given_back', reading: 'Across your 120 measured winners, most gave back more than half of their best open profit before you closed.', tip: 'Run the trailing-stop rows in the exits table to see how a tighter exit would have changed those trades.' },
   { key: 'same_ticker_reentry', reading: 'Going back into the same ticker after a loss averaged -$42.50 over 35 trades, under the +$1,812.00 you averaged when you switched.', tip: 'Watch whether that gap holds as more trades come in before changing how you re-enter.' }
@@ -36,6 +33,10 @@ describe('parseSummary', () => {
     const items = parseSummary('```json\n' + reply(GOOD) + '\n```', [STRONG, WEAK]);
     expect(items.map(i => i.key)).toEqual(['profit_given_back', 'same_ticker_reentry']);
     expect(items[0]).toMatchObject({ title: STRONG.title, strength: 'strong', reading: GOOD[0].reading, tip: GOOD[0].tip, caution: null });
+  });
+
+  it('lists strong findings before weak ones, whatever order they arrive in', () => {
+    expect(parseSummary(reply([...GOOD].reverse()), [WEAK, STRONG]).map(i => i.strength)).toEqual(['strong', 'weak']);
   });
 
   it('adds the caution to a weak finding in code, whatever the model wrote', () => {
@@ -59,7 +60,10 @@ describe('parseSummary', () => {
     ['a guessed motive', 'You are revenge trading the same ticker after a loss across 35 trades.'],
     ['a feeling', 'Frustration after a loss is showing up in your 35 same-ticker re-entries.'],
     ['certainty', 'This proves your 35 same-ticker re-entries are a losing habit for you.'],
-    ['a promise', 'Switching tickers after a loss will improve your results over these 35 trades.']
+    ['a promise', 'Switching tickers after a loss will improve your results over these 35 trades.'],
+    ['an amount in words', 'Same-ticker re-entries after a loss lost twice as much across 35 trades.'],
+    ['a promise of improvement', 'Skipping same-ticker re-entries after a loss could improve your 35 trades.'],
+    ['talk about the grading', 'The weak finding on your 35 same-ticker re-entries is worth watching.']
   ])('drops a reading with %s', (_, reading) => {
     expect(parseSummary(reply([{ ...GOOD[1], reading }]), [WEAK])).toEqual([]);
   });
@@ -69,41 +73,10 @@ describe('parseSummary', () => {
     expect(parseSummary(reply(extra), [STRONG, WEAK]).map(i => i.key)).toEqual(['profit_given_back', 'same_ticker_reentry']);
     expect(parseSummary('I could not help with that.', [STRONG])).toEqual([]);
     expect(parseSummary('{"findings": [{"key": "profit_given_back", "reading": 5}]}', [STRONG])).toEqual([]);
-    expect(parseSummary('{"overall": "Nothing to add here for now."}', [STRONG])).toEqual([]);
+    expect(parseSummary('{"note": "Nothing to add here for now."}', [STRONG])).toEqual([]);
     // A bare list, as an older prompt asked for, is still read.
     expect(parseSummary(JSON.stringify(GOOD), [STRONG, WEAK])).toHaveLength(2);
     expect(parseSummary(null, [STRONG])).toEqual([]);
-  });
-});
-
-describe('the overall paragraph', () => {
-  const overall = (text, findings = [STRONG, WEAK], items = GOOD) => Summary.parseSummary(reply(items, text), findings).overall;
-
-  it('is kept with a note when it may lean on a weak finding', () => {
-    expect(overall(OVERALL)).toEqual({ text: OVERALL, caution: MIXED_CAUTION });
-  });
-
-  it('carries no note when every finding is strong, and says so when every finding is weak', () => {
-    const second = { ...WEAK, strength: 'strong' };
-    expect(overall(OVERALL, [STRONG, second])).toEqual({ text: OVERALL, caution: null });
-    expect(overall(OVERALL, [{ ...STRONG, strength: 'weak' }, WEAK]).caution).toBe('These patterns rest on limited evidence, so they could be chance.');
-  });
-
-  it.each([
-    ['brings in a number from nowhere', 'Start with exits: tightening them could add about 25% to what your 120 measured winners kept.'],
-    ['guesses a motive', 'Start with exits, because greed is keeping you in your 120 measured winners for too long.'],
-    ['claims certainty', 'Your 120 measured winners clearly show that your exits are the problem to fix first.'],
-    ['is missing', null]
-  ])('is dropped when it %s, and the readings stay', (_, text) => {
-    const result = Summary.parseSummary(reply(GOOD, text), [STRONG, WEAK]);
-    expect(result.overall).toBeNull();
-    expect(result.items).toHaveLength(2);
-  });
-
-  it('is not shown over a single reading', () => {
-    expect(overall(OVERALL, [STRONG], [GOOD[0]])).toBeNull();
-    // One of two readings failed its own check, so there is nothing to tie together.
-    expect(overall(OVERALL, [STRONG, WEAK], [GOOD[0], { ...GOOD[1], tip: 'Fear is driving these 35 trades.' }])).toBeNull();
   });
 });
 
@@ -115,7 +88,6 @@ describe('prompt and cache key', () => {
       { key: WEAK.key, strength: 'weak', finding: WEAK.statement }
     ]);
     expect(SYSTEM).toMatch(/point the trader to it by name/);
-    expect(SYSTEM).toMatch(/Bring in a weak finding only as something to keep watching/);
     expect(SYSTEM).toMatch(/Do not say or imply why/);
     expect(SYSTEM).toMatch(/Use only numbers that appear in the findings, copied exactly/);
     expect(SYSTEM).toMatch(/weak finding/);
@@ -151,8 +123,7 @@ describe('SimulatorPatternSummaryService', () => {
       expect(prompt).toContain(STRONG.statement);
       expect(options.system).toBe(SYSTEM);
       expect(AISessionService.chargeCredits).toHaveBeenCalledWith('u1', 2, { allowed: true, remaining: 100 });
-      expect(result.overall).toEqual({ text: OVERALL, caution: MIXED_CAUTION });
-      expect(AnalyticsCache.set).toHaveBeenCalledWith('u1', expect.stringContaining('simulator_pattern_summary:'), { items: result.items, overall: result.overall }, 30 * 24 * 60);
+      expect(AnalyticsCache.set).toHaveBeenCalledWith('u1', expect.stringContaining('simulator_pattern_summary:'), { items: result.items }, 30 * 24 * 60);
     });
 
     it('makes no call and charges nothing when no pattern is supported', async () => {
@@ -211,12 +182,12 @@ describe('SimulatorPatternSummaryService', () => {
 
   describe('status', () => {
     it('offers the summary with its price and never calls the model', async () => {
-      expect(await Summary.status('u1', [STRONG, WEAK])).toEqual({ key: findingsKey([STRONG, WEAK]), findings: 2, available: true, reason: null, cost: 2, items: null, overall: null });
+      expect(await Summary.status('u1', [STRONG, WEAK])).toEqual({ key: findingsKey([STRONG, WEAK]), findings: 2, available: true, reason: null, cost: 2, items: null });
       expect(AIProvider.generateResponse).not.toHaveBeenCalled();
     });
 
     it('has nothing to offer when no pattern is supported', async () => {
-      expect(await Summary.status('u1', [])).toEqual({ key: null, findings: 0, available: false, reason: 'no_findings', cost: 0, items: null, overall: null });
+      expect(await Summary.status('u1', [])).toEqual({ key: null, findings: 0, available: false, reason: 'no_findings', cost: 0, items: null });
       expect(AISessionService.getAISettings).not.toHaveBeenCalled();
     });
 
@@ -229,10 +200,8 @@ describe('SimulatorPatternSummaryService', () => {
 
     it('returns a saved summary even after credits run out', async () => {
       AISessionService.checkCredits.mockRejectedValue(new Error('Insufficient credits'));
-      AnalyticsCache.get.mockResolvedValue({ items: [{ key: 'profit_given_back' }], overall: { text: 'saved', caution: null } });
-      expect(await Summary.status('u1', [STRONG])).toMatchObject({
-        available: false, reason: 'credits', items: [{ key: 'profit_given_back' }], overall: { text: 'saved', caution: null }
-      });
+      AnalyticsCache.get.mockResolvedValue({ items: [{ key: 'profit_given_back' }] });
+      expect(await Summary.status('u1', [STRONG])).toMatchObject({ available: false, reason: 'credits', items: [{ key: 'profit_given_back' }] });
     });
   });
 });

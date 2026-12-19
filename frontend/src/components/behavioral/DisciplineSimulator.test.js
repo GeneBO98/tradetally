@@ -847,7 +847,7 @@ describe('adaptive discipline simulator', () => {
     expect(wrapper.find('[data-tour="simulator-ai-summary"]').exists()).toBe(false)
 
     api.get.mockResolvedValueOnce(response({
-      ...result, pattern_summary: { key: 'k1', findings: 1, available: true, reason: null, cost: 0, items: null, overall: null }
+      ...result, pattern_summary: { key: 'k1', findings: 1, available: true, reason: null, cost: 0, items: null }
     }))
     const offered = await render()
     const block = offered.get('[data-tour="simulator-ai-summary"]')

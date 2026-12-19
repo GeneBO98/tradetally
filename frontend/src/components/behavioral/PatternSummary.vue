@@ -12,10 +12,6 @@
         {{ writing ? 'Writing…' : failed ? 'Try again' : 'Summarize with AI' }}
       </button>
     </div>
-    <div v-if="items && overall" class="mt-3 text-sm" data-summary-overall>
-      <p class="text-gray-900 dark:text-white">{{ overall.text }}</p>
-      <p v-if="overall.caution" class="text-data-secondary mt-1">{{ overall.caution }}</p>
-    </div>
     <ul v-if="items" class="mt-3 space-y-3" data-summary-items>
       <li v-for="item in items" :key="item.key" class="border-t border-gray-100 pt-3 text-sm dark:border-gray-700">
         <p class="font-medium text-gray-900 dark:text-white">{{ item.title }}</p>
@@ -37,7 +33,7 @@ import { useAnalytics } from '@/composables/useAnalytics'
 // which patterns qualify and checks what the model wrote; this block only
 // offers the summary, shows it and says what it cost.
 const props = defineProps({
-  // pattern_summary from the simulator response: { key, findings, available, reason, cost, items, overall }
+  // pattern_summary from the simulator response: { key, findings, available, reason, cost, items }
   summary: { type: Object, default: null },
   // The date and account filters the simulator was loaded with.
   filters: { type: Object, default: () => ({}) }
@@ -45,8 +41,6 @@ const props = defineProps({
 const { track } = useAnalytics()
 
 const items = ref(null)
-// A short paragraph tying the patterns together, when there are at least two.
-const overall = ref(null)
 const writing = ref(false)
 const failed = ref(false)
 // Set when asking again cannot help: out of credits, or nothing to summarize.
@@ -55,7 +49,6 @@ const notice = ref('')
 
 watch(() => props.summary, summary => {
   items.value = summary?.items?.length ? summary.items : null
-  overall.value = summary?.overall || null
   failed.value = false
   blocked.value = false
   notice.value = summary?.reason === 'credits' && !items.value
@@ -99,7 +92,6 @@ async function write() {
     // The filters changed while AI was writing: this summary describes other trades.
     if (props.summary?.key !== asked) return
     items.value = result?.items?.length ? result.items : null
-    overall.value = result?.overall || null
     track('simulator_ai_summary_written', { patterns: result?.items?.length || 0, cached: Boolean(result?.cached) })
   } catch (error) {
     if (props.summary?.key !== asked) return

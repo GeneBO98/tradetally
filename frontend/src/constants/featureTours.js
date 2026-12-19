@@ -213,7 +213,15 @@ export const FEATURE_TOURS = [
         title: 'Analyze screenshots with your chosen AI provider',
         body: 'Attach screenshots to a trade and choose Analyze Trade. Vision-capable Ollama, LM Studio, Local and Custom providers now support screenshot analysis alongside Gemini, OpenAI and Claude. Choose a model that accepts image input.',
         fallbackBody: 'Open a trade, attach screenshots and choose Analyze Trade. Vision-capable Ollama, LM Studio, Local and Custom providers now support images. Configure your provider in Settings under AI & Integrations.'
-      },
+      }
+    ]
+  },
+  {
+    id: '2026-12-simulator-ai-summary',
+    releasedAt: '2026-12-19',
+    title: 'Pattern checks and an AI summary',
+    summary: 'The What-If Simulator now checks each pattern against chance before stating it, and AI can explain the ones that pass.',
+    steps: [
       {
         id: 'simulator-ai-summary',
         route: { name: 'behavioral-analytics', query: { tab: 'simulator' } },
