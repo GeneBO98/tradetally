@@ -687,13 +687,16 @@ function findBestPlan(baseline, actual) {
   };
 }
 
+// Every threshold the simulator offers. The comparison table runs each one so a
+// row's threshold picker can show real numbers without another request.
 const exitModels = [
-  { strategy: 'fixed_target', param: 1.5, label: 'Fixed Target (1.5R)' },
-  { strategy: 'fixed_target', param: 2, label: 'Fixed Target (2R)' },
-  { strategy: 'breakeven_stop', param: 1, label: 'Breakeven Stop (+1R → breakeven)' },
-  { strategy: 'partial_scale', param: 1.5, label: 'Partial Scale-Out (50% at 1.5R)' },
-  { strategy: 'trailing_stop', param: 35, label: 'Trailing Floor (35% max giveback)' }
-];
+  { strategy: 'fixed_target', values: [1, 1.5, 2, 2.5, 3, 4], label: n => `Fixed Target (${n}R)` },
+  { strategy: 'breakeven_stop', values: [0.5, 1, 1.5, 2], label: n => `Breakeven Stop (+${n}R → breakeven)` },
+  { strategy: 'partial_scale', values: [1, 1.5, 2, 3], label: n => `Partial Scale-Out (50% at ${n}R)` },
+  { strategy: 'trailing_stop', values: [25, 35, 50], label: n => `Trailing Floor (${n}% max giveback)` }
+].flatMap(({ strategy, values, label }) => values.map(param => ({
+  strategy, param, label: label(param), default: param === exitLimits[strategy].initial
+})));
 
 function simulateTrades(trades, options = {}) {
   const baseline = prepare(trades, options.timezone);
@@ -733,9 +736,10 @@ function simulateTrades(trades, options = {}) {
   const stopped = replay(baseline, {}, standaloneCap.capFor, false, rules.include_mae_stopouts);
   const stopSweep = buildStopSweep(baseline, actual.net, rules.include_mae_stopouts, mode);
   const exitAnalysis = { mfe_covered_trades: baseline.mfeCoveredTrades, total_trades: trades.length };
-  const compareExits = baseline.mfeCoveredTrades >= 5 && (median > 0 || (mode === 'percent' && setting > 0));
+  const exitsApply = baseline.mfeCoveredTrades > 0 && (median > 0 || (mode === 'percent' && setting > 0));
+  const compareExits = exitsApply && baseline.mfeCoveredTrades >= 5;
 
-  const guardrailsNet = compareExits && rules.exit_param
+  const guardrailsNet = exitsApply && rules.exit_param
     ? replay(baseline, { ...rules, exit_strategy: 'none', exit_param: null }, activeCap.capFor, false, rules.include_mae_stopouts).net
     : simulated.net;
 
@@ -747,7 +751,7 @@ function simulateTrades(trades, options = {}) {
       ...exitAnalysis,
       available: compareExits,
       unit_r_amount: mode === 'percent' ? null : activeCap.amount ?? round(median),
-      models: compareExits ? exitModels.map(model => {
+      models: exitsApply ? exitModels.map(model => {
         const { strategy, param } = model;
         const modelRules = { ...rules, exit_strategy: strategy, exit_param: param };
         const result = replay(baseline, modelRules, activeCap.capFor, false, rules.include_mae_stopouts);

@@ -209,33 +209,16 @@
             </span>
             <ChevronDownIcon class="h-5 w-5 shrink-0 group-open:rotate-180" aria-hidden="true" />
           </summary>
-          <div class="my-3 flex flex-wrap gap-2">
-            <select
-              class="input input-sm min-w-0 flex-1 basis-56 disabled:opacity-50" aria-label="Profit-taking exit strategy"
-              :value="exitChoice.strategy" :disabled="!exitComparison.mfe_covered_trades"
-              @change="changeExit($event.target.value)"
-            >
-              <option v-for="(model, key) in exitOptions" :key="key" :value="key">{{ model.label }}</option>
-            </select>
-            <select
-              v-if="exitActive" class="input input-sm !w-auto disabled:opacity-50" aria-label="Exit parameter"
-              :value="exitChoice.param" :disabled="!exitComparison.mfe_covered_trades"
-              @change="changeExit(exitChoice.strategy, Number($event.target.value))"
-            >
-              <option v-for="n in exitModel.values" :key="n" :value="n">{{ n }}{{ exitChoice.strategy === 'trailing_stop' ? '%' : 'R' }}</option>
-            </select>
-          </div>
-          <p v-if="exitComparison.mfe_covered_trades" class="text-data-secondary">
-            {{ riskBasis }} {{ exitModel.describe(exitChoice.param) }}
-            <template v-if="exitActive && !refreshing && !error">
-              <span :class="gain">{{ signed(summary.exit_gains_added) }} locked in</span>
-              <span v-if="summary.exit_upside_capped > 0" :class="loss"> {{ signed(-summary.exit_upside_capped) }} upside given up</span>
-            </template>
-          </p>
-          <template v-if="hasExitChanges">
+          <template v-if="exitComparison.mfe_covered_trades">
+            <p class="text-data-secondary mt-3">{{ riskBasis }} {{ exitModel.describe(exitChoice.param) }}</p>
+            <p v-if="exitActive && !exitRows.length" class="mt-2">
+              <button type="button" class="btn-link min-h-11 md:min-h-8" @click="changeExit('none')">Use recorded exits</button>
+            </p>
+          </template>
+          <template v-if="exitRows.length">
             <p class="text-data-secondary my-2">
-              {{ exitComparison.mfe_covered_trades }}/{{ exitComparison.total_trades }} trades have peak profit data.
-              Exit impact measures the change on top of your rules. Stops take priority.
+              {{ exitComparison.mfe_covered_trades }}/{{ exitComparison.total_trades }} trades have peak profit data<template v-if="!exitComparison.available">, too few for a reliable comparison</template>.
+              Pick a threshold to preview it, then apply it. Exit impact is the change on top of your rules. Stops take priority.
             </p>
             <div class="overflow-x-auto">
               <table class="w-full text-right text-sm" aria-labelledby="exit-comparison-heading">
@@ -251,26 +234,52 @@
                 </thead>
                 <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
                   <tr class="grid grid-cols-[1fr_auto_auto] items-center py-1 md:table-row"
-                    v-for="model in exitComparison.models" :key="model.label"
-                    :class="{ 'bg-primary-50 dark:bg-primary-900/20': isActiveExit(model) }"
+                    :class="{ 'bg-primary-50 dark:bg-primary-900/20': !exitActive }"
                   >
-                    <th scope="row" class="table-th min-w-0 break-words py-2 text-left md:px-3">{{ model.label }}<span v-if="model.path_caveat">*</span></th>
-                    <td class="order-last col-span-3 text-left text-xs md:px-3 md:py-2 md:text-right md:text-sm"><span class="md:hidden">Trades changed </span>{{ model.trades_modified }}</td>
-                    <td class="order-last col-span-3 text-left text-xs md:px-3 md:py-2 md:text-right md:text-sm" :class="tone(model.gains_added)"><span class="md:hidden">Locked in </span>{{ signed(model.gains_added) }}</td>
-                    <td class="order-last col-span-3 text-left text-xs md:px-3 md:py-2 md:text-right md:text-sm" :class="tone(-model.upside_capped)"><span class="md:hidden">Given up </span>{{ signed(-model.upside_capped) }}</td>
-                    <td class="px-3 py-2 font-semibold" :class="tone(model.exit_delta_pnl)">{{ signed(model.exit_delta_pnl) }}</td>
+                    <th scope="row" class="table-th min-w-0 break-words py-2 text-left md:px-3">Your recorded exits</th>
+                    <td class="hidden md:table-cell md:px-3 md:py-2"></td>
+                    <td class="hidden md:table-cell md:px-3 md:py-2"></td>
+                    <td class="hidden md:table-cell md:px-3 md:py-2"></td>
+                    <td class="px-3 py-2 font-semibold">{{ signed(0) }}</td>
                     <td class="pl-1 md:px-3 md:py-1">
                       <button
-                        type="button" class="btn-link min-h-11 md:min-h-8" :disabled="isActiveExit(model)"
-                        :aria-label="(isActiveExit(model) ? 'Active ' : 'Apply ') + model.label"
-                        @click="changeExit(model.strategy, model.param)"
-                      >{{ isActiveExit(model) ? 'Active' : 'Apply' }}</button>
+                        type="button" class="btn-link min-h-11 md:min-h-8" :disabled="!exitActive"
+                        :aria-label="exitActive ? 'Apply your recorded exits' : 'Active: your recorded exits'"
+                        @click="changeExit('none')"
+                      >{{ exitActive ? 'Apply' : 'Active' }}</button>
+                    </td>
+                  </tr>
+                  <tr class="grid grid-cols-[1fr_auto_auto] items-center py-1 md:table-row"
+                    v-for="row in exitRows" :key="row.strategy"
+                    :class="{ 'bg-primary-50 dark:bg-primary-900/20': row.active }"
+                  >
+                    <th scope="row" class="table-th min-w-0 py-2 text-left md:px-3">
+                      <span class="flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <span class="break-words">{{ exitOptions[row.strategy].label }}<span v-if="row.model.path_caveat">*</span></span>
+                        <select
+                          class="input input-sm !w-auto py-0.5 normal-case" :aria-label="`${exitOptions[row.strategy].label} threshold`"
+                          :value="row.model.param" @change="pickThreshold(row.strategy, Number($event.target.value))"
+                        >
+                          <option v-for="option in row.options" :key="option.param" :value="option.param">{{ thresholdLabel(row.strategy, option.param) }}</option>
+                        </select>
+                      </span>
+                    </th>
+                    <td class="order-last col-span-3 text-left text-xs md:px-3 md:py-2 md:text-right md:text-sm"><span class="md:hidden">Trades changed </span>{{ row.model.trades_modified }}</td>
+                    <td class="order-last col-span-3 text-left text-xs md:px-3 md:py-2 md:text-right md:text-sm" :class="tone(row.model.gains_added)"><span class="md:hidden">Locked in </span>{{ signed(row.model.gains_added) }}</td>
+                    <td class="order-last col-span-3 text-left text-xs md:px-3 md:py-2 md:text-right md:text-sm" :class="tone(-row.model.upside_capped)"><span class="md:hidden">Given up </span>{{ signed(-row.model.upside_capped) }}</td>
+                    <td class="px-3 py-2 font-semibold" :class="tone(row.model.exit_delta_pnl)">{{ signed(row.model.exit_delta_pnl) }}</td>
+                    <td class="pl-1 md:px-3 md:py-1">
+                      <button
+                        type="button" class="btn-link min-h-11 md:min-h-8" :disabled="row.active"
+                        :aria-label="(row.active ? 'Active: ' : 'Apply ') + row.model.label"
+                        @click="changeExit(row.strategy, row.model.param)"
+                      >{{ row.active ? 'Active' : 'Apply' }}</button>
                     </td>
                   </tr>
                 </tbody>
               </table>
             </div>
-            <p class="text-xs text-gray-600 dark:text-gray-400">
+            <p v-if="exitRows.some(row => row.model.path_caveat)" class="text-xs text-gray-600 dark:text-gray-400">
               *Best case. Peak profit data can’t show the order of price moves.
             </p>
           </template>
@@ -550,36 +559,47 @@ const includeMaeStopouts = ref(true)
 const presets = { recommended: 'Loss limits', fomo: 'Skip one-offs', reset: 'All off' }
 const exitOptions = {
   none: {
-    label: 'Actual Exits (Off)', initial: null,
+    label: 'Your recorded exits',
     describe: () => 'Targets use the highest open profit recorded for each trade.'
   },
   fixed_target: {
-    label: 'Fixed Target (R-Multiple)', initial: 2, values: [1, 1.5, 2, 2.5, 3, 4],
+    label: 'Fixed target',
     describe: n => `Sell the full position at +${n}R if reached. This also caps larger winners at the target.`
   },
   breakeven_stop: {
-    label: 'Breakeven Stop', initial: 1, values: [0.5, 1, 1.5, 2],
+    label: 'Breakeven stop',
     describe: n => `Move the stop to breakeven after +${n}R. Winners that returned to breakeven stay unchanged.`
   },
   partial_scale: {
-    label: 'Partial Scale-Out (50%)', initial: 1.5, values: [1, 1.5, 2, 3],
+    label: 'Partial scale-out (50%)',
     describe: n => `Exit half at +${n}R if reached and hold the remaining half to your actual exit.`
   },
   trailing_stop: {
-    label: 'Trailing Profit Floor', initial: 35, values: [25, 35, 50],
+    label: 'Trailing profit floor',
     describe: n => `After +1R, limit giveback to ${n}% of peak profit, keeping at least ${100 - n}%.`
   }
 }
+const thresholdLabel = (strategy, n) => strategy === 'trailing_stop' ? `${n}% giveback`
+  : strategy === 'breakeven_stop' ? `after +${n}R` : `at ${n}R`
 const exitChoice = ref({ strategy: 'none', param: null })
 const exitActive = computed(() => exitChoice.value.strategy !== 'none')
 const isUpperBound = computed(() => ['breakeven_stop', 'trailing_stop'].includes(exitChoice.value.strategy))
 const exitModel = computed(() => exitOptions[exitChoice.value.strategy])
 const isActiveExit = ({ strategy, param }) => strategy === exitChoice.value.strategy && param === exitChoice.value.param
 
-function changeExit(strategy, param = exitOptions[strategy].initial) {
+// Threshold each strategy row shows while it is not the active exit.
+const rowThresholds = reactive({})
+
+function changeExit(strategy, param = null) {
   if (isActiveExit({ strategy, param })) return
+  if (strategy !== 'none') rowThresholds[strategy] = param
   exitChoice.value = { strategy, param }
   track('discipline_simulator_exit_changed', { strategy, param })
+}
+
+function pickThreshold(strategy, param) {
+  if (exitChoice.value.strategy === strategy) changeExit(strategy, param)
+  else rowThresholds[strategy] = param
 }
 
 function setPreset(name) {
@@ -871,10 +891,24 @@ const stopFinding = computed(() => {
   const qualifier = stopSweep.value.mae_adjusted ? 'Best stop alone' : 'Best case for a stop alone'
   return `${qualifier} · ${capLabel(best)} · ${signed(best.delta_pnl)}`
 })
-const hasExitChanges = computed(() => exitComparison.value?.available && exitComparison.value.models.some(model => model.trades_modified))
+// One row per strategy; its threshold picker chooses which precomputed run the row shows.
+const exitRows = computed(() => {
+  const models = exitComparison.value?.models ?? []
+  return Object.keys(exitOptions).flatMap(strategy => {
+    const options = models.filter(model => model.strategy === strategy)
+    if (!options.length) return []
+    const active = exitChoice.value.strategy === strategy
+    const wanted = active ? exitChoice.value.param : rowThresholds[strategy]
+    const model = options.find(option => option.param === wanted) ?? options.find(option => option.default) ?? options[0]
+    return [{ strategy, options, model, active }]
+  })
+})
+const hasExitChanges = computed(() => exitComparison.value?.models?.some(model => model.trades_modified))
 const exitFinding = computed(() => {
   if (!exitComparison.value.mfe_covered_trades) return 'No recorded peak profits for stocks or futures.'
-  if (exitActive.value) return `${exitModel.value.label} · ${exitChoice.value.param}${exitChoice.value.strategy === 'trailing_stop' ? '%' : 'R'}`
+  if (exitActive.value) {
+    return `${exitModel.value.label} ${thresholdLabel(exitChoice.value.strategy, exitChoice.value.param)}`
+  }
   return hasExitChanges.value ? 'Using recorded exits' : 'None of the tested exits changed a trade.'
 })
 
