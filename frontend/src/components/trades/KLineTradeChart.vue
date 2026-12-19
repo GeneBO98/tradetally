@@ -4,85 +4,90 @@
     class="overflow-hidden rounded-lg border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-900"
     :class="fullscreenFallback ? 'fixed inset-0 z-50 flex flex-col rounded-none border-0' : (isFullscreen ? 'flex flex-col rounded-none border-0' : '')"
   >
-    <div class="flex items-center gap-1 overflow-x-auto border-b border-gray-200 bg-gray-50 px-2 py-2 dark:border-gray-700 dark:bg-gray-800/80">
-      <div class="flex items-center gap-1" role="toolbar" aria-label="Chart drawing tools">
+    <div class="flex items-center border-b border-gray-200 bg-gray-50 dark:border-gray-700 dark:bg-gray-800/80">
+      <div class="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto px-2 py-2">
+        <div class="flex items-center gap-1" role="toolbar" aria-label="Chart drawing tools">
+          <button
+            v-for="tool in drawingTools"
+            :key="tool.id"
+            type="button"
+            class="chart-tool-button"
+            :class="activeTool === tool.id ? 'chart-tool-button-active' : ''"
+            :aria-pressed="activeTool === tool.id"
+            :disabled="drawingToolDisabled(tool)"
+            :title="drawingToolTitle(tool)"
+            @click="startDrawing(tool)"
+          >
+            <component :is="tool.icon" class="h-4 w-4" />
+            <span>{{ tool.label }}</span>
+          </button>
+        </div>
+
+        <div class="mx-1 h-6 w-px flex-none bg-gray-300 dark:bg-gray-600"></div>
+
         <button
-          v-for="tool in drawingTools"
-          :key="tool.id"
           type="button"
           class="chart-tool-button"
-          :class="activeTool === tool.id ? 'chart-tool-button-active' : ''"
-          :aria-pressed="activeTool === tool.id"
-          :disabled="drawingToolDisabled(tool)"
-          :title="drawingToolTitle(tool)"
-          @click="startDrawing(tool)"
+          :class="maEnabled ? 'chart-tool-button-active' : ''"
+          :aria-pressed="maEnabled"
+          title="Toggle 20 and 50 period moving averages"
+          @click="toggleMovingAverages"
         >
-          <component :is="tool.icon" class="h-4 w-4" />
-          <span>{{ tool.label }}</span>
+          <PresentationChartLineIcon class="h-4 w-4" />
+          <span>MA</span>
+        </button>
+        <button
+          type="button"
+          class="chart-tool-button"
+          :class="levelsEnabled ? 'chart-tool-button-active' : ''"
+          :aria-pressed="levelsEnabled"
+          title="Toggle entry, exit, stop and target labels"
+          @click="toggleLevels"
+        >
+          <TagIcon class="h-4 w-4" />
+          <span>Levels</span>
+        </button>
+        <button
+          type="button"
+          class="chart-tool-button"
+          :class="volumeEnabled ? 'chart-tool-button-active' : ''"
+          :aria-pressed="volumeEnabled"
+          title="Toggle volume pane"
+          @click="toggleVolume"
+        >
+          <ChartBarIcon class="h-4 w-4" />
+          <span>Volume</span>
+        </button>
+
+        <div class="mx-1 h-6 w-px flex-none bg-gray-300 dark:bg-gray-600"></div>
+
+        <button type="button" class="chart-tool-button" title="Remove the most recent drawing" @click="undoDrawing">
+          <ArrowUturnLeftIcon class="h-4 w-4" />
+          <span>Undo</span>
+        </button>
+        <button type="button" class="chart-tool-button" title="Remove all drawings from this trade" @click="clearDrawings">
+          <TrashIcon class="h-4 w-4" />
+          <span>Clear</span>
+        </button>
+        <button type="button" class="chart-tool-button" title="Fit the available chart history" @click="resetView">
+          <ViewfinderCircleIcon class="h-4 w-4" />
+          <span>Fit</span>
         </button>
       </div>
-
-      <div class="mx-1 h-6 w-px flex-none bg-gray-300 dark:bg-gray-600"></div>
-
-      <button
-        type="button"
-        class="chart-tool-button"
-        :class="maEnabled ? 'chart-tool-button-active' : ''"
-        :aria-pressed="maEnabled"
-        title="Toggle 20 and 50 period moving averages"
-        @click="toggleMovingAverages"
-      >
-        <PresentationChartLineIcon class="h-4 w-4" />
-        <span>MA</span>
-      </button>
-      <button
-        type="button"
-        class="chart-tool-button"
-        :class="levelsEnabled ? 'chart-tool-button-active' : ''"
-        :aria-pressed="levelsEnabled"
-        title="Toggle entry, exit, stop and target labels"
-        @click="toggleLevels"
-      >
-        <TagIcon class="h-4 w-4" />
-        <span>Levels</span>
-      </button>
-      <button
-        type="button"
-        class="chart-tool-button"
-        :class="volumeEnabled ? 'chart-tool-button-active' : ''"
-        :aria-pressed="volumeEnabled"
-        title="Toggle volume pane"
-        @click="toggleVolume"
-      >
-        <ChartBarIcon class="h-4 w-4" />
-        <span>Volume</span>
-      </button>
-
-      <div class="mx-1 h-6 w-px flex-none bg-gray-300 dark:bg-gray-600"></div>
-
-      <button type="button" class="chart-tool-button" title="Remove the most recent drawing" @click="undoDrawing">
-        <ArrowUturnLeftIcon class="h-4 w-4" />
-        <span>Undo</span>
-      </button>
-      <button type="button" class="chart-tool-button" title="Remove all drawings from this trade" @click="clearDrawings">
-        <TrashIcon class="h-4 w-4" />
-        <span>Clear</span>
-      </button>
-      <button type="button" class="chart-tool-button" title="Fit the available chart history" @click="resetView">
-        <ViewfinderCircleIcon class="h-4 w-4" />
-        <span>Fit</span>
-      </button>
-      <button
-        type="button"
-        class="chart-tool-button"
-        :class="isFullscreen ? 'chart-tool-button-active' : ''"
-        :aria-pressed="isFullscreen"
-        :title="isFullscreen ? 'Exit full screen' : 'Full screen'"
-        @click="toggleFullscreen"
-      >
-        <component :is="isFullscreen ? ArrowsPointingInIcon : ArrowsPointingOutIcon" class="h-4 w-4" />
-        <span>{{ isFullscreen ? 'Exit' : 'Full screen' }}</span>
-      </button>
+      <!-- Kept outside the scrolling tools so it stays visible on narrow screens. -->
+      <div class="flex-none border-l border-gray-200 px-2 py-2 dark:border-gray-700">
+        <button
+          type="button"
+          class="chart-tool-button"
+          :class="isFullscreen ? 'chart-tool-button-active' : ''"
+          :aria-pressed="isFullscreen"
+          :title="isFullscreen ? 'Exit full screen' : 'Full screen'"
+          @click="toggleFullscreen"
+        >
+          <component :is="isFullscreen ? ArrowsPointingInIcon : ArrowsPointingOutIcon" class="h-4 w-4" />
+          <span class="hidden sm:inline">{{ isFullscreen ? 'Exit' : 'Full screen' }}</span>
+        </button>
+      </div>
     </div>
 
     <div
