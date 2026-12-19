@@ -9,8 +9,8 @@ const { CAUTION } = require('../../src/services/insightEvidence');
 const insights = () => [
   { type: 'edge', key: 'edge:best:symbol:msft', headline: 'MSFT stands out in your results', evidence: 'weak',
     body: `67% win rate across 12 trades on this symbol in the last 30 days, +$480 net, above your other trades. Compare these trades with the rest to see what sets them apart. ${CAUTION}` },
-  { type: 'discipline', key: 'discipline:stops', headline: 'Stops recorded on only 40% of trades',
-    body: '50 closed trades in 180 days and 60% had no stop on record. Log a stop on every entry so R and MAE can tell you what is working.' },
+  { type: 'edge', key: 'edge:leak:symbol:tsla', headline: 'TSLA trails your other trades', evidence: 'strong',
+    body: '35 trades on TSLA averaged -$22 against +$9 on your other trades in the last 180 days. Review what those entries had in common.' },
   { type: 'system', key: 'system:empty', headline: 'Nothing to show', body: 'Untouched.' }
 ];
 const reply = items => JSON.stringify(items);
@@ -31,7 +31,7 @@ describe('analyticsController.enrichInsightsWithAI', () => {
   it('keeps a rewrite that sticks to the facts and re-adds the caution in code', async () => {
     aiService.generateResponse.mockResolvedValue(reply([
       { n: 1, body: 'MSFT won 67% of 12 trades in the last 30 days for +$480. Review what those entries had in common with your playbook.' },
-      { n: 2, body: '60% of your 50 recent trades had no stop logged. Add one on the next entries so R can be measured.' }
+      { n: 2, body: 'Your 35 TSLA trades averaged -$22, against +$9 on the rest. Check those entries against your playbook.' }
     ]));
     const out = await analyticsController.enrichInsightsWithAI('u1', insights());
     expect(out[0]).toMatchObject({ ai_enhanced: true, body: `MSFT won 67% of 12 trades in the last 30 days for +$480. Review what those entries had in common with your playbook. ${CAUTION}` });

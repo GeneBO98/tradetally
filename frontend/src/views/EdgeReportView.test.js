@@ -7,6 +7,11 @@ vi.mock('@/services/api', () => ({ default: { get, post: vi.fn() } }))
 vi.mock('@/composables/useNotification', () => ({
   useNotification: () => ({ showSuccess: vi.fn(), showError: vi.fn() })
 }))
+// The hosted build adds a Pro tour to this view; these keep the test shared.
+vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ user: { tier: 'pro' }, proOnboardingStep: null }) }))
+vi.mock('@/composables/useProAccess', () => ({
+  useProAccess: () => ({ isProUser: true, isTierResolved: true, showProLock: false })
+}))
 
 const report = edge => ({
   id: 'r1', week_start: '2026-12-07', week_end: '2026-12-13',
