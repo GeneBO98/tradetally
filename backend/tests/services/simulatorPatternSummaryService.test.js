@@ -1,6 +1,7 @@
 jest.mock('../../src/services/aiSessionService', () => ({
   getAISettings: jest.fn(),
   creditCost: jest.fn(),
+  buildClassifierSettings: jest.fn(),
   checkCredits: jest.fn(),
   chargeCredits: jest.fn()
 }));
@@ -107,6 +108,7 @@ describe('SimulatorPatternSummaryService', () => {
     jest.clearAllMocks();
     AISessionService.getAISettings.mockResolvedValue({ provider: 'gemini', ai_analysis_instructions: '' });
     AISessionService.creditCost.mockReturnValue(2);
+    AISessionService.buildClassifierSettings.mockImplementation(settings => ({ ...settings, modelName: 'cheap-model' }));
     AISessionService.checkCredits.mockResolvedValue({ allowed: true, remaining: 100 });
     AISessionService.chargeCredits.mockResolvedValue({ remaining: 98 });
     AnalyticsCache.get.mockResolvedValue(null);
@@ -119,7 +121,9 @@ describe('SimulatorPatternSummaryService', () => {
       expect(result).toMatchObject({ key: findingsKey([STRONG, WEAK]), cached: false, credits_used: 2, credits_remaining: 98 });
       expect(result.items).toHaveLength(2);
       expect(AISessionService.creditCost).toHaveBeenCalledWith('SIMULATOR_SUMMARY', expect.any(Object));
-      const [prompt, , options] = AIProvider.generateResponse.mock.calls[0];
+      const [prompt, settings, options] = AIProvider.generateResponse.mock.calls[0];
+      // The cheaper classifier model when one is configured, as for CSV column matching.
+      expect(settings.modelName).toBe('cheap-model');
       expect(prompt).toContain(STRONG.statement);
       expect(options.system).toBe(SYSTEM);
       expect(AISessionService.chargeCredits).toHaveBeenCalledWith('u1', 2, { allowed: true, remaining: 100 });

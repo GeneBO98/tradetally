@@ -180,7 +180,10 @@ class SimulatorPatternSummaryService {
     const AIProvider = require('../utils/aiProvider');
     let response;
     try {
-      response = await AIProvider.generateResponse(buildPrompt(findings, aiSettings.ai_analysis_instructions), aiSettings, {
+      // A short, fixed-format job like CSV column matching: use the cheaper
+      // classifier model when one is configured, so a flat price covers it.
+      const settings = AISessionService.buildClassifierSettings(aiSettings);
+      response = await AIProvider.generateResponse(buildPrompt(findings, aiSettings.ai_analysis_instructions), settings, {
         system: SYSTEM, maxTokens: 300 * findings.length + 300, temperature: 0.2
       });
     } catch (error) {
