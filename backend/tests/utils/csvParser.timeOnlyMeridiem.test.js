@@ -26,8 +26,8 @@ describe('time-only cells with AM/PM', () => {
     expect(parseTimeOnly('0:15 AM')).toBeNull();
   });
 
-  test('generic import skips an invalid 12-hour clock even when a date is present', async () => {
-    const csv = 'Symbol,Date,Time,Side,Quantity,Price\nAAPL,2024-03-15,13:30 PM,Buy,10,170.00';
+  test.each(['13:30 PM', "'13:30 PM'"])('generic import skips invalid time %s even with a date', async (time) => {
+    const csv = 'Symbol,Date,Time,Side,Quantity,Price\nAAPL,2024-03-15,' + time + ',Buy,10,170.00';
     const result = await parseCSV(Buffer.from(csv), 'generic', {});
     expect(result.trades).toHaveLength(0);
     expect(result.diagnostics.invalidRows).toBe(1);

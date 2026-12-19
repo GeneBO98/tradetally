@@ -129,7 +129,7 @@ const brokerParsers = {
         tradeDate = tradeDate || resolvedTradeDate;
         entryTime = `${resolvedTradeDate}T${timeOnlyEntry}`;
       }
-    } else if (/^\s*\d{1,2}:\d{2}.*[AP]\.?M\b/i.test(entryTimeField.value)) {
+    } else if (/^\s*[\x27\x22\u2018\u2019\u201C\u201D]?\s*\d{1,2}:\d{2}.*[AP]\.?M\b/i.test(entryTimeField.value)) {
       // An invalid 12-hour clock must not silently become a date-only fill.
       entryTime = null;
     }
