@@ -1,5 +1,6 @@
 const pagination = require('../utils/pagination');
 const { realTradeSql } = require('../utils/sampleDataSql');
+const { normalizeTimezone } = require('../utils/timezone');
 const User = require('../models/User');
 const Trade = require('../models/Trade');
 const TierService = require('../services/tierService');
@@ -272,7 +273,13 @@ const userController = {
       
       const updates = {};
       if (fullName !== undefined) updates.full_name = fullName;
-      if (timezone !== undefined) updates.timezone = timezone;
+      if (timezone !== undefined) {
+        const normalizedTimezone = normalizeTimezone(timezone);
+        if (!normalizedTimezone) {
+          return res.status(400).json({ error: 'Unknown timezone' });
+        }
+        updates.timezone = normalizedTimezone;
+      }
 
       // Check if email change is requested
       if (email !== undefined && email !== req.user.email) {

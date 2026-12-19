@@ -56,18 +56,21 @@
             :key="`cell-${month.year}-${month.month}-${idx}`"
             class="aspect-square"
           >
+            <!-- Today is marked with an inset ring so it stays inside its cell,
+                 including in the last column. -->
             <button
               v-if="cell.date"
               type="button"
-              class="w-full h-full rounded-sm border border-transparent transition-all hover:scale-110 hover:border-primary-400 hover:z-10 relative group"
+              class="w-full h-full rounded-sm border border-transparent transition-all hover:scale-110 hover:border-primary-400 hover:z-10 relative flex items-center justify-center text-xs leading-none tabular-nums"
+              :class="[cell.textClass, { 'ring-2 ring-inset ring-primary-500 font-semibold': cell.isToday }]"
               :style="{ backgroundColor: cell.color }"
               :title="cell.tooltip"
+              :aria-label="cell.tooltip"
+              :aria-current="cell.isToday ? 'date' : undefined"
+              :data-today="cell.isToday ? 'true' : undefined"
               @click="onCellClick(cell)"
             >
-              <span
-                v-if="cell.isToday"
-                class="absolute -top-0.5 -right-0.5 w-1.5 h-1.5 rounded-full bg-primary-500"
-              />
+              {{ cell.day }}
             </button>
             <div v-else class="w-full h-full" aria-hidden="true" />
           </div>
@@ -213,6 +216,9 @@ const months = computed(() => {
 
       cells.push({
         date: dateStr,
+        day,
+        // Day numbers stay readable on solid win/loss fills and on empty days.
+        textClass: entry && pnl !== 0 ? 'text-white' : entry ? 'text-gray-700' : 'text-gray-500 dark:text-gray-400',
         pnl,
         count,
         color,

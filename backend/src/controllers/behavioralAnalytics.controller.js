@@ -228,10 +228,12 @@ const behavioralAnalyticsController = {
         return res.status(400).json({ error: 'Invalid strategy entry criteria' });
       }
       const { lockoutLosses, stopCapMode, stopCapPercent, stopCapMultiplier, includeMaeStopouts, excludeOneOffTickers, maxTradesPerDay,
-        skipSameSymbolAfterLoss, lockInBigWinMultiplier, exitStrategy, exitParam } = req.query;
+        skipSameSymbolAfterLoss, lockInBigWinMultiplier, exitStrategy, exitParam,
+        entryCutoffMinute, skipTag, skipBrokenPlaybook, skipWorstSymbol, skipWorstHour } = req.query;
       const data = await DisciplineSimulatorService.getDisciplineSimulator(req.user.id, parseDateFilter(req.query), {
         lockoutLosses, stopCapMode, stopCapPercent, stopCapMultiplier, includeMaeStopouts, excludeOneOffTickers, maxTradesPerDay,
         skipSameSymbolAfterLoss, lockInBigWinMultiplier, exitStrategy, exitParam,
+        entryCutoffMinute, skipTag, skipBrokenPlaybook, skipWorstSymbol, skipWorstHour,
         entry_side, entry_start, entry_end, stop_loss_percent, take_profit_percent, signals, candle_replay: candle_replay || undefined
       });
       const body = await inDisplayCurrency(req, { success: true, data });

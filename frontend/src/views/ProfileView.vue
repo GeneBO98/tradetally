@@ -1738,10 +1738,26 @@ const timezoneGroups = computed(() => {
         }
         groups[tz.group].push(tz);
     }
-    return Object.keys(groups).map((name) => ({
+    const result = Object.keys(groups).map((name) => ({
         name,
         options: groups[name],
     }));
+    // Signup stores the browser's zone, which may not be in the curated list
+    // (e.g. Europe/Madrid). Keep it selectable instead of showing a blank.
+    const current = profileForm.value.timezone;
+    if (current && !TIMEZONE_OPTIONS.some((tz) => tz.value === current)) {
+        result.unshift({
+            name: "Your timezone",
+            options: [
+                {
+                    value: current,
+                    label: current.replace(/_/g, " "),
+                    group: "Your timezone",
+                },
+            ],
+        });
+    }
+    return result;
 });
 
 // Shape timezone groups for BaseSelect (which expects `label`/`options`).

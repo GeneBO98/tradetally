@@ -69,7 +69,7 @@ describe('supportedFindings', () => {
     });
     const found = supportedFindings(data);
     expect(found.map(f => f.key)).toEqual(['time_of_day', 'later_trades']);
-    expect(found.map(f => f.next_step && f.next_step.slice(0, 26))).toEqual(['No rule on this page tests', 'Max Trades Per Day, a rule']);
+    expect(found.map(f => f.next_step && f.next_step.slice(0, 26))).toEqual(['Entry Cutoff, a rule on th', 'Max Trades Per Day, a rule']);
     expect(found[0]).toMatchObject({ strength: 'weak', statement: 'Entry window 13:30–16:00 totaled -$1,810.40 across 70 trades, below the rest of the day.' });
     expect(found[1].statement).toBe('Trades 6–10 of the day averaged -$31.00 each across 44 trades, below the trades entered earlier in the day.');
   });
@@ -119,7 +119,7 @@ describe('supportedFindings', () => {
     if (!fs.existsSync(page)) return;
     const source = fs.readFileSync(page, 'utf8');
     const names = ['Daily Loss Lockout', 'Skip Same Ticker After Loss', 'Max Trades Per Day', 'Stop After a Big Win',
-      'Max Loss Per Trade', 'Compare stop sizes', 'Profit-taking exits'];
+      'Max Loss Per Trade', 'Compare stop sizes', 'Profit-taking exits', 'Entry Cutoff', 'Skip Worst Hour'];
     for (const name of names) expect(source).toContain(name);
     // Every step either names something on the page or says there is no rule for it.
     for (const step of Object.values(NEXT_STEPS)) {

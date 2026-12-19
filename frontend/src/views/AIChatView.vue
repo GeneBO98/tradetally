@@ -7,11 +7,11 @@
           Ask about your performance, open positions, a stock you hold, or anything else in your journal. Each message uses your latest trades, positions, and journal entries.
         </p>
       </div>
-      <CreditBadge v-if="isProUser" />
+      <CreditBadge v-if="creditsLoaded" />
     </div>
 
     <ProUpgradePrompt
-      v-if="showProLock"
+      v-if="chatLocked"
       variant="card"
       description="Chat with AI about your trades, open positions, and the stocks you hold, using your whole journal as context, with TradeTally Pro."
     />
@@ -190,6 +190,11 @@
           </div>
           <p v-if="!hasCreditsForNext && !aiStore.credits.unlimited" class="mt-2 text-xs text-yellow-600 dark:text-yellow-400">
             Not enough AI credits for another message. Credits reset at the start of each month.
+            <router-link
+              v-if="showProLock"
+              :to="{ path: '/pricing', query: { feature: 'ai_chat', redirect: '/ai-chat' } }"
+              class="font-medium underline"
+            >Pro includes 1,000 credits a month.</router-link>
           </p>
         </div>
       </section>
@@ -213,10 +218,17 @@ const aiStore = useAIStore()
 const { selectedAccountLabel, isFiltered: hasAccountFilter } = useGlobalAccountFilter()
 const route = useRoute()
 const router = useRouter()
-const { isProUser, showProLock } = useProAccess()
+const { isTierResolved, showProLock } = useProAccess()
 const { showError, showSuccess, showDangerConfirmation } = useNotification()
 
 const initialLoading = ref(true)
+const creditsLoaded = ref(false)
+
+// Free accounts chat on their monthly AI credits. Only an account whose tier
+// gets no credits at all sees the Pro prompt instead of the chat.
+const chatLocked = computed(() =>
+  showProLock.value && creditsLoaded.value && aiStore.credits.tier_restricted === true
+)
 const draft = ref('')
 const messagesContainer = ref(null)
 const sessionFilter = ref('')
@@ -392,16 +404,21 @@ watch(() => aiStore.messages.length, scrollToBottom)
 
 let initialized = false
 
-// Pro access can resolve after mount while the user profile loads.
+// The user profile can resolve after mount.
 async function initialize() {
-  if (initialized || !isProUser.value) return
+  if (initialized || !isTierResolved.value) return
   initialized = true
 
   aiStore.reset()
   try {
     await aiStore.fetchCredits()
+    creditsLoaded.value = true
   } catch (error) {
     console.error('[AI-CHAT] Failed to load credits:', error)
+  }
+  if (chatLocked.value) {
+    initialLoading.value = false
+    return
   }
   await loadSessions()
 
@@ -410,7 +427,7 @@ async function initialize() {
   }
 }
 
-watch(isProUser, initialize)
+watch(isTierResolved, initialize)
 
 onMounted(initialize)
 

@@ -46,6 +46,7 @@
           <NotificationBell />
         </div>
         <BrokerReconnectBanner />
+        <TimezoneSwitchPrompt />
         <main class="flex-1">
           <router-view />
         </main>
@@ -183,6 +184,7 @@ import UpdateBanner from '@/components/common/UpdateBanner.vue'
 import EmailVerificationBanner from '@/components/common/EmailVerificationBanner.vue'
 import IOSAppBanner from '@/components/common/IOSAppBanner.vue'
 import BrokerReconnectBanner from '@/components/broker-sync/BrokerReconnectBanner.vue'
+import TimezoneSwitchPrompt from '@/components/common/TimezoneSwitchPrompt.vue'
 import CookieConsentBanner from '@/components/common/CookieConsentBanner.vue'
 import { useRegistrationMode } from '@/composables/useRegistrationMode'
 import { usePasskeyInvitation, PASSKEY_PROMPT_DISMISSED_KEY } from '@/composables/usePasskeyInvitation'

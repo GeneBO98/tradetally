@@ -89,3 +89,42 @@ it('stops tracking scroll and resize when the tour closes', async () => {
   expect(remove).toHaveBeenCalledWith('resize', expect.any(Function))
   remove.mockRestore()
 })
+
+it('labels the inner walkthrough by metric, distinct from the onboarding step', async () => {
+  const card = await start('beginner')
+  expect(card.text()).toContain('Metric 1 of 5')
+  expect(card.text()).not.toMatch(/Dashboard metrics|Step \d/)
+})
+
+it('keeps one line and one button row in the card while the walkthrough opens and closes', async () => {
+  wrapper = mount(FirstAnalyticsGuide, { attachTo: document.body, props: { summary: { totalTrades: 4 } } })
+  const inline = () => wrapper.findAll('[data-testid="first-analytics-guide"] > p, [data-testid="first-analytics-guide"] > div')
+    .filter(node => !node.attributes('data-testid')).map(node => node.element.tagName)
+  const before = inline()
+  await wrapper.findAll('button').find(b => b.text() === 'Intermediate').trigger('click')
+  await flushPromises()
+  const during = inline()
+  await wrapper.get('[data-testid="metric-tour-card"]').findAll('button').find(b => b.text() === 'Close').trigger('click')
+  await flushPromises()
+  expect(wrapper.text()).toContain('Metric walkthrough complete')
+  expect(inline()).toEqual(during)
+  expect(during).toEqual(before)
+})
+
+it('reuses a saved experience answer instead of asking again, without opening by itself', async () => {
+  localStorage.setItem('tt_tour_experience_1', 'intermediate')
+  wrapper = mount(FirstAnalyticsGuide, { attachTo: document.body, props: { summary: { totalTrades: 4 } } })
+  await flushPromises()
+  expect(wrapper.text()).not.toContain('How much trading experience')
+  expect(wrapper.text()).toContain('Set for intermediate traders')
+  expect(wrapper.find('[data-testid="metric-tour-card"]').exists()).toBe(false)
+  await wrapper.findAll('button').find(b => b.text() === 'Start walkthrough').trigger('click')
+  await flushPromises()
+  expect(wrapper.get('[data-testid="metric-tour-card"]').text()).toContain('Profit Factor')
+  expect(wrapper.emitted('highlight')?.at(-1)).toEqual(['profit-factor'])
+})
+
+it('saves the answer for later tours', async () => {
+  await start('advanced')
+  expect(localStorage.getItem('tt_tour_experience_1')).toBe('advanced')
+})

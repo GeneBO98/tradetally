@@ -149,3 +149,69 @@ describe('CalendarView P&L type toggle', () => {
     expect(wrapper.text()).toContain('$5.00')
   })
 })
+
+describe('CalendarView month grid', () => {
+  beforeEach(() => {
+    auth.onboardingStep = 0
+    localStorage.clear()
+    localStorage.setItem('calendar_expanded_month', '2026-07-15T12:00:00.000Z')
+    localStorage.setItem('calendar_expanded_year', '2026')
+    api_get.mockReset()
+    api_get.mockImplementation((url) => {
+      if (url === '/analytics/calendar') {
+        return Promise.resolve({
+          data: {
+            calendar: [
+              // Wednesday trade in July (no weekend activity that month)
+              { trade_date: '2026-07-01', trades: 1, daily_pnl: 10, daily_gross_pnl: 10, daily_r_value: 0, daily_risk_amount: 0, risk_trade_count: 0 },
+              // Saturday trade in August (crypto/forex weekend activity)
+              { trade_date: '2026-08-01', trades: 1, daily_pnl: 25, daily_gross_pnl: 25, daily_r_value: 0, daily_risk_amount: 0, risk_trade_count: 0 }
+            ]
+          }
+        })
+      }
+      return Promise.resolve({ data: {} })
+    })
+  })
+
+  function headerLabels(wrapper) {
+    return wrapper.get('[data-testid="calendar-month-header"]').findAll('div').map(cell => cell.text())
+  }
+
+  function weekRows(wrapper) {
+    return wrapper.findAll('[data-testid="calendar-week-row"]')
+  }
+
+  it('starts on Sunday and keeps seven day columns whether or not the month has weekend trades', async () => {
+    const wrapper = mount(CalendarView, { global: { stubs: { OnboardingCard: true } } })
+    await flushPromises()
+
+    const expected = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Week Net P/L']
+    // July 2026: weekday-only activity
+    expect(headerLabels(wrapper)).toEqual(expected)
+    const julyRows = weekRows(wrapper)
+    julyRows.forEach(row => expect(row.element.children.length).toBe(8))
+    // July 1, 2026 is a Wednesday: fourth column of the first row.
+    expect(julyRows[0].element.children[3].textContent).toContain('1')
+    expect(julyRows[0].element.children[0].textContent.trim()).toBe('')
+
+    await wrapper.get('button[title="Next month"]').trigger('click')
+
+    // August 2026: has a Saturday trade; the grid keeps the same shape.
+    expect(headerLabels(wrapper)).toEqual(expected)
+    const augustRows = weekRows(wrapper)
+    augustRows.forEach(row => expect(row.element.children.length).toBe(8))
+    // August 1, 2026 is a Saturday: last day column of the first row, and it
+    // counts toward that week's total.
+    const firstWeek = augustRows[0].element.children
+    expect(firstWeek[6].textContent).toContain('$25')
+    expect(firstWeek[7].textContent).toContain('$25')
+  })
+
+  it('uses Sunday-first mini calendars in the year view', async () => {
+    const wrapper = mount(CalendarView, { global: { stubs: { OnboardingCard: true } } })
+    await flushPromises()
+    const miniHeader = wrapper.findAll('.grid-cols-7')[0].findAll('div').slice(0, 7).map(cell => cell.text())
+    expect(miniHeader).toEqual(['S', 'M', 'T', 'W', 'T', 'F', 'S'])
+  })
+})

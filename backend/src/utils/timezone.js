@@ -310,7 +310,31 @@ function localToUTC(naiveDatetime, timezone) {
   }
 }
 
+// users.timezone is VARCHAR(50); longer names cannot be stored.
+const MAX_TIMEZONE_LENGTH = 50;
+
+/**
+ * Canonical IANA zone name for a client-supplied value, or null when it is not
+ * a zone the runtime recognises. Case is normalised by Intl, so
+ * "america/chicago" becomes "America/Chicago".
+ *
+ * @param {*} value - Candidate timezone (e.g. from Intl on the client)
+ * @returns {string|null}
+ */
+function normalizeTimezone(value) {
+  if (typeof value !== 'string') return null;
+  const candidate = value.trim();
+  if (!candidate || candidate.length > MAX_TIMEZONE_LENGTH) return null;
+  try {
+    const resolved = new Intl.DateTimeFormat('en-US', { timeZone: candidate }).resolvedOptions().timeZone;
+    return resolved && resolved.length <= MAX_TIMEZONE_LENGTH ? resolved : null;
+  } catch (_) {
+    return null;
+  }
+}
+
 module.exports = {
+  normalizeTimezone,
   getUserTimezone,
   invalidateUserTimezoneCache,
   getDateInTimezone,

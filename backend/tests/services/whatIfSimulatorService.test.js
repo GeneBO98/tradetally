@@ -93,7 +93,8 @@ describe('WhatIfSimulatorService', () => {
 
       // Deduplicated max recovery: removing t3 (-150) and t4 (-450) adds exactly +600 (not 450+450+600+600!)
       expect(result.maxRecoverablePnl).toBe(600);
-      expect(result.trades[3].f).toEqual(expect.arrayContaining(['revenge', 'oversized_loss', 'worst_symbol', 'worst_hour']));
+      // Totals only: the per-trade rows were for the removed Analytics card.
+      expect(Object.keys(result).sort()).toEqual(['actual', 'behavioralRecoverablePnl', 'maxRecoverablePnl', 'scenarios']);
     });
 
     it('returns empty scenarios when user has no losing patterns', () => {
@@ -156,78 +157,6 @@ describe('WhatIfSimulatorService', () => {
     });
   });
 
-  describe('rule context', () => {
-    const base = { symbol: 'AAPL', trade_date: '2026-03-02' };
-
-    it('returns per-trade rule fields and conventional defaults', () => {
-      const rows = [
-        { ...base, id: 'a', entry_time: '2026-03-02T14:35:00Z', exit_time: '2026-03-02T14:50:00Z', pnl: -120, tags: ['fomo', 'sample'], review_type: 'adherence', review_adherence_score: 55, review_followed_plan: null },
-        { ...base, id: 'b', entry_time: '2026-03-02T16:05:00Z', exit_time: '2026-03-02T16:20:00Z', pnl: 300, tags: ['fomo'], review_type: 'adherence', review_adherence_score: 92, review_followed_plan: true },
-        { ...base, id: 'c', entry_time: '2026-03-02T17:00:00Z', exit_time: '2026-03-02T17:10:00Z', pnl: -80, tags: [], review_type: 'manual_grading', review_adherence_score: 0, review_followed_plan: false },
-        { ...base, id: 'd', entry_time: null, exit_time: null, pnl: 10 }
-      ];
-
-      const result = WhatIfSimulatorService.analyzeTrades(rows, 'America/New_York');
-
-      expect(result.trades[0]).toEqual(expect.objectContaining({ m: 9 * 60 + 35, tg: ['fomo'], pb: 'broken' }));
-      expect(result.trades[1]).toEqual(expect.objectContaining({ m: 11 * 60 + 5, pb: 'followed' }));
-      // Manual grading reviews only count as broken through followed_plan = false
-      expect(result.trades[2].pb).toBe('broken');
-      expect(result.trades[3]).toEqual(expect.objectContaining({ m: null, e: null, x: null, tg: [], pb: null }));
-
-      expect(result.rules.dailyLossLimit).toEqual({ default: 200, source: 'avg_loss', avgLoss: 100 });
-      expect(result.rules.maxTradesPerDay).toEqual({ default: 3, maxTradesInADay: 4, tradingDays: 1 });
-      expect(result.rules.entryCutoff).toEqual({ defaultMinute: 660, earliestEntryMinute: 575, latestEntryMinute: 720 });
-      expect(result.rules.tags).toEqual([{ tag: 'fomo', tradeCount: 2, totalPnl: 180 }]);
-      expect(result.rules.playbook).toEqual({ reviewedCount: 3, brokenCount: 2, brokenPnl: -200, scoreThreshold: 70 });
-    });
-
-    it('prefers the configured prop-firm daily loss limit as the default', () => {
-      const rows = [
-        { ...base, id: 'a', entry_time: '2026-03-02T14:35:00Z', exit_time: '2026-03-02T14:50:00Z', pnl: -120 },
-        { ...base, id: 'b', entry_time: '2026-03-02T15:35:00Z', exit_time: '2026-03-02T15:50:00Z', pnl: 50 }
-      ];
-      const result = WhatIfSimulatorService.analyzeTrades(rows, 'UTC', { accountDailyLossLimit: 1500 });
-      expect(result.rules.dailyLossLimit).toEqual({ default: 1500, source: 'account_rule', avgLoss: 120 });
-    });
-
-    it('returns empty rule context for no trades', () => {
-      const result = WhatIfSimulatorService.analyzeTrades([], 'UTC');
-      expect(result.rules.dailyLossLimit.default).toBeNull();
-      expect(result.rules.tags).toEqual([]);
-      expect(result.rules.playbook.reviewedCount).toBe(0);
-    });
-  });
-
-  describe('rule data query', () => {
-    it('joins tags and one playbook review per trade only when rule data is requested', async () => {
-      // The trade query and the rule-profile query run in parallel, so route by SQL.
-      db.query.mockImplementation(async (sql) => {
-        if (sql.includes('account_rule_profiles')) return { rows: [{ max_daily_loss: '750.00' }] };
-        return {
-          rows: [
-            { id: 'a', symbol: 'ES', trade_date: '2026-03-02', entry_time: '2026-03-02T14:35:00Z', exit_time: '2026-03-02T14:50:00Z', pnl: -100, tags: [] },
-            { id: 'b', symbol: 'ES', trade_date: '2026-03-02', entry_time: '2026-03-02T15:35:00Z', exit_time: '2026-03-02T15:50:00Z', pnl: 60, tags: [] }
-          ]
-        };
-      });
-
-      const result = await WhatIfSimulatorService.computeSimulation('user-1', {}, { includeRuleData: true });
-      const tradeSql = db.query.mock.calls.find(([sql]) => sql.includes('FROM trades t'))[0];
-      expect(tradeSql).toContain('LEFT JOIN LATERAL');
-      expect(tradeSql).toContain('LIMIT 1');
-      expect(tradeSql).toContain('t.tags');
-      expect(result.trades).toHaveLength(2);
-      expect(result.rules.dailyLossLimit).toEqual({ default: 750, source: 'account_rule', avgLoss: 100 });
-
-      db.query.mockReset();
-      db.query.mockResolvedValueOnce({ rows: [] });
-      await WhatIfSimulatorService.computeSimulation('user-1', {});
-      expect(db.query).toHaveBeenCalledTimes(1);
-      expect(db.query.mock.calls[0][0]).not.toContain('trade_playbook_reviews');
-    });
-  });
-
   describe('SQL query', () => {
     it('excludes sample trades in SQL and uses a valid fxUsd alias', async () => {
       db.query.mockResolvedValueOnce({
@@ -243,6 +172,7 @@ describe('WhatIfSimulatorService', () => {
       expect(sql).toContain("NOT COALESCE('sample' = ANY(t.tags), false)");
       expect(sql).not.toContain('t.t.pnl');
       expect(sql).toContain('t.pnl');
+      expect(sql).not.toContain('trade_playbook_reviews');
       expect(result.actual.tradeCount).toBe(2);
       expect(result.actual.totalPnl).toBe(-250);
     });

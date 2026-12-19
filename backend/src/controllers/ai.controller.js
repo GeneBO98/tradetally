@@ -496,7 +496,8 @@ const aiController = {
           period_start: credits.period_start,
           period_end: credits.period_end,
           unlimited: credits.unlimited || ownProvider,
-          own_provider: ownProvider
+          own_provider: ownProvider,
+          tier_restricted: credits.tier_restricted === true
         },
         costs: {
           new_session: AICreditService.getCost('NEW_SESSION'),

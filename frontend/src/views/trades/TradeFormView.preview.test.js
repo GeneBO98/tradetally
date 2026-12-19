@@ -28,7 +28,8 @@ describe('trade form futures preview', () => {
     instrument.vm.$emit('update:modelValue', 'future')
     await flushPromises()
     expect(wrapper.find('#pointValue').exists()).toBe(true)
-    expect(wrapper.text()).not.toContain('Estimated P&L')
+    // The row is reserved from the start so typing never shifts the layout.
+    expect(wrapper.get('[data-pnl-preview]').text()).toContain('—')
 
     await wrapper.findAll('button').find(button => button.text().includes('Add Complete Trade')).trigger('click')
     wrapper.findAllComponents(BaseSelect).find(select => select.props('placeholder') === 'Select').vm.$emit('update:modelValue', 'long')
@@ -36,12 +37,12 @@ describe('trade form futures preview', () => {
     await wrapper.get('#exec-exit-price-0').setValue('102')
     await wrapper.get('#exec-quantity-0').setValue('2')
     await wrapper.get('#pointValue').setValue('5')
-    expect(wrapper.text()).toContain('Estimated P&L')
-    expect(wrapper.text()).toContain('+$20.00')
+    expect(wrapper.get('[data-pnl-preview]').text()).toContain('+$20.00')
 
     for (const value of ['', '0', '-5']) {
       await wrapper.get('#pointValue').setValue(value)
-      expect(wrapper.text()).not.toContain('Estimated P&L')
+      expect(wrapper.get('[data-pnl-preview]').text()).toContain('—')
+      expect(wrapper.get('[data-pnl-preview]').text()).not.toContain('$20.00')
       expect(wrapper.find('#pointValue').exists()).toBe(true)
     }
   })

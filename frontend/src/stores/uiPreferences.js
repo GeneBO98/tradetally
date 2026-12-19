@@ -36,6 +36,7 @@ export const SYNCED_KEYS = Object.freeze([
   'import_notes_and_descriptions',
   TRADE_CHART_RESOLUTION_PREFERENCE_KEY,
   'passkey_prompt_dismissed',
+  'timezone_prompt_dismissed',
   'hiddenStrategies',
   'hiddenSetups',
   'strategyOrder',

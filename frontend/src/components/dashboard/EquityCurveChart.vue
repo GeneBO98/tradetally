@@ -10,6 +10,7 @@
 import { ref, onMounted, onBeforeUnmount, watch } from 'vue'
 import { Chart } from '@/lib/chartSetup'
 import { formatTradeDate } from '@/utils/date'
+import { dailyAxisLabels, sortByTradeDate } from '@/utils/dashboardDates'
 
 const props = defineProps({
   dailyPnL: {
@@ -35,7 +36,7 @@ function renderChart() {
   if (!canvas.value) return
 
   const ctx = canvas.value.getContext('2d')
-  const dailyData = props.dailyPnL || []
+  const dailyData = sortByTradeDate(props.dailyPnL)
   if (dailyData.length === 0) return
 
   const pnlValues = dailyData.map(d => parseFloat(d.cumulative_pnl) || 0)
@@ -48,7 +49,8 @@ function renderChart() {
     chartInstance = new Chart(ctx, {
       type: 'line',
       data: {
-        labels: dailyData.map(d => formatTradeDate(d.trade_date, 'MMM dd')),
+        // Labels include the year when the range spans more than one.
+        labels: dailyAxisLabels(dailyData.map(d => d.trade_date)),
         datasets: [{
           label: 'Cumulative P&L',
           data: pnlValues,
@@ -86,6 +88,7 @@ function renderChart() {
             padding: 8,
             displayColors: false,
             callbacks: {
+              title: items => (items.length ? formatTradeDate(dailyData[items[0].dataIndex]?.trade_date, 'MMM d, yyyy') : ''),
               label: ctx => `${props.currencySymbol}${Number(ctx.parsed.y).toLocaleString()}`
             }
           }

@@ -5,6 +5,7 @@ import { setLoggedOut, setSessionAuthToken } from '@/services/api'
 import router from '@/router'
 import { useUiPreferencesStore } from '@/stores/uiPreferences'
 import { registrationErrorMessage } from '@/utils/registrationError'
+import { getBrowserTimezone } from '@/utils/browserTimezone'
 
 function hasSessionCookie() {
   if (typeof document === 'undefined') return false
@@ -143,7 +144,11 @@ export const useAuthStore = defineStore('auth', () => {
     let accountCreated = false
 
     try {
-      const response = await api.post('/auth/register', userData)
+      // New accounts start in the browser's timezone. The server validates
+      // it and falls back to UTC.
+      const timezone = userData?.timezone || getBrowserTimezone()
+      const payload = timezone ? { ...userData, timezone } : userData
+      const response = await api.post('/auth/register', payload)
       accountCreated = true
 
       // Auto-login: if backend returned a token, sign in immediately

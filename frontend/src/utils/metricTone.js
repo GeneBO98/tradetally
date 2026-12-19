@@ -1,3 +1,5 @@
+import { isInfiniteProfitFactor } from '@/utils/formatters'
+
 /**
  * One colour law for performance metrics, shared by every stat tile.
  * Green/red mean direction only: above or below the break-even line.
@@ -20,9 +22,9 @@ export function winRateClass(value) {
   return n >= 50 ? GAIN : LOSS
 }
 
-/** Profit factor: 1.0 is break-even; Infinity (no losses) is a gain. */
+/** Profit factor: 1.0 is break-even; Infinity / 'Infinite' (no losses) is a gain. */
 export function profitFactorClass(value) {
-  if (value === Infinity) return GAIN
+  if (isInfiniteProfitFactor(value)) return GAIN
   const n = Number(value)
   if (!Number.isFinite(n)) return FLAT
   return n >= 1 ? GAIN : LOSS

@@ -3,6 +3,7 @@
   <section
     v-if="showPrompt"
     class="popover feature-tour-enter fixed bottom-4 right-4 z-40 w-[min(22rem,calc(100vw-2rem))] p-4"
+    :style="dockStyle"
     role="region"
     aria-labelledby="feature-tour-prompt-title"
     data-testid="feature-tour-prompt"
@@ -146,6 +147,11 @@ const { track } = useAnalytics()
 
 const targetRect = ref(null)
 const locating = ref(false)
+// Height of a bottom-docked bar (the cookie notice pads <body> by its height).
+// Docked cards sit above it; otherwise the bar covers their buttons and
+// clicks on Dismiss land on the bar instead.
+const bottomInset = ref(0)
+let bodyStyleObserver = null
 const stepRouteLocation = ref(null)
 const stepUnavailable = ref(false)
 const viewport = ref({ width: window.innerWidth, height: window.innerHeight })
@@ -218,6 +224,13 @@ const spotlightStyle = computed(() => {
   }
 })
 
+const dockStyle = computed(() => (bottomInset.value > 0 ? { bottom: `${VIEWPORT_MARGIN + bottomInset.value}px` } : {}))
+
+function readBottomInset() {
+  const inset = parseFloat(document.body?.style.paddingBottom || '0')
+  bottomInset.value = Number.isFinite(inset) && inset > 0 ? inset : 0
+}
+
 const cardPlacement = computed(() => {
   const { width: vw, height: vh } = viewport.value
   const r = targetRect.value
@@ -225,7 +238,7 @@ const cardPlacement = computed(() => {
   if (vw < NARROW_VIEWPORT || !r) {
     return {
       className: 'bottom-4 left-4 right-4 sm:left-auto sm:w-[22rem]',
-      style: {}
+      style: dockStyle.value
     }
   }
   const width = Math.min(CARD_WIDTH, vw - VIEWPORT_MARGIN * 2)
@@ -238,7 +251,7 @@ const cardPlacement = computed(() => {
     style.bottom = `${vh - r.top + SPOTLIGHT_PADDING + CARD_GAP}px`
   } else {
     // Target fills the screen: keep the card readable in the corner.
-    style.bottom = `${VIEWPORT_MARGIN}px`
+    style.bottom = `${VIEWPORT_MARGIN + bottomInset.value}px`
     style.left = `${vw - width - VIEWPORT_MARGIN}px`
   }
   return { className: '', style }
@@ -551,6 +564,8 @@ function dismissActive() {
   const tour = activeTour.value
   if (!tour) return
   track('feature_tour_dismissed', { tour_id: tour.id, step_index: stepIndex.value, from: 'tour' })
+  // Closing a tour also answers this visit's offer: do not pop the next one.
+  offerHandled.value = true
   locateSeq++
   prefetchedRouteLocations.clear()
   releaseTarget()
@@ -561,6 +576,7 @@ function completeActive() {
   const tour = activeTour.value
   if (!tour) return
   track('feature_tour_completed', { tour_id: tour.id })
+  offerHandled.value = true
   locateSeq++
   prefetchedRouteLocations.clear()
   releaseTarget()
@@ -634,6 +650,11 @@ watch(showPrompt, (visible) => {
 }, { immediate: true })
 
 onMounted(() => {
+  readBottomInset()
+  if (typeof MutationObserver !== 'undefined' && document.body) {
+    bodyStyleObserver = new MutationObserver(readBottomInset)
+    bodyStyleObserver.observe(document.body, { attributes: true, attributeFilter: ['style'] })
+  }
   window.addEventListener('scroll', scheduleMeasure, { passive: true, capture: true })
   window.addEventListener('resize', scheduleMeasure, { passive: true })
   document.addEventListener('keydown', onKeydown)
@@ -643,6 +664,8 @@ onBeforeUnmount(() => {
   window.removeEventListener('scroll', scheduleMeasure, { capture: true })
   window.removeEventListener('resize', scheduleMeasure)
   document.removeEventListener('keydown', onKeydown)
+  bodyStyleObserver?.disconnect()
+  bodyStyleObserver = null
   if (frame) cancelAnimationFrame(frame)
   locateSeq++
   releaseTarget()

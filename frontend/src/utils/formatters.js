@@ -66,9 +66,25 @@ export function formatDecimal(value, options = {}) {
   return `${sign}${text}`
 }
 
-// Trade analytics uses 999.99 for gains with no losses to divide by.
-export function formatProfitFactor(value) {
+/**
+ * True when a profit factor means "gains with no losses to divide by". The
+ * trade analytics summary sends 999.99; /analytics/overview sends the string
+ * 'Infinite'. Every view renders both as the same ∞.
+ */
+export function isInfiniteProfitFactor(value) {
+  if (typeof value === 'string' && /^(infinite|infinity|∞)$/i.test(value.trim())) return true
   const factor = Number(value)
-  if (factor === 999.99 || factor === Infinity) return '∞'
-  return formatDecimal(factor)
+  return factor === 999.99 || factor === Infinity
+}
+
+// Accessible title for an infinite profit factor; undefined otherwise so it
+// can be bound straight to :title.
+export const INFINITE_PROFIT_FACTOR_TITLE = 'No losing trades'
+export function profitFactorTitle(value) {
+  return isInfiniteProfitFactor(value) ? INFINITE_PROFIT_FACTOR_TITLE : undefined
+}
+
+export function formatProfitFactor(value) {
+  if (isInfiniteProfitFactor(value)) return '∞'
+  return formatDecimal(Number(value))
 }

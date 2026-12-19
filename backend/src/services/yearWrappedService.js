@@ -5,6 +5,9 @@ const { getUserTimezone } = require('../utils/timezone');
 const SCHEMA_VERSION = 3;
 // Incomplete imports may have an exit price without a realized result.
 const closedTradeSql = 'exit_price IS NOT NULL AND pnl IS NOT NULL';
+// Banner eligibility: a recap needs a real trading year behind it.
+const BANNER_MIN_CLOSED_TRADES = 10;
+const BANNER_MIN_ACCOUNT_AGE_DAYS = 30;
 
 // DATE columns arrive from pg as 'YYYY-MM-DD' strings (see config/database.js).
 // new Date('YYYY-MM-DD') would anchor to UTC midnight, which the local-time
@@ -173,34 +176,61 @@ class YearWrappedService {
   }
 
   /**
+   * Pure eligibility rule for the Year Wrapped banner. A recap needs a real
+   * year behind it: enough closed trades in that year and an account that has
+   * been around for a while, so brand-new accounts do not see it.
+   */
+  static getBannerEligibility({ wrappedYear, closedTrades, accountCreatedAt, now = new Date() }) {
+    if (!wrappedYear) return false;
+    if ((Number(closedTrades) || 0) < BANNER_MIN_CLOSED_TRADES) return false;
+    const created = accountCreatedAt ? new Date(accountCreatedAt) : null;
+    if (!created || Number.isNaN(created.getTime())) return false;
+    const ageDays = (now.getTime() - created.getTime()) / 86400000;
+    return ageDays >= BANNER_MIN_ACCOUNT_AGE_DAYS;
+  }
+
+  /**
    * Check if the Year Wrapped banner should be shown for a user.
    * Banner appears Dec 17-31 (current year) and Jan 1-14 (previous year)
-   * in the user's configured timezone.
+   * in the user's configured timezone, for eligible accounts only
+   * (see getBannerEligibility).
    */
-  static async shouldShowBanner(userId) {
+  static async shouldShowBanner(userId, now = new Date()) {
     try {
       const timezone = await getUserTimezone(userId);
-      const localParts = this.getUserLocalDateParts(timezone);
+      const localParts = this.getUserLocalDateParts(timezone, now);
       const { inWindow, wrappedYear } = this.getBannerWindowForDate(localParts);
 
       if (!inWindow) {
         return { show: false, year: null };
       }
 
-      // Check if user has closed trades for that year
-      const tradesCheck = await db.query(`
-        SELECT COUNT(*) as count
-        FROM trades
-        WHERE user_id = $1
-          AND EXTRACT(YEAR FROM trade_date) = $2
-          AND ${closedTradeSql}
+      // Closed trades in that year, excluding the onboarding sample trades.
+      const result = await db.query(`
+        SELECT
+          u.created_at,
+          (
+            SELECT COUNT(*)
+            FROM trades t
+            WHERE t.user_id = u.id
+              AND EXTRACT(YEAR FROM t.trade_date) = $2
+              AND t.exit_price IS NOT NULL
+              AND t.pnl IS NOT NULL
+              AND (t.broker = 'Sample' AND 'sample' = ANY(t.tags)) IS NOT TRUE
+          )::int AS closed_trades
+        FROM users u
+        WHERE u.id = $1
       `, [userId, wrappedYear]);
 
-      if (parseInt(tradesCheck.rows[0].count, 10) === 0) {
-        return { show: false, year: null };
-      }
+      const row = result.rows[0];
+      const show = !!row && this.getBannerEligibility({
+        wrappedYear,
+        closedTrades: row.closed_trades,
+        accountCreatedAt: row.created_at,
+        now
+      });
 
-      return { show: true, year: wrappedYear };
+      return show ? { show: true, year: wrappedYear } : { show: false, year: null };
     } catch (error) {
       console.error('[YEAR_WRAPPED] Error checking banner status:', error);
       return { show: false, year: null };

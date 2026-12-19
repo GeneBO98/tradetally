@@ -73,6 +73,12 @@ describe('BrokerSyncView OAuth cancellation', () => {
     return wrapper.findAll('div.p-6.border-2').find(card => card.text().includes('Webull'))
   }
 
+  // Broker cards explain the sign-in before leaving for the broker.
+  async function connect_webull() {
+    await webull_card().trigger('click')
+    await wrapper.get('[data-testid="oauth-confirm-continue"]').trigger('click')
+  }
+
   // A card for a broker the server has no OAuth credentials for only leads to
   // a "not configured on this server" error, so it is not offered.
   it('hides the TradeStation and Alpaca cards when the server is not configured for them', async () => {
@@ -100,7 +106,7 @@ describe('BrokerSyncView OAuth cancellation', () => {
 
       expect(wrapper.text()).not.toContain('Connecting...')
       expect(window.sessionStorage.getItem('broker_sync_pending')).toBeNull()
-      await webull_card().trigger('click')
+      await connect_webull()
       await flushPromises()
       expect(mocks.store.initBrokerOAuth).toHaveBeenCalledWith('webull', {})
     }
@@ -115,7 +121,7 @@ describe('BrokerSyncView OAuth cancellation', () => {
 
   it('clears Connecting when Back restores the page from the browser cache', async () => {
     await mount_page()
-    await webull_card().trigger('click')
+    await connect_webull()
     await flushPromises()
     expect(webull_card().text()).toContain('Connecting...')
 
@@ -124,9 +130,9 @@ describe('BrokerSyncView OAuth cancellation', () => {
     window.dispatchEvent(page_show)
     await flushPromises()
 
-    expect(webull_card().text()).toContain('Connect via OAuth')
+    expect(webull_card().text()).toContain('Sign in with Webull to connect')
     expect(webull_card().classes()).not.toContain('cursor-not-allowed')
-    await webull_card().trigger('click')
+    await connect_webull()
     await flushPromises()
     expect(mocks.store.initBrokerOAuth).toHaveBeenCalledTimes(2)
   })
@@ -135,11 +141,11 @@ describe('BrokerSyncView OAuth cancellation', () => {
     let reject_request
     mocks.store.initBrokerOAuth.mockImplementation(() => new Promise((_, reject) => { reject_request = reject }))
     await mount_page()
-    await webull_card().trigger('click')
+    await connect_webull()
     expect(webull_card().text()).toContain('Connecting...')
     reject_request(new Error('Request failed'))
     await flushPromises()
-    expect(webull_card().text()).toContain('Connect via OAuth')
+    expect(webull_card().text()).toContain('Sign in with Webull to connect')
   })
 
   it.each([
@@ -147,7 +153,7 @@ describe('BrokerSyncView OAuth cancellation', () => {
     [{ error: 'access_denied' }, 'Connection failed: access_denied']
   ])('clears Connecting and processes the callback %j', async (query, expected_message) => {
     await mount_page()
-    await webull_card().trigger('click')
+    await connect_webull()
     await flushPromises()
     mocks.route.query = query
     await flushPromises()
@@ -213,6 +219,54 @@ describe('BrokerSyncView OAuth cancellation', () => {
     expect(wrapper.find('[data-testid="modal"]').exists()).toBe(false)
   })
 
+  it.each([
+    ['Webull', 'Webull'],
+    ['Charles Schwab', 'Schwab'],
+    ['Tradovate', 'Tradovate'],
+    ['TradeStation', 'TradeStation']
+  ])('explains the %s sign-in before leaving for the broker', async (title, label) => {
+    mocks.store.providers = { tradestation: { configured: true }, tradovate: { configured: true } }
+    await mount_page()
+
+    expect(card_titled(title).text()).toContain(`Sign in with ${label} to connect`)
+    await card_titled(title).trigger('click')
+    await flushPromises()
+
+    expect(mocks.store.initBrokerOAuth).not.toHaveBeenCalled()
+    expect(mocks.store.initSchwabOAuth).not.toHaveBeenCalled()
+    expect(wrapper.get('[data-testid="modal-title"]').text()).toBe(`Connect ${label}`)
+    const text = wrapper.get('[data-testid="oauth-confirm-text"]').text().replace(/\s+/g, ' ')
+    expect(text).toContain(`You'll sign in on ${label}'s site`)
+    expect(text).toContain('never sees your password')
+    expect(wrapper.get('[data-testid="oauth-confirm-continue"]').text()).toBe(`Continue to ${label}`)
+  })
+
+  it('does not contact the broker or show Connecting when the sign-in explainer is cancelled', async () => {
+    await mount_page()
+
+    await webull_card().trigger('click')
+    await wrapper.get('[data-testid="oauth-confirm-cancel"]').trigger('click')
+    await flushPromises()
+
+    expect(mocks.store.initBrokerOAuth).not.toHaveBeenCalled()
+    expect(wrapper.find('[data-testid="modal"]').exists()).toBe(false)
+    expect(webull_card().text()).toContain('Sign in with Webull to connect')
+    expect(webull_card().text()).not.toContain('Connecting...')
+  })
+
+  it('starts the Schwab sign-in only after Continue', async () => {
+    mocks.store.initSchwabOAuth.mockResolvedValue(`${original_url.split('#')[0]}#schwab-login`)
+    await mount_page()
+
+    await card_titled('Charles Schwab').trigger('click')
+    expect(mocks.store.initSchwabOAuth).not.toHaveBeenCalled()
+    await wrapper.get('[data-testid="oauth-confirm-continue"]').trigger('click')
+    await flushPromises()
+
+    expect(mocks.store.initSchwabOAuth).toHaveBeenCalledTimes(1)
+    expect(mocks.store.initBrokerOAuth).not.toHaveBeenCalled()
+  })
+
   it('does not contact Alpaca when the disclosure is cancelled', async () => {
     mocks.store.providers = { alpaca: { configured: true } }
     await mount_page()
@@ -223,6 +277,6 @@ describe('BrokerSyncView OAuth cancellation', () => {
 
     expect(mocks.store.initBrokerOAuth).not.toHaveBeenCalled()
     expect(wrapper.find('[data-testid="modal"]').exists()).toBe(false)
-    expect(card_titled('Alpaca Live').text()).toContain('Connect via OAuth')
+    expect(card_titled('Alpaca Live').text()).toContain('Sign in with Alpaca to connect')
   })
 })

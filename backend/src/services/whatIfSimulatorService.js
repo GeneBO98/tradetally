@@ -5,11 +5,6 @@ const { fxUsd } = require('../utils/tradeFx');
 
 const REVENGE_WINDOW_MS = 30 * 60 * 1000;
 const OVERSIZED_LOSS_MULTIPLIER = 1.5;
-const BROKEN_PLAYBOOK_SCORE = 70;
-const DEFAULT_LOSS_LIMIT_AVG_LOSSES = 2;
-const DEFAULT_MAX_TRADES_PER_DAY = 3;
-const DEFAULT_CUTOFF_MINUTE = 11 * 60;
-const MAX_TAG_OPTIONS = 12;
 
 function round2(value) {
   return Math.round((Number(value) || 0) * 100) / 100;
@@ -52,135 +47,6 @@ function extractLocalHour(timestamp, formatter) {
     }
   }
   return date.getUTCHours();
-}
-
-function extractLocalMinuteOfDay(timestamp, formatter) {
-  if (!timestamp) return null;
-  const date = timestamp instanceof Date ? timestamp : new Date(timestamp);
-  if (Number.isNaN(date.getTime())) return null;
-  if (formatter) {
-    try {
-      const parts = formatter.formatToParts(date);
-      const hour = parseInt(parts.find(p => p.type === 'hour')?.value, 10);
-      const minute = parseInt(parts.find(p => p.type === 'minute')?.value, 10);
-      if (Number.isFinite(hour) && Number.isFinite(minute)) return (hour % 24) * 60 + minute;
-    } catch (_) {
-      // fall back to UTC below
-    }
-  }
-  return date.getUTCHours() * 60 + date.getUTCMinutes();
-}
-
-function normalizeTags(tags) {
-  if (!Array.isArray(tags)) return [];
-  const seen = new Set();
-  const out = [];
-  for (const raw of tags) {
-    const tag = String(raw || '').trim();
-    if (!tag || tag.toLowerCase() === 'sample' || seen.has(tag)) continue;
-    seen.add(tag);
-    out.push(tag);
-  }
-  return out;
-}
-
-// Playbook status from the trade's review: 'broken' when the trader marked the
-// plan as not followed or the adherence score is below a C (70), 'followed'
-// for any other reviewed trade, null when the trade was never reviewed.
-function playbookStatus(row) {
-  if (!row.review_type) return null;
-  if (row.review_followed_plan === false) return 'broken';
-  const score = Number(row.review_adherence_score);
-  if (row.review_type === 'adherence' && Number.isFinite(score) && score < BROKEN_PLAYBOOK_SCORE) {
-    return 'broken';
-  }
-  return 'followed';
-}
-
-function roundToNiceAmount(value) {
-  const abs = Math.abs(Number(value) || 0);
-  if (abs <= 0) return null;
-  const step = abs >= 1000 ? 100 : abs >= 200 ? 50 : abs >= 50 ? 10 : 5;
-  return Math.max(step, Math.round(abs / step) * step);
-}
-
-/**
- * Inputs for the forward-looking rule simulator (daily loss limit, max trades
- * per day, entry cutoff, tags, playbook). Defaults are conventions or the
- * trader's own configured limits, never values tuned to maximise the upside.
- */
-function buildRuleContext(normalized, options = {}) {
-  const losses = normalized.filter(t => t.pnl < 0);
-  const avgLoss = losses.length > 0
-    ? losses.reduce((sum, t) => sum + Math.abs(t.pnl), 0) / losses.length
-    : 0;
-
-  const configuredLimit = Number(options.accountDailyLossLimit);
-  let dailyLossLimit = null;
-  let dailyLossLimitSource = null;
-  if (Number.isFinite(configuredLimit) && configuredLimit > 0) {
-    dailyLossLimit = round2(configuredLimit);
-    dailyLossLimitSource = 'account_rule';
-  } else if (avgLoss > 0) {
-    dailyLossLimit = roundToNiceAmount(avgLoss * DEFAULT_LOSS_LIMIT_AVG_LOSSES);
-    dailyLossLimitSource = 'avg_loss';
-  }
-
-  const tradesPerDay = new Map();
-  let minMinute = null;
-  let maxMinute = null;
-  for (const t of normalized) {
-    tradesPerDay.set(t.date, (tradesPerDay.get(t.date) || 0) + 1);
-    if (t.entryMinute !== null) {
-      minMinute = minMinute === null ? t.entryMinute : Math.min(minMinute, t.entryMinute);
-      maxMinute = maxMinute === null ? t.entryMinute : Math.max(maxMinute, t.entryMinute);
-    }
-  }
-  const maxTradesInADay = tradesPerDay.size > 0 ? Math.max(...tradesPerDay.values()) : 0;
-
-  const tagTotals = new Map();
-  for (const t of normalized) {
-    for (const tag of t.tags) {
-      const entry = tagTotals.get(tag) || { tag, tradeCount: 0, totalPnl: 0 };
-      entry.tradeCount += 1;
-      entry.totalPnl += t.pnl;
-      tagTotals.set(tag, entry);
-    }
-  }
-  // Most-used tags first (not most-losing), so the list is not cherry-picked.
-  const tagOptions = [...tagTotals.values()]
-    .filter(entry => entry.tradeCount >= 2)
-    .sort((a, b) => b.tradeCount - a.tradeCount || a.tag.localeCompare(b.tag))
-    .slice(0, MAX_TAG_OPTIONS)
-    .map(entry => ({ ...entry, totalPnl: round2(entry.totalPnl) }));
-
-  const reviewed = normalized.filter(t => t.playbook !== null);
-  const broken = reviewed.filter(t => t.playbook === 'broken');
-
-  return {
-    dailyLossLimit: {
-      default: dailyLossLimit,
-      source: dailyLossLimitSource,
-      avgLoss: round2(avgLoss)
-    },
-    maxTradesPerDay: {
-      default: DEFAULT_MAX_TRADES_PER_DAY,
-      maxTradesInADay,
-      tradingDays: tradesPerDay.size
-    },
-    entryCutoff: {
-      defaultMinute: DEFAULT_CUTOFF_MINUTE,
-      earliestEntryMinute: minMinute,
-      latestEntryMinute: maxMinute
-    },
-    tags: tagOptions,
-    playbook: {
-      reviewedCount: reviewed.length,
-      brokenCount: broken.length,
-      brokenPnl: round2(broken.reduce((sum, t) => sum + t.pnl, 0)),
-      scoreThreshold: BROKEN_PLAYBOOK_SCORE
-    }
-  };
 }
 
 function formatDateKey(row) {
@@ -269,7 +135,7 @@ function hasRecentPriorLoss(sortedLossExits, entryMs, selfIdx, windowMs) {
  * Pure deterministic classifier & counterfactual builder.
  * Expects closed, non-sample trade rows ordered chronologically.
  */
-function analyzeTrades(rows, timezone = 'UTC', options = {}) {
+function analyzeTrades(rows, timezone = 'UTC') {
   const hourFormatter = createHourFormatter(timezone);
   const normalized = (rows || [])
     .map(row => {
@@ -284,9 +150,6 @@ function analyzeTrades(rows, timezone = 'UTC', options = {}) {
         entryMs: Number.isFinite(entryMs) ? entryMs : null,
         exitMs: Number.isFinite(exitMs) ? exitMs : null,
         entryHour: extractLocalHour(row.entry_time, hourFormatter),
-        entryMinute: extractLocalMinuteOfDay(row.entry_time, hourFormatter),
-        tags: normalizeTags(row.tags),
-        playbook: playbookStatus(row),
         flags: []
       };
     })
@@ -298,10 +161,8 @@ function analyzeTrades(rows, timezone = 'UTC', options = {}) {
     return {
       actual,
       scenarios: [],
-      trades: [],
       maxRecoverablePnl: 0,
-      behavioralRecoverablePnl: 0,
-      rules: buildRuleContext([], options)
+      behavioralRecoverablePnl: 0
     };
   }
 
@@ -468,48 +329,13 @@ function analyzeTrades(rows, timezone = 'UTC', options = {}) {
   return {
     actual,
     scenarios,
-    // Compact per-trade rows for the client-side simulator:
-    // d=day, p=P&L, f=hindsight flags, e/x=entry/exit epoch ms,
-    // m=entry minute of day (user timezone), tg=tags, pb=playbook status.
-    trades: normalized.map(t => ({
-      d: t.date,
-      p: round2(t.pnl),
-      f: t.flags,
-      e: t.entryMs,
-      x: t.exitMs,
-      m: t.entryMinute,
-      tg: t.tags,
-      pb: t.playbook
-    })),
     maxRecoverablePnl,
-    behavioralRecoverablePnl,
-    rules: buildRuleContext(normalized, options)
+    behavioralRecoverablePnl
   };
 }
 
-// Rule data (tags + latest playbook review) is only loaded for the Pro
-// simulator; other callers stay on the lean aggregate query.
-// LATERAL ... LIMIT 1 keeps one row per trade even when a trade has both an
-// adherence review and a manual grading review.
-const RULE_DATA_COLUMNS = `,
-          t.tags,
-          pr.review_type,
-          pr.adherence_score AS review_adherence_score,
-          pr.followed_plan AS review_followed_plan`;
-const RULE_DATA_JOIN = `
-        LEFT JOIN LATERAL (
-          SELECT r.review_type, r.adherence_score, r.followed_plan
-          FROM trade_playbook_reviews r
-          WHERE r.trade_id = t.id AND r.user_id = t.user_id
-          ORDER BY (r.review_type = 'adherence') DESC, r.reviewed_at DESC NULLS LAST
-          LIMIT 1
-        ) pr ON true`;
-
 class WhatIfSimulatorService {
-  static async fetchRealClosedTrades(userId, filters = {}, { includeRuleData = false } = {}) {
-    const extraColumns = includeRuleData ? RULE_DATA_COLUMNS : '';
-    const extraJoin = includeRuleData ? RULE_DATA_JOIN : '';
-
+  static async fetchRealClosedTrades(userId, filters = {}) {
     if (filters.tradeDateOnly) {
       const values = [userId];
       let whereClause = `WHERE t.user_id = $1`;
@@ -531,8 +357,8 @@ class WhatIfSimulatorService {
           t.trade_date,
           t.entry_time,
           t.exit_time,
-          ${fxUsd('pnl', 't')} AS pnl${extraColumns}
-        FROM trades t${extraJoin}
+          ${fxUsd('pnl', 't')} AS pnl
+        FROM trades t
         ${whereClause}
           AND t.exit_price IS NOT NULL
           AND t.pnl IS NOT NULL
@@ -555,9 +381,9 @@ class WhatIfSimulatorService {
         t.trade_date,
         t.entry_time,
         t.exit_time,
-        ${fxUsd('pnl', 't')} AS pnl${extraColumns}
+        ${fxUsd('pnl', 't')} AS pnl
       FROM trades t
-      ${joinClause}${extraJoin}
+      ${joinClause}
       ${whereClause}
         AND t.exit_price IS NOT NULL
         AND t.pnl IS NOT NULL
@@ -570,33 +396,17 @@ class WhatIfSimulatorService {
   }
 
   /**
-   * Tightest active prop-firm daily loss limit, used as the default for the
-   * simulator's daily loss limit rule. Returns null when none is configured.
+   * Headline counterfactual for callers that only need totals: actual P&L,
+   * the hindsight scenarios and the recoverable P&L. The interactive rule
+   * simulator lives in disciplineSimulatorService.
    */
-  static async fetchAccountDailyLossLimit(userId) {
-    try {
-      const result = await db.query(
-        `SELECT MIN(max_daily_loss) AS max_daily_loss
-         FROM account_rule_profiles
-         WHERE user_id = $1 AND is_active = true AND max_daily_loss > 0`,
-        [userId]
-      );
-      const value = Number(result.rows?.[0]?.max_daily_loss);
-      return Number.isFinite(value) && value > 0 ? value : null;
-    } catch (error) {
-      // Rule profiles are optional; fall back to the average-loss default.
-      return null;
-    }
-  }
-
-  static async computeSimulation(userId, filters = {}, { includeRuleData = false } = {}) {
-    const [rows, timezone, accountDailyLossLimit] = await Promise.all([
-      this.fetchRealClosedTrades(userId, filters, { includeRuleData }),
-      getUserTimezone(userId),
-      includeRuleData ? this.fetchAccountDailyLossLimit(userId) : Promise.resolve(null)
+  static async computeSimulation(userId, filters = {}) {
+    const [rows, timezone] = await Promise.all([
+      this.fetchRealClosedTrades(userId, filters),
+      getUserTimezone(userId)
     ]);
 
-    return analyzeTrades(rows, timezone, { accountDailyLossLimit });
+    return analyzeTrades(rows, timezone);
   }
 }
 

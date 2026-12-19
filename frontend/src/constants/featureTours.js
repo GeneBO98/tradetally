@@ -34,8 +34,11 @@
  *    dates and that every target exists somewhere in src/.
  *
  * WHO SEES A TOUR
- * - Every signed-in user, new or existing, who has not completed or dismissed
- *   it. New signups get it just like everyone else.
+ * - Signed-in users who have not completed or dismissed it and whose account
+ *   existed before the tour's releasedAt day. Anyone who signed up on or after
+ *   that day already got the current product, so it is not news to them.
+ * - Not during an account's first NEW_ACCOUNT_TOUR_GRACE_DAYS days, so new
+ *   traders finish getting started first.
  * - Not the shared demo account (demo@example.com).
  * - Not while the onboarding tour (steps 3-5) is in progress; it waits until
  *   that tour is finished or skipped.
@@ -81,11 +84,12 @@ export const FEATURE_TOURS = [
       },
       {
         id: 'what-if-simulator',
-        route: { name: 'metrics' },
+        route: { name: 'behavioral-analytics', query: { tab: 'simulator' } },
         target: 'what-if-simulator',
-        title: 'What-If Mistake Simulator',
-        body: 'Test rules like a daily loss limit, a max number of trades per day or a time cutoff, or skip trades with your own mistake tags, and compare your equity curve with and without them.',
-        fallbackBody: 'On the Overview tab of this page, the What-If Mistake Simulator lets you test rules like a daily loss limit or a time cutoff against your own trades. Turn it on from the layout settings if you have hidden it.'
+        audience: 'pro',
+        title: 'What-If Simulator',
+        body: 'Replay your closed trades with rules like a daily loss lockout, a max number of trades per day, an entry cutoff time or skipping one of your tags, and compare your equity curve with and without them.',
+        fallbackBody: 'On the Behavioral page, the What-If Simulator tab replays your closed trades with rules like a daily loss lockout or an entry cutoff time. It needs at least 5 closed trades in the selected period.'
       },
       {
         id: 'csv-ai-mapping',
@@ -256,6 +260,21 @@ export function stepsForUser(tour, { isPro = false } = {}) {
     if (audience === 'free') return !isPro
     return true
   })
+}
+
+export const NEW_ACCOUNT_TOUR_GRACE_DAYS = 3
+
+/**
+ * Whether a release announcement is news to an account created at
+ * `createdAt`. An unknown creation date counts as an older account.
+ */
+export function isTourForAccount(tour, createdAt, now = new Date()) {
+  if (!tour) return false
+  if (!createdAt) return true
+  const created = new Date(createdAt)
+  if (Number.isNaN(created.getTime())) return true
+  if (tour.releasedAt && localDateKey(created) >= tour.releasedAt) return false
+  return now.getTime() - created.getTime() >= NEW_ACCOUNT_TOUR_GRACE_DAYS * 86400000
 }
 
 /** Whether a tour is live on a given day (released and not past showUntil). */

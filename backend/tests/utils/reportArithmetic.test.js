@@ -173,7 +173,7 @@ test('year-end banner uses the previous trading year in January and reads its ca
   const data = { schemaVersion: Wrapped.SCHEMA_VERSION, year: 2025 };
   db.query.mockReset().mockImplementation(async sql => {
     if (sql.includes('FROM year_wrapped_data')) return { rows: [{ generated_at: '2026-01-01', data }] };
-    return { rows: [{ count: 1, timezone: 'UTC' }] };
+    return { rows: [{ count: 1, timezone: 'UTC', closed_trades: 10, created_at: '2025-01-01' }] };
   });
   try {
     expect(await Wrapped.shouldShowBanner('me')).toEqual({ show: true, year: 2025 });

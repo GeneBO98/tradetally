@@ -83,6 +83,7 @@
       <ProUpgradePrompt
         v-else-if="showAIPanel && showProLock"
         variant="card"
+        feature="ai_analysis"
         description="Chat with the AI Trading Assistant about your performance, patterns, and areas to improve with TradeTally Pro."
       />
 
@@ -168,9 +169,15 @@
               />
             </template>
 
-            <!-- What-If Mistake Simulator -->
+            <!-- The What-If Simulator lives on the Behavioral page. This slot keeps
+                 its place in saved layouts and points there. -->
             <template v-else-if="element.id === 'what-if-simulator'">
-              <WhatIfSimulatorCard :filter-params="whatIfFilterParams" />
+              <p v-if="isProUser || showProLock" class="text-sm text-gray-600 dark:text-gray-400" data-testid="what-if-simulator-link">
+                Test trading rules against your own history in the
+                <router-link :to="whatIfSimulatorRoute" class="font-medium text-primary-700 hover:text-primary-800 dark:text-primary-400">What-If Simulator</router-link>
+                on the Behavioral page.
+                <span v-if="showProLock" class="badge-primary ml-1">Pro</span>
+              </p>
             </template>
 
             <!-- Monte Carlo & Risk of Ruin -->
@@ -207,6 +214,7 @@
             <template v-else-if="element.id === 'sector-performance'">
               <ProLockedSection
                 title="Sector Performance"
+                feature="advanced_analytics"
                 description="See how your trading performs across market sectors and industries with Pro."
               >
       <div class="card">
@@ -407,6 +415,7 @@
             <template v-else-if="element.id === 'day-of-week'">
               <ProLockedSection
                 title="Performance by Day of Week"
+                feature="advanced_analytics"
                 description="Find your strongest and weakest trading days of the week with Pro."
               >
       <div class="card">
@@ -512,30 +521,13 @@
 
             <!-- News Sentiment Correlation Analytics -->
             <template v-else-if="element.id === 'news-sentiment'">
-      <div class="relative">
-        <!-- Pro Tier Overlay for Free Users -->
-        <div v-if="isFreeTier" class="absolute inset-0 z-10 flex items-center justify-center bg-white/60 dark:bg-gray-900/60 backdrop-blur-sm rounded-lg">
-          <div role="dialog" aria-modal="true" class="modal-panel text-center p-6 max-w-md">
-            <svg class="mx-auto h-12 w-12 text-primary-700 dark:text-primary-400 mb-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
-            </svg>
-            <h3 class="modal-title mb-2">Pro Feature</h3>
-            <p class="text-gray-600 dark:text-gray-400 mb-6">
-              Unlock news sentiment correlation analytics to see how news affects your trading performance with Pro.
-            </p>
-            <router-link
-              to="/pricing"
-              class="btn-primary py-3"
-            >
-              Upgrade to Pro - {{ monthlyPricePerMonthLabel }}
-            </router-link>
-          </div>
-        </div>
-
-        <div :class="{ 'filter blur-sm pointer-events-none': isFreeTier }">
-          <NewsCorrelationAnalytics />
-        </div>
-      </div>
+              <ProLockedSection
+                title="News Sentiment Correlation"
+                feature="advanced_analytics"
+                description="See how news around your symbols lines up with your results."
+              >
+                <NewsCorrelationAnalytics />
+              </ProLockedSection>
             </template>
 
             <!-- Tag Performance -->
@@ -551,6 +543,7 @@
             <template v-else-if="element.id === 'strategy-performance'">
               <ProLockedSection
                 title="Strategy / Setup Performance"
+                feature="advanced_analytics"
                 description="Compare P&L and win rate across your strategies and setups with Pro."
               >
               <StrategyPerformanceTable
@@ -565,6 +558,7 @@
             <template v-else-if="element.id === 'hour-of-day-performance'">
               <ProLockedSection
                 title="Performance by Hour of Day"
+                feature="advanced_analytics"
                 description="Discover which hours of the trading day work best for you with Pro."
               >
               <HourOfDayTable
@@ -579,6 +573,7 @@
             <template v-else-if="element.id === 'mae-mfe-analysis'">
               <ProLockedSection
                 title="MAE / MFE Analysis"
+                feature="advanced_analytics"
                 description="Measure maximum adverse and favorable excursion to see how well you manage entries and exits with Pro."
               >
       <MaeMfeAnalysis :filters="filters" />
@@ -724,7 +719,6 @@ import ProUpgradePrompt from '@/components/ProUpgradePrompt.vue'
 import { useProAccess } from '@/composables/useProAccess'
 import OverviewStats from '@/components/analytics/OverviewStats.vue'
 import DetailedStats from '@/components/analytics/DetailedStats.vue'
-const WhatIfSimulatorCard = defineAsyncComponent(() => import('@/components/analytics/WhatIfSimulatorCard.vue'))
 const MonteCarloCard = defineAsyncComponent(() => import('@/components/analytics/MonteCarloCard.vue'))
 const TagPerformanceTable = defineAsyncComponent(() => import('@/components/analytics/TagPerformanceTable.vue'))
 const StrategyPerformanceTable = defineAsyncComponent(() => import('@/components/analytics/StrategyPerformanceTable.vue'))
@@ -947,7 +941,9 @@ const showCompletionMessage = ref(false)
 const chartDefinitions = [
   { id: 'overview', title: 'Overview Stats', defaultSize: 'full', category: 'stats', tab: 'overview' },
   { id: 'detailed-stats', title: 'Detailed Stats', defaultSize: 'full', category: 'stats', tab: 'overview' },
-  { id: 'what-if-simulator', title: 'What-If Mistake Simulator', defaultSize: 'full', category: 'charts', tab: 'overview' },
+  // Kept as a layout slot so saved layouts keep their order; it links to the
+  // What-If Simulator on the Behavioral page.
+  { id: 'what-if-simulator', title: 'What-If Simulator link', defaultSize: 'full', category: 'charts', tab: 'overview' },
   { id: 'monte-carlo', title: 'Monte Carlo & Risk of Ruin', defaultSize: 'full', category: 'charts', tab: 'overview' },
   { id: 'performance-chart', title: 'Performance Over Time', defaultSize: 'full', category: 'charts', tab: 'time' },
   { id: 'sector-performance', title: 'Sector Performance', defaultSize: 'full', category: 'charts', tab: 'symbol' },
@@ -2164,6 +2160,7 @@ function initializeAllCharts() {
 // Helper function to build filter params
 // IMPORTANT: Use filters.value directly, just like trades store does with ...filters.value
 const whatIfFilterParams = computed(() => buildFilterParams())
+const whatIfSimulatorRoute = { name: 'behavioral-analytics', query: { tab: 'simulator' } }
 
 function buildFilterParams(additionalParams = {}) {
   // Start with additional params, then spread filters.value directly

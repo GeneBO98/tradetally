@@ -53,3 +53,64 @@ describe('DetailedStats Pro gating', () => {
     expect(text).not.toContain('Pro Feature')
   })
 })
+
+describe('DetailedStats win/loss rows', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+  })
+
+  function statRow(wrapper, label) {
+    const row = wrapper.find(`[data-stat="${label}"]`)
+    expect(row.exists()).toBe(true)
+    return row.findAll('span')[1]
+  }
+
+  // /analytics/overview sends worst_trade = MIN(pnl) and avg_loss = 0 when
+  // there are no losses, so an all-winning account would read "$50 loss".
+  it('shows a neutral dash for loss stats when there are no losing trades', () => {
+    const wrapper = mountStats({
+      overview: {
+        total_trades: 1, winning_trades: 1, losing_trades: 0,
+        total_pnl: 50, best_trade: 50, worst_trade: 50,
+        avg_win: 50, avg_loss: 0, profit_factor: 'Infinite'
+      }
+    })
+
+    const largestLoss = statRow(wrapper, 'Largest Loss')
+    expect(largestLoss.text()).toBe('—')
+    expect(largestLoss.classes()).not.toContain('text-red-600')
+    expect(largestLoss.attributes('title')).toBe('No losing trades')
+
+    const avgLoss = statRow(wrapper, 'Average Losing Trade')
+    expect(avgLoss.text()).toBe('—')
+    expect(avgLoss.classes()).not.toContain('text-red-600')
+
+    expect(statRow(wrapper, 'Largest Gain').text()).toContain('50.00')
+    expect(statRow(wrapper, 'Largest Gain').classes()).toContain('text-green-700')
+  })
+
+  it('shows a neutral dash for win stats when there are no winning trades', () => {
+    const wrapper = mountStats({
+      overview: {
+        total_trades: 1, winning_trades: 0, losing_trades: 1,
+        total_pnl: -20, best_trade: -20, worst_trade: -20,
+        avg_win: 0, avg_loss: -20, profit_factor: '0.00'
+      }
+    })
+
+    expect(statRow(wrapper, 'Largest Gain').text()).toBe('—')
+    expect(statRow(wrapper, 'Largest Gain').classes()).not.toContain('text-green-700')
+    expect(statRow(wrapper, 'Average Winning Trade').text()).toBe('—')
+    expect(statRow(wrapper, 'Largest Loss').text()).toContain('20.00')
+    expect(statRow(wrapper, 'Largest Loss').classes()).toContain('text-red-600')
+  })
+
+  it('renders an infinite profit factor as ∞ with an accessible title', () => {
+    const wrapper = mountStats({
+      overview: { total_trades: 1, winning_trades: 1, losing_trades: 0, profit_factor: 'Infinite' }
+    })
+    const pf = statRow(wrapper, 'Profit Factor')
+    expect(pf.text()).toBe('∞')
+    expect(pf.attributes('title')).toBe('No losing trades')
+  })
+})
