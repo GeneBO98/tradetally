@@ -73,10 +73,11 @@
               Worst: {{ summary.worstTrade.symbol }} {{ formatSignedMoney(summary.worstTrade.pnl) }}
             </span>
             <span
-              v-if="summary.postLossReentries > 0"
+              v-if="summary.revengeTrades > 0"
               class="inline-flex items-center gap-1 rounded-full bg-yellow-100 px-2.5 py-0.5 font-medium text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-300"
+              :title="summary.revengeRule || undefined"
             >
-              {{ summary.postLossReentries }} quick post-loss re-{{ summary.postLossReentries === 1 ? 'entry' : 'entries' }}
+              {{ summary.revengeTrades }} revenge {{ summary.revengeTrades === 1 ? 'trade' : 'trades' }}
             </span>
           </div>
         </div>
@@ -130,7 +131,7 @@
       <!-- 1-Tap Session Tags -->
       <div>
         <label class="label">Execution &amp; mindset tags</label>
-        <p v-if="summary.postLossReentries > 0" class="mt-1 text-xs text-gray-500 dark:text-gray-400">The quick re-entry flag uses this session’s closed trades. It describes timing, not motive.</p>
+        <p v-if="summary.revengeTrades > 0 && summary.revengeRule" class="mt-1 text-xs text-gray-500 dark:text-gray-400">Revenge trades: {{ summary.revengeRule }}. It describes timing and size, not motive.</p>
         <div class="mt-1.5 flex flex-wrap gap-1.5">
           <button
             v-for="tag in quickTags"
@@ -379,8 +380,8 @@ function buildAutoSummaryContent() {
   if (s.worstTrade) {
     parts.push(`Worst trade: ${s.worstTrade.symbol} (${formatSignedMoney(s.worstTrade.pnl)}).`)
   }
-  if (s.postLossReentries > 0) {
-    parts.push(`Flagged ${s.postLossReentries} quick post-loss re-${s.postLossReentries === 1 ? 'entry' : 'entries'}.`)
+  if (s.revengeTrades > 0) {
+    parts.push(`Flagged ${s.revengeTrades} revenge ${s.revengeTrades === 1 ? 'trade' : 'trades'}.`)
   }
   return parts.join('\n')
 }
@@ -391,12 +392,13 @@ function localDateString(now = new Date()) {
 }
 
 // The exact sentences buildAutoSummaryContent writes, joined by a space (older
-// entries) or a newline.
+// entries) or a newline. Older entries said "quick post-loss re-entries".
 const SUMMARY_MONEY = '[+-]?\\$[\\d,]+\\.\\d{2}'
 const SUMMARY_BLOCK = new RegExp(
   '(?:Session wrap-up: ' + SUMMARY_MONEY + ' across \\d+ trades? \\(\\d+W-\\d+L, [\\d.]+% win rate\\)\\.' +
   '|End-of-day session check-in \\(no closed trades logged\\)\\.)' +
   '(?:[ \\n](?:(?:Best|Worst) trade: [^\\n(]* \\(' + SUMMARY_MONEY + '\\)\\.' +
+  '|Flagged \\d+ revenge trades?\\.' +
   '|Flagged \\d+ quick post-loss re-(?:entry|entries)\\.))*'
 )
 
@@ -447,7 +449,7 @@ async function loadSummary() {
     } else {
       planChoice.value = null
       marketBias.value = ''
-      selectedTags.value = summary.value?.postLossReentries > 0 ? ['quick-reentry-after-loss'] : []
+      selectedTags.value = summary.value?.revengeTrades > 0 ? ['quick-reentry-after-loss'] : []
       lessonsLearned.value = ''
     }
   } catch (error) {

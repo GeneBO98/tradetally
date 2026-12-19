@@ -76,7 +76,7 @@ describe('AITraderContext.format', () => {
     expect(text).toContain('Setup quality grades: A: 2, B: 21, C: 10, D: 29, F: 1');
     expect(text).toContain('PATTERNS FLAGGED BY TRADETALLY');
     expect(text).toContain('a flag does not show intent or emotion');
-    expect(text).toContain('Revenge trading detector: 3 flagged re-entries soon after a loss (too few to call a habit), typically after a loss around $480.00');
+    expect(text).toContain('Revenge trading detector: 3 revenge trades after 3 losses (too few to call a habit), typically after a loss around $480.00');
     expect(text).toContain('Current streak: 4 losses in a row');
     expect(text).toContain('TRADING PERSONALITY');
     expect(text).toContain('Drift (2026-10-25): high severity, shifted from momentum to scalper');

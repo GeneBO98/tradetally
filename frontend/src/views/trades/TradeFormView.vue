@@ -19,7 +19,7 @@
             </svg>
           </div>
           <div class="ml-3 flex-1">
-            <h3 class="heading-card text-red-800 dark:text-red-400">Revenge Trading Alert</h3>
+            <h3 class="heading-card text-red-800 dark:text-red-400">Revenge trade</h3>
             <p class="text-red-700 dark:text-red-300 mt-1">{{ behavioralAlert.message }}</p>
             <div v-if="behavioralAlert.recommendation" class="mt-2">
               <p class="text-sm text-red-600 dark:text-red-400">
@@ -2795,7 +2795,7 @@ async function handleSubmit(opts = {}) {
     } else {
       // Analyze for revenge trading before creating (non-blocking)
       if (hasProAccess.value) {
-        analyzeForRevengeTrading(tradeData).catch(err => {
+        analyzeForRevengeTrading(tradeData, { record: true }).catch(err => {
           console.warn('Revenge trading analysis failed, continuing with trade creation:', err)
         })
       }
@@ -2993,10 +2993,13 @@ async function checkTradeBlocking() {
 }
 
 // Analyze trade for revenge trading patterns
-async function analyzeForRevengeTrading(tradeData) {
+// record: true only on submit, so the server stores one alert per save and
+// never while the entry time is being edited.
+async function analyzeForRevengeTrading(tradeData, { record = false } = {}) {
   try {
     const response = await api.post('/behavioral-analytics/analyze-trade', {
-      trade: tradeData
+      trade: tradeData,
+      record
     })
     
     const analysis = response.data.data
@@ -3039,8 +3042,11 @@ watch(() => form.value.entryTime, async (newTime) => {
 
     // Only analyze if we have enough data to calculate patterns
     if (form.value.symbol && form.value.entryPrice && form.value.quantity && form.value.side) {
+      // The input holds local time in the user's timezone; send the same UTC
+      // instant the submit path sends.
       const tradeData = {
         ...form.value,
+        entryTime: toUTC(newTime),
         entryPrice: parseFloat(form.value.entryPrice),
         quantity: parseInt(form.value.quantity)
       }

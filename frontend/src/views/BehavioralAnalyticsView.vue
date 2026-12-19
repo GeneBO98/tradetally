@@ -166,17 +166,17 @@
                     <div class="card-body">
                         <p class="text-sm text-gray-600 dark:text-gray-400">{{ metric.label }}</p>
                         <p class="mt-2 text-2xl font-semibold tabular-nums">{{ metric.value }}</p>
+                        <p v-if="metric.hint" class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ metric.hint }}</p>
                     </div>
                 </div>
             </div>
 
-            <div v-if="activeBehavioralTab === 'patterns' && overview?.post_loss_entries_60d != null" class="card">
+            <div v-if="activeBehavioralTab === 'patterns' && overview?.revenge_trades" class="card" data-testid="revenge-rule-card">
                 <div class="card-body">
-                    <h3 class="heading-card">Post-loss entries · {{ overview.post_loss_entries_60d }}</h3>
+                    <h3 class="heading-card">Revenge trades · {{ overview.revenge_trades.count }}</h3>
                     <p class="mt-2 text-sm text-gray-600 dark:text-gray-400">
-                        Each closed trade opened within 30 minutes of a loss counts once.
-                        This timing signal covers the last 60 days within your filters.
-                        Revenge detection evaluates additional criteria.
+                        {{ overview.revenge_trades.rule_full }}
+                        Sensitivity: {{ overview.revenge_trades.sensitivity }}. Change it in Settings.
                     </p>
                 </div>
             </div>
@@ -208,9 +208,9 @@
                             <div class="ml-5 w-0 flex-1">
                                 <dl>
                                     <dt
-                                        class="text-sm font-medium text-gray-500 dark:text-gray-400 truncate"
+                                        class="text-sm font-medium text-gray-500 dark:text-gray-400"
                                     >
-                                        Revenge Trading Events
+                                        Losses followed by revenge trades
                                     </dt>
                                     <dd
                                         class="text-lg font-medium text-gray-900 dark:text-white"
@@ -1436,11 +1436,7 @@
                                 </label>
                                 <BaseSelect
                                     v-model="settings.revengeTrading.sensitivity"
-                                    :options="[
-                                        { value: 'low', label: 'Low - 5%+ account loss triggers detection' },
-                                        { value: 'medium', label: 'Medium - 3%+ account loss triggers detection' },
-                                        { value: 'high', label: 'High - 1%+ account loss triggers detection' }
-                                    ]"
+                                    :options="sensitivityOptions"
                                     @change="onSensitivityChange"
                                 />
                             </div>
@@ -1625,9 +1621,23 @@ const overviewMetrics = computed(() => {
     return [
         { label: "Behavioral signals", value: total("total_occurrences") },
         { label: "High severity", value: total("high_severity_count") },
-        { label: "Post-loss entries (60 days)", value: overview.value?.post_loss_entries_60d ?? "—" },
+        { label: "Revenge trades", value: overview.value?.revenge_trades?.count ?? "—", hint: overview.value?.revenge_trades?.rule || "" },
         { label: "Overconfidence signals", value: Number(patterns.find(row => row.pattern_type === "overconfidence_bias")?.total_occurrences || 0) },
     ];
+});
+
+// Labels come from the backend rule table (revengeRule.js) so the picker
+// describes exactly what each level counts.
+const sensitivityOptions = computed(() => {
+    const rules = settings.value?.revengeRules || {};
+    return [
+        { value: "low", label: "Low" },
+        { value: "medium", label: "Medium" },
+        { value: "high", label: "High" },
+    ].map(option => ({
+        value: option.value,
+        label: rules[option.value] ? `${option.label} - ${rules[option.value]}` : option.label,
+    }));
 });
 
 const riskComponentRows = computed(() => {

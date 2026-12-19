@@ -63,16 +63,31 @@ test('overconfidence contributes to risk and insights without any revenge events
 jest.mock('../../src/services/tradeQueries', () => ({ _buildWhereClause: jest.fn() }));
 jest.mock('../../src/utils/displayCurrency', () => ({ convertForDisplay: (_, body) => body }));
 
-test('overview counts distinct post-loss entries within the selected account', async () => {
+jest.mock('../../src/services/revengeDetectionService', () => ({ revengeTradesFor: jest.fn() }));
+
+test('overview counts revenge trades with the shared rule within the selected account', async () => {
   const service = require('../../src/services/behavioralAnalyticsService');
   service.getBehavioralOverview = jest.fn().mockResolvedValue({ patterns: [] });
   const queries = require('../../src/services/tradeQueries');
   queries._buildWhereClause.mockResolvedValue({ whereClause: 'WHERE t.user_id = $1 AND t.account_identifier = $2', values: ['u', 'A'] });
   const db = require('../../src/config/database');
-  db.query.mockResolvedValue({ rows: [{ hits: 32 }] });
+  db.query.mockResolvedValue({ rows: [{ id: 't1' }, { id: 't2' }] });
+  const RevengeDetectionService = require('../../src/services/revengeDetectionService');
+  RevengeDetectionService.revengeTradesFor.mockResolvedValue({
+    count: 3,
+    sensitivity: 'medium',
+    description: { short: 'short rule', full: 'full rule.' }
+  });
   const json = jest.fn();
   await behavioralAnalyticsController.getOverview({ user: { id: 'u' }, query: { accounts: 'A' } }, { json }, jest.fn());
   expect(queries._buildWhereClause).toHaveBeenCalledWith('u', { accounts: ['A'] });
-  expect(db.query).toHaveBeenCalledWith(expect.stringContaining('COUNT(DISTINCT t2.id)'), ['u', 'A']);
-  expect(json).toHaveBeenCalledWith({ success: true, data: { patterns: [], post_loss_entries_60d: 32 } });
+  expect(db.query).toHaveBeenCalledWith(expect.stringContaining('SELECT t.id FROM trades t WHERE t.user_id = $1 AND t.account_identifier = $2'), ['u', 'A']);
+  expect(RevengeDetectionService.revengeTradesFor).toHaveBeenCalledWith('u', ['t1', 't2']);
+  expect(json).toHaveBeenCalledWith({
+    success: true,
+    data: {
+      patterns: [],
+      revenge_trades: { count: 3, sensitivity: 'medium', rule: 'short rule', rule_full: 'full rule.' }
+    }
+  });
 });

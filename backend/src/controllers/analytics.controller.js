@@ -3891,7 +3891,7 @@ const analyticsController = {
         key: `streak:loss:${streak.length}`,
         priority: 50,
         headline: `${streak.length} losses in a row`,
-        body: `Your last ${streak.length} trades lost ${streak.total_pnl_usd !== null ? money(streak.total_pnl_usd) : 'money'} combined${behavior.revenge ? `. TradeTally has flagged ${behavior.revenge.events} quick re-entr${behavior.revenge.events === 1 ? 'y' : 'ies'} after losses in the last ${behavior.window_days} days` : ''}. Review these trades against your plan before the next entry.`,
+        body: `Your last ${streak.length} trades lost ${streak.total_pnl_usd !== null ? money(streak.total_pnl_usd) : 'money'} combined${behavior.revenge ? `. TradeTally has flagged ${behavior.revenge.trades ?? behavior.revenge.events} revenge trade${(behavior.revenge.trades ?? behavior.revenge.events) === 1 ? '' : 's'} in the last ${behavior.window_days} days` : ''}. Review these trades against your plan before the next entry.`,
         source: 'computed',
         action_label: 'Review recent trades',
         action_url: '/trades'
@@ -3918,7 +3918,7 @@ const analyticsController = {
         type: 'behavior',
         key: 'behavior:revenge',
         priority: 45,
-        headline: `${r.events} quick re-entries after a loss`,
+        headline: `${r.trades ?? r.events} revenge trades after ${r.events} losses`,
         body: `TradeTally's revenge-trading detector flagged these in the last ${behavior.window_days} days: you re-entered within about ${Math.round(r.avg_window_minutes || 0)} minutes of losses near ${r.avg_trigger_loss_usd !== null ? money(r.avg_trigger_loss_usd) : 'your pain point'}${r.avg_size_increase_pct !== null ? `, sizing up ${Math.round(r.avg_size_increase_pct)}%` : ''}${r.total_additional_loss_usd !== null && r.total_additional_loss_usd < 0 ? `, costing another ${money(r.total_additional_loss_usd)}` : ''}. Skip Same Ticker After Loss and Daily Loss Lockout in the What-If Simulator show what pausing after a loss would have changed.`,
         source: 'computed',
         action_label: 'See revenge analysis',

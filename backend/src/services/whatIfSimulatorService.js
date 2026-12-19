@@ -4,8 +4,9 @@ const { getUserTimezone } = require('../utils/timezone');
 const { fxUsd } = require('../utils/tradeFx');
 const { tradeDaySql, getReportTimezone } = require('../utils/tradeDay');
 const { reportingAccountSql } = require('../utils/reportingAccounts');
+const RevengeDetectionService = require('./revengeDetectionService');
+const RevengeRule = require('./revengeRule');
 
-const REVENGE_WINDOW_MS = 30 * 60 * 1000;
 const OVERSIZED_LOSS_MULTIPLIER = 1.5;
 
 function round2(value) {
@@ -106,38 +107,10 @@ function summarizeTrades(items) {
 }
 
 /**
- * Find whether any *other* losing trade closed within [entryMs - windowMs, entryMs].
- * Works accurately even when positions overlap in time.
- */
-function hasRecentPriorLoss(sortedLossExits, entryMs, selfIdx, windowMs) {
-  if (sortedLossExits.length === 0 || entryMs === null) return false;
-  // Binary search for the rightmost loss exit with exitMs <= entryMs
-  let lo = 0;
-  let hi = sortedLossExits.length - 1;
-  let pos = -1;
-  while (lo <= hi) {
-    const mid = (lo + hi) >> 1;
-    if (sortedLossExits[mid].exitMs <= entryMs) {
-      pos = mid;
-      lo = mid + 1;
-    } else {
-      hi = mid - 1;
-    }
-  }
-  while (pos >= 0 && (entryMs - sortedLossExits[pos].exitMs) <= windowMs) {
-    if (sortedLossExits[pos].idx !== selfIdx) {
-      return true;
-    }
-    pos -= 1;
-  }
-  return false;
-}
-
-/**
  * Pure deterministic classifier & counterfactual builder.
  * Expects closed, non-sample trade rows ordered chronologically.
  */
-function analyzeTrades(rows, timezone = 'UTC') {
+function analyzeTrades(rows, timezone = 'UTC', options = {}) {
   const hourFormatter = createHourFormatter(timezone);
   const normalized = (rows || [])
     .map(row => {
@@ -146,6 +119,7 @@ function analyzeTrades(rows, timezone = 'UTC') {
       const entryMs = row.entry_time ? new Date(row.entry_time).getTime() : null;
       const exitMs = row.exit_time ? new Date(row.exit_time).getTime() : null;
       return {
+        id: row.id === undefined || row.id === null ? null : String(row.id),
         date: formatDateKey(row),
         symbol: String(row.symbol || '').trim().toUpperCase(),
         pnl,
@@ -211,22 +185,12 @@ function analyzeTrades(rows, timezone = 'UTC') {
     }
   }
 
-  // 4. Pre-index all losing trade exits sorted ascending so overlapping
-  //    positions never mask an earlier loss exit.
-  const sortedLossExits = [];
-  for (let i = 0; i < normalized.length; i++) {
-    const t = normalized[i];
-    if (t.pnl < 0 && t.exitMs !== null) {
-      sortedLossExits.push({ exitMs: t.exitMs, idx: i });
-    }
-  }
-  sortedLossExits.sort((a, b) => a.exitMs - b.exitMs);
-
-  // 5. Tag each trade with applicable rule flags.
-  //    Cooling-off rule ("revenge") applies to ALL trades (wins and losses)
-  //    entered within 30 minutes of a prior loss so the simulation reports
-  //    the true net effect without hindsight bias.
-  let revengeCount = 0;
+  // 4. Tag each trade with applicable rule flags. Revenge trades come from
+  //    the shared rule (revengeRule.js) via options.revengeTrades, a map of
+  //    trade id -> revenge position id; wins and losses both count so the
+  //    simulation reports the net effect.
+  const revengeTrades = options.revengeTrades instanceof Map ? options.revengeTrades : new Map();
+  const revengePositionIds = new Set();
   let revengeNetPnl = 0;
   let oversizedCount = 0;
   let oversizedPnl = 0;
@@ -234,9 +198,9 @@ function analyzeTrades(rows, timezone = 'UTC') {
   for (let i = 0; i < normalized.length; i++) {
     const t = normalized[i];
 
-    if (hasRecentPriorLoss(sortedLossExits, t.entryMs, i, REVENGE_WINDOW_MS)) {
+    if (t.id !== null && revengeTrades.has(t.id)) {
       t.flags.push('revenge');
-      revengeCount += 1;
+      revengePositionIds.add(revengeTrades.get(t.id));
       revengeNetPnl += t.pnl;
     }
 
@@ -255,7 +219,9 @@ function analyzeTrades(rows, timezone = 'UTC') {
     }
   }
 
-  // If net post-loss re-entries were profitable/flat overall, do not flag
+  let revengeCount = revengePositionIds.size;
+
+  // If revenge trades were profitable/flat overall, do not flag
   // them as a leak scenario and strip the flag so toggles stay aligned.
   if (revengeNetPnl >= 0 && revengeCount > 0) {
     for (const t of normalized) {
@@ -270,9 +236,9 @@ function analyzeTrades(rows, timezone = 'UTC') {
   if (revengeCount > 0 && revengeNetPnl < 0) {
     scenarios.push({
       key: 'revenge',
-      label: 'Post-loss re-entries',
-      shortLabel: 'Cooling-off rule',
-      detail: 'All trades (wins & losses) entered within 30 min of a prior loss',
+      label: 'Revenge trades',
+      shortLabel: 'Skip revenge trades',
+      detail: options.revengeRule || 'Trades that match your revenge rule',
       tradeCount: revengeCount,
       recoverablePnl: round2(Math.abs(revengeNetPnl))
     });
@@ -321,10 +287,9 @@ function analyzeTrades(rows, timezone = 'UTC') {
   const bestSingleScenario = scenarios.length > 0 ? scenarios[0].recoverablePnl : 0;
   const maxRecoverablePnl = round2(Math.max(0, allOffDelta, bestSingleScenario));
 
-  // Ex-ante behavioral recoverable P&L: strictly the net effect of the
-  // post-loss cooling-off rule (both wins and losses entered within 30 min of
-  // a prior loss), excluding hindsight-selected scenarios (oversized_loss,
-  // worst_symbol, worst_hour).
+  // Ex-ante behavioral recoverable P&L: strictly the net effect of skipping
+  // revenge trades (shared rule, wins and losses alike), excluding
+  // hindsight-selected scenarios (oversized_loss, worst_symbol, worst_hour).
   const revengeScenario = scenarios.find(s => s.key === 'revenge');
   const behavioralRecoverablePnl = revengeScenario ? round2(Math.max(0, revengeScenario.recoverablePnl)) : 0;
 
@@ -419,7 +384,26 @@ class WhatIfSimulatorService {
       getUserTimezone(userId)
     ]);
 
-    return analyzeTrades(rows, timezone);
+    const revenge = await this.revengeTradesFor(userId, rows);
+    return analyzeTrades(rows, timezone, revenge);
+  }
+
+  // Map each simulated trade that belongs to a revenge position to that
+  // position, so multi-leg positions count once.
+  static async revengeTradesFor(userId, rows) {
+    try {
+      const scoped = await RevengeDetectionService.revengeTradesFor(userId, rows.map(row => row.id));
+      const revengeTrades = new Map();
+      for (const position of scoped.positions) {
+        for (const id of RevengeRule.positionTradeIds(position.position || position)) {
+          if (scoped.tradeIds.has(id)) revengeTrades.set(id, String(position.id));
+        }
+      }
+      return { revengeTrades, revengeRule: scoped.description.short };
+    } catch (error) {
+      console.warn('[WHAT-IF] Revenge trades unavailable:', error.message);
+      return {};
+    }
   }
 }
 

@@ -1,8 +1,8 @@
 const tradeMultiplierSql = require('../utils/tradeMultiplierSql');
-const { resolveMultiplier } = require('../utils/excursionMetrics');
-const Positions = require('./behavioralAnalysisPositionService');
 const db = require('../config/database');
 const TierService = require('./tierService');
+
+const { canonicalEventSql } = require('./revengeRule');
 
 const REVENGE_CALCULATION_VERSION = '2026-07-risk-v4';
 
@@ -142,7 +142,7 @@ class BehavioralAnalyticsService {
     const countQuery = `
       SELECT COUNT(*) as total_count
       FROM revenge_trading_events rte
-      WHERE rte.user_id = $1 ${dateCondition} ${accountCondition}
+      WHERE rte.user_id = $1 AND ${canonicalEventSql('rte')} ${dateCondition} ${accountCondition}
     `;
     const countResult = await db.query(countQuery, baseParams);
     const totalCount = parseInt(countResult.rows[0].total_count);
@@ -158,7 +158,7 @@ class BehavioralAnalyticsService {
           ELSE 'neutral'
         END as outcome_type
       FROM revenge_trading_events rte
-      WHERE rte.user_id = $1 ${dateCondition} ${accountCondition}
+      WHERE rte.user_id = $1 AND ${canonicalEventSql('rte')} ${dateCondition} ${accountCondition}
       ORDER BY created_at DESC
       LIMIT $${++paramCount} OFFSET $${++paramCount}
     `;
@@ -369,7 +369,7 @@ class BehavioralAnalyticsService {
         MAX(analysis_run_at) as latest_analysis_run_at,
         COUNT(CASE WHEN calculation_version IS NULL OR calculation_version <> '${REVENGE_CALCULATION_VERSION}' THEN 1 END) as stale_event_count
       FROM revenge_trading_events rte
-      WHERE rte.user_id = $1 ${dateCondition} ${accountCondition}
+      WHERE rte.user_id = $1 AND ${canonicalEventSql('rte')} ${dateCondition} ${accountCondition}
     `;
 
     const statsResult = await db.query(statsQuery, baseParams);
@@ -509,286 +509,6 @@ class BehavioralAnalyticsService {
     for (const query of queries) {
       await db.query(query, [userId]);
     }
-  }
-
-  // Calculate estimated account size from trading history
-  static async estimateAccountSize(userId, trades) {
-    // Method 1: Use average position size over recent trades (conservative estimate)
-    const recentTrades = trades.slice(-30); // Last 30 trades
-    if (recentTrades.length === 0) return null;
-
-    const sizes = recentTrades.map(trade => Positions.tradePositionSize(trade)).filter(size => size > 0);
-    if (!sizes.length) return null;
-    const avgPositionSize = sizes.reduce((sum, size) => sum + size, 0) / sizes.length;
-
-    // Assume average position is 2-5% of account (conservative trading)
-    // Use 3% as middle ground
-    const estimatedAccountSize = avgPositionSize / 0.03;
-
-    return Math.round(estimatedAccountSize);
-  }
-
-  // Get sensitivity thresholds based on user settings
-  static getPercentageThresholds(sensitivity = 'medium') {
-    const thresholds = {
-      low: {
-        triggerLossPercent: 5.0,    // 5%+ loss triggers revenge detection
-        revengeLossPercent: 1.0,    // 1%+ additional loss is considered revenge
-        maxHoursAfterLoss: 24       // Within 24 hours
-      },
-      medium: {
-        triggerLossPercent: 3.0,    // 3%+ loss triggers revenge detection  
-        revengeLossPercent: 0.5,    // 0.5%+ additional loss is considered revenge
-        maxHoursAfterLoss: 12       // Within 12 hours
-      },
-      high: {
-        triggerLossPercent: 1.0,    // 1%+ loss triggers revenge detection
-        revengeLossPercent: 0.25,   // 0.25%+ additional loss is considered revenge  
-        maxHoursAfterLoss: 6        // Within 6 hours
-      }
-    };
-
-    return thresholds[sensitivity] || thresholds.medium;
-  }
-
-  // Detect percentage-based revenge trading patterns
-  static async detectHistoricalRevengePatterns(userId, currentTrade, previousTrades, triggerEvents) {
-    const patterns = [];
-    
-    // Calculate estimated account size
-    const accountSize = await this.estimateAccountSize(userId, previousTrades);
-    if (!accountSize) return patterns; // Can't determine account size
-
-    // Get user settings for sensitivity
-    const userSettings = await this.getUserSettings(userId);
-    const sensitivity = userSettings?.revenge_trading_sensitivity || 'medium';
-    const thresholds = this.getPercentageThresholds(sensitivity);
-
-    // Consider both same-symbol revenge and broader emotional reactive trading
-    for (const triggerLoss of triggerEvents) {
-      const lossTime = new Date(triggerLoss.exit_time);
-      const currentTradeTime = new Date(currentTrade.entry_time);
-      const hoursSinceLoss = (currentTradeTime - lossTime) / (1000 * 60 * 60);
-      
-      // Check if within time window
-      if (!Number.isFinite(hoursSinceLoss) || hoursSinceLoss < 0 || hoursSinceLoss > thresholds.maxHoursAfterLoss) continue;
-
-      const triggerLossAmount = Math.abs(parseFloat(triggerLoss.pnl));
-      const triggerLossPercent = (triggerLossAmount / accountSize) * 100;
-
-      // Check if trigger loss is significant enough
-      if (triggerLossPercent < thresholds.triggerLossPercent) continue;
-
-      // Revenge trading is about the BEHAVIOR (trading same symbol after loss),
-      // not necessarily the outcome. Calculate position size to assess emotional scaling.
-      const currentPositionSize = Positions.tradePositionSize(currentTrade);
-      if (!(currentPositionSize > 0)) continue;
-      const currentPositionPercent = (currentPositionSize / accountSize) * 100;
-
-      // Calculate outcome if trade is complete
-      const currentPnl = this.calculateTradePnL(currentTrade);
-
-      // Store the actual P&L (positive for profit, negative for loss)
-      const revengeTradeResult = currentPnl || 0;
-      const currentLossAmount = currentPnl && currentPnl < 0 ? Math.abs(currentPnl) : 0;
-      const currentLossPercent = currentLossAmount ? (currentLossAmount / accountSize) * 100 : 0;
-
-      // Determine pattern type and base confidence
-      const isSameSymbol = currentTrade.symbol === triggerLoss.symbol;
-      const patternType = isSameSymbol ? 'same_symbol_revenge' : 'emotional_reactive_trading';
-      let patternSeverity = 'low';
-      let confidence = isSameSymbol ? 0.7 : 0.5; // Higher confidence for same symbol
-
-      // Adjust time window thresholds based on pattern type
-      const timeThresholds = isSameSymbol 
-        ? { high: 4, medium: 12 }    // Same symbol: more lenient timing
-        : { high: 1, medium: 3 };    // Different symbol: stricter timing for emotional reaction
-
-      // Increase severity based on timing (more emotional = higher severity)
-      if (hoursSinceLoss <= timeThresholds.high) {
-        patternSeverity = 'high';
-        confidence += 0.3;
-      } else if (hoursSinceLoss <= timeThresholds.medium) {
-        patternSeverity = 'medium';
-        confidence += 0.2;
-      } else if (!isSameSymbol && hoursSinceLoss > 3) {
-        // For different symbols, only detect if very close in time (emotional reaction)
-        continue;
-      }
-
-      // Increase confidence for larger trigger losses (more emotional impact)
-      confidence += Math.min(triggerLossPercent / 10, 0.2);
-
-      // Calculate position size comparison
-      const triggerPositionSize = Positions.tradePositionSize(triggerLoss);
-      if (!(triggerPositionSize > 0)) continue;
-      const positionIncrease = ((currentPositionSize - triggerPositionSize) / triggerPositionSize) * 100;
-      
-      // Increase severity if position size increased significantly after loss
-      if (positionIncrease > 50) {
-        patternSeverity = patternSeverity === 'low' ? 'medium' : 'high';
-        confidence += 0.2;
-      }
-
-      // Cap confidence
-      confidence = Math.min(confidence, 1.0);
-
-      patterns.push({
-        pattern_type: patternType,
-        severity: patternSeverity,
-        confidence_score: confidence,
-        metrics: {
-          symbol: currentTrade.symbol,
-          triggerSymbol: triggerLoss.symbol,
-          isSameSymbol: isSameSymbol,
-          triggerLossAmount: triggerLossAmount,
-          triggerLossPercent: Number(triggerLossPercent.toFixed(2)),
-          currentPositionSize: Math.round(currentPositionSize),
-          currentPositionPercent: Number(currentPositionPercent.toFixed(2)),
-          positionIncrease: Number(positionIncrease.toFixed(2)),
-          revengeLossAmount: currentLossAmount,
-          revengeTradeResult: revengeTradeResult, // Actual P&L: negative for loss, positive for profit
-          revengeLossPercent: Number(currentLossPercent.toFixed(2)),
-          totalLossPercent: Number((triggerLossPercent + currentLossPercent).toFixed(2)),
-          hoursSinceLoss: Number(hoursSinceLoss.toFixed(1)),
-          accountSize: accountSize,
-          triggerTradeId: triggerLoss.id,
-          isComplete: currentPnl != null,
-          outcome: currentPnl == null ? 'incomplete' : currentPnl === 0 ? 'breakeven' : currentPnl > 0 ? 'profit' : 'loss'
-        }
-      });
-    }
-
-    return patterns;
-  }
-
-  // Calculate trade P&L
-  // Note: This should match Trade.calculatePnL logic exactly, including multipliers for options/futures
-  static calculateTradePnL(trade) {
-    const exit_price = trade.exit_price ?? trade.exitPrice;
-    if (exit_price == null || exit_price === '') return null;
-    if (trade.pnl != null && trade.pnl !== '' && Number.isFinite(Number(trade.pnl))) return Number(trade.pnl);
-    if (!['long', 'short', 'buy', 'sell'].includes(trade.side)) return null;
-    const multiplier = resolveMultiplier(trade);
-    if (multiplier == null) return null;
-    const Trade = require('../models/Trade');
-    const instrument = trade.instrument_type || trade.instrumentType || 'stock';
-    return Trade.calculatePnL(trade.entry_price ?? trade.entryPrice, exit_price, Math.abs(trade.quantity),
-      ['long', 'buy'].includes(trade.side) ? 'long' : 'short', trade.commission ?? 0, trade.fees ?? 0,
-      instrument === 'futures' ? 'future' : instrument, multiplier, multiplier);
-  }
-
-  // Calculate revenge trading severity based on total loss percentage
-  static calculateRevengeSeverity(totalLossPercent, hoursSinceLoss) {
-    if (totalLossPercent >= 8 || hoursSinceLoss <= 1) return 'high';
-    if (totalLossPercent >= 4 || hoursSinceLoss <= 4) return 'medium';
-    return 'low';
-  }
-
-  // Calculate confidence score for revenge trading detection  
-  static calculateRevengeConfidence(triggerLossPercent, revengeLossPercent, hoursSinceLoss) {
-    let confidence = 0.5; // Base confidence
-
-    // Higher confidence for larger trigger losses
-    confidence += Math.min(triggerLossPercent / 10, 0.3);
-    
-    // Higher confidence for larger revenge losses
-    confidence += Math.min(revengeLossPercent / 5, 0.2);
-    
-    // Higher confidence for shorter time windows (more emotional)
-    if (hoursSinceLoss <= 1) confidence += 0.3;
-    else if (hoursSinceLoss <= 4) confidence += 0.2;
-    else if (hoursSinceLoss <= 12) confidence += 0.1;
-
-    return Math.min(confidence, 1.0);
-  }
-
-  // Get user behavioral settings (helper method)
-  static async getUserSettings(userId) {
-    const query = `SELECT * FROM behavioral_settings WHERE user_id = $1`;
-    const result = await db.query(query, [userId]);
-    return result.rows[0] || null;
-  }
-
-  // Record historical pattern
-  static async recordHistoricalPattern(userId, pattern, trade) {
-    const query = `
-      INSERT INTO behavioral_patterns (
-        user_id, pattern_type, severity, confidence_score, 
-        detected_at, context_data, trigger_trade_id
-      )
-      VALUES ($1, $2, $3, $4, $5, $6, $7)
-      RETURNING id
-    `;
-
-    const result = await db.query(query, [
-      userId,
-      pattern.pattern_type,
-      pattern.severity,
-      pattern.confidence_score,
-      trade.entry_time, // Use trade entry time as detection time
-      JSON.stringify(pattern.metrics),
-      pattern.metrics.triggerTradeId || null // Store the actual trigger trade ID
-    ]);
-
-    // Create revenge trading event for both pattern types
-    if (['same_symbol_revenge', 'emotional_reactive_trading'].includes(pattern.pattern_type)) {
-      const triggerTradeId = pattern.metrics.triggerTradeId || null;
-      await this.createHistoricalRevengeEvent(userId, pattern, trade, triggerTradeId);
-    }
-
-    return result.rows[0].id;
-  }
-
-  // Create historical revenge trading event
-  static async createHistoricalRevengeEvent(userId, pattern, trade, triggerTradeId = null) {
-    // Check if we already have an event for this time period
-    const existingQuery = `
-      SELECT id FROM revenge_trading_events 
-      WHERE user_id = $1 
-        AND ABS(EXTRACT(EPOCH FROM (created_at - $2)) / 60) <= 60
-    `;
-    
-    const existing = await db.query(existingQuery, [userId, trade.entry_time]);
-    
-    if (existing.rows.length > 0) {
-      return; // Don't create duplicate events
-    }
-
-    const query = `
-      INSERT INTO revenge_trading_events (
-        user_id, trigger_trade_id, trigger_loss_amount, total_revenge_trades,
-        time_window_minutes, position_size_increase_percent,
-        total_additional_loss, pattern_broken, cooling_period_used,
-        trigger_timestamp, created_at
-      )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-    `;
-
-    const triggerLoss = pattern.metrics.triggerLossAmount || 0;
-    const revengeResult = pattern.metrics.revengeTradeResult || 0; // Actual P&L (positive/negative)
-    const totalLossPercent = pattern.metrics.totalLossPercent || 0;
-    const positionIncrease = pattern.metrics.positionIncrease || 0;
-    const tradesCount = 1; // Always 1 for percentage-based revenge (trigger + revenge)
-    
-    // Calculate trigger timestamp (when the loss occurred)
-    const hoursSinceLoss = pattern.metrics.hoursSinceLoss || 1;
-    const triggerTimestamp = new Date(trade.entry_time);
-    triggerTimestamp.setHours(triggerTimestamp.getHours() - hoursSinceLoss);
-    
-    await db.query(query, [
-      userId,
-      triggerTradeId,
-      triggerLoss,
-      tradesCount,
-      Math.round(hoursSinceLoss * 60), // Convert hours to minutes for time window
-      positionIncrease, // Position size increase percentage
-      revengeResult, // Actual revenge trade P&L (negative for loss, positive for profit)
-      false, // Pattern was not broken (it happened)
-      false, // No cooling period was used (historical)
-      triggerTimestamp,
-      trade.entry_time
-    ]);
   }
 }
 

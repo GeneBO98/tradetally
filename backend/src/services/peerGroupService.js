@@ -68,7 +68,7 @@ class PeerGroupService {
       ),
       behavioral_profile AS (
         SELECT 
-          COUNT(CASE WHEN pattern_type = 'revenge_trading' THEN 1 END) as revenge_events,
+          COUNT(CASE WHEN pattern_type IN ('same_symbol_revenge', 'emotional_reactive_trading') THEN 1 END) as revenge_events,
           COUNT(CASE WHEN pattern_type = 'overconfidence' THEN 1 END) as overconfidence_events,
           COUNT(CASE WHEN pattern_type = 'fomo' THEN 1 END) as fomo_events
         FROM behavioral_patterns

@@ -5,19 +5,38 @@ jest.mock('../../src/utils/timezone', () => ({
   getUserTimezone: jest.fn().mockResolvedValue('America/New_York')
 }));
 
+jest.mock('../../src/services/revengeDetectionService', () => ({
+  revengeTradesFor: jest.fn()
+}));
+
 const db = require('../../src/config/database');
+const RevengeDetectionService = require('../../src/services/revengeDetectionService');
 const ImportInsightService = require('../../src/services/importInsightService');
+
+const RULE = 'Entries within 2 hours in the same symbol or 1 hour in the same industry after a loss of $500+ or 3%+ of your estimated account';
+
+// The shared revenge rule flags these trade ids (one position each)
+function flagRevenge(ids = []) {
+  const positions = ids.map(id => ({ id, trade_ids: [id], position: { id, trade_ids: [id] } }));
+  RevengeDetectionService.revengeTradesFor.mockResolvedValue({
+    count: positions.length,
+    positions,
+    tradeIds: new Set(ids),
+    description: { short: RULE }
+  });
+}
 
 describe('ImportInsightService', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    flagRevenge([]);
   });
 
   describe('getImportInsight', () => {
     it('returns ready: false when fewer than 3 closed real trades exist', async () => {
       db.query
         .mockResolvedValueOnce({ rows: [{ trade_count: 2 }] })
-        .mockResolvedValueOnce({ rows: [{ losing_hits: 0, total_hits: 0, net_pnl: '0' }] })
+        .mockResolvedValueOnce({ rows: [] })
         .mockResolvedValueOnce({ rows: [] })
         .mockResolvedValueOnce({ rows: [] });
 
@@ -40,15 +59,22 @@ describe('ImportInsightService', () => {
             avg_loser_hold: '40'
           }]
         })
-        .mockResolvedValueOnce({ rows: [{ losing_hits: 3, total_hits: 4, net_pnl: '-920' }] })
+        .mockResolvedValueOnce({ rows: [
+          { id: 'r1', pnl: '-400' }, { id: 'r2', pnl: '-300' }, { id: 'r3', pnl: '-320' },
+          { id: 'r4', pnl: '100' }, { id: 'x1', pnl: '-500' }
+        ] })
         .mockResolvedValueOnce({ rows: [{ name: 'TSLA', trades: 4, wins: 1, total_pnl: '-410' }] })
         .mockResolvedValueOnce({ rows: [] });
+      flagRevenge(['r1', 'r2', 'r3', 'r4']);
 
       const result = await ImportInsightService.getImportInsight('user-1', { importId: 'imp-1' });
       expect(result.ready).toBe(true);
       expect(result.scope).toBe('import');
-      expect(result.insight.kind).toBe('revenge_proxy');
-      expect(result.insight.headline).toContain('$920');
+      expect(result.insight.kind).toBe('revenge_trades');
+      expect(result.insight.headline).toBe('Revenge trades cost you $920 net');
+      expect(result.insight.detail).toContain('4 revenge trades (3 lost)');
+      expect(result.insight.detail).toContain(RULE);
+      expect(RevengeDetectionService.revengeTradesFor).toHaveBeenCalledWith('user-1', ['r1', 'r2', 'r3', 'r4', 'x1']);
       expect(result.insight.cta_route).toBe('/metrics/behavioral');
 
       const hourSql = db.query.mock.calls[4][0];
@@ -70,7 +96,7 @@ describe('ImportInsightService', () => {
             avg_loser_hold: '20'
           }]
         })
-        .mockResolvedValueOnce({ rows: [{ total_hits: 0, net_pnl: '0' }] })
+        .mockResolvedValueOnce({ rows: [] })
         .mockResolvedValueOnce({ rows: [{ name: 'AAPL', trades: 5, wins: 5, total_pnl: '1120' }] })
         .mockResolvedValueOnce({ rows: [] });
 
@@ -87,10 +113,12 @@ describe('ImportInsightService', () => {
 });
 
 describe('import leak competition', () => {
-  async function detect(stats, symbols = [], hours = [], revenge = {}) {
+  // revenge: closed trade rows ({ id, pnl }) that the shared rule flags
+  async function detect(stats, symbols = [], hours = [], revenge = []) {
+    flagRevenge(revenge.map(row => row.id));
     db.query.mockReset()
       .mockResolvedValueOnce({ rows: [{ trade_count: 12, ...stats }] })
-      .mockResolvedValueOnce({ rows: [revenge] })
+      .mockResolvedValueOnce({ rows: revenge })
       .mockResolvedValueOnce({ rows: symbols })
       .mockResolvedValueOnce({ rows: hours });
     const { insight } = await ImportInsightService.getImportInsight('user-1');
@@ -103,11 +131,12 @@ describe('import leak competition', () => {
 
   test('values post-lockout trades net of wins and uses priority only on ties', async () => {
     const stats = { followup_trades: 3, followup_sessions: 2, followup_pnl: '-450' };
-    const result = await detect(stats, [], [], { losing_hits: 2, net_pnl: -450 });
+    const revengeRows = extra => [{ id: 'a', pnl: -225 }, { id: 'b', pnl: -225 - extra }];
+    const result = await detect(stats, [], [], revengeRows(0));
     expect(result).toMatchObject({ kind: 'daily_loss_lockout', impact_amount: -450,
       headline: 'Stopping after 2 losses/day would have saved $450', cta_route: '/metrics/behavioral?tab=simulator' });
     expect(result.detail).toContain('3 trades followed a second loss in 2 sessions');
-    expect((await detect(stats, [], [], { losing_hits: 2, net_pnl: -451 })).kind).toBe('revenge_proxy');
+    expect((await detect(stats, [], [], revengeRows(1))).kind).toBe('revenge_trades');
     expect(await detect({ ...stats, followup_trades: 1 })).toBeNull();
     expect(await detect({ ...stats, followup_pnl: 5 })).toBeNull();
   });
