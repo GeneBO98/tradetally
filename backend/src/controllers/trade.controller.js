@@ -4685,6 +4685,8 @@ const tradeController = {
         pnlPercent: trade.pnl_percent,
         stop_loss: trade.stop_loss,
         take_profit: trade.take_profit,
+        // Stored net R-multiple, the same value the trade detail page shows.
+        r_value: trade.r_value,
         // Options-specific fields
         instrumentType: trade.instrument_type,
         strikePrice: trade.strike_price,

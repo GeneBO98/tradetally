@@ -511,6 +511,127 @@ describe('KLineTradeChart', () => {
     })
   })
 
+  it('writes money and R:R inside the bands only when level labels are on', () => {
+    const template = registeredOverlays.get('tradePositionOverlay')
+    const params = (show_labels) => ({
+      coordinates: [{ x: 40, y: 96 }, { x: 240, y: 96 }],
+      overlay: {
+        extendData: {
+          side: 'long',
+          entry_price: 101,
+          stop_loss: 98,
+          take_profit: 107,
+          risk_reward: 2,
+          price_precision: 2,
+          target_pnl_label: '+$150.00',
+          stop_pnl_label: '-$75.00',
+          show_labels,
+        },
+      },
+      yAxis: { convertToPixel: (value) => 2400 - value * 20 },
+      bounding: { width: 800, height: 480 },
+    })
+
+    const texts = template.createPointFigures(params(true))
+      .filter((figure) => figure.type === 'text')
+      .map((figure) => figure.attrs.text)
+    expect(texts).toEqual(['+$150.00 · R:R 2.0', '-$75.00'])
+    expect(template.createPointFigures(params(false)).some((figure) => figure.type === 'text')).toBe(false)
+  })
+
+  it('adds a price-level overlay with stop and target money for a planned trade', async () => {
+    const wrapper = mount(KLineTradeChart, {
+      props: {
+        chartData: {
+          ...chartData,
+          trade: { ...chartData.trade, side: 'long', stop_loss: 98, take_profit: 107, pnl: 150 },
+        },
+      },
+    })
+    await vi.waitFor(() => expect(chartMock.setDataLoader).toHaveBeenCalledOnce())
+
+    const overlays = chartMock.createOverlay.mock.calls.map(([overlay]) => overlay)
+    const position = overlays.find((overlay) => overlay.groupId === 'trade-planned-position')
+    expect(position.extendData).toMatchObject({
+      target_pnl_label: '+$150.00',
+      stop_pnl_label: '-$75.00',
+      show_labels: true,
+    })
+
+    const levels = overlays.find((overlay) => overlay.groupId === 'trade-price-levels')
+    expect(levels).toMatchObject({ name: 'tradePriceLevels', lock: true })
+    expect(levels.extendData.levels.map(({ id, label }) => [id, label])).toEqual([
+      ['entry', 'Entry'],
+      ['stop', 'Stop -2.97%'],
+      ['target', 'Target +5.94%'],
+      ['exit', 'Exit +5.94%'],
+    ])
+    expect(levels.extendData.drawn_elsewhere).toEqual(['entry', 'stop', 'target', 'exit'])
+    wrapper.unmount()
+  })
+
+  it('turns level labels off and remembers the choice', async () => {
+    const wrapper = mount(KLineTradeChart, {
+      props: {
+        chartData: { ...chartData, trade: { ...chartData.trade, stop_loss: 98, take_profit: 107 } },
+      },
+    })
+    await vi.waitFor(() => expect(chartMock.setDataLoader).toHaveBeenCalledOnce())
+    chartMock.createOverlay.mockClear()
+
+    const toggle = wrapper.get('button[title="Toggle entry, exit, stop and target labels"]')
+    expect(toggle.attributes('aria-pressed')).toBe('true')
+    await toggle.trigger('click')
+
+    expect(toggle.attributes('aria-pressed')).toBe('false')
+    expect(localStorage.getItem('trade_chart_levels_visible')).toBe('false')
+    expect(chartMock.removeOverlay).toHaveBeenCalledWith({ groupId: 'trade-price-levels' })
+    const overlays = chartMock.createOverlay.mock.calls.map(([overlay]) => overlay)
+    expect(overlays.some((overlay) => overlay.groupId === 'trade-price-levels')).toBe(false)
+    expect(overlays.find((overlay) => overlay.groupId === 'trade-planned-position').extendData.show_labels).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('skips price-level labels on an option chart that shows the underlying', async () => {
+    const wrapper = mount(KLineTradeChart, {
+      props: {
+        chartData: { ...chartData, trade: { ...chartData.trade, instrumentType: 'option', stop_loss: 1 } },
+      },
+    })
+    await vi.waitFor(() => expect(chartMock.setDataLoader).toHaveBeenCalledOnce())
+    expect(chartMock.createOverlay.mock.calls.some(([overlay]) => overlay.groupId === 'trade-price-levels')).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('draws level tags in the pane and prices on the axis, with lines only where nothing else draws one', () => {
+    const template = registeredOverlays.get('tradePriceLevels')
+    const extendData = {
+      price_precision: 2,
+      drawn_elsewhere: ['entry'],
+      levels: [
+        { id: 'entry', price: 101, color: '#6b7280', label: 'Entry' },
+        { id: 'stop', price: 100.9, color: '#dc2626', label: 'Stop -0.10%' },
+        { id: 'target', price: 400, color: '#15803d', label: 'Target +296.04%' },
+      ],
+    }
+    const yAxis = { convertToPixel: (value) => 500 - value * 4, isFromZero: () => true }
+
+    const pane = template.createPointFigures({ overlay: { extendData }, yAxis, bounding: { width: 800, height: 480 } })
+    const lines = pane.filter((figure) => figure.type === 'line')
+    const tags = pane.filter((figure) => figure.type === 'text')
+    // The target is off the pane, the entry already has a line.
+    expect(lines).toHaveLength(1)
+    expect(lines[0].styles.color).toBe('#dc2626')
+    expect(tags.map((figure) => figure.attrs.text)).toEqual(['Entry', 'Stop -0.10%'])
+    // Entry and stop are 0.4px apart; their tags are pushed a full row apart.
+    expect(Math.abs(tags[1].attrs.y - tags[0].attrs.y)).toBeGreaterThanOrEqual(18)
+
+    const axis = template.createYAxisFigures({ overlay: { extendData }, yAxis, bounding: { width: 64, height: 480 } })
+    expect(axis.map((figure) => figure.attrs.text)).toEqual(['101.00', '100.90'])
+    expect(axis.map((figure) => figure.attrs.y)).toEqual(tags.map((figure) => figure.attrs.y))
+    expect(axis[0].attrs).toMatchObject({ x: 0, align: 'left' })
+  })
+
   it('renders the actual exit as a minimal semantic line', () => {
     const template = registeredOverlays.get('tradeActualExitLine')
     const figures = template.createPointFigures({

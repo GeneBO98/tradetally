@@ -34,6 +34,17 @@
       <button
         type="button"
         class="chart-tool-button"
+        :class="levelsEnabled ? 'chart-tool-button-active' : ''"
+        :aria-pressed="levelsEnabled"
+        title="Toggle entry, exit, stop and target labels"
+        @click="toggleLevels"
+      >
+        <TagIcon class="h-4 w-4" />
+        <span>Levels</span>
+      </button>
+      <button
+        type="button"
+        class="chart-tool-button"
         :class="volumeEnabled ? 'chart-tool-button-active' : ''"
         :aria-pressed="volumeEnabled"
         title="Toggle volume pane"
@@ -117,6 +128,7 @@ import {
   PencilIcon,
   PresentationChartLineIcon,
   SignalIcon,
+  TagIcon,
   TrashIcon,
 } from '@heroicons/vue/24/outline'
 import { dispose, init, registerOverlay } from 'klinecharts'
@@ -126,6 +138,7 @@ import {
   formatSignedChartPercent,
 } from '@/utils/chartPnlMeasurement'
 import { clipBandToPane } from '@/utils/chartPositionBands'
+import { buildTradeLevels, stackLabelPositions } from '@/utils/tradeChartLevels'
 import { formatDecimal } from '@/utils/formatters'
 
 const props = defineProps({
@@ -164,6 +177,12 @@ const EXIT_OVERLAY = 'tradeActualExitLine'
 const POSITION_GROUP = 'trade-planned-position'
 const POSITION_OVERLAY = 'tradePositionOverlay'
 const PNL_OVERLAY = 'tradePnlMeasurement'
+const LEVELS_GROUP = 'trade-price-levels'
+const LEVELS_OVERLAY = 'tradePriceLevels'
+const LEVEL_LABEL_GAP = 18
+const LEVELS_PREFERENCE_KEY = 'trade_chart_levels_visible'
+const BAND_LABEL_MIN_WIDTH = 90
+const BAND_LABEL_MIN_HEIGHT = 16
 const resolutionOptions = [
   { value: '1', label: '1m' },
   { value: '5', label: '5m' },
@@ -176,6 +195,7 @@ let executionOverlayRegistered = false
 let exitOverlayRegistered = false
 let positionOverlayRegistered = false
 let pnlOverlayRegistered = false
+let levelsOverlayRegistered = false
 
 function registerPnlOverlay() {
   if (pnlOverlayRegistered) return
@@ -461,6 +481,32 @@ function registerPositionOverlay() {
         })
       }
 
+      // What hitting the stop or the target would have meant in money, written
+      // inside each band at the edge away from entry. Off with the Levels toggle.
+      const bandLabel = (band, levelY, text, color) => {
+        if (!data.show_labels || !band || !text || width < BAND_LABEL_MIN_WIDTH || band.height < BAND_LABEL_MIN_HEIGHT) return null
+        const farEdgeIsTop = levelY < entryY
+        return {
+          type: 'text',
+          attrs: {
+            x: left + 4,
+            y: farEdgeIsTop ? band.y + 3 : band.y + band.height - 3,
+            text,
+            align: 'left',
+            baseline: farEdgeIsTop ? 'top' : 'bottom',
+          },
+          styles: { style: 'fill', color, size: 11, weight: 600, backgroundColor: 'transparent' },
+          ignoreEvent: true,
+        }
+      }
+      const rewardText = [data.target_pnl_label, Number.isFinite(data.risk_reward) ? `R:R ${data.risk_reward.toFixed(1)}` : null]
+        .filter(Boolean)
+        .join(' · ')
+      const rewardLabel = bandLabel(rewardBand, targetY, rewardText, '#15803d')
+      const riskLabel = bandLabel(riskBand, stopY, data.stop_pnl_label, '#dc2626')
+      if (rewardLabel) figures.push(rewardLabel)
+      if (riskLabel) figures.push(riskLabel)
+
       return figures
     },
   })
@@ -469,6 +515,110 @@ function registerPositionOverlay() {
 }
 
 registerPositionOverlay()
+
+// Lays out the level labels once per draw; the pane tags and the axis tags
+// must agree on where each label sits after stacking.
+function levelLabelLayout(levels, yAxis, height) {
+  if (!Array.isArray(levels) || !yAxis) return []
+  return stackLabelPositions(
+    levels.map((level) => ({ ...level, y: yAxis.convertToPixel(level.price) })),
+    { gap: LEVEL_LABEL_GAP, height }
+  )
+}
+
+function registerLevelsOverlay() {
+  if (levelsOverlayRegistered) return
+
+  registerOverlay({
+    name: LEVELS_OVERLAY,
+    totalStep: 2,
+    needDefaultPointFigure: false,
+    needDefaultXAxisFigure: false,
+    needDefaultYAxisFigure: false,
+    createPointFigures: ({ overlay, yAxis, bounding }) => {
+      const layout = levelLabelLayout(overlay.extendData?.levels, yAxis, bounding.height)
+      const dark = isDarkMode()
+      const figures = []
+
+      // Other overlays already draw the planned levels and the exit; only add a
+      // line for a level nothing else marks (e.g. a stop on a trade without a
+      // target, which gets no position bands).
+      const drawn = new Set(overlay.extendData?.drawn_elsewhere || [])
+      for (const level of layout) {
+        if (drawn.has(level.id)) continue
+        figures.push({
+          type: 'line',
+          attrs: { coordinates: [{ x: 0, y: level.y }, { x: bounding.width, y: level.y }] },
+          styles: { style: 'dashed', size: 1, color: level.color, dashedValue: [2, 4] },
+          ignoreEvent: true,
+        })
+      }
+
+      for (const level of layout) {
+        figures.push({
+          type: 'text',
+          attrs: {
+            x: bounding.width - 6,
+            y: level.label_y,
+            text: level.label,
+            align: 'right',
+            baseline: 'middle',
+          },
+          styles: {
+            style: 'stroke_fill',
+            color: level.color,
+            size: 11,
+            weight: 600,
+            backgroundColor: dark ? 'rgba(17, 24, 39, 0.9)' : 'rgba(255, 255, 255, 0.92)',
+            borderColor: level.color,
+            borderSize: 1,
+            borderRadius: 3,
+            paddingLeft: 5,
+            paddingTop: 2,
+            paddingRight: 5,
+            paddingBottom: 2,
+          },
+          ignoreEvent: true,
+        })
+      }
+
+      return figures
+    },
+    createYAxisFigures: ({ overlay, yAxis, bounding }) => {
+      const data = overlay.extendData || {}
+      const layout = levelLabelLayout(data.levels, yAxis, bounding.height)
+      const fromZero = yAxis?.isFromZero?.() ?? true
+
+      return layout.map((level) => ({
+        type: 'text',
+        attrs: {
+          x: fromZero ? 0 : bounding.width,
+          y: level.label_y,
+          text: formatDecimal(level.price, { digits: data.price_precision ?? 2 }),
+          align: fromZero ? 'left' : 'right',
+          baseline: 'middle',
+        },
+        styles: {
+          style: 'fill',
+          color: '#ffffff',
+          size: 11,
+          weight: 600,
+          backgroundColor: level.color,
+          borderRadius: 2,
+          paddingLeft: 4,
+          paddingTop: 2,
+          paddingRight: 4,
+          paddingBottom: 2,
+        },
+        ignoreEvent: true,
+      }))
+    },
+  })
+
+  levelsOverlayRegistered = true
+}
+
+registerLevelsOverlay()
 
 function requestResolution(resolution) {
   if (props.resolutionLoading || !props.availableResolutions.includes(resolution)) return
@@ -479,6 +629,7 @@ const chartContainer = ref(null)
 const activeTool = ref(null)
 const maEnabled = ref(false)
 const volumeEnabled = ref(false)
+const levelsEnabled = ref(readLevelsPreference())
 const hasPriceMismatch = ref(false)
 const isUnderlyingOptionChart = computed(() => {
   const trade = props.chartData?.trade || {}
@@ -902,6 +1053,13 @@ function plannedPosition() {
   const reward = Math.abs(takeProfit - entryPrice)
   if (risk <= 0 || reward <= 0) return null
 
+  const pnl_inputs = pnlMeasurementExtendData()
+  const moneyAt = (price) => {
+    if (!pnl_inputs.show_dollar_pnl) return null
+    const measurement = calculateChartPnlMeasurement({ ...pnl_inputs, entry_price: entryPrice, exit_price: price })
+    return measurement ? formatSignedChartCurrency(measurement.dollar_pnl, props.currencyCode) : null
+  }
+
   return {
     side,
     entry_price: entryPrice,
@@ -909,7 +1067,55 @@ function plannedPosition() {
     take_profit: takeProfit,
     risk_reward: reward / risk,
     price_precision: pricePrecision(),
+    target_pnl_label: moneyAt(takeProfit),
+    stop_pnl_label: moneyAt(stopLoss),
+    show_labels: levelsEnabled.value,
   }
+}
+
+function addLevelsOverlay(position) {
+  if (!chart) return
+  chart.removeOverlay({ groupId: LEVELS_GROUP })
+  if (!levelsEnabled.value) return
+
+  const levels = buildTradeLevels(props.chartData?.trade, {
+    price_comparable: !isUnderlyingOptionChart.value && !currency_mismatch.value,
+  })
+  const anchorBar = normalizedBars.at(-1)
+  if (levels.length === 0 || !anchorBar) return
+
+  chart.createOverlay({
+    name: LEVELS_OVERLAY,
+    groupId: LEVELS_GROUP,
+    lock: true,
+    points: [{ timestamp: anchorBar.timestamp, value: levels[0].price }],
+    extendData: {
+      levels,
+      price_precision: pricePrecision(),
+      drawn_elsewhere: position ? ['entry', 'stop', 'target', 'exit'] : [],
+    },
+  })
+}
+
+function readLevelsPreference() {
+  try {
+    return localStorage.getItem(LEVELS_PREFERENCE_KEY) !== 'false'
+  } catch {
+    return true
+  }
+}
+
+function toggleLevels() {
+  if (!chart) return
+  levelsEnabled.value = !levelsEnabled.value
+  try {
+    localStorage.setItem(LEVELS_PREFERENCE_KEY, String(levelsEnabled.value))
+  } catch {
+    // Private mode: the toggle still works for this page.
+  }
+  const position = addPositionOverlay()
+  if (position) addActualExitLine(position)
+  addLevelsOverlay(position)
 }
 
 function addPositionOverlay() {
@@ -1200,6 +1406,7 @@ async function createChart() {
   const position = addPositionOverlay()
   if (position) addActualExitLine(position)
   else addExecutionMarkers()
+  addLevelsOverlay(position)
   restoreDrawings()
   requestAnimationFrame(focusTradeView)
 
