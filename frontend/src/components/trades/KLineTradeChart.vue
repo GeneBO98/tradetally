@@ -173,7 +173,6 @@ const emit = defineEmits(['resolution-change'])
 const USER_DRAWING_GROUP = 'trade-user-drawings'
 const EXECUTION_GROUP = 'trade-executions'
 const EXECUTION_OVERLAY = 'tradeExecutionMarker'
-const EXIT_OVERLAY = 'tradeActualExitLine'
 const POSITION_GROUP = 'trade-planned-position'
 const POSITION_OVERLAY = 'tradePositionOverlay'
 const PNL_OVERLAY = 'tradePnlMeasurement'
@@ -192,7 +191,6 @@ const resolutionOptions = [
 ]
 
 let executionOverlayRegistered = false
-let exitOverlayRegistered = false
 let positionOverlayRegistered = false
 let pnlOverlayRegistered = false
 let levelsOverlayRegistered = false
@@ -383,33 +381,7 @@ function registerExecutionOverlay() {
   executionOverlayRegistered = true
 }
 
-function registerExitOverlay() {
-  if (exitOverlayRegistered) return
-
-  registerOverlay({
-    name: EXIT_OVERLAY,
-    totalStep: 3,
-    needDefaultPointFigure: false,
-    needDefaultXAxisFigure: false,
-    needDefaultYAxisFigure: false,
-    createPointFigures: ({ coordinates, overlay }) => {
-      if (coordinates.length < 2) return []
-
-      const color = overlay.extendData?.color || '#6b7280'
-      return [{
-        type: 'line',
-        attrs: { coordinates: [coordinates[0], coordinates[1]] },
-        styles: { style: 'solid', size: 2, color },
-        ignoreEvent: true,
-      }]
-    },
-  })
-
-  exitOverlayRegistered = true
-}
-
 registerExecutionOverlay()
-registerExitOverlay()
 registerPnlOverlay()
 
 function registerPositionOverlay() {
@@ -449,13 +421,7 @@ function registerPositionOverlay() {
         figures.push({
           type: 'rect',
           attrs: { x: left, y: rewardBand.y, width, height: rewardBand.height },
-          styles: {
-            style: 'stroke_fill',
-            color: 'rgba(5, 150, 105, 0.14)',
-            borderColor: '#15803d',
-            borderSize: 1,
-            borderStyle: 'solid',
-          },
+          styles: { style: 'fill', color: 'rgba(5, 150, 105, 0.14)' },
           ignoreEvent: true,
         })
       }
@@ -464,22 +430,7 @@ function registerPositionOverlay() {
         figures.push({
           type: 'rect',
           attrs: { x: left, y: riskBand.y, width, height: riskBand.height },
-          styles: {
-            style: 'stroke_fill',
-            color: 'rgba(220, 38, 38, 0.12)',
-            borderColor: '#dc2626',
-            borderSize: 1,
-            borderStyle: 'solid',
-          },
-          ignoreEvent: true,
-        })
-      }
-
-      if (Number.isFinite(entryY) && entryY >= 0 && entryY <= bounding.height) {
-        figures.push({
-          type: 'line',
-          attrs: { coordinates: [{ x: left, y: entryY }, { x: right, y: entryY }] },
-          styles: { style: 'dashed', size: 1, color: '#6b7280', dashedValue: [4, 3] },
+          styles: { style: 'fill', color: 'rgba(220, 38, 38, 0.12)' },
           ignoreEvent: true,
         })
       }
@@ -543,12 +494,9 @@ function registerLevelsOverlay() {
       const dark = isDarkMode()
       const figures = []
 
-      // Other overlays already draw the planned levels and the exit; only add a
-      // line for a level nothing else marks (e.g. a stop on a trade without a
-      // target, which gets no position bands).
-      const drawn = new Set(overlay.extendData?.drawn_elsewhere || [])
+      // Every level gets the same thin dotted line across the whole chart; the
+      // stop-and-target bands are fill only, so they don't draw lines of their own.
       for (const level of layout) {
-        if (drawn.has(level.id)) continue
         figures.push({
           type: 'line',
           attrs: { coordinates: [{ x: 0, y: level.y }, { x: bounding.width, y: level.y }] },
@@ -1125,7 +1073,6 @@ function addLevelsOverlay(position) {
     extendData: {
       levels,
       price_precision: pricePrecision(),
-      drawn_elsewhere: position ? ['entry', 'stop', 'target', 'exit'] : [],
     },
   })
 }
@@ -1147,7 +1094,7 @@ function toggleLevels() {
     // Private mode: the toggle still works for this page.
   }
   const position = addPositionOverlay()
-  if (position) addActualExitLine(position)
+  if (position) checkExitPrice(position)
   addLevelsOverlay(position)
 }
 
@@ -1188,53 +1135,26 @@ function addPositionOverlay() {
   return position
 }
 
-function addActualExitLine(position) {
+// With a planned position the box stands in for the execution markers; still
+// flag an exit price that lies outside its candle.
+function checkExitPrice(position) {
   if (!chart || !position) return
   chart.removeOverlay({ groupId: EXECUTION_GROUP })
   hasPriceMismatch.value = false
 
   const trade = props.chartData?.trade || {}
-  const entryTimestamp = parseExecutionTimestamp(trade.entryTime ?? trade.entryDate)
   const exitTimestamp = parseExecutionTimestamp(trade.exitTime ?? trade.exitDate)
   const exitPrice = Number(trade.exitPrice ?? trade.exit_price)
-  if (entryTimestamp === null || exitTimestamp === null || !Number.isFinite(exitPrice)) return
+  if (exitTimestamp === null || !Number.isFinite(exitPrice)) return
 
-  const entryBar = closestBar(entryTimestamp)
   const exitBar = closestBar(exitTimestamp)
-  if (!entryBar || !exitBar) return
-
-  const exitIndex = normalizedBars.findIndex((bar) => bar.timestamp === exitBar.timestamp)
-  let startBar = entryBar
-  if (startBar.timestamp === exitBar.timestamp) {
-    startBar = normalizedBars[Math.max(0, exitIndex - 1)]
-  }
-  if (!startBar || startBar.timestamp === exitBar.timestamp) return
+  if (!exitBar) return
 
   const candleTolerance = Math.max(
     Math.abs(exitPrice) * 0.001,
     Math.abs(exitBar.high - exitBar.low) * 0.1
   )
   hasPriceMismatch.value = exitPrice < exitBar.low - candleTolerance || exitPrice > exitBar.high + candleTolerance
-
-  const pnl = Number(trade.pnl)
-  const profitable = Number.isFinite(pnl)
-    ? pnl > 0
-    : (position.side === 'long' ? exitPrice > position.entry_price : exitPrice < position.entry_price)
-  const losing = Number.isFinite(pnl)
-    ? pnl < 0
-    : (position.side === 'long' ? exitPrice < position.entry_price : exitPrice > position.entry_price)
-  const color = profitable ? '#15803d' : (losing ? '#dc2626' : '#6b7280')
-
-  chart.createOverlay({
-    name: EXIT_OVERLAY,
-    groupId: EXECUTION_GROUP,
-    lock: true,
-    points: [
-      { timestamp: startBar.timestamp, value: exitPrice },
-      { timestamp: exitBar.timestamp, value: exitPrice },
-    ],
-    extendData: { color },
-  })
 }
 
 function addExecutionMarkers() {
@@ -1435,7 +1355,7 @@ async function createChart() {
   if (volumeEnabled.value) volumeIndicatorId = chart.createIndicator('VOL')
 
   const position = addPositionOverlay()
-  if (position) addActualExitLine(position)
+  if (position) checkExitPrice(position)
   else addExecutionMarkers()
   addLevelsOverlay(position)
   restoreDrawings()

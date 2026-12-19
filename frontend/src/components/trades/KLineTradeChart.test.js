@@ -423,7 +423,7 @@ describe('KLineTradeChart', () => {
     wrapper.unmount()
   })
 
-  it('adds a planned long-position overlay while keeping the actual exit as a separate line', async () => {
+  it('adds a planned long-position overlay and leaves the exit to the level lines', async () => {
     const wrapper = mount(KLineTradeChart, {
       props: {
         chartData: {
@@ -443,9 +443,9 @@ describe('KLineTradeChart', () => {
     const positionOverlay = chartMock.createOverlay.mock.calls
       .map(([overlay]) => overlay)
       .find((overlay) => overlay.groupId === 'trade-planned-position')
-    const exitLine = chartMock.createOverlay.mock.calls
+    const executions = chartMock.createOverlay.mock.calls
       .map(([overlay]) => overlay)
-      .find((overlay) => overlay.groupId === 'trade-executions')
+      .filter((overlay) => overlay.groupId === 'trade-executions')
 
     expect(positionOverlay).toMatchObject({
       name: 'tradePositionOverlay',
@@ -464,15 +464,7 @@ describe('KLineTradeChart', () => {
       { timestamp: 1_700_086_400_000, value: 107 },
       { timestamp: 1_700_086_400_000, value: 98 },
     ])
-    expect(exitLine).toMatchObject({
-      name: 'tradeActualExitLine',
-      lock: true,
-      points: [
-        { timestamp: 1_700_000_000_000, value: 107 },
-        { timestamp: 1_700_086_400_000, value: 107 },
-      ],
-      extendData: { color: '#15803d' },
-    })
+    expect(executions).toEqual([])
 
     wrapper.unmount()
   })
@@ -545,11 +537,15 @@ describe('KLineTradeChart', () => {
       bounding: { width: 800, height: 480 },
     })
 
-    expect(figures.filter((figure) => figure.type === 'rect')).toHaveLength(2)
+    const rects = figures.filter((figure) => figure.type === 'rect')
+    expect(rects).toHaveLength(2)
+    // Fill only: no outline, and no lines of its own (the level lines span the chart).
+    expect(rects.map((figure) => figure.styles)).toEqual([
+      { style: 'fill', color: 'rgba(5, 150, 105, 0.14)' },
+      { style: 'fill', color: 'rgba(220, 38, 38, 0.12)' },
+    ])
     expect(figures.filter((figure) => figure.type === 'text')).toHaveLength(0)
-    expect(figures.find((figure) => figure.type === 'line')).toMatchObject({
-      attrs: { coordinates: [{ x: 40, y: 96 }, { x: 240, y: 96 }] },
-    })
+    expect(figures.some((figure) => figure.type === 'line')).toBe(false)
   })
 
   it('writes money and R:R inside the bands only when level labels are on', () => {
@@ -607,7 +603,6 @@ describe('KLineTradeChart', () => {
       ['target', 'Target +5.94% · +$150.00'],
       ['exit', 'Exit +5.94% · +$150.00'],
     ])
-    expect(levels.extendData.drawn_elsewhere).toEqual(['entry', 'stop', 'target', 'exit'])
     wrapper.unmount()
   })
 
@@ -644,11 +639,10 @@ describe('KLineTradeChart', () => {
     wrapper.unmount()
   })
 
-  it('draws level tags in the pane and prices on the axis, with lines only where nothing else draws one', () => {
+  it('draws a thin dotted line across the pane, a tag and an axis price for each visible level', () => {
     const template = registeredOverlays.get('tradePriceLevels')
     const extendData = {
       price_precision: 2,
-      drawn_elsewhere: ['entry'],
       levels: [
         { id: 'entry', price: 101, color: '#6b7280', label: 'Entry' },
         { id: 'stop', price: 100.9, color: '#dc2626', label: 'Stop -0.10%' },
@@ -660,9 +654,12 @@ describe('KLineTradeChart', () => {
     const pane = template.createPointFigures({ overlay: { extendData }, yAxis, bounding: { width: 800, height: 480 } })
     const lines = pane.filter((figure) => figure.type === 'line')
     const tags = pane.filter((figure) => figure.type === 'text')
-    // The target is off the pane, the entry already has a line.
-    expect(lines).toHaveLength(1)
-    expect(lines[0].styles.color).toBe('#dc2626')
+    // The target is off the pane.
+    expect(lines.map((figure) => figure.styles)).toEqual([
+      { style: 'dashed', size: 1, color: '#6b7280', dashedValue: [2, 4] },
+      { style: 'dashed', size: 1, color: '#dc2626', dashedValue: [2, 4] },
+    ])
+    expect(lines.map((figure) => figure.attrs.coordinates.map(({ x }) => x))).toEqual([[0, 800], [0, 800]])
     expect(tags.map((figure) => figure.attrs.text)).toEqual(['Entry', 'Stop -0.10%'])
     // Entry and stop are 0.4px apart; their tags are pushed a full row apart.
     expect(Math.abs(tags[1].attrs.y - tags[0].attrs.y)).toBeGreaterThanOrEqual(18)
@@ -673,19 +670,7 @@ describe('KLineTradeChart', () => {
     expect(axis[0].attrs).toMatchObject({ x: 0, align: 'left' })
   })
 
-  it('renders the actual exit as a minimal semantic line', () => {
-    const template = registeredOverlays.get('tradeActualExitLine')
-    const figures = template.createPointFigures({
-      coordinates: [{ x: 40, y: 96 }, { x: 240, y: 96 }],
-      overlay: { extendData: { color: '#dc2626' } },
-    })
 
-    expect(figures).toEqual([expect.objectContaining({
-      type: 'line',
-      attrs: { coordinates: [{ x: 40, y: 96 }, { x: 240, y: 96 }] },
-      styles: expect.objectContaining({ color: '#dc2626', size: 2 }),
-    })])
-  })
   it('stacks multiple executions mapped to the same candle into separate lanes', async () => {
     const wrapper = mount(KLineTradeChart, {
       props: {
