@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
-  addDays, addMonths, formatIsoDate, formatTime, inRange, parseDateText, parseTimeText, todayIso
+  addDays, addMonths, formatIsoDate, formatTime, inRange, localeDayFirst, localeUses24h, parseDateText,
+  parseTimeText, todayIso
 } from './dateInput'
 
 describe('parseDateText', () => {
@@ -62,5 +63,27 @@ describe('times', () => {
   it('formats in 12-hour time', () => {
     expect(formatTime('00:05')).toBe('12:05 AM')
     expect(formatTime('13:30')).toBe('1:30 PM')
+  })
+})
+
+describe('locale order', () => {
+  it('reads numeric dates month-first or day-first as the locale writes them', () => {
+    expect(localeDayFirst('en-US')).toBe(false)
+    expect(localeDayFirst('en-GB')).toBe(true)
+    expect(localeDayFirst('de-DE')).toBe(true)
+    expect(parseDateText('3/4/2026')).toBe('2026-03-04')
+    expect(parseDateText('3/4/2026', { dayFirst: true })).toBe('2026-04-03')
+    expect(parseDateText('25/12/2026', { dayFirst: true })).toBe('2026-12-25')
+    expect(parseDateText('25/12/2026')).toBeNull()
+    // Unambiguous forms read the same either way.
+    expect(parseDateText('2026-03-04', { dayFirst: true })).toBe('2026-03-04')
+    expect(parseDateText('Mar 4 2026', { dayFirst: true })).toBe('2026-03-04')
+  })
+
+  it('shows 24-hour times where the locale uses them', () => {
+    expect(localeUses24h('en-US')).toBe(false)
+    expect(localeUses24h('en-GB')).toBe(true)
+    expect(formatTime('21:05', { hour12: false })).toBe('21:05')
+    expect(formatTime('21:05')).toBe('9:05 PM')
   })
 })

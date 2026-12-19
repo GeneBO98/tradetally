@@ -44,6 +44,30 @@ export function formatIsoDate(iso) {
   return parts ? `${MONTHS[parts.month - 1]} ${pad(parts.day)}, ${parts.year}` : ''
 }
 
+// Whether the browser's locale writes numeric dates day first (18/12/2026),
+// as a native date input would read them.
+export function localeDayFirst(locale) {
+  try {
+    const order = new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'numeric', year: 'numeric' })
+      .formatToParts(new Date(2026, 11, 18))
+      .map(part => part.type)
+      .filter(type => type === 'day' || type === 'month')
+    return order[0] === 'day'
+  } catch {
+    return false
+  }
+}
+
+// Whether the browser's locale shows times on a 24-hour clock.
+export function localeUses24h(locale) {
+  try {
+    const cycle = new Intl.DateTimeFormat(locale, { hour: 'numeric' }).resolvedOptions().hourCycle
+    return cycle === 'h23' || cycle === 'h24'
+  } catch {
+    return false
+  }
+}
+
 function monthFromName(name) {
   const key = String(name).slice(0, 3).toLowerCase()
   const index = MONTHS.findIndex(m => m.toLowerCase() === key)
@@ -51,17 +75,21 @@ function monthFromName(name) {
 }
 
 /**
- * Reads what a trader types into a date field: 2026-12-18, 12/18/2026,
- * Dec 18, 2026, December 18 2026 or 18 Dec 2026. Returns YYYY-MM-DD, '' for
- * an empty field, or null when the text is not a real date.
+ * Reads what a trader types into a date field: 2026-12-18, 12/18/2026 (or
+ * 18/12/2026 when `dayFirst`), Dec 18, 2026, December 18 2026 or 18 Dec 2026.
+ * Returns YYYY-MM-DD, '' for an empty field, or null when the text is not a
+ * real date.
  */
-export function parseDateText(text) {
+export function parseDateText(text, { dayFirst = false } = {}) {
   const value = String(text ?? '').trim()
   if (!value) return ''
   let match = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/.exec(value)
   if (match) return isoFromParts(Number(match[1]), Number(match[2]), Number(match[3]))
   match = /^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/.exec(value)
-  if (match) return isoFromParts(Number(match[3]), Number(match[1]), Number(match[2]))
+  if (match) {
+    const [first, second, year] = [Number(match[1]), Number(match[2]), Number(match[3])]
+    return dayFirst ? isoFromParts(year, second, first) : isoFromParts(year, first, second)
+  }
   match = /^([a-z]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})$/i.exec(value)
   if (match) {
     const month = monthFromName(match[1])
@@ -112,9 +140,10 @@ export function isTime(value) {
   return /^([01]\d|2[0-3]):[0-5]\d$/.test(String(value || ''))
 }
 
-// "9:30 AM" for "09:30".
-export function formatTime(value) {
+// "9:30 AM" for "09:30", or "09:30" on a 24-hour clock.
+export function formatTime(value, { hour12 = true } = {}) {
   if (!isTime(value)) return ''
+  if (!hour12) return value
   const [h, m] = value.split(':').map(Number)
   return `${h % 12 || 12}:${pad(m)} ${h < 12 ? 'AM' : 'PM'}`
 }

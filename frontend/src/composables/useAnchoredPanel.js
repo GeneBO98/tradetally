@@ -29,8 +29,8 @@ export function useAnchoredPanel(anchorRef, { width = 288, height = 320, onClose
       left: `${left}px`,
       width: `${panelWidth}px`,
       ...(openUp
-        ? { bottom: `${window.innerHeight - rect.top + 4}px`, maxHeight: `${rect.top - margin}px` }
-        : { top: `${rect.bottom + 4}px`, maxHeight: `${Math.max(spaceBelow - margin, 160)}px` })
+        ? { bottom: `${window.innerHeight - rect.top + 4}px`, maxHeight: `${Math.min(height, rect.top - margin)}px` }
+        : { top: `${rect.bottom + 4}px`, maxHeight: `${Math.min(height, Math.max(spaceBelow - margin, 160))}px` })
     }
   }
 

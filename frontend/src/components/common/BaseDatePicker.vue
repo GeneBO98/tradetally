@@ -5,6 +5,9 @@
       type="text"
       autocomplete="off"
       spellcheck="false"
+      :inputmode="coarsePointer ? 'none' : undefined"
+      :aria-invalid="invalidMessage ? 'true' : undefined"
+      :title="invalidMessage || undefined"
       aria-haspopup="dialog"
       :aria-expanded="open ? 'true' : 'false'"
       :aria-controls="open ? panelId : undefined"
@@ -14,7 +17,7 @@
       :required="required"
       :disabled="disabled"
       class="input w-full pr-9"
-      :class="[size === 'sm' ? 'input-sm' : '', { 'opacity-60 cursor-not-allowed': disabled }]"
+      :class="[size === 'sm' ? 'input-sm' : '', { 'opacity-60 cursor-not-allowed': disabled, '!border-red-500 dark:!border-red-500': invalidMessage }]"
       @input="onType"
       @click="openPanel()"
       @keydown="onInputKeydown"
@@ -163,8 +166,14 @@ import { computed, nextTick, ref, useAttrs, watch } from 'vue'
 import { useAnchoredPanel } from '@/composables/useAnchoredPanel'
 import {
   MONTHS, MONTH_NAMES, WEEKDAYS, addDays, addMonths, daysInMonth, formatIsoDate, inRange,
-  isIsoDate, isoFromParts, parseDateText, partsOfIso, todayIso, weekdayOf
+  isIsoDate, isoFromParts, localeDayFirst, parseDateText, partsOfIso, todayIso, weekdayOf
 } from '@/utils/dateInput'
+
+// Numeric dates follow the browser's order, as a native date input did.
+const dayFirst = localeDayFirst()
+// On a touch screen the calendar is the way in; the on-screen keyboard
+// would cover it.
+const coarsePointer = typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)').matches
 
 // A themed date field. The value stays YYYY-MM-DD ('' when empty), like a
 // native date input. Traders can type a date or pick it from the calendar.
@@ -187,7 +196,7 @@ const inputRef = ref(null)
 const gridRef = ref(null)
 const { uid, open, panelStyle, show, hide, onFocusOut } = useAnchoredPanel(inputRef, {
   width: 288,
-  height: 340,
+  height: 360,
   onClose: () => { view.value = 'days' }
 })
 const panelId = `${uid}-panel`
@@ -222,13 +231,19 @@ const today = todayIso()
 
 const text = ref(formatIsoDate(current.value))
 let dirty = false
+// Shown as an error border and tooltip, since a filter bar outside a <form>
+// never displays the browser's validation bubble.
+const invalidMessage = ref('')
 
 function setValidity(message) {
+  invalidMessage.value = message
   inputRef.value?.setCustomValidity?.(message)
 }
 
+// A value set from outside (a preset, Reset) replaces whatever was typed,
+// including text that failed to parse.
 watch(current, value => {
-  if (dirty) return
+  dirty = false
   text.value = formatIsoDate(value)
   setValidity('')
 })
@@ -255,7 +270,7 @@ function rangeMessage() {
 // Applies the typed text. Returns false, with a validation message on the
 // field, when it is not a date in range.
 function commitText() {
-  const parsed = parseDateText(text.value)
+  const parsed = parseDateText(text.value, { dayFirst })
   if (parsed === null) {
     setValidity(`Enter a date like ${formatIsoDate(today)}.`)
     return false
@@ -278,7 +293,7 @@ function onType(event) {
   text.value = event.target.value
   dirty = true
   setValidity('')
-  const parsed = parseDateText(text.value)
+  const parsed = parseDateText(text.value, { dayFirst })
   if (parsed) cursor.value = parsed
 }
 

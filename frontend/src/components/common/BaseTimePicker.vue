@@ -7,6 +7,9 @@
       autocomplete="off"
       spellcheck="false"
       aria-autocomplete="none"
+      :inputmode="coarsePointer ? 'none' : undefined"
+      :aria-invalid="invalidMessage ? 'true' : undefined"
+      :title="invalidMessage || undefined"
       :aria-expanded="open ? 'true' : 'false'"
       :aria-controls="open ? listId : undefined"
       :aria-activedescendant="open && activeIndex >= 0 ? optionId(activeIndex) : undefined"
@@ -16,7 +19,7 @@
       :required="required"
       :disabled="disabled"
       class="input w-full pr-9"
-      :class="[size === 'sm' ? 'input-sm' : '', { 'opacity-60 cursor-not-allowed': disabled }]"
+      :class="[size === 'sm' ? 'input-sm' : '', { 'opacity-60 cursor-not-allowed': disabled, '!border-red-500 dark:!border-red-500': invalidMessage }]"
       @input="onType"
       @click="openPanel"
       @keydown="onKeydown"
@@ -60,7 +63,7 @@
           @mousemove="activeIndex = index"
           @click="pick(time)"
         >
-          <span :class="time === current ? 'font-semibold text-primary-700 dark:text-primary-400' : ''">{{ formatTime(time) }}</span>
+          <span :class="time === current ? 'font-semibold text-primary-700 dark:text-primary-400' : ''">{{ display(time) }}</span>
         </div>
       </div>
     </Teleport>
@@ -70,7 +73,12 @@
 <script setup>
 import { computed, nextTick, ref, useAttrs, watch } from 'vue'
 import { useAnchoredPanel } from '@/composables/useAnchoredPanel'
-import { formatTime, isTime, parseTimeText } from '@/utils/dateInput'
+import { formatTime, isTime, localeUses24h, parseTimeText } from '@/utils/dateInput'
+
+// Times read the way the browser's locale writes them, as a native time input did.
+const hour12 = !localeUses24h()
+const display = time => formatTime(time, { hour12 })
+const coarsePointer = typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)').matches
 
 // A themed time field. The value stays HH:MM in 24-hour time ('' when empty),
 // like a native time input. Traders type any time or pick one from the list.
@@ -124,20 +132,30 @@ const options = computed(() => {
   return list
 })
 
-const text = ref(formatTime(current.value))
+const text = ref(display(current.value))
 let dirty = false
+// Set once the arrow keys move the highlight, so Enter only picks an option
+// the user actually chose.
+let navigated = false
 const activeIndex = ref(-1)
+const invalidMessage = ref('')
 
+function setValidity(message) {
+  invalidMessage.value = message
+  inputRef.value?.setCustomValidity?.(message)
+}
+
+// A value set from outside (a preset, Reset) replaces whatever was typed.
 watch(current, value => {
-  if (dirty) return
-  text.value = formatTime(value)
-  inputRef.value?.setCustomValidity?.('')
+  dirty = false
+  text.value = display(value)
+  setValidity('')
 })
 
 function commit(time) {
   dirty = false
-  text.value = formatTime(time)
-  inputRef.value?.setCustomValidity?.('')
+  text.value = display(time)
+  setValidity('')
   if (time !== current.value) {
     emit('update:modelValue', time)
     emit('change', time)
@@ -147,7 +165,7 @@ function commit(time) {
 function commitText() {
   const parsed = parseTimeText(text.value)
   if (parsed === null) {
-    inputRef.value?.setCustomValidity?.('Enter a time like 9:30 AM.')
+    setValidity(`Enter a time like ${display('09:30')}.`)
     return false
   }
   commit(parsed)
@@ -176,7 +194,8 @@ function scrollActiveIntoView() {
 function onType(event) {
   text.value = event.target.value
   dirty = true
-  inputRef.value?.setCustomValidity?.('')
+  navigated = false
+  setValidity('')
   const parsed = parseTimeText(text.value)
   if (parsed && open.value) {
     activeIndex.value = nearestIndex(parsed)
@@ -187,6 +206,7 @@ function onType(event) {
 function openPanel() {
   if (props.disabled || open.value) return
   activeIndex.value = nearestIndex(parseTimeText(text.value) || current.value)
+  navigated = false
   show()
   nextTick(() => {
     const el = document.getElementById(optionId(activeIndex.value))
@@ -216,6 +236,7 @@ function onKeydown(event) {
     if (!open.value) { openPanel(); return }
     const last = options.value.length - 1
     activeIndex.value = Math.min(Math.max(activeIndex.value + (key === 'ArrowDown' ? 1 : -1), 0), last)
+    navigated = true
     scrollActiveIntoView()
     return
   }
@@ -227,15 +248,21 @@ function onKeydown(event) {
       if (open.value) hide()
       else {
         dirty = false
-        text.value = formatTime(current.value)
-        inputRef.value?.setCustomValidity?.('')
+        text.value = display(current.value)
+        setValidity('')
       }
     }
     return
   }
   if (key === 'Enter') {
+    if (open.value && navigated && activeIndex.value >= 0) {
+      // An option chosen with the arrow keys wins over half-typed text.
+      event.preventDefault()
+      pick(options.value[activeIndex.value])
+      return
+    }
     if (dirty) {
-      // What was typed wins over the highlighted option.
+      // Typed text is committed as written.
       if (!commitText()) {
         event.preventDefault()
         inputRef.value?.reportValidity?.()
@@ -243,8 +270,10 @@ function onKeydown(event) {
       }
       if (open.value) { event.preventDefault(); hide() }
     } else if (open.value) {
+      // The list opens on the nearest option for orientation only; Enter
+      // without arrowing just closes it and keeps the value as it was.
       event.preventDefault()
-      if (activeIndex.value >= 0) pick(options.value[activeIndex.value])
+      hide()
       return
     }
   }

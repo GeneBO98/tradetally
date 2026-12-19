@@ -73,4 +73,49 @@ describe('BaseTimePicker', () => {
     document.removeEventListener('keydown', outer)
     wrapper.unmount()
   })
+
+  it('Enter on the list without arrowing keeps the value', async () => {
+    const wrapper = mountPicker({ modelValue: '09:37' })
+    const input = wrapper.find('input')
+    await input.trigger('keydown', { key: 'ArrowDown' })
+    expect(list()).not.toBeNull()
+    await input.trigger('keydown', { key: 'Enter' })
+    expect(list()).toBeNull()
+    expect(wrapper.emitted('update:modelValue')).toBeUndefined()
+    expect(input.element.value).toBe('9:37 AM')
+    wrapper.unmount()
+  })
+
+  it('Enter picks the option reached with the arrow keys', async () => {
+    const wrapper = mountPicker({ modelValue: '09:37' })
+    const input = wrapper.find('input')
+    await input.trigger('keydown', { key: 'ArrowDown' })
+    await input.trigger('keydown', { key: 'ArrowDown' })
+    await input.trigger('keydown', { key: 'Enter' })
+    expect(wrapper.emitted('change')).toEqual([['09:45']])
+    wrapper.unmount()
+  })
+
+  it('an empty field stays empty when the list is opened and closed with Enter', async () => {
+    const wrapper = mountPicker({ modelValue: '' })
+    const input = wrapper.find('input')
+    await input.trigger('click')
+    await input.trigger('keydown', { key: 'Enter' })
+    expect(wrapper.emitted('update:modelValue')).toBeUndefined()
+    expect(input.element.value).toBe('')
+    wrapper.unmount()
+  })
+
+  it('marks bad text as invalid until a new value arrives from outside', async () => {
+    const wrapper = mountPicker()
+    const input = wrapper.find('input')
+    input.element.value = 'after lunch'
+    await input.trigger('input')
+    await input.trigger('change')
+    expect(input.attributes('aria-invalid')).toBe('true')
+    await wrapper.setProps({ modelValue: '14:00' })
+    expect(input.element.value).toBe('2:00 PM')
+    expect(input.attributes('aria-invalid')).toBeUndefined()
+    wrapper.unmount()
+  })
 })

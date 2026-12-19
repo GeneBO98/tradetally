@@ -72,6 +72,18 @@ describe('BaseDatePicker', () => {
     wrapper.unmount()
   })
 
+  it('marks bad text as invalid until a new value arrives from outside', async () => {
+    const wrapper = mountPicker()
+    const input = await type(wrapper, 'next tuesday')
+    expect(input.attributes('aria-invalid')).toBe('true')
+    expect(input.classes()).toContain('!border-red-500')
+    await wrapper.setProps({ modelValue: '2026-01-05' })
+    expect(input.element.value).toBe('Jan 05, 2026')
+    expect(input.attributes('aria-invalid')).toBeUndefined()
+    expect(input.element.validationMessage).toBe('')
+    wrapper.unmount()
+  })
+
   it('flags a typed date outside min and max, and treats an empty bound as none', async () => {
     const wrapper = mountPicker({ min: '2026-12-01', max: '' })
     const input = await type(wrapper, '2026-11-30')
