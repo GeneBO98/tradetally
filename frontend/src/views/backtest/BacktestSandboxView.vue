@@ -96,14 +96,11 @@
             </div>
             <div>
               <label class="label" for="backtest-date">Session date</label>
-              <input
+              <BaseDatePicker
                 id="backtest-date"
                 v-model="form.date"
-                type="date"
-                class="input"
                 :max="maxSessionDate"
-                required
-              />
+                required />
             </div>
             <button type="submit" class="btn-primary" :disabled="loading">
               <span v-if="loading">Loading...</span>
@@ -451,6 +448,7 @@
 </template>
 
 <script setup>
+import BaseDatePicker from '@/components/common/BaseDatePicker.vue'
 import { ref, reactive, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import api from '@/services/api'
 import { useReplayEngine } from '@/composables/useReplayEngine'

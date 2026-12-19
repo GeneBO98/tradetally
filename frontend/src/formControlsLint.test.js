@@ -24,6 +24,14 @@ describe('themed form controls', () => {
     expect(offenders(f => /<select\b/.test(f.text.replace(/<script\b[\s\S]*?<\/script>/g, '')))).toEqual([])
   })
 
+  it('uses BaseDatePicker and BaseTimePicker instead of native date and time inputs', () => {
+    // Native date and time inputs open a browser-drawn calendar or clock that
+    // ignores the theme. components/common/BaseDatePicker.vue and
+    // BaseTimePicker.vue keep the same YYYY-MM-DD and HH:MM values.
+    const bad = offenders(f => /<input\b[^>]*?(?::type|\btype)="'?(?:date|time)'?"/s.test(f.text))
+    expect(bad).toEqual([])
+  })
+
   it('leaves checkbox and radio colours to the shared base styles', () => {
     // main.css draws every checkbox and radio. Per-control accent or text
     // colours, or hiding the native box, would fork that look.

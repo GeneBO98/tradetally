@@ -889,13 +889,10 @@
 
           <div>
             <label for="expirationDate" class="label">Expiration Date *</label>
-            <input
+            <BaseDatePicker
               id="expirationDate"
               v-model="form.expirationDate"
-              type="date"
-              :required="form.instrumentType === 'option'"
-              class="input"
-            />
+              :required="form.instrumentType === 'option'" />
           </div>
 
           <div>
@@ -1462,6 +1459,7 @@
 </template>
 
 <script setup>
+import BaseDatePicker from '@/components/common/BaseDatePicker.vue'
 import { getExcursionScale, normalizeExcursionDollars, getExcursionFormSource } from '@/utils/excursionUnits'
 import { pnlClass } from '@/utils/metricTone'
 import { ref, computed, onMounted, watch, nextTick } from 'vue'

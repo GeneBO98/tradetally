@@ -205,7 +205,7 @@
           </div>
           <div>
             <label class="label">Evaluation start date</label>
-            <input v-model="form.start_date" type="date" class="input" required />
+            <BaseDatePicker v-model="form.start_date" required />
           </div>
           <div>
             <label class="label">Minimum trading days</label>
@@ -263,6 +263,7 @@
 </template>
 
 <script setup>
+import BaseDatePicker from '@/components/common/BaseDatePicker.vue'
 import { ref, computed, onMounted } from 'vue'
 import { ShieldCheckIcon } from '@heroicons/vue/24/outline'
 import api from '@/services/api'

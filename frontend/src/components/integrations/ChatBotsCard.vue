@@ -165,14 +165,11 @@
 
           <div v-if="platform.link.recapEnabled" class="ml-7 mt-3 max-w-xs">
             <label class="label" :for="`chat-bots-${platform.key}-recap-time`">Send after</label>
-            <input
+            <BaseTimePicker
               :id="`chat-bots-${platform.key}-recap-time`"
-              type="time"
-              class="input w-full"
-              :value="platform.link.recapTime"
+              :model-value="platform.link.recapTime"
               :data-testid="`chat-bots-${platform.key}-recap-time`"
-              @change="onTimeChange(platform.key, $event)"
-            />
+              @change="onTimeChange(platform.key, $event)" />
             <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
               In your profile timezone ({{ status.timezone || 'UTC' }}).
             </p>
@@ -212,6 +209,7 @@
 </template>
 
 <script setup>
+import BaseTimePicker from '@/components/common/BaseTimePicker.vue'
 import CollapseToggle from '@/components/common/CollapseToggle.vue'
 import { useCollapsibleSection } from '@/composables/useCollapsibleSection'
 import { computed, onMounted, reactive, ref } from 'vue'
@@ -317,8 +315,7 @@ async function updateSetting(key, field, value) {
   }
 }
 
-function onTimeChange(key, event) {
-  const value = event.target.value
+function onTimeChange(key, value) {
   if (/^\d{2}:\d{2}$/.test(value)) updateSetting(key, 'recapTime', value)
 }
 

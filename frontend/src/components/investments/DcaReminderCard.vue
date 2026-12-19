@@ -37,13 +37,10 @@
             <label for="dca-next-due-date" class="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1.5">
               Next Buy Date
             </label>
-            <input
+            <BaseDatePicker
               id="dca-next-due-date"
               v-model="form.next_due_date"
-              type="date"
-              required
-              class="input w-full"
-            />
+              required />
           </div>
         </div>
 
@@ -274,6 +271,7 @@
 </template>
 
 <script setup>
+import BaseDatePicker from '@/components/common/BaseDatePicker.vue'
 import BaseSelect from '@/components/common/BaseSelect.vue'
 import { ref, computed } from 'vue'
 import { useInvestmentsStore } from '@/stores/investments'

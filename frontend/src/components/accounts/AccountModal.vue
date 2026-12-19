@@ -92,13 +92,10 @@
           <!-- Initial Balance Date -->
           <div>
             <label for="initialBalanceDate" class="label">Initial Balance Date *</label>
-            <input
+            <BaseDatePicker
               id="initialBalanceDate"
               v-model="form.initialBalanceDate"
-              type="date"
-              class="input w-full"
-              required
-            />
+              required />
             <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
               Date when this balance was accurate - cashflow starts from this date
             </p>
@@ -148,6 +145,7 @@
 </template>
 
 <script setup>
+import BaseDatePicker from '@/components/common/BaseDatePicker.vue'
 import { ref, computed, onMounted } from 'vue'
 import { useAccountsStore } from '@/stores/accounts'
 import BaseSelect from '@/components/common/BaseSelect.vue'

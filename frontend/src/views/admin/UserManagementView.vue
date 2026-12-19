@@ -122,11 +122,11 @@
                         </div>
                         <div>
                             <label class="label">Joined From</label>
-                            <input v-model="filters.joinedFrom" type="date" class="input" />
+                            <BaseDatePicker v-model="filters.joinedFrom" />
                         </div>
                         <div>
                             <label class="label">Joined To</label>
-                            <input v-model="filters.joinedTo" type="date" class="input" />
+                            <BaseDatePicker v-model="filters.joinedTo" />
                         </div>
                     </div>
                 </div>
@@ -417,7 +417,7 @@
                                     { value: 'pro', label: 'Pro' },
                                 ]"
                             />
-                            <input v-model="overrideExpiry" type="date" class="input" />
+                            <BaseDatePicker v-model="overrideExpiry" />
                             <input v-model="overrideReason" type="text" placeholder="Reason for override" class="input" />
                             <button @click="setTierOverride" :disabled="isUpdating" class="btn-primary w-full">
                                 Set Override
@@ -449,6 +449,7 @@
 </template>
 
 <script setup>
+import BaseDatePicker from '@/components/common/BaseDatePicker.vue'
 import { computed, onMounted, ref } from "vue";
 import api from "@/services/api";
 import { useNotification } from "@/composables/useNotification";
