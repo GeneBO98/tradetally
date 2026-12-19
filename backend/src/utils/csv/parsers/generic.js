@@ -112,9 +112,10 @@ async function parseGenericTransactions(records, existingPositions = {}, customM
       if (customMapping) {
         const mapping = customMapping;
         parser = (row) => {
-          // Parse quantity preserving sign (don't use parseInteger as it returns absolute value)
-          const rawQuantityStr = (row[mapping.quantity_column] || '0').toString().trim().replace(/[,]/g, '');
-          const rawQuantity = parseQuantity(rawQuantityStr);
+          // Parse quantity preserving sign (don't use parseInteger as it returns absolute value).
+          // parseQuantity already tells a decimal comma (0,5) from thousands
+          // grouping (1,000), so pass the cell through unchanged.
+          const rawQuantity = parseQuantity(row[mapping.quantity_column]);
           const rawPrice = parseNumeric(row[mapping.entry_price_column]);
 
           // Infer side from quantity sign if no side column specified
