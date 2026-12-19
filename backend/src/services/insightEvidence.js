@@ -88,4 +88,13 @@ function compareRanks(xs, ys, level = 'pair') {
   return finding(grade(z, Math.min(n, m), Math.abs(gap) >= MIN_RATE_GAP, level), gap);
 }
 
-module.exports = { MIN_GROUP, compareRates, compareMeans, meanVsZero, majority, compareRanks };
+// Shown after a finding with weak evidence, wherever it appears.
+const CAUTION = 'The evidence for this is limited, so it could be chance.';
+const isGraded = strength => strength === 'weak' || strength === 'strong';
+// The sentence for a graded finding: plain when strong, cautioned when weak, empty otherwise.
+function worded(strength, plain) {
+  if (strength === 'strong') return plain;
+  return strength === 'weak' ? `${plain} ${CAUTION}` : '';
+}
+
+module.exports = { MIN_GROUP, CAUTION, isGraded, worded, compareRates, compareMeans, meanVsZero, majority, compareRanks };

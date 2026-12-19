@@ -16,6 +16,9 @@ const AICurrency = require('./aiCurrency');
  * Sections are loaded independently and omitted when empty or failing, so a
  * fresh install with no behavioral data still gets a valid dossier.
  */
+// Fewer flagged episodes than this are reported as too few to call a habit.
+const FEW_EPISODES = 5;
+
 class AITraderContext {
   static CACHE_TTL_MS = 2 * 60 * 1000;
   static BEHAVIOR_WINDOW_DAYS = 90;
@@ -602,28 +605,28 @@ class AITraderContext {
   static formatBehavior(behavior, lines, currency) {
     if (!behavior) return;
     const money = value => currency.format(currency.fromUsd(value));
-    lines.push(`KNOWN TENDENCIES (detected by TradeTally in the last ${behavior.window_days} days):`);
+    lines.push(`PATTERNS FLAGGED BY TRADETALLY (last ${behavior.window_days} days). Detectors flag trades by timing and position size; a flag does not show intent or emotion, and fewer than ${FEW_EPISODES} episodes is too few to call a habit:`);
     if (behavior.revenge) {
       const r = behavior.revenge;
       const parts = [
-        `${r.events} revenge-trading episode${r.events === 1 ? '' : 's'}`,
+        `${r.events} flagged re-entr${r.events === 1 ? 'y' : 'ies'} soon after a loss${r.events < FEW_EPISODES ? ' (too few to call a habit)' : ''}`,
         r.avg_trigger_loss_usd !== null ? `typically after a loss around ${money(Math.abs(r.avg_trigger_loss_usd))}` : null,
         r.avg_size_increase_pct !== null ? `size up about ${Math.round(r.avg_size_increase_pct)}% on the re-entry` : null,
         r.total_additional_loss_usd !== null ? `net ${money(r.total_additional_loss_usd)} on the follow-up trades` : null,
         r.last_event ? `last on ${r.last_event}` : null
       ].filter(Boolean).join(', ');
-      lines.push(`- Revenge trading: ${parts}`);
+      lines.push(`- Revenge trading detector: ${parts}`);
     }
     if (behavior.overconfidence) {
       const o = behavior.overconfidence;
       const parts = [
-        `${o.events} overconfidence episode${o.events === 1 ? '' : 's'}`,
+        `${o.events} flagged size increase${o.events === 1 ? '' : 's'} after a win streak${o.events < FEW_EPISODES ? ' (too few to call a habit)' : ''}`,
         o.avg_streak_length !== null ? `after win streaks of about ${Math.round(o.avg_streak_length)}` : null,
         o.avg_size_increase_pct !== null ? `size up about ${Math.round(o.avg_size_increase_pct)}%` : null,
         o.ended_in_loss ? `${o.ended_in_loss} ended in a loss` : null,
         o.last_event ? `last on ${o.last_event}` : null
       ].filter(Boolean).join(', ');
-      lines.push(`- Overconfidence after wins: ${parts}`);
+      lines.push(`- Overconfidence detector: ${parts}`);
     }
     const otherPatterns = behavior.patterns.filter(p => !/revenge|overconfiden/i.test(p.type));
     otherPatterns.forEach(p => {
@@ -803,7 +806,7 @@ class AITraderContext {
       '- Anchor on their stated goals and anything they asked you to remember; relate advice back to those.',
       '- Risk before returns: compare position size and open risk against their own limits, default stop, and typical size before discussing upside.',
       '- Process over outcome: judge trades by plan adherence, setup grade, and R, not by whether they made money.',
-      '- When a known tendency (revenge trading, overconfidence, drift) is relevant to the question, name it with its numbers and give one concrete guardrail.',
+      `- When a flagged pattern (revenge trading or overconfidence detector, drift) is relevant, cite its count and what was measured, and suggest one guardrail to test. Describe it as timing and sizing, not as a state of mind, and call fewer than ${FEW_EPISODES} episodes tentative.`,
       '- Where the declared profile and observed behavior disagree, point out the gap plainly.',
       '- Do not invent data that is not in the dossier or the sections below.'
     ].join('\n');

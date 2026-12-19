@@ -254,7 +254,7 @@ class ImportInsightService {
         kind: 'revenge_proxy',
         tone: 'danger',
         headline: `Post-loss re-entries cost you ${formatMoney(revengeCost)} net`,
-        detail: `${revengeTotalHits} trade${revengeTotalHits === 1 ? '' : 's'} opened within 30 minutes of a loss (${revengeLosingHits} lost) across ${scopeLabel}. A 15-minute cooling-off rule targets this leak directly.`,
+        detail: `${revengeTotalHits} trade${revengeTotalHits === 1 ? '' : 's'} opened within 30 minutes of a loss (${revengeLosingHits} lost) across ${scopeLabel}. Review these re-entries against your plan.`,
         impact_amount: -revengeCost,
         cta_label: 'Inspect in Behavioral Analytics',
         cta_route: '/metrics/behavioral'
@@ -309,8 +309,8 @@ class ImportInsightService {
         impact: lossAmt,
         kind: 'symbol_leak',
         tone: 'danger',
-        headline: `${worst.name} is your biggest leak at -${formatMoney(lossAmt)}`,
-        detail: `${worst.trades} trades in ${worst.name} (${winRate}% win rate) across ${scopeLabel}. Cutting or sizing down this ticker immediately protects your equity curve.`,
+        headline: `${worst.name} cost you the most: -${formatMoney(lossAmt)}`,
+        detail: `${worst.trades} trades in ${worst.name} (${winRate}% win rate) across ${scopeLabel}. Review these trades against your plan before trading it again.`,
         impact_amount: -lossAmt,
         cta_label: 'See Full Edge Report',
         cta_route: '/metrics/edge-report'
@@ -372,8 +372,8 @@ class ImportInsightService {
         insight: {
           kind: 'top_edge',
           tone: 'success',
-          headline: `${best.name} is your clearest edge at +${formatMoney(best.total_pnl)}`,
-          detail: `${best.trades} trades with a ${winRate}% win rate across ${scopeLabel}. Track this setup as a Playbook to scale what works.`,
+          headline: `${best.name} made you the most: +${formatMoney(best.total_pnl)}`,
+          detail: `${best.trades} trades with a ${winRate}% win rate across ${scopeLabel}. Track it as a Playbook to see whether it holds up over more trades.`,
           impact_amount: best.total_pnl,
           cta_label: 'Build a Playbook',
           cta_route: '/playbooks'

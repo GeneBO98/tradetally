@@ -60,7 +60,7 @@ function buildPrompt(agg, trades, dossierText = '') {
   }).join('\n');
 
   const dossierSection = dossierText
-    ? `\nAbout this trader (use for tone and to connect the week to their goals or a known tendency; the week's numbers come only from the summary below):\n${dossierText}\n`
+    ? `\nAbout this trader (use for tone and to connect the week to their goals; the week's numbers come only from the summary below):\n${dossierText}\n`
     : '';
 
   const bestTradeLabel = agg.bestTradeSymbol && Number.isFinite(Number(agg.bestTradePnL))
@@ -84,6 +84,8 @@ Week summary:
 
 Top trades by absolute P&L (up to ${MAX_TRADES_IN_PROMPT}):
 ${tradeLines || '(no trades)'}
+
+One week is a small sample: describe what happened this week, and do not call anything a habit or a trend from one week alone. Do not guess at the trader's emotions or motives, and do not promise that a change will improve results.
 
 Write the summary now. 2-3 sentences. End with one specific observation or question, not a generic platitude.`;
 }
