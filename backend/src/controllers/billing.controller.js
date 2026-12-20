@@ -54,9 +54,10 @@ const billingController = {
       const hasPaidSubscription = subscription &&
         (subscription.status === 'active' || subscription.status === 'trialing');
       
-      // Check if user has an active trial
+      // Effective Pro includes genuine trials. Staff access is independent of any old override.
+      const staff = ['admin', 'owner'].includes(req.user.role);
       let trial = null;
-      if (!hasPaidSubscription && tierOverride && tierOverride.reason && tierOverride.reason.includes('trial')) {
+      if (!staff && !hasPaidSubscription && tierOverride?.reason?.toLowerCase().includes('trial')) {
         const isActive = !tierOverride.expires_at || new Date(tierOverride.expires_at) > new Date();
         trial = {
           active: isActive,

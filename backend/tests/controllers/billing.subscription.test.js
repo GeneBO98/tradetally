@@ -53,6 +53,19 @@ describe('billing controller subscription state', () => {
     jest.clearAllMocks();
   });
 
+  it.each(['admin', 'owner', 'user'])('checks the account role before returning an active trial for %s', async role => {
+    BillingService.getSubscriptionDetails.mockResolvedValue(null);
+    TierService.getUserTier.mockResolvedValue('pro');
+    User.getTierOverride.mockResolvedValue({
+      tier: 'pro', reason: 'Free 14-day trial', expires_at: new Date(Date.now() + 14 * 86400000)
+    });
+    const res = createResponse();
+    await billingController.getSubscription({ user: { id: 'user-1', role }, headers: {} }, res, jest.fn());
+    expect(res.payload.data.isOnTrial).toBe(role === 'user');
+    if (role === 'user') expect(res.payload.data.trial.days_remaining).toBe(14);
+    else expect(res.payload.data.trial).toBeNull();
+  });
+
   it('does not report a paid subscriber as on trial when a stale trial override exists', async () => {
     BillingService.getSubscriptionDetails.mockResolvedValue({
       id: 'sub_123',
@@ -61,7 +74,7 @@ describe('billing controller subscription state', () => {
     TierService.getUserTier.mockResolvedValue('pro');
     User.getTierOverride.mockResolvedValue({
       reason: 'Free 14-day trial',
-      expires_at: '2026-04-30T00:00:00.000Z'
+      expires_at: new Date(Date.now() + 14 * 86400000)
     });
 
     const req = {
