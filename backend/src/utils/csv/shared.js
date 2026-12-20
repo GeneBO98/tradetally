@@ -71,6 +71,8 @@ function formatValidatedDate(yearValue, monthValue, dayValue) {
   return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 }
 
+// undefined means another format may match. null means a recognized date
+// is invalid and must not fall through to the permissive JS Date parser.
 function parseSeparatedNumericDate(value, options = {}) {
   const yearFirstMatch = value.match(/^(\d{4})([\/.\-])(\d{1,2})\2(\d{1,2})(?=\D|$)/);
   if (yearFirstMatch) {
@@ -78,7 +80,7 @@ function parseSeparatedNumericDate(value, options = {}) {
   }
 
   const yearLastMatch = value.match(/^(\d{1,2})([\/.\-])(\d{1,2})\2(\d{4})(?=\D|$)/);
-  if (!yearLastMatch) return null;
+  if (!yearLastMatch) return undefined;
 
   const first = Number(yearLastMatch[1]);
   const separator = yearLastMatch[2];
@@ -209,7 +211,7 @@ function parseDate(dateStr, options = {}) {
   );
 
   const separatedDate = parseSeparatedNumericDate(normalizedDateStr, options);
-  if (separatedDate) return separatedDate;
+  if (separatedDate !== undefined) return separatedDate;
 
   const namedDate = parseMonthNameDate(normalizedDateStr);
   if (namedDate) return namedDate;
@@ -266,16 +268,8 @@ function parseDate(dateStr, options = {}) {
       monthNum = secondNum;
     }
 
-    // Validate date components for PostgreSQL 16 compatibility
-    if (monthNum < 1 || monthNum > 12) return null;
-    if (dayNum < 1 || dayNum > 31) return null;
-    if (yearNum < 1900 || yearNum > 2099) return null;
-
-    // Create date in YYYY-MM-DD format
-    const monthPadded = monthNum.toString().padStart(2, '0');
-    const dayPadded = dayNum.toString().padStart(2, '0');
-
-    return `${yearNum}-${monthPadded}-${dayPadded}`;
+    // Validate the calendar date for PostgreSQL 16 compatibility (no 31-02)
+    return formatValidatedDate(yearNum, monthNum, dayNum);
   }
 
   // Try to parse IBKR Flex Query format: YYYYMMDD or YYYYMMDD;HHMMSS
@@ -283,16 +277,9 @@ function parseDate(dateStr, options = {}) {
   const ibkrFlexMatch = normalizedDateStr.match(/^(\d{4})(\d{2})(\d{2})(;(\d{2})(\d{2})(\d{2}))?$/);
   if (ibkrFlexMatch) {
     const [, year, month, day] = ibkrFlexMatch;
-    const yearNum = parseInt(year);
-    const monthNum = parseInt(month);
-    const dayNum = parseInt(day);
 
-    // Validate date components for PostgreSQL 16 compatibility
-    if (monthNum < 1 || monthNum > 12) return null;
-    if (dayNum < 1 || dayNum > 31) return null;
-    if (yearNum < 1900 || yearNum > 2100) return null;
-
-    return `${year}-${month}-${day}`;
+    // Validate the calendar date for PostgreSQL 16 compatibility
+    return formatValidatedDate(year, month, day);
   }
 
   // Try to parse slash-separated YYYY dates. Prefer MM/DD/YYYY for ambiguous
@@ -333,13 +320,7 @@ function parseDate(dateStr, options = {}) {
     const dayNum = parseInt(day);
     const yearNum = 2000 + parseInt(shortYear);
 
-    if (monthNum < 1 || monthNum > 12) return null;
-    if (dayNum < 1 || dayNum > 31) return null;
-    if (yearNum < 1900 || yearNum > 2100) return null;
-
-    const monthPadded = monthNum.toString().padStart(2, '0');
-    const dayPadded = dayNum.toString().padStart(2, '0');
-    return `${yearNum}-${monthPadded}-${dayPadded}`;
+    return formatValidatedDate(yearNum, monthNum, dayNum);
   }
 
   const monthNameMatch = normalizedDateStr.match(/^([A-Za-z]+)\s+(\d{1,2}),\s*(\d{4})/);
@@ -456,6 +437,12 @@ function parseDateTime(dateTimeStr, options = {}) {
     const excelDateTime = parseExcelSerial(dateTimeBody);
     if (excelDateTime) return excelDateTime.toISOString().slice(0, 19);
 
+    // Reject impossible dates before specialized timestamp paths or JS Date
+    // can silently roll them forward (e.g. February 30 becomes March 2).
+    if (parseSeparatedNumericDate(dateTimeBody, options) === null) return null;
+    const shortDate = dateTimeBody.match(/^(\d{1,2}([/-])\d{1,2}\2\d{2})(?=$|[\sT;])/);
+    if (shortDate && !parseDate(shortDate[1], options)) return null;
+
     // Preserve ISO timestamps that already include timezone information.
     const isoWithTimezoneMatch = dateTimeBody.match(
       /^(\d{4}-\d{2}-\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?(Z|[+-]\d{2}:?\d{2})$/i
@@ -553,16 +540,10 @@ function parseDateTime(dateTimeStr, options = {}) {
     const ibkrFlexDateTimeMatch = dateTimeBody.match(/^(\d{4})(\d{2})(\d{2});(\d{2})(\d{2})(\d{2})$/);
     if (ibkrFlexDateTimeMatch) {
       const [, year, month, day, hour, minute, second] = ibkrFlexDateTimeMatch;
-      const yearNum = parseInt(year);
-      const monthNum = parseInt(month);
-      const dayNum = parseInt(day);
+      const flexDate = formatValidatedDate(year, month, day);
+      if (!flexDate) return null;
 
-      // Validate date components
-      if (monthNum < 1 || monthNum > 12) return null;
-      if (dayNum < 1 || dayNum > 31) return null;
-      if (yearNum < 1900 || yearNum > 2100) return null;
-
-      return withTrailingTimezone(`${year}-${month}-${day}T${hour}:${minute}:${second}`);
+      return withTrailingTimezone(`${flexDate}T${hour}:${minute}:${second}`);
     }
 
     // Check for MM/DD/YY;HHMMSS format (IBKR Flex Query with slash-separated dates)
@@ -572,14 +553,10 @@ function parseDateTime(dateTimeStr, options = {}) {
       const yearNum = 2000 + parseInt(shortYear);
       const monthNum = parseInt(month);
       const dayNum = parseInt(day);
+      const flexDate = formatValidatedDate(yearNum, monthNum, dayNum);
+      if (!flexDate) return null;
 
-      if (monthNum < 1 || monthNum > 12) return null;
-      if (dayNum < 1 || dayNum > 31) return null;
-      if (yearNum < 1900 || yearNum > 2100) return null;
-
-      const monthPadded = monthNum.toString().padStart(2, '0');
-      const dayPadded = dayNum.toString().padStart(2, '0');
-      return withTrailingTimezone(`${yearNum}-${monthPadded}-${dayPadded}T${hour}:${minute}:${second}`);
+      return withTrailingTimezone(`${flexDate}T${hour}:${minute}:${second}`);
     }
 
     // Check for IBKR format "XX-XX-YY H:MM" or "XX-XX-YY HH:MM" (could be MM-DD-YY or DD-MM-YY)
@@ -607,10 +584,11 @@ function parseDateTime(dateTimeStr, options = {}) {
         monthNum = secondNum;
       }
 
-      const monthPadded = monthNum.toString().padStart(2, '0');
-      const dayPadded = dayNum.toString().padStart(2, '0');
+      const ibkrDate = formatValidatedDate(year, monthNum, dayNum);
+      if (!ibkrDate) return null;
+
       const hourPadded = hour.padStart(2, '0');
-      return withTrailingTimezone(`${year}-${monthPadded}-${dayPadded}T${hourPadded}:${minute}:00`);
+      return withTrailingTimezone(`${ibkrDate}T${hourPadded}:${minute}:00`);
     }
 
     // Check if the string is in format "YYYY-MM-DD HH:MM:SS" (local time without timezone)
