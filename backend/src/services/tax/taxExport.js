@@ -37,7 +37,6 @@ function toCsv(report) {
       escapeCsv(row.description),
       usDate(row.dateAcquired),
       usDate(row.dateSold),
-      // Amounts are written bare: escapeCsv would quote-prefix a negative number.
       money(row.proceeds),
       money(row.costBasis),
       row.adjustmentCode,
