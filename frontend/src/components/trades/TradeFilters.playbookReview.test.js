@@ -55,6 +55,20 @@ describe('TradeFilters', () => {
     proState.isPro = true
   })
 
+  it('does not attach a document listener after unmounting during the opening delay', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const wrapper = await mountFilters()
+      wrapper.unmount()
+      const listener = vi.spyOn(document, 'addEventListener')
+      vi.advanceTimersByTime(100)
+      expect(listener).not.toHaveBeenCalledWith('click', expect.any(Function))
+    } finally {
+      vi.restoreAllMocks()
+      vi.useRealTimers()
+    }
+  })
+
   it('discards canceled date edits on a mounted dialog and persists applied periods', async () => {
     localStorage.setItem('tradeFiltersPeriod', 'all')
     const wrapper = await mountFilters()
