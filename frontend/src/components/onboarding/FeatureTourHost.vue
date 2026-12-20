@@ -135,6 +135,7 @@ const SPOTLIGHT_PADDING = 6
 const VIEWPORT_MARGIN = 16
 const CARD_GAP = 12
 const CARD_WIDTH = 352
+const MIN_CARD_HEIGHT = 144
 const NARROW_VIEWPORT = 640
 const MOBILE_HEADER_OFFSET = 72
 
@@ -234,27 +235,34 @@ function readBottomInset() {
 const cardPlacement = computed(() => {
   const { width: vw, height: vh } = viewport.value
   const r = targetRect.value
-  // Phones, and steps without a spotlight: dock the card at the bottom.
-  if (vw < NARROW_VIEWPORT || !r) {
-    return {
-      className: 'bottom-4 left-4 right-4 sm:left-auto sm:w-[22rem]',
-      style: dockStyle.value
-    }
+  const narrow = vw < NARROW_VIEWPORT
+  const docked = {
+    className: 'bottom-4 left-4 right-4 sm:left-auto sm:w-[22rem]',
+    style: dockStyle.value
   }
+  if (!r || r.top >= vh || r.top + r.height <= 0) return docked
+
+  // Scrolling can stop short near the page end. Use the room on either
+  // side of the actual target, including the gap and any bottom notice.
+  const gap = SPOTLIGHT_PADDING + CARD_GAP
+  const bottom = Math.max(vh - r.top + gap, VIEWPORT_MARGIN + bottomInset.value)
+  const above = vh - bottom - VIEWPORT_MARGIN
+  const below = vh - bottomInset.value - VIEWPORT_MARGIN - (r.top + r.height + gap)
+  if (Math.max(above, below) < MIN_CARD_HEIGHT) return docked
+
   const width = Math.min(CARD_WIDTH, vw - VIEWPORT_MARGIN * 2)
   const left = Math.min(Math.max(r.left, VIEWPORT_MARGIN), vw - width - VIEWPORT_MARGIN)
-  const spaceBelow = vh - (r.top + r.height + SPOTLIGHT_PADDING)
-  const style = { width: `${width}px`, left: `${left}px` }
-  if (spaceBelow >= 220) {
-    style.top = `${r.top + r.height + SPOTLIGHT_PADDING + CARD_GAP}px`
-  } else if (r.top - SPOTLIGHT_PADDING >= 220) {
-    style.bottom = `${vh - r.top + SPOTLIGHT_PADDING + CARD_GAP}px`
+  const style = narrow ? {} : { width: `${width}px`, left: `${left}px` }
+  const className = narrow ? 'left-4 right-4 overflow-y-auto' : 'overflow-y-auto'
+  if (above >= below) {
+    style.bottom = `${bottom}px`
+    style.maxHeight = `${above}px`
   } else {
-    // Target fills the screen: keep the card readable in the corner.
-    style.bottom = `${VIEWPORT_MARGIN + bottomInset.value}px`
-    style.left = `${vw - width - VIEWPORT_MARGIN}px`
+    if (narrow) style.bottom = `${VIEWPORT_MARGIN + bottomInset.value}px`
+    else style.top = `${r.top + r.height + gap}px`
+    style.maxHeight = `${below}px`
   }
-  return { className: '', style }
+  return { className, style }
 })
 
 function isVisible(el) {
@@ -311,8 +319,7 @@ function attachTarget(el, { scroll = true } = {}) {
   targetEl = el
   if (scroll) {
     if (window.innerWidth < NARROW_VIEWPORT) {
-      // The card docks at the bottom on phones, so put the feature at the
-      // top, clear of the sticky mobile header.
+      // Aim for the top, clear of the sticky mobile header.
       el.scrollIntoView({ block: 'start', behavior: 'auto' })
       window.scrollBy(0, -MOBILE_HEADER_OFFSET)
     } else {

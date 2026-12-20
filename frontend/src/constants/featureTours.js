@@ -229,12 +229,11 @@ export const FEATURE_TOURS = [
       {
         id: 'simulator-ai-summary',
         route: { name: 'behavioral-analytics', query: { tab: 'simulator' } },
-        target: 'simulator-ai-summary',
-        targetRequiresInteraction: true,
+        target: 'simulator-patterns',
         audience: 'pro',
-        title: 'An AI summary of the patterns your trades support',
-        body: 'Open Patterns in your actual trades. Each pattern is now checked against chance before it is stated, and weaker ones say so. Summarize with AI explains the patterns that passed and suggests what to test.',
-        fallbackBody: 'In the What-If Simulator, open Patterns in your actual trades. Patterns are checked against chance before they are stated. When at least one passes and an AI provider is set up, Summarize with AI explains them and suggests what to test.'
+        title: 'AI summaries for trade patterns',
+        body: 'Open “Patterns in your actual trades” to see which patterns passed the evidence check. When available, “Summarize with AI” explains them and suggests what to test.',
+        fallbackBody: 'Select at least five closed trades to see “Patterns in your actual trades” in the What-If Simulator. When available, “Summarize with AI” explains patterns that passed the evidence check.'
       }
     ]
   }
