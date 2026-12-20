@@ -249,7 +249,7 @@ class MAEEstimator {
       const difference = Math.abs(reference - price) / price;
       if (difference > 0.5) {
         throw new Error(
-          `Yahoo stock candle price differs from ${trade.symbol} ${endpoint} price by ${(difference * 100).toFixed(1)}% (possible split)`
+          `Stock candle price differs from ${trade.symbol} ${endpoint} price by ${(difference * 100).toFixed(1)}% (possible split)`
         );
       }
     }
@@ -289,11 +289,24 @@ class MAEEstimator {
       spanHoldingPeriod: true
     });
 
+    return this.stockCandlesInWindow(trade, candles, startMs, endMs, effectiveResolution, 'Yahoo Finance');
+  }
+
+  // Providers can return entire sessions and split-adjusted prices. Validate
+  // against the actual fills before multiplying price differences by shares.
+  static stockCandlesInWindow(trade, data, startMs, endMs, effectiveResolution, provider) {
+    const candles = Array.isArray(data) ? data : data.c.map((close, i) => ({
+      time: data.t?.[i], open: data.o?.[i], high: data.h[i], low: data.l[i], close
+    }));
+    const barMinutes = Number(effectiveResolution);
     const fromSeconds = Math.floor(startMs / 1000);
     const toSeconds = Math.floor(endMs / 1000);
     let filteredCandles;
 
-    if (effectiveResolution === 'D') {
+    if (candles.every(candle => candle.time == null)) {
+      // Legacy column responses have no timestamps. Still check the scale.
+      filteredCandles = candles;
+    } else if (effectiveResolution === 'D') {
       const startDay = new Date(startMs).toISOString().slice(0, 10);
       const endDay = new Date(endMs).toISOString().slice(0, 10);
       filteredCandles = candles.filter((candle) => {
@@ -320,7 +333,7 @@ class MAEEstimator {
         : candle.time <= exitMs / 1000)
       : filteredCandles;
     if (!heldCandles.length) {
-      throw new Error(`No Yahoo Finance candles within the trade window for ${trade.symbol}`);
+      throw new Error(`No ${provider} candles within the trade window for ${trade.symbol}`);
     }
     this.validateStockPriceSanity(trade, heldCandles);
     return this.normalizeCandles(filteredCandles);
@@ -358,6 +371,9 @@ class MAEEstimator {
     const to = Math.floor(new Date(endTime).getTime() / 1000);
     try {
       const candles = await finnhub.getStockCandles(trade.symbol, resolution, from, to);
+      if (instrumentType === 'stock' && (Array.isArray(candles) || candles?.c?.length)) {
+        return this.stockCandlesInWindow(trade, candles, from * 1000, to * 1000, resolution, finnhub.displayName || 'primary');
+      }
       const normalized = this.normalizeCandles(candles);
       if (normalized && normalized.c && normalized.c.length > 0) {
         return normalized;
