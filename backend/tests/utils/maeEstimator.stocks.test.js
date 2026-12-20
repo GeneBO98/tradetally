@@ -214,6 +214,22 @@ describe('primary stock excursion price scale', () => {
     await expect(MAEEstimator.calculateFromCandleData({ ...trade, side })).rejects.toThrow(/possible split/);
   });
 
+  test('requests a trailing week but excludes prices after the daily window', async () => {
+    finnhub.getStockCandles.mockResolvedValue([
+      bar('2021-12-23', 6), bar('2022-01-05', 6.25), bar('2022-01-06', 170)
+    ]);
+    await expect(MAEEstimator.calculateFromCandleData(trade)).resolves.toEqual({ mae: 100, mfe: 125 });
+    expect(finnhub.getStockCandles).toHaveBeenCalledWith('TEST', 'D',
+      Date.parse(trade.entry_time) / 1000, Date.parse(trade.exit_time) / 1000 + 7 * 86400);
+  });
+
+  test('rejects a contaminated final opening even if the exit close matches', async () => {
+    finnhub.getStockCandles.mockResolvedValue([
+      bar('2021-12-23', 6), { ...bar('2022-01-05', 6.25), open: 170, high: 170 }
+    ]);
+    await expect(MAEEstimator.calculateFromCandleData(trade)).rejects.toThrow(/final daily opening/);
+  });
+
   test('rejects mismatched exit prices in column-format data', async () => {
     finnhub.getStockCandles.mockResolvedValue({ o: [6, 600], h: [7, 610], l: [5, 590], c: [6, 600] });
     await expect(MAEEstimator.calculateFromCandleData(trade)).rejects.toThrow(/exit price/);

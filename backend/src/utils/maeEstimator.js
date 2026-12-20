@@ -336,6 +336,11 @@ class MAEEstimator {
       throw new Error(`No ${provider} candles within the trade window for ${trade.symbol}`);
     }
     this.validateStockPriceSanity(trade, heldCandles);
+    const last = filteredCandles.at(-1);
+    if (effectiveResolution === 'D' && last === candles.at(-1) && last.close > 0 &&
+        (last.open === last.high || last.open === last.low) && Math.abs(last.open / last.close - 1) > 0.5) {
+      throw new Error(`Suspect final daily opening price for ${trade.symbol}`);
+    }
     return this.normalizeCandles(filteredCandles);
   }
 
@@ -370,7 +375,13 @@ class MAEEstimator {
     const from = Math.floor(new Date(startTime).getTime() / 1000);
     const to = Math.floor(new Date(endTime).getTime() / 1000);
     try {
-      const candles = await finnhub.getStockCandles(trade.symbol, resolution, from, to);
+      // Finnhub can put today's open into the last historical daily bar,
+      // even when its close is correct. Request a trailing week so that
+      // weekends and holidays don't leave the exit as the final bar.
+      // stockCandlesInWindow still uses the original unpadded end.
+      const dailyStock = instrumentType === 'stock' && resolution === 'D';
+      const requestEnd = dailyStock ? Math.min(to + 7 * 86400, Math.floor(Date.now() / 1000)) : to;
+      const candles = await finnhub.getStockCandles(trade.symbol, resolution, from, requestEnd);
       if (instrumentType === 'stock' && (Array.isArray(candles) || candles?.c?.length)) {
         return this.stockCandlesInWindow(trade, candles, from * 1000, to * 1000, resolution, finnhub.displayName || 'primary');
       }
