@@ -918,7 +918,7 @@ describe('adaptive discipline simulator', () => {
     expect(step.targetRequiresInteraction).toBeFalsy()
   })
 
-  it('offers the AI summary inside the patterns section, with only the date and account filters', async () => {
+  it('keeps the AI summary on the displayed trades while the full filter selection refreshes', async () => {
     const wrapper = await render()
     expect(wrapper.find('[data-summary-write]').exists()).toBe(false)
 
@@ -929,7 +929,30 @@ describe('adaptive discipline simulator', () => {
     const block = offered.getComponent({ name: 'PatternSummary' })
     expect(block.element.closest('details').textContent).toContain('Patterns in your actual trades')
     expect(block.text()).toContain('AI can explain the 1 pattern below that passed the evidence check and suggest what to test.')
-    expect(block.props('filters')).toEqual({ startDate: '2026-01-01', endDate: undefined, accounts: 'A,B' })
+    const previous = { startDate: '2026-01-01', accounts: 'A,B' }
+    expect(block.props('filters')).toEqual(previous)
+    let finish
+    api.get.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    await offered.setProps({ filters: {
+      accounts: ['C', 'D'], symbol: 'SPY', symbolExact: true, side: 'long', tags: ['plan', 'trend'],
+      strategies: 'Momentum', setups: ['Gap'], sectors: [], brokers: 'IBKR', instrumentTypes: ['stock'],
+      daysOfWeek: [1, 3], market_sessions: ['regular'], minPnl: 0, maxPnl: null, hasNews: 'false',
+      playbook_review: 'reviewed', endDate: ''
+    } })
+    const expected = {
+      accounts: 'C,D', symbol: 'SPY', symbolExact: 'true', side: 'long', tags: 'plan,trend',
+      strategies: 'Momentum', setups: 'Gap', brokers: 'IBKR', instrumentTypes: 'stock',
+      daysOfWeek: '1,3', market_sessions: 'regular', minPnl: '0', hasNews: 'false', playbook_review: 'reviewed'
+    }
+    expect(current()).toMatchObject({ ...expected, lockoutLosses: 2 })
+    expect(block.props('filters')).toEqual(previous)
+    finish(response({ ...result, pattern_summary: { key: 'k2', findings: 1, available: true } }))
+    await flushPromises()
+    expect(block.props('filters')).toEqual(expected)
+    await offered.setProps({ filters: {} })
+    await flushPromises()
+    expect(current()).not.toHaveProperty('symbol')
+    expect(current()).not.toHaveProperty('minPnl')
   })
 
   it('warns about unreliable trade order for entries with identical timestamps', async () => {

@@ -1109,8 +1109,8 @@ function simulateTrades(trades, options = {}) {
 }
 
 class DisciplineSimulatorService {
-  static async getDisciplineSimulator(userId, dateFilter = {}, options = {}) {
-    const { whereClause, values } = await TradeQueries._buildWhereClause(userId, dateFilter);
+  static async getDisciplineSimulator(userId, tradeFilters = {}, options = {}) {
+    const { whereClause, values } = await TradeQueries._buildWhereClause(userId, tradeFilters);
     const timezone = safeTimezone(await getUserTimezone(userId));
     const exitFields = options.stop_loss_percent ? `
         ${fxUsd('commission', 't')} AS commission, ${fxUsd('fees', 't')} AS fees,

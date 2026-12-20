@@ -6,6 +6,7 @@ const TradingPersonalityService = require('../services/tradingPersonalityService
 const RevengeTradeDetector = require('../services/revengeTradeDetector');
 const TierService = require('../services/tierService');
 const TickDataService = require('../services/tickDataService');
+const { parseTradeFilters, tradeFilterProfiles } = require('../utils/tradeFilters');
 const DisciplineSimulatorService = require('../services/disciplineSimulatorService');
 const SimulatorPatternSummaryService = require('../services/simulatorPatternSummaryService');
 const { supportedFindings } = require('../services/simulatorFindings');
@@ -236,7 +237,7 @@ const behavioralAnalyticsController = {
       const { lockoutLosses, stopCapMode, stopCapPercent, stopCapMultiplier, includeMaeStopouts, excludeOneOffTickers, maxTradesPerDay,
         skipSameSymbolAfterLoss, lockInBigWinMultiplier, exitStrategy, exitParam,
         entryCutoffMinute, skipTag, skipBrokenPlaybook, skipWorstSymbol, skipWorstHour } = req.query;
-      const data = await DisciplineSimulatorService.getDisciplineSimulator(req.user.id, parseDateFilter(req.query), {
+      const data = await DisciplineSimulatorService.getDisciplineSimulator(req.user.id, parseTradeFilters(req.query, tradeFilterProfiles.analytics), {
         lockoutLosses, stopCapMode, stopCapPercent, stopCapMultiplier, includeMaeStopouts, excludeOneOffTickers, maxTradesPerDay,
         skipSameSymbolAfterLoss, lockInBigWinMultiplier, exitStrategy, exitParam,
         entryCutoffMinute, skipTag, skipBrokenPlaybook, skipWorstSymbol, skipWorstHour,
@@ -262,7 +263,7 @@ const behavioralAnalyticsController = {
   // up in the prompt.
   async createDisciplineSimulatorSummary(req, res, next) {
     try {
-      const data = await DisciplineSimulatorService.getDisciplineSimulator(req.user.id, parseDateFilter(req.body || {}));
+      const data = await DisciplineSimulatorService.getDisciplineSimulator(req.user.id, parseTradeFilters(req.body || {}, tradeFilterProfiles.analytics));
       const body = await inDisplayCurrency(req, { success: true, data });
       const summary = await SimulatorPatternSummaryService.generate(req.user.id, simulatorFindings(body));
       res.json({ success: true, data: summary });
@@ -536,7 +537,6 @@ const behavioralAnalyticsController = {
 
       // Win/loss streaks parse the query exactly like GET /trades/analytics,
       // so the Risk Signals counts equal the dashboard ribbon and Momentum card.
-      const { parseTradeFilters, tradeFilterProfiles } = require('../utils/tradeFilters');
       const streakFilters = {
         ...parseTradeFilters(req.query, tradeFilterProfiles.analytics),
         includeArchived: req.query.includeArchived === 'true' || req.query.includeArchived === '1'

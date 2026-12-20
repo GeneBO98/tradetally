@@ -35,7 +35,7 @@ import { useAnalytics } from '@/composables/useAnalytics'
 const props = defineProps({
   // pattern_summary from the simulator response: { key, findings, available, reason, cost, items }
   summary: { type: Object, default: null },
-  // The date and account filters the simulator was loaded with.
+  // Trade filters for the displayed patterns, without the replay rules.
   filters: { type: Object, default: () => ({}) }
 })
 const { track } = useAnalytics()
