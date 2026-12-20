@@ -69,6 +69,9 @@ describe('trade detail AI analysis access', () => {
     expect(wrapper.find('[data-ai-pro-badge]').exists()).toBe(false)
 
     await analyzeButton(wrapper).trigger('click')
+    // The shallow stub still starts the lazy panel import on first render.
+    await vi.dynamicImportSettled()
+    expect(wrapper.vm.showAIPanel).toBe(true)
     expect(aiUpgradePrompt(wrapper)).toBeUndefined()
     expect(wrapper.vm.hasAITradeAccess).toBe(true)
     wrapper.unmount()
