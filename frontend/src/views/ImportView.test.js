@@ -1,6 +1,7 @@
 import { shallowMount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { useUiPreferencesStore } from '@/stores/uiPreferences'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
   notify: {
@@ -144,6 +145,11 @@ describe('ImportView remembered import preferences', () => {
     }
     return Promise.resolve({ data: {} })
   }
+
+  afterEach(() => {
+    // Cancel the debounced settings write before this test's storage goes away.
+    useUiPreferencesStore().reset()
+  })
 
   beforeEach(() => {
     setActivePinia(createPinia())
