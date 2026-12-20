@@ -97,7 +97,8 @@ const csvMappingController = {
     try {
       const suggestion = await CsvMappingSuggestionService.suggest(req.user.id, {
         headers: req.body?.headers,
-        sampleRows: req.body?.sampleRows
+        sampleRows: req.body?.sampleRows,
+        parseInfo: req.body?.parseInfo
       }, { isCancelled: () => clientGone });
       res.json({ success: true, data: suggestion });
     } catch (error) {
@@ -207,7 +208,7 @@ const csvMappingController = {
         parsing_options || {}
       ]);
 
-      logger.info(`CSV mapping created: ${mapping_name} for user ${userId}`);
+      logger.info('CSV mapping created');
 
       res.status(201).json({
         success: true,

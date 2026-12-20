@@ -45,6 +45,16 @@ describe('parseSuggestion', () => {
     expect(result.mapping.quantity_column).toBe('Lots');
   });
 
+  it('rejects fabricated trade fields for balance statements', () => {
+    const result = parseSuggestion(
+      '{"columns":{"symbol_column":0,"quantity_column":1,"entry_price_column":2},"date_format":"MM/DD/YYYY"}',
+      ['Account', 'Cash Balance', 'Currency']
+    );
+    expect(result.matched).toBe(0);
+    expect(result.date_format).toBeNull();
+    expect(result.allNull).toBe(false);
+  });
+
   it('drops columns that are not in the file', () => {
     const result = parseSuggestion(
       '{"columns": {"symbol_column": "Ticker", "quantity_column": 99, "entry_price_column": -1, "side_column": 4}, "date_format": "YYYY/MM/DD"}',
@@ -170,6 +180,63 @@ describe('CsvMappingSuggestionService.suggest', () => {
     AISessionService.chargeCredits.mockResolvedValue({ remaining: 195 });
   });
 
+  it('retries all-null once with additional redacted evidence and charges only once', async () => {
+    AIProvider.generateResponse.mockResolvedValueOnce('{"columns":{"symbol_column":null}}')
+      .mockResolvedValueOnce('{"columns":{"symbol_column":0,"quantity_column":1,"entry_price_column":2}}');
+    const result = await CsvMappingSuggestionService.suggest('user-1', {
+      headers: [...HEADERS, 'Account'],
+      sampleRows: { Instrument: ['AAA', 'BBB', 'CCC'], Account: ['1111', '2222', '3333'] }
+    });
+    const [first, retry] = AIProvider.generateResponse.mock.calls;
+    expect(first[0]).toContain('Executed Qty');
+    expect(first[0]).not.toContain('CCC');
+    expect(retry[0]).toContain('Second pass');
+    expect(retry[0]).toContain('CCC');
+    expect(retry[0]).not.toContain('3333');
+    expect(first[2].sensitive && retry[2].sensitive).toBe(true);
+    expect(result.matched).toBe(3);
+    expect(AISessionService.checkCredits).toHaveBeenCalledTimes(1);
+    expect(AISessionService.chargeCredits).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['not JSON', '{"columns":{"symbol_column":999}}', '{"columns":{}}'])(
+    'does not retry invalid responses: %s', async response => {
+      AIProvider.generateResponse.mockResolvedValue(response);
+      await expect(CsvMappingSuggestionService.suggest('user-1', input)).rejects.toMatchObject({ status: 422 });
+      expect(AIProvider.generateResponse).toHaveBeenCalledTimes(1);
+      expect(AISessionService.chargeCredits).not.toHaveBeenCalled();
+    }
+  );
+
+  it('stops before a retry when cancelled during inference', async () => {
+    AIProvider.generateResponse.mockResolvedValue('{"columns":{"symbol_column":null}}');
+    const isCancelled = () => AIProvider.generateResponse.mock.calls.length > 0;
+    await expect(CsvMappingSuggestionService.suggest('user-1', input, { isCancelled }))
+      .rejects.toMatchObject({ code: 'CANCELLED' });
+    expect(AIProvider.generateResponse).toHaveBeenCalledTimes(1);
+    expect(AISessionService.chargeCredits).not.toHaveBeenCalled();
+  });
+
+  it('logs only safe categories and counts when a retry fails', async () => {
+    const log = jest.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      AIProvider.generateResponse.mockResolvedValueOnce('{"columns":{"symbol_column":null}}')
+        .mockRejectedValueOnce(new Error('private upstream details'));
+      await expect(CsvMappingSuggestionService.suggest('private user', {
+        headers: ['private label', 'Lots'], sampleRows: { Lots: ['private sample'] },
+        parseInfo: { delimiter: 'private delimiter', blankColumns: 2, skippedLines: 'private', name: 'private' }
+      })).rejects.toMatchObject({ status: 503 });
+      expect(log).toHaveBeenCalledWith('[CSV_MAPPING]', expect.objectContaining({
+        attempt: 1, outcome: 'all_null', columns: 2, blankColumns: 2, delimiter: null, skippedLines: null
+      }));
+      expect(log).toHaveBeenCalledWith('[CSV_MAPPING]', expect.objectContaining({ attempt: 2, outcome: 'provider_error' }));
+      expect(JSON.stringify(log.mock.calls)).not.toContain('private');
+      expect(AISessionService.chargeCredits).not.toHaveBeenCalled();
+    } finally {
+      log.mockRestore();
+    }
+  });
+
   it('returns the mapping and charges credits once on success', async () => {
     AIProvider.generateResponse.mockResolvedValue(
       '{"columns": {"symbol_column": 0, "quantity_column": 1, "entry_price_column": 2}, "date_format": null}'
@@ -221,6 +288,7 @@ describe('CsvMappingSuggestionService.suggest', () => {
 
     await expect(CsvMappingSuggestionService.suggest('user-1', input))
       .rejects.toMatchObject({ code: 'NO_SUGGESTION', status: 422 });
+    expect(AIProvider.generateResponse).toHaveBeenCalledTimes(2);
     expect(AISessionService.chargeCredits).not.toHaveBeenCalled();
   });
 
