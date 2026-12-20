@@ -350,7 +350,7 @@
         </details>
 
         <details class="group card-dense-body">
-          <summary class="flex cursor-pointer list-none items-center justify-between gap-2">
+          <summary data-tour="simulator-patterns" class="flex cursor-pointer list-none items-center justify-between gap-2">
             <span class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
               <span class="heading-sub">Patterns in your actual trades</span>
               <span class="text-data-secondary">{{ tiltSummary }}</span>
