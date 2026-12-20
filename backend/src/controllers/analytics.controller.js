@@ -23,6 +23,7 @@ const { openTradesSql } = require('../utils/openLongTradesSql');
 const { getReportTimezone, tradeDaySql, weekStartOf, monthStartOf } = require('../utils/tradeDay');
 const { POSITION_GROUP_KEY, isPositionGroupingEnabled } = require('../utils/positionGrouping');
 const { convertForDisplay } = require('../utils/displayCurrency');
+const { assessHours } = require('../services/hourOfDayStatsService');
 const tradeMultiplierSql = require('../utils/tradeMultiplierSql');
 const { fxUsd } = require('../utils/tradeFx');
 
@@ -116,12 +117,12 @@ const CHART_MONEY_ARRAYS = new Set([
 // Share-count and hold-time buckets are deliberately absent.
 const CHART_MONEY_LABELS = new Set(['price', 'positionSize']);
 
-async function sendCachedAnalytics(req, res, name, keyParts, compute) {
+async function sendCachedAnalytics(req, res, name, keyParts, compute, displayOptions = {}) {
   const cacheKey = `analytics_agg_${req.user.id}_${name}_${createFilterHash(keyParts)}`;
 
   const cached = cache.get(cacheKey);
   if (cached) {
-    return res.json(await convertForDisplay(req, cached));
+    return res.json(await convertForDisplay(req, cached, displayOptions));
   }
 
   const payload = await coalesceInFlight(cacheKey, async () => {
@@ -130,7 +131,7 @@ async function sendCachedAnalytics(req, res, name, keyParts, compute) {
     return computed;
   });
 
-  return res.json(await convertForDisplay(req, payload));
+  return res.json(await convertForDisplay(req, payload, displayOptions));
 }
 
 // Dashboard edge insights look at the most recent window with enough trades
@@ -1575,6 +1576,7 @@ const analyticsController = {
 
       return await sendCachedAnalytics(req, res, 'hours', {
         query: req.query,
+        v: 4, // v4 adds avg win/loss and top-2 P&L and R per hour; keeps old-shape cache entries from being served
         grp: groupByPosition,
         be: be.is,
         tz: userTimezone
@@ -1601,8 +1603,22 @@ const analyticsController = {
             COUNT(CASE WHEN ${be.is} THEN 1 END) as breakeven_trades,
             COALESCE(SUM(pnl), 0) as total_pnl,
             COALESCE(AVG(pnl), 0) as avg_pnl,
+            STDDEV_SAMP(pnl) as pnl_stddev,
+            percentile_cont(0.5) WITHIN GROUP (ORDER BY pnl) as median_pnl,
+            MAX(pnl) as max_pnl,
+            MIN(pnl) as min_pnl,
+            AVG(pnl) FILTER (WHERE ${be.isNot} AND pnl > 0) as avg_win_pnl,
+            AVG(pnl) FILTER (WHERE ${be.isNot} AND pnl < 0) as avg_loss_pnl,
+            (SELECT SUM(x) FROM unnest((array_agg(pnl ORDER BY pnl DESC NULLS LAST))[1:2]) x) as top2_pnl,
             COALESCE(SUM(r_value) FILTER (WHERE stop_loss IS NOT NULL), 0) as total_r_value,
             COALESCE(AVG(r_value) FILTER (WHERE stop_loss IS NOT NULL), 0) as avg_r_value,
+            STDDEV_SAMP(r_value) FILTER (WHERE stop_loss IS NOT NULL) as r_stddev,
+            percentile_cont(0.5) WITHIN GROUP (ORDER BY r_value) FILTER (WHERE stop_loss IS NOT NULL) as median_r,
+            MAX(r_value) FILTER (WHERE stop_loss IS NOT NULL) as max_r,
+            MIN(r_value) FILTER (WHERE stop_loss IS NOT NULL) as min_r,
+            AVG(r_value) FILTER (WHERE stop_loss IS NOT NULL AND ${be.isNot} AND pnl > 0) as avg_win_r,
+            AVG(r_value) FILTER (WHERE stop_loss IS NOT NULL AND ${be.isNot} AND pnl < 0) as avg_loss_r,
+            (SELECT SUM(x) FROM unnest((array_agg(r_value ORDER BY r_value DESC NULLS LAST) FILTER (WHERE stop_loss IS NOT NULL AND r_value IS NOT NULL))[1:2]) x) as top2_r,
             COUNT(CASE WHEN stop_loss IS NOT NULL THEN 1 END) as trades_with_r
           FROM positions
           GROUP BY hour
@@ -1617,8 +1633,22 @@ const analyticsController = {
             COUNT(CASE WHEN ${be.is} THEN 1 END) as breakeven_trades,
             COALESCE(SUM(${fxUsd('pnl', 't')}), 0) as total_pnl,
             COALESCE(AVG(${fxUsd('pnl', 't')}), 0) as avg_pnl,
+            STDDEV_SAMP(${fxUsd('pnl', 't')}) as pnl_stddev,
+            percentile_cont(0.5) WITHIN GROUP (ORDER BY ${fxUsd('pnl', 't')}) as median_pnl,
+            MAX(${fxUsd('pnl', 't')}) as max_pnl,
+            MIN(${fxUsd('pnl', 't')}) as min_pnl,
+            AVG(${fxUsd('pnl', 't')}) FILTER (WHERE ${be.isNot} AND ${fxUsd('pnl', 't')} > 0) as avg_win_pnl,
+            AVG(${fxUsd('pnl', 't')}) FILTER (WHERE ${be.isNot} AND ${fxUsd('pnl', 't')} < 0) as avg_loss_pnl,
+            (SELECT SUM(x) FROM unnest((array_agg(${fxUsd('pnl', 't')} ORDER BY ${fxUsd('pnl', 't')} DESC NULLS LAST))[1:2]) x) as top2_pnl,
             COALESCE(SUM(r_value) FILTER (WHERE stop_loss IS NOT NULL), 0) as total_r_value,
             COALESCE(AVG(r_value) FILTER (WHERE stop_loss IS NOT NULL), 0) as avg_r_value,
+            STDDEV_SAMP(r_value) FILTER (WHERE stop_loss IS NOT NULL) as r_stddev,
+            percentile_cont(0.5) WITHIN GROUP (ORDER BY r_value) FILTER (WHERE stop_loss IS NOT NULL) as median_r,
+            MAX(r_value) FILTER (WHERE stop_loss IS NOT NULL) as max_r,
+            MIN(r_value) FILTER (WHERE stop_loss IS NOT NULL) as min_r,
+            AVG(r_value) FILTER (WHERE stop_loss IS NOT NULL AND ${be.isNot} AND pnl > 0) as avg_win_r,
+            AVG(r_value) FILTER (WHERE stop_loss IS NOT NULL AND ${be.isNot} AND pnl < 0) as avg_loss_r,
+            (SELECT SUM(x) FROM unnest((array_agg(r_value ORDER BY r_value DESC NULLS LAST) FILTER (WHERE stop_loss IS NOT NULL AND r_value IS NOT NULL))[1:2]) x) as top2_r,
             COUNT(CASE WHEN stop_loss IS NOT NULL THEN 1 END) as trades_with_r
           FROM trades t
           WHERE t.user_id = $1 ${filterConditions}
@@ -1631,6 +1661,102 @@ const analyticsController = {
 
         return { hours: result.rows };
       });
+    } catch (error) {
+      next(error);
+    }
+  },
+
+  /**
+   * Statistical assessment of which hours to avoid / focus on (bootstrap of the
+   * trimmed mean + Benjamini-Hochberg + split-half stability; see
+   * services/hourOfDayStatsService.js). Same filters, timezone, position
+   * grouping and breakeven handling as getHourOfDayStats. Both the P&L and the
+   * R-value assessment are returned so the R toggle needs no refetch.
+   *
+   * Currency: the SQL already converts each trade's pnl to USD (fxUsd) and the
+   * statistics are computed in USD; the generic display converter then scales
+   * only the money fields. Its name heuristics treat every number inside a key
+   * called `pnl` as money (would scale n and p-values), so the response avoids
+   * that name: each row is { hour, money: {...counts, probabilities, verdicts,
+   * dollars: {money}}, r: {..., values: {R multiples}} } and only the
+   * `dollars` object is declared money via moneyParentKeys.
+   */
+  async getHourOfDayAssessment(req, res, next) {
+    try {
+      const { filterConditions, params: filterParams } = await buildFilterConditions(req.query, req.user.id);
+      const params = [req.user.id, ...filterParams];
+
+      const { getUserTimezone } = require('../utils/timezone');
+      const userTimezone = await getUserTimezone(req.user.id);
+      const tzParam = params.length + 1;
+      const hourParams = params.concat([userTimezone]);
+
+      const groupByPosition = await isPositionGroupingEnabled(req.user.id);
+      const be = await analyticsBreakevenPredicate(req.user.id, groupByPosition);
+
+      return await sendCachedAnalytics(req, res, 'hours-assessment', {
+        query: req.query,
+        v: 1,
+        grp: groupByPosition,
+        be: be.is,
+        tz: userTimezone
+      }, async () => {
+        const rowsQuery = groupByPosition
+          ? `
+          WITH positions AS (
+            SELECT
+              MIN(entry_time) as entry_time,
+              SUM(${fxUsd('pnl', 't')}) as pnl,
+              SUM(${fxUsd('pnl', 't')} + COALESCE(${fxUsd('commission', 't')}, 0) + COALESCE(${fxUsd('fees', 't')}, 0)) as gross_pnl,
+              SUM(r_value) as r_value,
+              MIN(stop_loss) as stop_loss
+            FROM trades t
+            WHERE t.user_id = $1 ${filterConditions}
+              AND entry_time IS NOT NULL
+            GROUP BY ${POSITION_GROUP_KEY}
+          )
+          SELECT
+            EXTRACT(HOUR FROM (entry_time AT TIME ZONE $${tzParam})) as hour,
+            entry_time,
+            pnl,
+            r_value,
+            (stop_loss IS NOT NULL) as has_stop,
+            (${be.is}) as is_breakeven
+          FROM positions
+        `
+          : `
+          SELECT
+            EXTRACT(HOUR FROM (entry_time AT TIME ZONE $${tzParam})) as hour,
+            entry_time,
+            ${fxUsd('pnl', 't')} as pnl,
+            r_value,
+            (stop_loss IS NOT NULL) as has_stop,
+            (${be.is}) as is_breakeven
+          FROM trades t
+          WHERE t.user_id = $1 ${filterConditions}
+            AND entry_time IS NOT NULL
+        `;
+
+        const result = await db.query(rowsQuery, hourParams);
+        const byHour = new Map();
+        for (const row of result.rows) {
+          const hour = Number(row.hour);
+          if (!byHour.has(hour)) byHour.set(hour, []);
+          byHour.get(hour).push({
+            time: row.entry_time,
+            pnl: row.pnl === null ? null : Number(row.pnl),
+            r: row.r_value === null ? null : Number(row.r_value),
+            hasStop: Boolean(row.has_stop),
+            isBreakeven: Boolean(row.is_breakeven)
+          });
+        }
+
+        const money = assessHours(byHour, { rValueMode: false, amountsKey: 'dollars' });
+        const r = assessHours(byHour, { rValueMode: true, amountsKey: 'values' });
+        const rByHour = new Map(r.hours.map(h => [h.hour, h]));
+        const hours = money.hours.map(h => ({ hour: h.hour, money: h, r: rByHour.get(h.hour) }));
+        return { hours, meta: money.meta };
+      }, { moneyParentKeys: new Set(['dollars']) });
     } catch (error) {
       next(error);
     }

@@ -1,98 +1,151 @@
 <template>
-  <div v-if="stats.length > 0" class="card">
+  <div class="card">
     <div class="card-body">
-      <h3 class="heading-card mb-4">Hour of Day Performance</h3>
-      <div class="overflow-x-auto">
-        <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
-          <thead class="table-head">
-            <tr>
-              <th class="text-left table-th px-4 py-2">
-                Hour
-              </th>
-              <th class="text-right table-th px-4 py-2">
-                Trades
-              </th>
-              <th class="text-right table-th px-4 py-2">
-                Breakeven
-              </th>
-              <th class="text-right table-th px-4 py-2">
-                Win Rate
-              </th>
-              <th class="text-right table-th px-4 py-2">
-                {{ rValueMode ? 'Total R' : 'Total P&L' }}
-              </th>
-              <th class="text-right table-th px-4 py-2">
-                {{ calculationMethod }} {{ rValueMode ? 'R' : 'P&L' }}
-              </th>
-            </tr>
-          </thead>
-          <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
-            <tr v-for="hour in stats" :key="hour.hour">
-              <td class="whitespace-nowrap px-4 py-3">
-                <span class="badge-primary">
-                  {{ formatHour(hour.hour) }}
-                </span>
-              </td>
-              <td class="whitespace-nowrap text-right text-sm text-gray-900 dark:text-white px-4 py-3">
-                {{ hour.total_trades }}
-              </td>
-              <td class="whitespace-nowrap text-right text-sm px-4 py-3">
-                <span v-if="(Number(hour.breakeven_trades) || 0) > 0" class="badge-neutral">
-                  {{ hour.breakeven_trades }}
-                </span>
-                <span v-else class="text-gray-400">-</span>
-              </td>
-              <td class="whitespace-nowrap text-right text-sm text-gray-900 dark:text-white px-4 py-3">
-                <div class="flex flex-col">
-                  <span>{{ winRateInclBE(hour) }}%<span v-if="(Number(hour.breakeven_trades) || 0) > 0" class="ml-1 text-xs font-normal text-gray-500 dark:text-gray-400">incl. BE</span></span>
-                  <span v-if="(Number(hour.breakeven_trades) || 0) > 0" class="text-xs text-gray-500 dark:text-gray-400">
-                    {{ winRateExclBE(hour) }}% excl. BE
-                  </span>
-                </div>
-              </td>
-              <td class="whitespace-nowrap text-right text-sm px-4 py-3" :class="[
-                pnlClass(rValueMode ? hour.total_r_value : hour.total_pnl)
-              ]">
-                <span v-if="rValueMode">{{ formatNumber(hour.total_r_value) }}R</span>
-                <span v-else>{{ formatCurrency(hour.total_pnl) }}</span>
-              </td>
-              <td class="whitespace-nowrap text-right text-sm px-4 py-3" :class="[
-                pnlClass(rValueMode ? hour.avg_r_value : hour.avg_pnl)
-              ]">
-                <span v-if="rValueMode">{{ formatNumber(hour.avg_r_value) }}R</span>
-                <span v-else>{{ formatCurrency(hour.avg_pnl) }}</span>
-              </td>
-            </tr>
-          </tbody>
-        </table>
+      <h3 class="heading-card">Hour of Day Performance</h3>
+      <p class="text-sm text-gray-500 dark:text-gray-400 mb-3">{{ currentView.subtitle }}</p>
+      <div v-if="stats.length > 0" class="mb-4 overflow-x-auto">
+        <div class="segmented" role="group" aria-label="Hour of day view">
+          <button
+            v-for="v in VIEWS"
+            :key="v.id"
+            type="button"
+            class="segment"
+            :class="view === v.id ? 'segment-active' : ''"
+            :aria-pressed="view === v.id"
+            @click="setView(v.id)"
+          >
+            {{ v.label }}
+          </button>
+        </div>
       </div>
+      <div v-if="stats.length === 0" class="text-center py-8 text-gray-500 dark:text-gray-400">
+        No trades with entry times in this range
+      </div>
+      <template v-else>
+      <template v-if="view === 'pnl'">
+        <HourOfDaySummary :stats="stats" :r-value-mode="rValueMode" class="mb-6" />
+        <HourOfDayChart :stats="stats" :r-value-mode="rValueMode" class="mb-6" />
+      </template>
+      <HourOfDayWinRate v-else-if="view === 'winRate'" :stats="stats" :r-value-mode="rValueMode" class="mb-6" />
+      <HourOfDayActivity v-else-if="view === 'activity'" :stats="stats" :r-value-mode="rValueMode" class="mb-6" />
+      <HourOfDayFocus
+        v-else-if="view === 'focus'"
+        :data="assessment"
+        :loading="assessmentLoading"
+        :error="assessmentError"
+        :r-value-mode="rValueMode"
+        class="mb-6"
+        @retry="loadAssessment"
+      />
+      <HourOfDayAvoid
+        v-else-if="view === 'avoid'"
+        :data="assessment"
+        :loading="assessmentLoading"
+        :error="assessmentError"
+        :r-value-mode="rValueMode"
+        class="mb-6"
+        @retry="loadAssessment"
+      />
+      <HourOfDayDetails
+        v-else
+        :stats="stats"
+        :r-value-mode="rValueMode"
+        :calculation-method="calculationMethod"
+      />
+      </template>
     </div>
   </div>
 </template>
 
 <script setup>
-import { pnlClass } from '@/utils/metricTone'
-import { useCurrencyFormatter } from '@/composables/useCurrencyFormatter'
-import { useUserTimezone } from '@/composables/useUserTimezone'
-import { formatNumber, winRateInclBE, winRateExclBE } from '@/utils/analyticsFormatters'
+import HourOfDayChart from '@/components/analytics/HourOfDayChart.vue'
+import { ref, computed, watch } from 'vue'
+import HourOfDayWinRate from '@/components/analytics/HourOfDayWinRate.vue'
+import HourOfDayActivity from '@/components/analytics/HourOfDayActivity.vue'
+import HourOfDayAvoid from '@/components/analytics/HourOfDayAvoid.vue'
+import HourOfDayDetails from '@/components/analytics/HourOfDayDetails.vue'
+import HourOfDayFocus from '@/components/analytics/HourOfDayFocus.vue'
+import HourOfDaySummary from '@/components/analytics/HourOfDaySummary.vue'
 
-defineProps({
+const props = defineProps({
   stats: { type: Array, default: () => [] },
   rValueMode: { type: Boolean, default: false },
-  calculationMethod: { type: String, default: 'Average' }
+  calculationMethod: { type: String, default: 'Average' },
+  // () => Promise<assessment response>; uses the page's current filters.
+  fetchAssessment: { type: Function, default: null }
 })
 
-const { formatCurrency } = useCurrencyFormatter()
-const { use12Hour } = useUserTimezone()
 
-function formatHour(hour) {
-  const h = parseInt(hour)
-  if (use12Hour.value) {
-    if (h === 0) return '12:00 AM'
-    if (h < 12) return `${h}:00 AM`
-    if (h === 12) return '12:00 PM'
-    return `${h - 12}:00 PM`
+const VIEWS = [
+  { id: 'pnl', label: 'P&L', subtitle: 'Which hours make and lose you money' },
+  { id: 'winRate', label: 'Win rate', subtitle: 'Which hours you win most and least often' },
+  { id: 'activity', label: 'Activity', subtitle: 'Which hours you trade the most, wins and losses together' },
+  { id: 'focus', label: 'Focus', subtitle: 'Hours where your results are good, and unlikely to be just luck' },
+  { id: 'avoid', label: 'Avoid', subtitle: 'Hours that cost you money, and are unlikely to be just bad luck' },
+  { id: 'details', label: 'Details', subtitle: 'Every hour in numbers: win rate, average win and loss, and what each hour needs to break even' }
+]
+const VIEW_KEY = 'hourOfDayView'
+
+function loadView() {
+  try {
+    const stored = localStorage.getItem(VIEW_KEY)
+    return VIEWS.some(v => v.id === stored) ? stored : 'pnl'
+  } catch {
+    return 'pnl'
   }
-  return `${String(h).padStart(2, '0')}:00`
 }
+
+const view = ref(loadView())
+const currentView = computed(() => VIEWS.find(v => v.id === view.value) || VIEWS[0])
+
+function setView(id) {
+  view.value = id
+  try {
+    localStorage.setItem(VIEW_KEY, id)
+  } catch {
+    // storage unavailable; selection still works for this session
+  }
+}
+
+// Focus and Avoid share one assessment, fetched only when one of them is open and
+// refetched when the page's filters reload `stats`. The R toggle needs no refetch
+// (the response carries both P&L and R).
+const assessment = ref(null)
+const assessmentLoading = ref(false)
+const assessmentError = ref('')
+let assessmentSeq = 0
+
+async function loadAssessment() {
+  if (!props.fetchAssessment) return
+  const seq = ++assessmentSeq
+  assessmentLoading.value = true
+  assessmentError.value = ''
+  try {
+    const data = await props.fetchAssessment()
+    if (seq !== assessmentSeq) return
+    assessment.value = data
+  } catch (e) {
+    if (seq !== assessmentSeq) return
+    assessmentError.value = e?.response?.data?.error || 'Could not load the hour analysis. Please try again.'
+  } finally {
+    if (seq === assessmentSeq) assessmentLoading.value = false
+  }
+}
+
+const needsAssessment = () => view.value === 'focus' || view.value === 'avoid'
+let lastRMode = props.rValueMode
+
+watch(() => props.stats, () => {
+  // R mode swaps `stats` for a filtered copy; that changes nothing in the assessment.
+  if (props.rValueMode !== lastRMode) {
+    lastRMode = props.rValueMode
+    return
+  }
+  // Filters changed: the cached assessment no longer matches.
+  assessment.value = null
+  if (needsAssessment() && props.stats.length > 0) loadAssessment()
+})
+watch(view, () => {
+  if (needsAssessment() && !assessment.value && !assessmentLoading.value && props.stats.length > 0) loadAssessment()
+}, { immediate: true })
 </script>

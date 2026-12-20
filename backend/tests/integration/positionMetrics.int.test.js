@@ -227,6 +227,25 @@ test.each([false, true])('report totals reconcile by symbol, strategy, time and 
     expect(rows).toHaveLength(1);
     expect(Number(rows[0].total_pnl)).toBe(report_series.total_pnl);
     expect(Number(rows[0].total_trades)).toBe(4);
+    if (key === 'hours') {
+      expect(Number(rows[0].pnl_stddev)).toBeGreaterThanOrEqual(0);
+      expect(rows[0]).toHaveProperty('r_stddev');
+      for (const field of ['median_pnl', 'max_pnl', 'min_pnl', 'median_r', 'max_r', 'min_r']) {
+        expect(rows[0]).toHaveProperty(field);
+      }
+      expect(Number(rows[0].min_pnl)).toBeLessThanOrEqual(Number(rows[0].median_pnl));
+      expect(Number(rows[0].median_pnl)).toBeLessThanOrEqual(Number(rows[0].max_pnl));
+      for (const field of ['avg_win_pnl', 'avg_loss_pnl', 'top2_pnl', 'avg_win_r', 'avg_loss_r', 'top2_r']) {
+        expect(rows[0]).toHaveProperty(field);
+      }
+      // with at most two rows an hour's top-2 sum equals its total
+      if (Number(rows[0].total_trades) <= 2) {
+        expect(Number(rows[0].top2_pnl)).toBeCloseTo(Number(rows[0].total_pnl), 6);
+      }
+      if (rows[0].avg_win_pnl !== null) expect(Number(rows[0].avg_win_pnl)).toBeGreaterThan(0);
+      if (rows[0].avg_loss_pnl !== null) expect(Number(rows[0].avg_loss_pnl)).toBeLessThan(0);
+      expect(Number(rows[0].top2_pnl)).toBeGreaterThanOrEqual(Number(rows[0].max_pnl));
+    }
     for (const field of ['avg_pnl', 'winning_trades', ...(key === 'sectors'
       ? ['win_rate'] : ['losing_trades', 'breakeven_trades'])]) {
       expect(Number(rows[0][field])).toBe(report_series[field]);
