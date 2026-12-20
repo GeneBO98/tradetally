@@ -194,3 +194,48 @@ describe('MAEEstimator stock Yahoo Finance fallback', () => {
     })).rejects.toThrow(/differs from SLGB entry price/i);
   });
 });
+
+describe('primary stock excursion price scale', () => {
+  const trade = {
+    symbol: 'TEST', instrument_type: 'stock', side: 'long', entry_price: 6, exit_price: 6.25,
+    entry_time: '2021-12-23T13:37:00Z', exit_time: '2022-01-05T18:12:00Z', quantity: 100
+  };
+  const bar = (day, price) => ({
+    time: Date.parse(day) / 1000, open: price, high: price + 1, low: price - 1, close: price
+  });
+
+  beforeEach(() => {
+    jest.resetAllMocks();
+    yahooFinance.isEnabled.mockReturnValue(false);
+  });
+
+  test.each(['long', 'short'])('rejects split-adjusted prices for %s positions', async side => {
+    finnhub.getStockCandles.mockResolvedValue([bar('2021-12-23', 750), bar('2022-01-05', 780)]);
+    await expect(MAEEstimator.calculateFromCandleData({ ...trade, side })).rejects.toThrow(/possible split/);
+  });
+
+  test('rejects mismatched exit prices in column-format data', async () => {
+    finnhub.getStockCandles.mockResolvedValue({ o: [6, 600], h: [7, 610], l: [5, 590], c: [6, 600] });
+    await expect(MAEEstimator.calculateFromCandleData(trade)).rejects.toThrow(/exit price/);
+  });
+
+  test('falls back to matching prices instead of persisting a bad extreme', async () => {
+    finnhub.getStockCandles.mockResolvedValue([bar('2021-12-23', 750)]);
+    yahooFinance.isEnabled.mockReturnValue(true);
+    yahooFinance.getYahooSymbol.mockReturnValue('TEST');
+    yahooFinance.effectiveResolution.mockReturnValue('D');
+    yahooFinance.fetchCandles.mockResolvedValue([bar('2021-12-23', 6), bar('2022-01-05', 6.25)]);
+    await expect(MAEEstimator.calculateFromCandleData(trade)).resolves.toEqual({ mae: 100, mfe: 125 });
+  });
+
+  test('bounds intraday provider data to the position and compares exit only during the hold', async () => {
+    const position = { ...trade, exit_time: '2021-12-23T13:39:00Z' };
+    finnhub.getStockCandles.mockResolvedValue([
+      bar('2021-12-23T11:00:00Z', 100), bar(trade.entry_time, 6),
+      bar(position.exit_time, 6.25), bar('2021-12-23T13:40:00Z', 10)
+    ]);
+    await expect(MAEEstimator.calculateFromCandleData(position)).resolves.toEqual({ mae: 100, mfe: 125 });
+    await expect(MAEEstimator.calculatePostExitFromCandleData(position, '2021-12-23T13:40:00Z'))
+      .resolves.toEqual({ post_exit_mae: 100, post_exit_mfe: 500 });
+  });
+});
