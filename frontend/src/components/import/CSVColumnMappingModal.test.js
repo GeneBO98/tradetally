@@ -43,6 +43,16 @@ describe('CSVColumnMappingModal AI column match', () => {
     vi.clearAllMocks()
   })
 
+  it('sends bounded redacted retry samples and parsing counts', async () => {
+    api.post.mockResolvedValue({ data: { data: { mapping: {} } } })
+    mountModal('Instrument,,Lots,Open,Account\nAAA,x,1,12,1111\nBBB,y,2,13,2222\nCCC,z,3,14,3333\nDDD,t,4,15,4444')
+    await settle()
+    const body = api.post.mock.calls[0][1]
+    expect(body.sampleRows.Instrument).toEqual(['AAA', 'BBB', 'DDD'])
+    expect(body.sampleRows.Account).toEqual(Array(3).fill('[redacted]'))
+    expect(body.parseInfo).toMatchObject({ blankColumns: 1, skippedLines: 0, delimiter: ',' })
+  })
+
   it('pre-fills the mapping from the AI suggestion when it opens', async () => {
     api.post.mockResolvedValue({
       data: {

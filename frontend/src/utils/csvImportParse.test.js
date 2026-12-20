@@ -56,3 +56,40 @@ describe('csvImportParse', () => {
     expect(sampleRows.Price?.[0]).toBe('7200,75')
   })
 })
+
+describe('broker preview alignment', () => {
+  const preview = (csv, options) => parseCSVFilePreview(new File([csv], 'export.csv'), options)
+
+  it('keeps offsets through blank columns, quoted commas, quotes and embedded newlines', async () => {
+    const result = await preview('Symbol,,Description,Qty,Price\nAAPL,USD,"Apple, ""Inc.""\nClass A",10,190')
+    expect(result.headers).toEqual(['Symbol', 'Description', 'Qty', 'Price'])
+    expect(result.sampleRows).toEqual({ Symbol: ['AAPL'], Description: ['Apple, "Inc."\nClass A'], Qty: ['10'], Price: ['190'] })
+    expect(result.parseInfo.blankColumns).toBe(1)
+  })
+
+  it('prefers a trade table over report metadata, excluding malformed samples', async () => {
+    const result = await preview('Account,Statement Date,Time\nSymbol,Qty,Price\nAAPL,2,185\npartial,row\nMSFT,3,400')
+    expect(result.sampleRows).toEqual({ Symbol: ['AAPL', 'MSFT'], Qty: ['2', '3'], Price: ['185', '400'] })
+    expect(result.parseInfo).toMatchObject({ skippedLines: 1, unevenRows: 1 })
+  })
+
+  it('selects translated trade headers below English report metadata', async () => {
+    const result = await preview('Account,Statement Date,Time\nSímbolo,Cantidad,Precio de ejecución\nAAPL,10,192')
+    expect(result.sampleRows.Cantidad).toEqual(['10'])
+    expect(result.sampleRows['Precio de ejecución']).toEqual(['192'])
+  })
+
+  it('ignores quoted separators and uses the last repeated label like the importer', async () => {
+    const result = await preview('"Ticker, Symbol, Contract, Instrument, Asset";Qty;Qty;Price\nABC;9;10;7,50')
+    expect(result.delimiter).toBe(';')
+    expect(result.sampleRows.Qty).toEqual(['10'])
+    expect(result.sampleRows.Price).toEqual(['7,50'])
+    expect(result.parseInfo.duplicateColumns).toBe(1)
+  })
+
+  it('does not let a prototype-shaped header affect other values', async () => {
+    const result = await preview('__proto__,Symbol,Qty,Price\nignored,AAPL,10,190')
+    expect(result.sampleRows.Symbol).toEqual(['AAPL'])
+    expect(Object.hasOwn(result.sampleRows, '__proto__')).toBe(true)
+  })
+})

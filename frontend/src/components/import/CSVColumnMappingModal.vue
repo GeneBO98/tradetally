@@ -232,6 +232,7 @@ function cancelAiMatch() {
 }
 const displayHeaders = ref([])
 const displaySampleRows = ref({})
+const previewInfo = ref(null)
 
 const FIELD_OPTIONS = [
   { value: 'symbol_column', label: 'Symbol', required: true },
@@ -409,6 +410,7 @@ function detectDateFormatFromSamples(sampleRows) {
 
 async function refreshPreviewFromFile(autoDetectDelimiter = false) {
   if (!props.csvFile) {
+    previewInfo.value = null
     displayHeaders.value = [...props.csvHeaders]
     displaySampleRows.value = { ...props.csvSampleRows }
     return
@@ -416,11 +418,13 @@ async function refreshPreviewFromFile(autoDetectDelimiter = false) {
 
   isReparsing.value = true
   try {
-    const { headers, sampleRows, delimiter } = await parseCSVFilePreview(props.csvFile, {
+    const { headers, sampleRows, delimiter, parseInfo } = await parseCSVFilePreview(props.csvFile, {
+      sampleCount: 3,
       delimiter: autoDetectDelimiter ? undefined : mappingForm.value.delimiter,
       has_header_row: mappingForm.value.has_header_row
     })
 
+    previewInfo.value = parseInfo
     displayHeaders.value = headers
     displaySampleRows.value = sampleRows
 
@@ -457,7 +461,7 @@ async function runAiMatch() {
 
   // Account numbers and other long identifiers are masked before the samples
   // leave the browser; the server masks them again before the AI sees them.
-  const sampleRows = {}
+  const sampleRows = Object.create(null)
   for (const header of headers) {
     sampleRows[header] = (displaySampleRows.value?.[header] || [])
       .slice(0, 3)
@@ -465,7 +469,7 @@ async function runAiMatch() {
   }
 
   try {
-    const response = await api.post('/csv-mappings/suggest', { headers, sampleRows }, { signal: controller.signal })
+    const response = await api.post('/csv-mappings/suggest', { headers, sampleRows, parseInfo: previewInfo.value }, { signal: controller.signal })
     // A newer request or a re-parse makes this reply stale (and aborted it).
     if (requestId !== aiRequestId) return
 
@@ -696,8 +700,6 @@ async function saveMapping() {
       parsing_options: mappingForm.value.parsing_options || {}
     }
 
-    console.log('[CSV MAPPING] Sending mapping data:', mappingData)
-
     const response = await api.post('/csv-mappings', mappingData)
 
     if (response.data.success) {
@@ -708,8 +710,6 @@ async function saveMapping() {
       throw new Error(response.data.error || 'Failed to save mapping')
     }
   } catch (err) {
-    console.error('Error saving CSV mapping:', err)
-
     const errorMsg = err.response?.data?.error || err.message || 'Failed to save CSV column mapping'
 
     if (errorMsg.includes('already exists') && mappingData) {

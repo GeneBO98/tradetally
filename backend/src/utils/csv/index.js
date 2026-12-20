@@ -770,6 +770,24 @@ async function parseCSVForBroker(fileBuffer, broker = 'generic', context = {}) {
       }
     }
 
+    // Match the preview's header search without saving a file-specific offset.
+    // Only skip metadata when all three required mapped labels occur together.
+    if (context.customMapping && context.customMapping.has_header_row !== false) {
+      const { symbol_column, quantity_column, entry_price_column } = context.customMapping;
+      const required = [symbol_column, quantity_column, entry_price_column];
+      if (required.every(Boolean)) {
+        const preview = csvString.split(/\r\n|\n|\r/, 15);
+        const header = preview.findIndex(line => {
+          if (!required.every(label => line.includes(label))) return false;
+          const [fields] = parse(line, {
+            delimiter: parseOptions.delimiter, trim: true, skip_records_with_error: true
+          });
+          return fields && required.every(label => fields.includes(label));
+        });
+        if (header > 0) parseOptions.from_line = header + 1;
+      }
+    }
+
     if (broker === 'tradestation') {
       parseOptions.on_skip = error => {
         diagnostics.skippedRows++;
@@ -1377,16 +1395,6 @@ async function parseCSVForBroker(fileBuffer, broker = 'generic', context = {}) {
     let parser;
     if (context.customMapping) {
       const mapping = context.customMapping;
-      console.log(`[CUSTOM MAPPING] Using custom mapping: ${mapping.mapping_name}`);
-      console.log(`[CUSTOM MAPPING] Column mappings:`, {
-        symbol: mapping.symbol_column,
-        side: mapping.side_column,
-        quantity: mapping.quantity_column,
-        entryPrice: mapping.entry_price_column,
-        exitPrice: mapping.exit_price_column,
-        date: mapping.entry_date_column
-      });
-
       parser = (row) => {
         const quantity = parseQuantity(row[mapping.quantity_column]);
 

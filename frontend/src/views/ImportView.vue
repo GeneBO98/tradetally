@@ -2381,7 +2381,6 @@ async function handleImport() {
     if (selectedBroker.value.startsWith('custom:')) {
       mappingId = selectedBroker.value.substring(7) // Remove "custom:" prefix
       broker = 'generic' // Use generic parser with custom mapping
-      console.log(`[IMPORT] Using custom mapping ID: ${mappingId}`)
     }
 
     // Pre-validate: Check for broker format mismatch (only if user selected a specific broker)
@@ -2429,7 +2428,6 @@ async function handleImport() {
     if ((selectedBroker.value === 'auto' || selectedBroker.value === 'generic') &&
         !mappingId && !isSierraChartBinaryFile(selectedFile.value)) {
       const headers = await parseCSVHeaders(selectedFile.value)
-      console.log(`[IMPORT] Parsed headers:`, headers)
 
       // Reuse the server's answer from file analysis rather than uploading
       // the file a second time just to ask again.
@@ -3624,11 +3622,9 @@ async function fetchImportRequirements() {
 
 // Confirm delete mapping
 function confirmDeleteMapping(mapping) {
-  console.log('[DELETE MAPPING] Confirming delete for:', mapping)
   mappingToDelete.value = mapping
   showDeleteMappingModal.value = true
   console.log('[DELETE MAPPING] showDeleteMappingModal set to:', showDeleteMappingModal.value)
-  console.log('[DELETE MAPPING] mappingToDelete set to:', mappingToDelete.value)
 }
 
 // Cancel delete mapping
@@ -3641,7 +3637,6 @@ function cancelDeleteMapping() {
 // Delete a custom CSV mapping
 async function deleteMapping() {
   console.log('[DELETE MAPPING] deleteMapping() function called')
-  console.log('[DELETE MAPPING] mappingToDelete.value:', mappingToDelete.value)
 
   if (!mappingToDelete.value) {
     console.error('[DELETE MAPPING] No mapping to delete')
