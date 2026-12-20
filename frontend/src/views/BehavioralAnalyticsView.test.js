@@ -43,7 +43,7 @@ describe('discipline simulator tab', () => {
     wrapper.unmount()
   })
 
-  it('opens the shared popout on demand, applies the period and keeps the selected range visible', async () => {
+  it('applies the full trade filter panel to the simulator and keeps the selected range visible', async () => {
     localStorage.removeItem('behavioralAnalyticsFilters')
     const wrapper = await render(true, { tab: 'simulator' })
     const trigger = wrapper.get('button[aria-haspopup="dialog"]')
@@ -53,15 +53,18 @@ describe('discipline simulator tab', () => {
     expect(wrapper.text()).not.toContain('Analyze Historical Trades')
     expect(trigger.attributes('aria-expanded')).toBe('false')
     expect(bar.props('overlayOpen')).toBe(false)
-    expect(panel().props('periodOnly')).toBe(true)
-    expect(bar.props('compactOverlay')).toBe(true)
+    expect(panel().props('periodOnly')).toBe(false)
+    expect(bar.props('compactOverlay')).toBe(false)
     await trigger.trigger('click')
     expect(bar.props('overlayOpen')).toBe(true)
-    panel().vm.$emit('filter', { startDate: '2026-03-01', endDate: '2026-03-15', accounts: 'A', symbol: 'XYZ' })
+    const scope = {
+      startDate: '2026-03-01', endDate: '2026-03-15', accounts: 'A', symbol: 'XYZ',
+      setups: 'Gap', tags: 'plan,trend', daysOfWeek: '1,3', market_sessions: 'regular', minPnl: 0
+    }
+    panel().vm.$emit('filter', scope)
     await flushPromises()
     expect(bar.props('overlayOpen')).toBe(false)
     expect(wrapper.text()).toContain('Mar 1 - Mar 15, 2026')
-    const scope = { startDate: '2026-03-01', endDate: '2026-03-15', accounts: 'A' }
     expect(bar.props('filters')).toEqual(scope)
     expect(wrapper.getComponent({ name: 'DisciplineSimulator' }).props('filters')).toEqual(scope)
     await router.replace({ query: { tab: 'overview' } })

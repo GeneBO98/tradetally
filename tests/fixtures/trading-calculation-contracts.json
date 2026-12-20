@@ -97,6 +97,10 @@
     "excursions": [[10, 20], [0, 20], [10, 6], [0, 6], [null, 25]],
     "stop_first": 3, "target_first": 33
   },
+  "filtered_replay": {
+    "pnl": [10, 20, 30, 40, 50], "max_trades_per_day": 3,
+    "actual_pnl": 150, "simulated_pnl": 60, "trades_removed": 2
+  },
   "strategy_replay": {
     "pnl": [-50, -20, 30, 40, 70],
     "entry_start": "06:01", "entry_end": "06:04",
