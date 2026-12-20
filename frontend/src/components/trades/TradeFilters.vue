@@ -1880,9 +1880,10 @@ watch(selectedAccount, () => {
   applyFilters()
 })
 
+let clickOutsideTimer
 onMounted(() => {
-  // Add click outside listener after a small delay to avoid conflicts
-  setTimeout(() => {
+  // Avoid handling the click that opened the filters.
+  clickOutsideTimer = setTimeout(() => {
     document.addEventListener('click', handleClickOutside)
   }, 100)
 
@@ -2160,6 +2161,7 @@ onMounted(() => {
 
 
 onUnmounted(() => {
+  clearTimeout(clickOutsideTimer)
   document.removeEventListener('click', handleClickOutside)
 })
 </script>
