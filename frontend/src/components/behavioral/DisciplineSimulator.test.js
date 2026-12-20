@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import api from '@/services/api'
 import { parseStrategy } from './strategyImport'
 import DisciplineSimulator from './DisciplineSimulator.vue'
+import { findFeatureTour } from '@/constants/featureTours'
 import { selectHandle } from '@/test/baseSelect'
 
 const track = vi.hoisted(() => vi.fn())
@@ -904,19 +905,31 @@ describe('adaptive discipline simulator', () => {
     expect(wrapper.text()).not.toMatch(/NaN|undefined|Stock · Intraday|single-symbol account/)
   })
 
+  it.each([null, { findings: 1, available: true }])('anchors the tour to the visible Patterns toggle with summary %j', async pattern_summary => {
+    api.get.mockResolvedValueOnce(response({ ...result, pattern_summary }))
+    const wrapper = await render()
+    const [step] = findFeatureTour('2026-12-simulator-ai-summary').steps
+    const targets = wrapper.findAll(`[data-tour="${step.target}"]`)
+    expect(targets).toHaveLength(1)
+    const toggle = targets[0]
+    expect(toggle.element.tagName).toBe('SUMMARY')
+    expect(toggle.element.parentElement.open).toBe(false)
+    expect(toggle.text()).toContain('Patterns in your actual trades')
+    expect(step.targetRequiresInteraction).toBeFalsy()
+  })
+
   it('offers the AI summary inside the patterns section, with only the date and account filters', async () => {
     const wrapper = await render()
-    // No status from the server, nothing offered.
-    expect(wrapper.find('[data-tour="simulator-ai-summary"]').exists()).toBe(false)
+    expect(wrapper.find('[data-summary-write]').exists()).toBe(false)
 
     api.get.mockResolvedValueOnce(response({
       ...result, pattern_summary: { key: 'k1', findings: 1, available: true, reason: null, cost: 0, items: null }
     }))
     const offered = await render()
-    const block = offered.get('[data-tour="simulator-ai-summary"]')
+    const block = offered.getComponent({ name: 'PatternSummary' })
     expect(block.element.closest('details').textContent).toContain('Patterns in your actual trades')
     expect(block.text()).toContain('AI can explain the 1 pattern below that passed the evidence check and suggest what to test.')
-    expect(offered.getComponent({ name: 'PatternSummary' }).props('filters')).toEqual({ startDate: '2026-01-01', endDate: undefined, accounts: 'A,B' })
+    expect(block.props('filters')).toEqual({ startDate: '2026-01-01', endDate: undefined, accounts: 'A,B' })
   })
 
   it('warns about unreliable trade order for entries with identical timestamps', async () => {

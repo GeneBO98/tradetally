@@ -1,5 +1,5 @@
 <template>
-  <section v-if="shown" data-tour="simulator-ai-summary" class="mt-3 rounded-lg border border-gray-200 p-4 dark:border-gray-700">
+  <section v-if="shown" class="mt-3 rounded-lg border border-gray-200 p-4 dark:border-gray-700">
     <div class="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
       <div class="min-w-0">
         <h3 class="heading-card flex items-center gap-1.5">
