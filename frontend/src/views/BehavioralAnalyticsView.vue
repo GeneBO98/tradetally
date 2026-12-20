@@ -3,13 +3,12 @@
         <StickyFilterBar
             v-if="hasAccess"
             v-model:overlay-open="filterOverlayOpen"
-            :filters="visibleFilters"
+            :filters="filters"
             :anchor="filterCardRef"
-            :compact-overlay="activeBehavioralTab === 'simulator'"
             overlay
             keep-mounted
         >
-            <TradeFilters :dialog-open="filterOverlayOpen" v-if="!initialLoading" :period-only="activeBehavioralTab === 'simulator'" @filter="handleFilter" />
+            <TradeFilters :dialog-open="filterOverlayOpen" v-if="!initialLoading" @filter="handleFilter" />
         </StickyFilterBar>
 
         <!-- Back Button and Title -->
@@ -22,7 +21,7 @@
             </div>
             <div v-if="hasAccess && !initialLoading" ref="filterCardRef" class="ml-auto flex items-center gap-2">
                 <span class="text-data-secondary">{{ dateRangeLabel }}</span>
-                <FilterButton class="btn-sm" :open="filterOverlayOpen" :filters="visibleFilters" @click="filterOverlayOpen = true" />
+                <FilterButton class="btn-sm" :open="filterOverlayOpen" :filters="filters" @click="filterOverlayOpen = true" />
             </div>
         </div>
 
@@ -88,7 +87,7 @@
         </div>
 
         <div v-if="hasAccess && !initialLoading" class="mt-4 space-y-6">
-            <DisciplineSimulator v-if="activeBehavioralTab === 'simulator'" :filters="visibleFilters" />
+            <DisciplineSimulator v-if="activeBehavioralTab === 'simulator'" :filters="filters" />
 
             <div v-if="activeBehavioralTab === 'overview' || activeBehavioralTab === 'patterns'">
                 <button
@@ -1796,11 +1795,6 @@ const applyFilters = async () => {
 // Handle filter changes from TradeFilters component
 const filterOverlayOpen = ref(false);
 const filterCardRef = ref(null);
-const visibleFilters = computed(() => {
-    if (activeBehavioralTab.value !== "simulator") return filters.value;
-    const { startDate, endDate, accounts } = resolveMonthlyFilterParams(filters.value);
-    return { startDate, endDate, accounts };
-});
 const dateRangeLabel = computed(() => {
     const { startDate, endDate } = resolveMonthlyFilterParams(filters.value);
     return formatDateRange(startDate, endDate) || "All time";

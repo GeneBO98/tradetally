@@ -25,7 +25,7 @@
     <div v-else-if="!data?.ready" class="card card-body text-center" role="status">
       <h3 class="heading-card">Need a few more closed trades</h3>
       <p class="text-data-secondary mt-2">
-        The simulator needs at least 5 closed trades to replay your history. We found {{ data?.trade_count ?? 0 }} in your current filter — try a wider date range or another account.
+        The simulator needs at least 5 closed trades to replay your history. We found {{ data?.trade_count ?? 0 }} matching your filters. Try clearing a filter or widening the date range.
       </p>
     </div>
 
@@ -835,37 +835,44 @@ const currency = ref()
 const initialLoading = computed(() => loading.value && data.value === null)
 const refreshing = computed(() => loading.value && data.value !== null)
 
-const params = computed(() => {
-  const { startDate, endDate, accounts } = resolveMonthlyFilterParams(props.filters)
-  return {
-    startDate: startDate || undefined,
-    endDate: endDate || undefined,
-    accounts: (Array.isArray(accounts) ? accounts.join(',') : accounts) || undefined,
-    exitStrategy: exitChoice.value.strategy,
-    exitParam: exitChoice.value.param,
-    stop_loss_percent: strategy.value?.stop_loss_percent,
-    take_profit_percent: strategy.value?.take_profit_percent,
-    signals: strategy.value?.signals?.join(','),
-    candle_replay: strategy.value?.candle_replay,
-    entry_side: strategy.value?.entry_side,
-    entry_start: strategy.value?.entry_start,
-    entry_end: strategy.value?.entry_end,
-    lockoutLosses: enabled.lockoutLosses ? limits.lockoutLosses : 0,
-    stopCapMode: stopCapMode.value,
-    stopCapPercent: enabled.stopCapMultiplier && isPercent.value ? limits.stopCapPercent : 0,
-    stopCapMultiplier: enabled.stopCapMultiplier && !isPercent.value ? limits.stopCapMultiplier : 0,
-    includeMaeStopouts: includeMaeStopouts.value,
-    excludeOneOffTickers: enabled.excludeOneOffTickers,
-    maxTradesPerDay: enabled.maxTradesPerDay ? limits.maxTradesPerDay : 0,
-    skipSameSymbolAfterLoss: enabled.skipSameSymbolAfterLoss,
-    lockInBigWinMultiplier: enabled.lockInBigWinMultiplier ? limits.lockInBigWinMultiplier : 0,
-    entryCutoffMinute: enabled.entryCutoffMinute ? limits.entryCutoffMinute : 0,
-    skipTag: enabled.skipTag ? limits.skipTag : null,
-    skipBrokenPlaybook: Boolean(enabled.skipBrokenPlaybook),
-    skipWorstSymbol: Boolean(enabled.skipWorstSymbol),
-    skipWorstHour: Boolean(enabled.skipWorstHour)
+// Use the same wire values for the replay query and the JSON summary request.
+// Saved selections may still contain arrays, booleans and numeric bounds.
+const tradeFilters = computed(() => {
+  const filters = {}
+  for (const [key, value] of Object.entries(resolveMonthlyFilterParams(props.filters))) {
+    if (value == null || (key === 'symbolExact' && !value)) continue
+    const param = Array.isArray(value) ? value.join(',') : String(value)
+    if (param !== '') filters[key] = param
   }
+  return filters
 })
+
+const params = computed(() => ({
+  ...tradeFilters.value,
+  exitStrategy: exitChoice.value.strategy,
+  exitParam: exitChoice.value.param,
+  stop_loss_percent: strategy.value?.stop_loss_percent,
+  take_profit_percent: strategy.value?.take_profit_percent,
+  signals: strategy.value?.signals?.join(','),
+  candle_replay: strategy.value?.candle_replay,
+  entry_side: strategy.value?.entry_side,
+  entry_start: strategy.value?.entry_start,
+  entry_end: strategy.value?.entry_end,
+  lockoutLosses: enabled.lockoutLosses ? limits.lockoutLosses : 0,
+  stopCapMode: stopCapMode.value,
+  stopCapPercent: enabled.stopCapMultiplier && isPercent.value ? limits.stopCapPercent : 0,
+  stopCapMultiplier: enabled.stopCapMultiplier && !isPercent.value ? limits.stopCapMultiplier : 0,
+  includeMaeStopouts: includeMaeStopouts.value,
+  excludeOneOffTickers: enabled.excludeOneOffTickers,
+  maxTradesPerDay: enabled.maxTradesPerDay ? limits.maxTradesPerDay : 0,
+  skipSameSymbolAfterLoss: enabled.skipSameSymbolAfterLoss,
+  lockInBigWinMultiplier: enabled.lockInBigWinMultiplier ? limits.lockInBigWinMultiplier : 0,
+  entryCutoffMinute: enabled.entryCutoffMinute ? limits.entryCutoffMinute : 0,
+  skipTag: enabled.skipTag ? limits.skipTag : null,
+  skipBrokenPlaybook: Boolean(enabled.skipBrokenPlaybook),
+  skipWorstSymbol: Boolean(enabled.skipWorstSymbol),
+  skipWorstHour: Boolean(enabled.skipWorstHour)
+}))
 
 // Whitelist rule fields so a shared file never carries account or trade data.
 const portable = computed(() => {
@@ -893,15 +900,13 @@ const portable = computed(() => {
 })
 const downloadUrl = computed(() => 'data:application/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(portable.value, null, 2)))
 
-// The AI summary covers the patterns in the trades, which the rule settings do not change.
-const summaryFilters = computed(() => {
-  const { startDate, endDate, accounts } = params.value
-  return { startDate, endDate, accounts }
-})
+// While refreshing, the visible patterns still belong to the last successful replay.
+const summaryFilters = ref({})
 
 let requestId = 0
 async function load() {
   const id = ++requestId
+  const filters = tradeFilters.value
   loading.value = true
   error.value = false
   try {
@@ -909,6 +914,7 @@ async function load() {
     if (id !== requestId) return
     const payload = response.data.data
     if (payload.ready && ((paired.value && !payload.exit_scenarios) || (strategy.value?.signals && !payload.signal_coverage))) throw new Error('Paired exit replay unavailable')
+    summaryFilters.value = filters
     data.value = payload
     currency.value = response.data.display_currency
   } catch {
