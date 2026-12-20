@@ -122,6 +122,7 @@ describe('FeatureTourHost', () => {
 
   afterEach(() => {
     vi.restoreAllMocks()
+    vi.unstubAllGlobals()
     vi.useRealTimers()
     document.body.innerHTML = ''
   })
@@ -163,6 +164,28 @@ describe('FeatureTourHost', () => {
     const router = makeRouter()
     const wrapper = await mountHost(router, '/dashboard')
     expect(document.querySelector('[data-testid="feature-tour-prompt"]')).toBeNull()
+    wrapper.unmount()
+  })
+
+  it.each([
+    [390, 844, 640],
+    [820, 540, 294]
+  ])('keeps the card above a low toggle at %i x %i', async (width, height, top) => {
+    vi.stubGlobal('innerWidth', width)
+    vi.stubGlobal('innerHeight', height)
+    vi.stubGlobal('scrollBy', vi.fn())
+    const wrapper = await mountHost(makeRouter(), '/dashboard')
+    const target = wrapper.get('[data-tour="thing-one"]').element
+    vi.spyOn(target, 'getBoundingClientRect').mockReturnValue({ top, left: 20, width: 350, height: 20 })
+    await wrapper.get('[data-testid="feature-tour-prompt"] button').trigger('click')
+    await flushPromises()
+    expect(target.scrollIntoView).toHaveBeenCalled()
+    const spotlight = wrapper.get('[data-testid="feature-tour-spotlight"]').element
+    const card = wrapper.get('[data-testid="feature-tour-step"]').element
+    expect(spotlight.style.top).toBe(`${top - 6}px`)
+    const cardBottom = height - parseFloat(card.style.bottom)
+    expect(cardBottom).toBeLessThan(top - 6)
+    expect(cardBottom - parseFloat(card.style.maxHeight)).toBeGreaterThanOrEqual(16)
     wrapper.unmount()
   })
 
