@@ -312,12 +312,17 @@ function parseDate(dateStr, options = {}) {
   }
 
   // Try to parse MM/DD/YY format (2-digit year with slashes, used in some IBKR Flex Query exports)
-  // Also handles MM/DD/YY;HHMMSS by matching only the date portion
+  // Also handles MM/DD/YY;HHMMSS by matching only the date portion. Use the
+  // same day/month order as the four-digit form: DD/MM/YY when the first
+  // component cannot be a month or the caller asked for day-first dates.
   const mmddyySlashMatch = normalizedDateStr.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2})(?:;|$|\s)/);
   if (mmddyySlashMatch) {
-    const [_, month, day, shortYear] = mmddyySlashMatch;
-    const monthNum = parseInt(month);
-    const dayNum = parseInt(day);
+    const [_, first, second, shortYear] = mmddyySlashMatch;
+    const firstNum = parseInt(first, 10);
+    const secondNum = parseInt(second, 10);
+    const dayFirst = firstNum > 12 || (secondNum <= 12 && options.date_order === 'day_first');
+    const monthNum = dayFirst ? secondNum : firstNum;
+    const dayNum = dayFirst ? firstNum : secondNum;
     const yearNum = 2000 + parseInt(shortYear);
 
     return formatValidatedDate(yearNum, monthNum, dayNum);
@@ -549,11 +554,8 @@ function parseDateTime(dateTimeStr, options = {}) {
     // Check for MM/DD/YY;HHMMSS format (IBKR Flex Query with slash-separated dates)
     const mmddyyFlexMatch = dateTimeBody.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2});(\d{2})(\d{2})(\d{2})$/);
     if (mmddyyFlexMatch) {
-      const [, month, day, shortYear, hour, minute, second] = mmddyyFlexMatch;
-      const yearNum = 2000 + parseInt(shortYear);
-      const monthNum = parseInt(month);
-      const dayNum = parseInt(day);
-      const flexDate = formatValidatedDate(yearNum, monthNum, dayNum);
+      const [, , , , hour, minute, second] = mmddyyFlexMatch;
+      const flexDate = parseDate(dateTimeBody.slice(0, dateTimeBody.indexOf(';')), options);
       if (!flexDate) return null;
 
       return withTrailingTimezone(`${flexDate}T${hour}:${minute}:${second}`);
