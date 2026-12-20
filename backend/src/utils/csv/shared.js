@@ -71,6 +71,8 @@ function formatValidatedDate(yearValue, monthValue, dayValue) {
   return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 }
 
+// undefined means another format may match. null means a recognized date
+// is invalid and must not fall through to the permissive JS Date parser.
 function parseSeparatedNumericDate(value, options = {}) {
   const yearFirstMatch = value.match(/^(\d{4})([\/.\-])(\d{1,2})\2(\d{1,2})(?=\D|$)/);
   if (yearFirstMatch) {
@@ -78,7 +80,7 @@ function parseSeparatedNumericDate(value, options = {}) {
   }
 
   const yearLastMatch = value.match(/^(\d{1,2})([\/.\-])(\d{1,2})\2(\d{4})(?=\D|$)/);
-  if (!yearLastMatch) return null;
+  if (!yearLastMatch) return undefined;
 
   const first = Number(yearLastMatch[1]);
   const separator = yearLastMatch[2];
@@ -209,7 +211,7 @@ function parseDate(dateStr, options = {}) {
   );
 
   const separatedDate = parseSeparatedNumericDate(normalizedDateStr, options);
-  if (separatedDate) return separatedDate;
+  if (separatedDate !== undefined) return separatedDate;
 
   const namedDate = parseMonthNameDate(normalizedDateStr);
   if (namedDate) return namedDate;
@@ -434,6 +436,12 @@ function parseDateTime(dateTimeStr, options = {}) {
 
     const excelDateTime = parseExcelSerial(dateTimeBody);
     if (excelDateTime) return excelDateTime.toISOString().slice(0, 19);
+
+    // Reject impossible dates before specialized timestamp paths or JS Date
+    // can silently roll them forward (e.g. February 30 becomes March 2).
+    if (parseSeparatedNumericDate(dateTimeBody, options) === null) return null;
+    const shortDate = dateTimeBody.match(/^(\d{1,2}([/-])\d{1,2}\2\d{2})(?=$|[\sT;])/);
+    if (shortDate && !parseDate(shortDate[1], options)) return null;
 
     // Preserve ISO timestamps that already include timezone information.
     const isoWithTimezoneMatch = dateTimeBody.match(

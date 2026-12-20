@@ -17,6 +17,20 @@ describe('impossible calendar dates in two-digit-year and compact forms', () => 
     expect(parseDateTime('20260231;101500')).toBeNull();
   });
 
+  test.each([
+    '02/30/26', '02-30-26', '02/29/26 10:30', '04/31/26 10:30:00 PM',
+    '2026-02-30', '2026-02-30T10:30:00Z', '2026-02-30 10:30:00',
+  ])('does not roll %s into the following month', input => {
+    expect(parseDate(input)).toBeNull();
+    expect(parseDateTime(input)).toBeNull();
+  });
+
+  test('keeps leap-day timestamps and timezone suffixes', () => {
+    expect(parseDateTime('02/29/28 10:30 PM')).toBe('2028-02-29T22:30:00');
+    expect(parseDateTime('2028-02-29T10:30:00Z')).toBe('2028-02-29T10:30:00Z');
+    expect(parseDateTime('20280229;103000 EST')).toBe('2028-02-29T10:30:00-05:00');
+  });
+
   test('still reads valid dates in these forms', () => {
     expect(parseDate('15-06-26')).toBe('2026-06-15');
     expect(parseDate('06-15-26')).toBe('2026-06-15');
