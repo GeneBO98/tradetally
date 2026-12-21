@@ -1,5 +1,5 @@
 const AppError = require('./AppError');
-const { parseNumeric, resolveMultiplier, normalizeExcursionValue } = require('./excursionMetrics');
+const { parseNumeric, resolveMultiplier } = require('./excursionMetrics');
 
 const excursion_fields = ['mae', 'mfe', 'post_exit_mae', 'post_exit_mfe'];
 const legacy_fields = { post_exit_mae: 'postExitMae', post_exit_mfe: 'postExitMfe' };
@@ -52,7 +52,7 @@ function buildExcursionUnitValues(trade, native_rate = 1) {
   const risk_scale = getExcursionScale(trade, 'r');
   const values = {};
   for (const field of excursion_fields) {
-    const dollars = normalizeExcursionValue(trade[field] ?? trade[legacy_fields[field]], trade);
+    const dollars = parseNumeric(trade[field] ?? trade[legacy_fields[field]]);
     values[`${field}_points`] = dollars != null && points_scale != null ? dollars / points_scale * native_rate : null;
     values[`${field}_r`] = dollars != null && risk_scale != null ? dollars / risk_scale : null;
   }

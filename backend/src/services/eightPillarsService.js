@@ -17,6 +17,8 @@ const db = require('../config/database');
 const FundamentalDataService = require('./fundamentalDataService');
 const marketData = require('../utils/finnhub');
 const currencyConverter = require('../utils/currencyConverter');
+const splitHistory = require('./splitHistory');
+const { adjustForSplits, needsSplitHistory } = require('../utils/financialSplitAdjustment');
 
 function growthPillar(name, description, current, prior, data) {
   const missing = [current, prior].some(n => n == null || n === '' || !Number.isFinite(Number(n)));
@@ -35,7 +37,8 @@ function growthPillar(name, description, current, prior, data) {
 class EightPillarsService {
   // v8: caches reporting/trading currency per analysis and normalizes
   // pillar 8's FCF inputs into the trading currency before the ratio.
-  static CALCULATION_VERSION = 9;
+  // v10: share counts and EPS from before a split are put on today's basis.
+  static CALCULATION_VERSION = 10;
 
   // Thresholds for pass/fail
   static THRESHOLDS = {
@@ -150,7 +153,9 @@ class EightPillarsService {
       }
     }
 
-    const annualData = aggregates.annualData || [];
+    // Year-end prices are adjusted for later splits; reported shares and EPS
+    // are not, so bring them onto the same basis first.
+    const annualData = await this.getSplitAdjustedAnnualData(symbolUpper, aggregates.annualData || [], sharesOutstanding);
     const fiscalYears = annualData.map(d => d.fiscalYear);
     const yearEndPrices = await FundamentalDataService.getYearEndPrices(symbolUpper, fiscalYears);
     const annualPEs = [];
@@ -181,7 +186,8 @@ class EightPillarsService {
     const currentSharesForPillar3 = sharesOutstanding; // Use the profile value we already calculated
 
     // Try to get prior period shares from aggregates
-    let priorSharesRaw = aggregates.prior?.sharesOutstanding;
+    let priorSharesRaw = annualData.find(d => d.fiscalYear === aggregates.prior?.fiscalYear)?.sharesOutstanding
+      ?? aggregates.prior?.sharesOutstanding;
 
     // Helper function to validate shares - relaxed range (1M to 50B)
     // Small caps can have < 50M shares, large companies can exceed 10B
@@ -280,6 +286,23 @@ class EightPillarsService {
     await this.syncScanRow(analysis);
 
     return analysis;
+  }
+
+  /**
+   * Annual figures with shares and EPS on today's share basis. The split
+   * history is only fetched when a figure is visibly out of line, so scans of
+   * thousands of symbols do not spend a request on each.
+   */
+  static async getSplitAdjustedAnnualData(symbol, annualData, currentShares) {
+    if (annualData.length === 0 || !needsSplitHistory(annualData, currentShares)) return annualData;
+    const oldestYear = Math.min(...annualData.map(d => Number(d.fiscalYear)).filter(Number.isFinite));
+    let splits = [];
+    try {
+      splits = await splitHistory.history({ symbol, entry_time: `${oldestYear}-01-01` });
+    } catch (error) {
+      console.warn(`[8PILLARS] Split history unavailable for ${symbol}: ${error.message}`);
+    }
+    return adjustForSplits(annualData, currentShares, splits || []);
   }
 
   /**

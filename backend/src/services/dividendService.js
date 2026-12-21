@@ -9,6 +9,7 @@
  * - Prevent duplicates via UNIQUE constraint
  */
 
+const { quantityOn } = require('../utils/splitFills');
 const db = require('../config/database');
 const finnhub = require('../utils/finnhub');
 const alphaVantage = require('../utils/alphaVantage');
@@ -81,6 +82,7 @@ class DividendService {
       WHERE t.user_id = $1
         AND t.symbol = $2
         AND t.side = 'long'
+        AND COALESCE(t.instrument_type, 'stock') = 'stock'
         AND DATE(t.entry_time) <= $3
         AND (t.exit_time IS NULL OR DATE(t.exit_time) >= $3)
     `;
@@ -106,7 +108,8 @@ class DividendService {
 
         // Only count executions on or before the target date
         if (execDate <= targetDateObj) {
-          const qty = parseFloat(exec.quantity) || 0;
+          // The dividend was paid per share held at the time.
+          const qty = quantityOn(exec, targetDateStr) || 0;
           const action = (exec.action || exec.side || '').toLowerCase();
 
           if (action === 'buy' || action === 'long') {

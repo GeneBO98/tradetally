@@ -153,4 +153,16 @@ describe('webhook service validation helpers', () => {
       expect(fields).toMatchObject({ Symbol: 'NVDA', Side: 'long', Quantity: '10', 'Entry Price': '$120.50', 'P&L': '$42.00' });
     });
   });
+
+  test("trade messages use the currency the trade's amounts are stored in", () => {
+    const fieldsFor = (trade) => {
+      const payload = formatDiscordPayload({ type: 'trade.updated', payload: { trade } });
+      return Object.fromEntries(payload.embeds[0].fields.map((field) => [field.name, field.value]));
+    };
+    const native = { symbol: 'SAP', side: 'long', entry_price: '120.5', exit_price: '110', pnl: '-42', original_currency: 'EUR' };
+
+    expect(fieldsFor(native)).toMatchObject({ 'Entry Price': '\u20ac120.50', 'Exit Price': '\u20ac110.00', 'P&L': '-\u20ac42.00' });
+    // Converted to USD at import, so the stored figures are dollars.
+    expect(fieldsFor({ ...native, original_entry_price_currency: '111' })).toMatchObject({ 'Entry Price': '$120.50', 'P&L': '-$42.00' });
+  });
 });

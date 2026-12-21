@@ -197,6 +197,19 @@ function buildAccountFilter(column, accounts, values, startingParamIndex) {
   };
 }
 
+// Dividends are recorded per holding, not per account. Under an account filter
+// each payment belongs to the filtered accounts in proportion to the shares
+// they held on the payment date (all recorded lots when none is dated earlier).
+// Correlated on an investment_dividends row "d"; filterClause filters lots "l".
+function accountDividendShareSql(filterClause) {
+  const share = (dateClause) => `(
+    SELECT COALESCE(SUM(l.shares) FILTER (WHERE TRUE ${filterClause}), 0) / NULLIF(SUM(l.shares), 0)
+    FROM investment_lots l
+    WHERE l.holding_id = d.holding_id AND l.user_id = d.user_id ${dateClause}
+  )`;
+  return `COALESCE(${share('AND l.purchase_date <= d.payment_date')}, ${share('')}, 0)`;
+}
+
 function annualizeReturn(totalReturnDecimal, observationCount) {
   if (!Number.isFinite(totalReturnDecimal) || observationCount < 1) {
     return 0;
@@ -488,9 +501,10 @@ class PortfolioService {
           : 0
       ),
       targetAllocationPercent: roundNullable(
-        targetsBySymbol.has(position.symbol)
-          ? targetsBySymbol.get(position.symbol)
-          : position.targetAllocationPercent,
+        position.hasOwnQuote === false ? null
+          : targetsBySymbol.has(position.symbol)
+            ? targetsBySymbol.get(position.symbol)
+            : position.targetAllocationPercent,
         2
       )
     }));
@@ -1378,6 +1392,11 @@ class PortfolioService {
   static async _getManualPositions(userId, accounts) {
     const params = [userId];
     const { clause } = buildAccountFilter('l.account_identifier', accounts, params, 2);
+    const dividendsReceived = clause
+      ? `(SELECT COALESCE(SUM(d.total_amount * ${accountDividendShareSql(clause)}), 0)
+          FROM investment_dividends d
+          WHERE d.holding_id = h.id AND d.user_id = h.user_id)`
+      : 'h.total_dividends_received';
     const query = `
       SELECT
         h.id AS holding_id,
@@ -1385,8 +1404,10 @@ class PortfolioService {
         h.notes,
         h.sector,
         h.target_allocation_percent,
-        h.total_dividends_received,
-        h.dividend_yield_on_cost,
+        ${dividendsReceived} AS total_dividends_received,
+        ${clause
+          ? `${dividendsReceived} / NULLIF(SUM(l.total_cost), 0) * 100`
+          : 'h.dividend_yield_on_cost'} AS dividend_yield_on_cost,
         h.last_dividend_date,
         COALESCE(SUM(l.shares), 0) AS total_shares,
         COALESCE(SUM(l.total_cost), 0) AS total_cost_basis,
@@ -1451,13 +1472,14 @@ class PortfolioService {
         STRING_AGG(DISTINCT broker, ', ') AS brokers,
         COUNT(*) AS trade_count,
         MIN(entry_time) AS opened_at,
+        has_own_quote,
         MAX(instrument_type) AS instrument_type,
         MAX(contract_size) AS contract_size,
         MAX(cost_multiplier) FILTER (WHERE instrument_type IN ('future', 'futures')
           OR (COALESCE(instrument_type, 'stock') = 'stock' AND cost_multiplier <> 1)) AS point_value
       FROM trade_executions
       WHERE net_position > 0
-      GROUP BY symbol
+      GROUP BY symbol, has_own_quote
     `;
 
     const result = await db.query(query, params);
@@ -1478,6 +1500,7 @@ class PortfolioService {
       lotCount: parseInt(row.trade_count, 10) || 0,
       openedAt: row.opened_at,
       brokers: row.brokers,
+      hasOwnQuote: row.has_own_quote !== false,
       instrumentType: row.point_value != null ? 'future' : (row.instrument_type || 'stock'),
       contractSize: row.contract_size !== null ? parseFloat(row.contract_size) : null,
       pointValue: row.point_value !== null ? parseFloat(row.point_value) : null
@@ -1488,9 +1511,11 @@ class PortfolioService {
     const bySymbol = new Map();
 
     const upsert = (position) => {
-      const existing = bySymbol.get(position.symbol);
+      // Contracts are not shares of the same ticker and must not be added to them.
+      const key = position.hasOwnQuote === false ? `${position.symbol} contracts` : position.symbol;
+      const existing = bySymbol.get(key);
       if (!existing) {
-        bySymbol.set(position.symbol, {
+        bySymbol.set(key, {
           ...position,
           accountIdentifiers: [...new Set(position.accountIdentifiers || [])],
           instrumentType: position.instrumentType || 'stock',
@@ -1536,7 +1561,7 @@ class PortfolioService {
     }
 
     for (const tradePosition of tradePositions) {
-      const dividendData = tradeDividendsBySymbol[tradePosition.symbol];
+      const dividendData = tradePosition.hasOwnQuote === false ? null : tradeDividendsBySymbol[tradePosition.symbol];
       upsert({
         ...tradePosition,
         totalDividendsReceived: (tradePosition.totalDividendsReceived || 0) + (dividendData?.totalAmount || 0),
@@ -1563,7 +1588,7 @@ class PortfolioService {
       return;
     }
 
-    const symbols = [...new Set(positions.map(position => position.symbol))];
+    const symbols = [...new Set(positions.filter(position => position.hasOwnQuote !== false).map(position => position.symbol))];
     const cacheResult = await db.query(
       `SELECT symbol, current_price, last_updated
        FROM price_monitoring
@@ -1584,10 +1609,11 @@ class PortfolioService {
     const symbolsNeedingRefresh = new Set();
 
     for (const position of positions) {
-      const cached = cachedPrices.get(position.symbol);
+      const quoted = position.hasOwnQuote !== false;
+      const cached = quoted ? cachedPrices.get(position.symbol) : null;
       const currentPrice = cached && cached.price !== null ? cached.price : null;
       const ageMs = cached?.updatedAt ? now - cached.updatedAt.getTime() : Infinity;
-      const priceStale = currentPrice === null || ageMs > PRICE_FRESH_MS;
+      const priceStale = quoted && (currentPrice === null || ageMs > PRICE_FRESH_MS);
 
       if (priceStale) {
         symbolsNeedingRefresh.add(position.symbol);
@@ -1704,9 +1730,11 @@ class PortfolioService {
   static async _getRecordedDividendsForRange(userId, accounts, startDate, endDate) {
     const params = [userId, startDate, endDate];
     let accountClause = '';
+    let amountSql = 'd.total_amount';
 
     if (accounts.length > 0) {
       const filter = buildAccountFilter('l.account_identifier', accounts, params, 4);
+      amountSql = `d.total_amount * ${accountDividendShareSql(filter.clause)}`;
       accountClause = `
         AND EXISTS (
           SELECT 1
@@ -1721,7 +1749,7 @@ class PortfolioService {
       `SELECT
          d.symbol,
          d.payment_date,
-         d.total_amount
+         ${amountSql} AS total_amount
        FROM investment_dividends d
        WHERE d.user_id = $1
          AND d.payment_date BETWEEN $2 AND $3
@@ -1768,7 +1796,7 @@ class PortfolioService {
       `${openLongTradesSql(clause)}
        SELECT *
        FROM trade_executions
-       WHERE net_position > 0 AND cost_multiplier IS NOT NULL`,
+       WHERE net_position > 0 AND cost_multiplier IS NOT NULL AND has_own_quote`,
       params
     );
 

@@ -4,7 +4,7 @@ const { getUserTimezone } = require('../utils/timezone');
 const { tradeDaySql } = require('../utils/tradeDay');
 
 // 4: trades belong to the year/month of their local exit day.
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 // Incomplete imports may have an exit price without a realized result.
 const closedTradeSql = 'exit_price IS NOT NULL AND pnl IS NOT NULL';
 // Banner eligibility: a recap needs a real trading year behind it.
@@ -384,7 +384,7 @@ class YearWrappedService {
       this.getTopTrades(userId, year, timezone),
       this.getTopSymbol(userId, year, be, timezone),
       this.getTradingPatterns(userId, year, timezone),
-      this.getStreaks(userId, year, be),
+      this.getStreaks(userId, year, be, timezone),
       this.getYearOverYearComparison(userId, year, be, timezone),
       this.getMonthlyBreakdown(userId, year, be, timezone),
       this.getBreakdownMetrics(userId, year, be, timezone),
@@ -956,7 +956,8 @@ class YearWrappedService {
   /**
    * Get login and trading streaks for the year
    */
-  static async getStreaks(userId, year, precomputedBe = null) {
+  static async getStreaks(userId, year, precomputedBe = null, timezone = 'UTC') {
+    const day = tradeDayExpr(timezone);
     let be = precomputedBe;
     if (!be) {
       const { getBreakevenToleranceConfig } = require('../utils/breakeven');
@@ -992,10 +993,10 @@ class YearWrappedService {
 
     // Get trading dates for the year
     const tradingDatesResult = await db.query(`
-      SELECT DISTINCT trade_date
+      SELECT DISTINCT ${day} AS trade_date
       FROM trades
       WHERE user_id = $1
-        AND EXTRACT(YEAR FROM trade_date) = $2
+        AND EXTRACT(YEAR FROM ${day}) = $2
         AND ${closedTradeSql}
       ORDER BY trade_date
     `, [userId, year]);
@@ -1016,7 +1017,7 @@ class YearWrappedService {
         END as outcome
       FROM trades
       WHERE user_id = $1
-        AND EXTRACT(YEAR FROM trade_date) = $2
+        AND EXTRACT(YEAR FROM ${day}) = $2
         AND ${closedTradeSql}
       ORDER BY COALESCE(exit_time, entry_time) ASC NULLS LAST, trade_date ASC, id ASC
     `, [userId, year]);
@@ -1060,18 +1061,7 @@ class YearWrappedService {
     if (tradingDates.length === 0) return 0;
     if (tradingDates.length === 1) return 1;
 
-    const holidays = new Set();
-    holidays.add(`${year}-01-01`);
-    holidays.add(YearWrappedService.getNthWeekdayOfMonth(year, 0, 1, 3));
-    holidays.add(YearWrappedService.getNthWeekdayOfMonth(year, 1, 1, 3));
-    const goodFriday = YearWrappedService.getGoodFriday(year);
-    if (goodFriday) holidays.add(goodFriday);
-    holidays.add(YearWrappedService.getLastWeekdayOfMonth(year, 4, 1));
-    holidays.add(`${year}-06-19`);
-    holidays.add(`${year}-07-04`);
-    holidays.add(YearWrappedService.getNthWeekdayOfMonth(year, 8, 1, 1));
-    holidays.add(YearWrappedService.getNthWeekdayOfMonth(year, 10, 4, 4));
-    holidays.add(`${year}-12-25`);
+    const holidays = YearWrappedService.getMarketHolidays(year);
 
     const toLocalDateStr = (d) =>
       `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -1117,6 +1107,33 @@ class YearWrappedService {
     }
 
     return Math.max(longestStreak, currentStreak);
+  }
+
+  /**
+   * US market holidays on the days they are observed: a Saturday holiday closes
+   * the Friday before and a Sunday holiday the Monday after. A Saturday New
+   * Year's Day is not observed.
+   */
+  static getMarketHolidays(year) {
+    const observed = (month, day) => {
+      const date = new Date(Date.UTC(year, month - 1, day));
+      const shift = { 0: 1, 6: -1 }[date.getUTCDay()] || 0;
+      date.setUTCDate(date.getUTCDate() + shift);
+      return date.toISOString().slice(0, 10);
+    };
+    return new Set([
+      observed(1, 1),
+      YearWrappedService.getNthWeekdayOfMonth(year, 0, 1, 3),
+      YearWrappedService.getNthWeekdayOfMonth(year, 1, 1, 3),
+      YearWrappedService.getGoodFriday(year),
+      YearWrappedService.getLastWeekdayOfMonth(year, 4, 1),
+      // Juneteenth became a market holiday in 2022.
+      year >= 2022 ? observed(6, 19) : null,
+      observed(7, 4),
+      YearWrappedService.getNthWeekdayOfMonth(year, 8, 1, 1),
+      YearWrappedService.getNthWeekdayOfMonth(year, 10, 4, 4),
+      observed(12, 25)
+    ].filter(date => date && date.startsWith(String(year))));
   }
 
   /**

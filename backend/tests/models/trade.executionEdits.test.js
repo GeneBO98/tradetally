@@ -103,3 +103,35 @@ test.each(close_only_edit_cases)('saving $id preserves its close without inventi
   expect(result.entry_price ?? null).toBeNull();
   expect(result.executions[0].realized_pnl).toBeNull();
 });
+
+describe('adding a fill to a trade stored as entry/exit legs', () => {
+  const open_leg = { side: 'long', entryPrice: 100, entryTime: '2026-01-01T12:00:00Z', quantity: 10, commission: 2, fees: 0 };
+  const closed_leg = { ...open_leg, exitPrice: 105, exitTime: '2026-01-01T13:00:00Z' };
+  const add = async (executions, fill) => {
+    db.query.mockReset().mockResolvedValue({ rows: [{}] });
+    db.query.mockResolvedValueOnce({ rows: [stored(executions)] });
+    await Trade.addFill('id', 'user', { commission: 0, fees: 0, datetime: '2026-01-01T14:00:00Z', ...fill });
+    const params = db.query.mock.calls.find(([sql]) => /UPDATE trades/.test(sql))[1];
+    const saved = JSON.parse(params.find(value => typeof value === 'string' && value.startsWith('[')));
+    return computeTradePnl({ side: 'long', executions: saved }).aggregate;
+  };
+
+  test('an exit closes the open leg', async () => {
+    expect(await add([open_leg], { action: 'sell', quantity: 10, price: 110, commission: 1 }))
+      .toMatchObject({ is_fully_closed: true, quantity: 10, exit_price: 110, pnl: 97 });
+  });
+  test('a partial exit splits it and keeps every cost once', async () => {
+    const result = await add([open_leg], { action: 'sell', quantity: 4, price: 110, commission: 1 });
+    expect(result).toMatchObject({ is_fully_closed: false, quantity: 10 });
+    expect(result.commission).toBeCloseTo(3, 8);
+  });
+  test('a new entry beside a closed leg leaves only that entry open', async () => {
+    // The closed leg keeps its realized (105 - 100) * 10 - 2.
+    expect(await add([closed_leg], { action: 'buy', quantity: 5, price: 101 }))
+      .toMatchObject({ is_fully_closed: false, quantity: 15, pnl: 48 });
+  });
+  test('an exit cannot reopen or oversell the trade', async () => {
+    await expect(add([closed_leg], { action: 'sell', quantity: 1, price: 110 })).rejects.toMatchObject({ status: 400 });
+    await expect(add([open_leg], { action: 'sell', quantity: 11, price: 110 })).rejects.toMatchObject({ status: 400 });
+  });
+});

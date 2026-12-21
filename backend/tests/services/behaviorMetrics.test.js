@@ -103,5 +103,5 @@ test('outcome timing carries a fractional hour and preserves the recorded positi
   const entry = jest.spyOn(loss, 'analyzeBetterEntryPrice').mockResolvedValue(null);
   jest.spyOn(loss, 'analyzePriceMovementAfterExit').mockResolvedValue(null);
   expect((await service.analyzeOutcomeTrade('u', 't')).tradeDetails.holdTimeMinutes).toBe(75);
-  expect(entry.mock.calls[0].slice(-2)).toEqual([75, trade]);
+  expect(entry).toHaveBeenCalledWith(trade, 75);
 });

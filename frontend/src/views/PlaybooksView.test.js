@@ -83,3 +83,22 @@ describe('Review trades link (#435)', () => {
     wrapper.unmount()
   })
 })
+
+describe('playbook profit factor', () => {
+  it('shows infinity for a playbook with no losing trades', async () => {
+    get.mockReset()
+    get.mockImplementation(async url => ({ data: url === '/playbooks'
+      ? { playbooks: [] }
+      : {
+          overview: {},
+          playbooks: [{ id: 'a', name: 'Winners', profit_factor: '999.99' }, { id: 'b', name: 'Mixed', profit_factor: '2.00' }],
+          recentTrades: []
+        } }))
+    const wrapper = shallowMount(PlaybooksView)
+    await flushPromises()
+    const cells = name => wrapper.findAll('tbody tr').find(row => row.text().includes(name)).findAll('td')[3].text()
+    expect(cells('Winners')).toBe('∞')
+    expect(cells('Mixed')).toBe('2.00')
+    wrapper.unmount()
+  })
+})

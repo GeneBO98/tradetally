@@ -7,6 +7,7 @@ const aiService = require('../utils/aiService');
 const adminSettingsService = require('./adminSettings');
 const AnalyticsCache = require('./analyticsCache');
 const BehavioralAnalysisPositionService = require('./behavioralAnalysisPositionService');
+const { comparableSizes } = require('./revengeRule');
 const { EVIDENCE_RULES } = require('../utils/aiEvidenceRules');
 const { checkedText } = require('../utils/aiTextChecks');
 
@@ -19,7 +20,7 @@ const FALLBACK_RECOMMENDATIONS = [
   'Stop After a Big Win in the What-If Simulator shows what ending the day after a large win would have changed.'
 ];
 
-const OVERCONFIDENCE_CALCULATION_VERSION = '2026-07-risk-v3';
+const OVERCONFIDENCE_CALCULATION_VERSION = '2026-12-comparable-size-v4';
 
 class OverconfidenceAnalyticsService {
   static addTradeAccountFilter(sqlParts, params, accounts, tableAlias = '') {
@@ -167,7 +168,7 @@ class OverconfidenceAnalyticsService {
     let overconfidenceEventsCreated = 0;
     let currentStreak = [];
     let currentStreakType = null; // 'win' or 'loss'
-    let baselinePositionSize = null;
+    let baselineTrades = [];
 
     // Get user settings (adjusted for day trading context)
     const userSettings = await this.getUserSettings(userId);
@@ -176,9 +177,7 @@ class OverconfidenceAnalyticsService {
 
     // Calculate baseline position size from first 5 trades
     if (trades.length >= 5) {
-      const baselineTrades = trades.slice(0, 5);
-      baselinePositionSize = baselineTrades.reduce((sum, trade) => 
-        sum + this.calculateMonetaryPositionSize(trade), 0) / baselineTrades.length;
+      baselineTrades = trades.slice(0, 5);
     }
 
     // Analyze each trade for streaks
@@ -203,7 +202,7 @@ class OverconfidenceAnalyticsService {
           const overconfidenceEvent = await this.analyzeWinStreak(
             userId, 
             currentStreak, 
-            baselinePositionSize, 
+            baselineTrades,
             positionIncreaseThreshold
           );
           
@@ -245,7 +244,7 @@ class OverconfidenceAnalyticsService {
       const overconfidenceEvent = await this.analyzeWinStreak(
         userId, 
         currentStreak, 
-        baselinePositionSize, 
+        baselineTrades,
         positionIncreaseThreshold
       );
       
@@ -283,8 +282,9 @@ class OverconfidenceAnalyticsService {
     };
   }
 
-  // Analyze a win streak for overconfidence patterns
-  static async analyzeWinStreak(userId, winStreak, baselinePositionSize, positionIncreaseThreshold) {
+  // Analyze a win streak for overconfidence patterns. `baseline` is the list of
+  // earlier positions that set the normal size, or that size as a number.
+  static async analyzeWinStreak(userId, winStreak, baseline, positionIncreaseThreshold) {
     if (winStreak.length < 3) return null;
 
     const winStreakLength = winStreak.length;
@@ -292,7 +292,15 @@ class OverconfidenceAnalyticsService {
     const winStreakEndDate = new Date(winStreak[winStreak.length - 1].exit_time);
     
     // Calculate position sizes during the streak
-    const positionSizes = winStreak.map(trade => this.calculateMonetaryPositionSize(trade));
+    // Baseline and streak share one basis (risk for all, or notional for all), so
+    // a stop on some positions does not look like a change in size.
+    const baselineTrades = Array.isArray(baseline) ? baseline : [];
+    const sizes = comparableSizes([...baselineTrades, ...winStreak]);
+    const baselineSizes = sizes.slice(0, baselineTrades.length);
+    const positionSizes = sizes.slice(baselineTrades.length);
+    const baselinePositionSize = baselineSizes.length > 0
+      ? baselineSizes.reduce((sum, size) => sum + size, 0) / baselineSizes.length
+      : baseline;
     const peakPositionSize = positionSizes.reduce((peak, size) => Math.max(peak, size), 0);
     const peakIndex = positionSizes.indexOf(peakPositionSize);
     const totalStreakProfit = winStreak.reduce((sum, trade) => sum + parseFloat(trade.pnl || 0), 0);
@@ -386,7 +394,7 @@ class OverconfidenceAnalyticsService {
       const tradeQuery = `
         SELECT id, symbol, entry_time, exit_time, entry_price, exit_price,
                quantity, side, pnl, stop_loss, commission, fees,
-               instrument_type, point_value, contract_size, underlying_asset
+               instrument_type, point_value, contract_size, underlying_asset, executions, split_adjusted
         FROM trades
         WHERE id = $1 AND user_id = $2
       `;
@@ -405,15 +413,7 @@ class OverconfidenceAnalyticsService {
       const LossAversionService = require('./lossAversionAnalyticsService');
 
       // 1. Analyze entry timing - was entry near peak/trough?
-      const entryAnalysis = await LossAversionService.analyzeBetterEntryPrice(
-        trade.symbol,
-        parseFloat(trade.entry_price),
-        new Date(trade.entry_time),
-        trade.side,
-        parseFloat(trade.exit_price),
-        holdTimeMinutes,
-        trade
-      ).catch(err => {
+      const entryAnalysis = await LossAversionService.analyzeBetterEntryPrice(trade, holdTimeMinutes).catch(err => {
         console.warn(`[OVERCONFIDENCE] Entry analysis failed for ${trade.symbol}: ${err.message}`);
         return null;
       });
@@ -428,15 +428,7 @@ class OverconfidenceAnalyticsService {
       });
 
       // 3. Analyze price movement after exit
-      const exitAnalysis = await LossAversionService.analyzePriceMovementAfterExit(
-        trade.symbol,
-        parseFloat(trade.exit_price),
-        new Date(trade.exit_time),
-        trade.side,
-        userId,
-        new Date(trade.entry_time),
-        holdTimeMinutes
-      ).catch(err => {
+      const exitAnalysis = await LossAversionService.analyzePriceMovementAfterExit(trade, holdTimeMinutes).catch(err => {
         console.warn(`[OVERCONFIDENCE] Exit analysis failed for ${trade.symbol}: ${err.message}`);
         return null;
       });

@@ -12,6 +12,7 @@ const crypto = require('crypto');
 const { parse } = require('csv-parse/sync');
 const { parseIBKRRecords } = require('../../utils/csvParser');
 const { executionIdentityMatches } = require('../../utils/csv/dedup');
+const { buildPositionKey } = require('../../utils/positionKeys');
 const { decodeIBKRFlexReport } = require('../../utils/ibkrFlexReport');
 const Trade = require('../../models/Trade');
 const BrokerConnection = require('../../models/BrokerConnection');
@@ -1799,24 +1800,6 @@ class IBKRService {
    * Get existing positions and executions for context-aware parsing
    */
   async getExistingContext(userId) {
-    // Helper function to build composite key for options
-    // For options: symbol_strike_expiration_type (e.g., "GIS_66_2024-02-23_call")
-    // For stocks: just symbol
-    const buildPositionKey = (row) => {
-      // CFDs share tickers with stocks; key them apart (see ibkrCfdPositionKey).
-      if (row.instrument_type === 'cfd') return `${row.symbol}__cfd`;
-      if (row.instrument_type === 'option' && row.strike_price && row.expiration_date && row.option_type) {
-        // Format expiration date consistently (YYYY-MM-DD)
-        const expDate = row.expiration_date instanceof Date
-          ? row.expiration_date.toISOString().split('T')[0]
-          : String(row.expiration_date).split('T')[0];
-        // Normalize strike price to remove trailing zeros (66.0000 -> 66)
-        const normalizedStrike = parseFloat(row.strike_price);
-        return `${row.symbol}_${normalizedStrike}_${expDate}_${row.option_type}`;
-      }
-      return row.symbol;
-    };
-
     // Fetch open positions with option fields and conid
     const openPositionsQuery = `
       SELECT id, symbol, side, quantity, entry_price, entry_time, trade_date, commission, broker, executions,

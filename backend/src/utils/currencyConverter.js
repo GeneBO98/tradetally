@@ -592,11 +592,16 @@ async function convertTradeToUSD(trade, currency, date) {
       return converted;
     };
     const convertExecutions = executions => Array.isArray(executions)
-      ? executions.map(execution => scaleFields(execution, [
-        'price', 'entryPrice', 'entry_price', 'exitPrice', 'exit_price',
-        'pnl', 'p_l', 'profit_loss', 'realized_pnl', 'gross_realized_pnl',
-        'commission', 'fees'
-      ]))
+      ? executions.map(execution => {
+        // Fills carried over from an already converted trade are in USD.
+        if (!execution || execution.converted_to_usd) return execution;
+        const converted = scaleFields(execution, [
+          'price', 'entryPrice', 'entry_price', 'exitPrice', 'exit_price',
+          'pnl', 'p_l', 'profit_loss', 'realized_pnl', 'gross_realized_pnl',
+          'commission', 'fees'
+        ]);
+        return { ...converted, converted_to_usd: true };
+      })
       : executions;
 
     // Store original values in currency-specific fields. Execution prices and

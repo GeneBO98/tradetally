@@ -353,17 +353,14 @@ describe('v1 trade controller', () => {
         }
       });
     });
-    db.query.mockResolvedValue({
-      rows: [
-        {
-          total_trades: 12,
-          open_trades: 3,
-          today_pnl: 110.25,
-          week_pnl: 540.5,
-          month_pnl: 1180.75
-        }
-      ]
-    });
+    db.query.mockResolvedValue({ rows: [{ total_trades: 12, open_trades: 3 }] });
+    // Wednesday April 15, 2026: the week starts Monday the 13th.
+    jest.useFakeTimers({ now: new Date('2026-04-15T12:00:00Z') });
+    TradeQueries.getRealizedPnlSeries = jest.fn().mockResolvedValue([
+      { trade_date: '2026-04-02', daily_pnl: 640.25 },
+      { trade_date: '2026-04-13', daily_pnl: 430.25 },
+      { trade_date: '2026-04-15', daily_pnl: 110.25 }
+    ]);
 
     const req = {
       query: { accounts: 'ACC1' },
@@ -375,6 +372,7 @@ describe('v1 trade controller', () => {
     const next = jest.fn();
 
     await tradeV1Controller.getQuickSummary(req, res, next);
+    jest.useRealTimers();
 
     expect(res.json).toHaveBeenCalledWith({
       summary: {
@@ -395,8 +393,11 @@ describe('v1 trade controller', () => {
     expect(TradeQueries._buildWhereClause).toHaveBeenCalledWith('u1', expect.objectContaining({ accounts: ['ACC1'] }));
     const [sql, params] = db.query.mock.calls[0];
     expect(sql).toContain('WHERE t.user_id = $1');
-    expect(sql).toContain('AT TIME ZONE $2');
-    expect(params).toEqual(['u1', 'UTC']);
+    expect(params).toEqual(['u1']);
+    // Period P&L is the Dashboard's realized series from the start of the month.
+    expect(TradeQueries.getRealizedPnlSeries).toHaveBeenCalledWith('u1', expect.objectContaining({
+      accounts: ['ACC1'], startDate: '2026-04-01'
+    }));
     expect(next).not.toHaveBeenCalled();
   });
 });

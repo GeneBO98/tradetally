@@ -7,6 +7,7 @@ jest.mock('../../src/utils/timezone', () => ({
   getDateInTimezone: jest.fn().mockReturnValue('2026-04-10')
 }));
 
+jest.mock('../../src/models/User', () => ({ getSettings: jest.fn().mockResolvedValue({}) }));
 jest.mock('../../src/services/revengeDetectionService', () => ({
   revengeTradesFor: jest.fn()
 }));

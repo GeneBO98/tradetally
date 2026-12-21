@@ -20,6 +20,8 @@ const db = require('../../config/database');
 const Playbook = require('../../models/Playbook');
 const { computeUnrealized } = require('../openPositionPricing');
 const { fxUsd, tradeBaseCurrency } = require('../../utils/tradeFx');
+const { getReportTimezone } = require('../../utils/tradeDay');
+const { isNoLossProfitFactor } = require('../../utils/profitFactor');
 const { hasScope } = require('../../utils/apiScopes');
 
 const DATE_PATTERN = '^\\d{4}-\\d{2}-\\d{2}$';
@@ -267,7 +269,7 @@ function summarizeExecution(execution, ctx) {
 
 /** The worst symbols by net P&L (analytics only returns the top ten). */
 async function loadLosingSymbols(userId, filters) {
-  const where = await AIChatTradeQuery.buildWhere(userId, filters);
+  const where = await AIChatTradeQuery.buildWhere(userId, filters, await getReportTimezone(userId));
   if (!where) return [];
   const values = [...where.values, 5];
   return AIChatTradeQuery.safeRows('MCP losing symbols', `
@@ -324,7 +326,7 @@ async function getPerformanceSummary(args, ctx) {
     average_loss: money(ctx, summary.avgLoss),
     best_trade: money(ctx, summary.bestTrade),
     worst_trade: money(ctx, summary.worstTrade),
-    profit_factor: profitFactor >= 999 ? null : round(profitFactor),
+    profit_factor: isNoLossProfitFactor(profitFactor) ? null : round(profitFactor),
     max_drawdown: money(ctx, summary.maxDrawdown),
     best_day: money(ctx, summary.maxDailyGain),
     worst_day: money(ctx, summary.maxDailyLoss),
@@ -559,7 +561,7 @@ async function getBehavioralInsights(args, ctx) {
 
   const parts = [];
   if (result.patterns.length) parts.push(`Patterns in the last ${result.behavior_window_days} days: ${result.patterns.map(p => `${p.type} x${p.occurrences}`).join(', ')}.`);
-  if (result.revenge_trading) parts.push(`Revenge trading: ${result.revenge_trading.events} events, ${ctx.currency.format(result.revenge_trading.total_additional_loss)} additional loss.`);
+  if (result.revenge_trading) parts.push(`Revenge trading: ${result.revenge_trading.events} events, net ${ctx.currency.format(result.revenge_trading.total_additional_loss)} on the follow-up trades.`);
   if (result.overconfidence) parts.push(`Overconfidence after win streaks: ${result.overconfidence.events} events, ${result.overconfidence.ended_in_loss} ended in a loss.`);
   if (result.active_streak) parts.push(`Current ${result.active_streak.type} streak: ${result.active_streak.length} trades.`);
   if (result.habits) parts.push(`Habits (last ${result.habits.window_days} days): ${result.habits.trades_per_week ?? 'n/a'} trades/week, stop recorded on ${result.habits.stop_loss_usage_percent ?? 'n/a'}% of trades, median hold ${result.habits.median_hold_minutes ?? 'n/a'} min.`);

@@ -47,8 +47,10 @@ const {
   buildCalendarOverviewRows,
   getExecutionDateString,
   parseNumericValue,
-  tradeExitEvents
+  tradeExitEvents,
+  realizedRByDate,
 } = require('../utils/executionPnlByDate');
+const { riskAmountSql, weightedRSql } = require('../utils/riskSql');
 const {
   breakevenPredicate,
   configFromSettings,
@@ -343,6 +345,11 @@ function convertQueryToTradeFilters(query) {
 }
 
 
+// Win rates, averages and trade counts describe finished trades, the same rows
+// the Dashboard's completed_trades reads. An open trade has no outcome yet, so
+// counting it would lower every rate it appears in.
+const CLOSED_TRADE_SQL = 't.exit_price IS NOT NULL AND t.pnl IS NOT NULL';
+
 // Helper function to build filter conditions for analytics queries using normalized Trade filters
 // Builds the analytics filter fragment by delegating to the canonical
 // TradeQueries._buildWhereClause, so analytics and the trade list share ONE
@@ -409,41 +416,41 @@ function applyDashboardHeadline(overview, summary) {
 }
 
 
-function buildCalendarRiskMetrics(rows = []) {
+// R follows the P&L: each exit's share lands on its own local day, the same
+// rule as the Dashboard series. Planned risk belongs to the trade as a whole,
+// so it is counted once, on the day the trade closed.
+function buildCalendarRiskMetrics(trades, timezone) {
   const metricsByDate = new Map();
-
-  rows.forEach((row) => {
-    if (!row.trade_date) return;
-
-    const current = metricsByDate.get(row.trade_date) || {
-      dailyRValue: 0,
-      dailyRiskAmount: 0,
-      riskTradeCount: 0
-    };
-
-    const rValue = row.r_value != null ? parseFloat(row.r_value) : null;
-    if (rValue != null && isFinite(rValue)) {
-      current.dailyRValue += rValue;
+  const day = (date) => {
+    if (!metricsByDate.has(date)) {
+      metricsByDate.set(date, { dailyRValue: 0, dailyRiskAmount: 0, riskTradeCount: 0 });
     }
+    return metricsByDate.get(date);
+  };
 
+  trades.forEach((trade) => {
     const riskAmount = Trade.calculateRiskAmount(
-      row.entry_price,
-      row.stop_loss,
-      row.quantity,
-      row.side,
-      row.instrument_type,
-      row.contract_size,
-      row.point_value,
-      row.symbol,
-      row.underlying_asset
+      trade.entry_price,
+      trade.stop_loss,
+      trade.quantity,
+      trade.side,
+      trade.instrument_type,
+      trade.contract_size,
+      trade.point_value,
+      trade.symbol,
+      trade.underlying_asset
     );
 
-    if (riskAmount != null) {
-      current.dailyRiskAmount += riskAmount;
-      current.riskTradeCount += 1;
-    }
+    realizedRByDate(trade, timezone, riskAmount, parseNumericValue(trade.r_value))
+      .forEach((r, date) => { day(date).dailyRValue += r; });
 
-    metricsByDate.set(row.trade_date, current);
+    const closedOn = trade.exit_time != null || trade.exit_price != null
+      ? getExecutionDateString(timezone, trade.exit_time, trade.trade_date)
+      : null;
+    if (riskAmount != null && closedOn) {
+      day(closedOn).dailyRiskAmount += riskAmount;
+      day(closedOn).riskTradeCount += 1;
+    }
   });
 
   return metricsByDate;
@@ -677,7 +684,7 @@ const analyticsController = {
                   SUM(${fxUsd('pnl', 't')}) as pnl,
                   SUM(${fxUsd('commission', 't')}) as commission,
                   SUM(${fxUsd('fees', 't')}) as fees,
-                  SUM(r_value) as r_value,
+                  ${weightedRSql('t.r_value', riskAmountSql('t'))} as r_value,
                   MIN(stop_loss) as stop_loss,
                   MIN(trade_date) as trade_date,
                   MIN(entry_time) as entry_time,
@@ -795,26 +802,26 @@ const analyticsController = {
           ORDER BY snapshot_date ASC
         `;
 
+        const tzParam = `$${params.length + 1}`;
         const streakQuery = `
           WITH daily AS (
             SELECT
-              trade_date,
+              ${tradeDaySql('t', tzParam)} AS trade_day,
               COALESCE(SUM(${fxUsd('pnl', 't')}), 0)::numeric AS day_pnl,
               COUNT(*)::integer AS day_trades
             FROM trades t
             WHERE t.user_id = $1 ${filterConditions}
               AND pnl IS NOT NULL
               AND exit_price IS NOT NULL
-            GROUP BY trade_date
-            ORDER BY trade_date
+            GROUP BY trade_day
           )
           SELECT
             (SELECT COUNT(*) FROM daily)::integer AS trading_days,
             (SELECT COALESCE(AVG(day_trades), 0)::numeric FROM daily) AS avg_daily_trades,
             (SELECT COALESCE(day_trades, 0)::integer FROM daily
-              WHERE trade_date = CURRENT_DATE) AS today_trade_count,
+              WHERE trade_day = (NOW() AT TIME ZONE ${tzParam})::date) AS today_trade_count,
             (SELECT COALESCE(day_pnl, 0)::numeric FROM daily
-              WHERE trade_date = CURRENT_DATE) AS today_pnl
+              WHERE trade_day = (NOW() AT TIME ZONE ${tzParam})::date) AS today_pnl
         `;
 
         // Run the main overview query first so empty accounts or DB failures
@@ -857,7 +864,7 @@ const analyticsController = {
             console.error('MAE/MFE calculation error:', error);
             return null;
           }),
-          db.query(streakQuery, params).catch((streakErr) => {
+          getReportTimezone(req.user.id).then(timezone => db.query(streakQuery, [...params, timezone])).catch((streakErr) => {
             console.error('[STREAK] calculation error:', streakErr);
             return null;
           }),
@@ -917,7 +924,8 @@ const analyticsController = {
         // 2. System Quality Number (ratio) - Measures trading system quality
         // SQN = (Average Trade / Standard Deviation) * sqrt(Number of Trades)
         const stdDev = parseFloat(overview.pnl_stddev) || 0;
-        const avgTrade = parseFloat(overview.avg_pnl) || 0;
+        // The mean, even when avg_pnl shows the user's preferred median.
+        const avgTrade = Number(dashboard.summary.expectancy ?? overview.avg_pnl) || 0;
         const sqrtTrades = Math.sqrt(overview.total_trades);
 
         if (stdDev > 0 && overview.total_trades > 0) {
@@ -928,26 +936,17 @@ const analyticsController = {
 
         // 3. Kelly Percentage (% of capital) - Optimal position size for maximum growth
         // Kelly % = (Win Rate × Avg Win/Avg Loss - Loss Rate) / (Avg Win/Avg Loss)
-        const winRate = overview.winning_trades / overview.total_trades;
-        const lossRate = overview.losing_trades / overview.total_trades;
-        const avgWin = Math.abs(parseFloat(overview.avg_win)) || 0;
-        const avgLoss = Math.abs(parseFloat(overview.avg_loss)) || 0;
+        // Win and loss rates are shares of the trades that won or lost. A
+        // breakeven trade risks nothing in the formula, so it must not shrink
+        // the result. Without a winner there is no edge to size.
+        const decidedTrades = overview.winning_trades + overview.losing_trades;
+        const winRate = overview.winning_trades / decidedTrades;
+        const lossRate = overview.losing_trades / decidedTrades;
+        const winLossRatio = Number(dashboard.summary.payoff_ratio) || 0;
 
-        if (avgLoss > 0 && overview.total_trades > 0) {
-          const winLossRatio = avgWin / avgLoss;
+        if (winLossRatio > 0) {
           const kellyDecimal = (winRate * winLossRatio - lossRate) / winLossRatio;
           overview.kelly_percentage = (kellyDecimal * 100).toFixed(2);
-
-          // Debug info
-          console.log('Kelly % calculation:', {
-            winRate: winRate.toFixed(4),
-            lossRate: lossRate.toFixed(4),
-            avgWin: avgWin.toFixed(2),
-            avgLoss: avgLoss.toFixed(2),
-            winLossRatio: winLossRatio.toFixed(4),
-            kellyDecimal: kellyDecimal.toFixed(4),
-            kellyPercentage: overview.kelly_percentage
-          });
         } else {
           overview.kelly_percentage = '0.00';
         }
@@ -957,9 +956,10 @@ const analyticsController = {
         overview.k_ratio = equity_stats?.k_ratio?.toFixed(2) ?? '0.00';
 
         // 5. Probability of Random Chance (probability) - Statistical significance of results
-        // Uses chi-square test based on win rate deviation from 50%
-        if (overview.total_trades > 0) {
-          const expectedWins = overview.total_trades * 0.5;
+        // Uses chi-square test based on win rate deviation from 50%, over
+        // decided trades only: a breakeven is not evidence either way.
+        if (decidedTrades > 0) {
+          const expectedWins = decidedTrades * 0.5;
           const chiSquare = Math.pow(overview.winning_trades - expectedWins, 2) / expectedWins +
                            Math.pow(overview.losing_trades - expectedWins, 2) / expectedWins;
 
@@ -1340,7 +1340,7 @@ const analyticsController = {
               SUM(${fxUsd('pnl', 't')} + COALESCE(${fxUsd('commission', 't')}, 0) + COALESCE(${fxUsd('fees', 't')}, 0)) as gross_pnl,
               COALESCE(AVG(pnl_percent), 0) as pnl_percent
             FROM trades t
-            WHERE t.user_id = $1 ${filterConditions}
+            WHERE t.user_id = $1 ${filterConditions} AND ${CLOSED_TRADE_SQL}
             GROUP BY COALESCE(NULLIF(underlying_symbol, ''), symbol), ${POSITION_GROUP_KEY}
           )
           SELECT
@@ -1368,7 +1368,7 @@ const analyticsController = {
             COALESCE(AVG(${fxUsd('pnl', 't')}), 0) as avg_pnl,
             COALESCE(AVG(pnl_percent), 0) as avg_pnl_percent
           FROM trades t
-          WHERE t.user_id = $1 ${filterConditions}
+          WHERE t.user_id = $1 ${filterConditions} AND ${CLOSED_TRADE_SQL}
           GROUP BY symbol
           ORDER BY total_pnl DESC
           LIMIT $${params.length}
@@ -1414,16 +1414,17 @@ const analyticsController = {
               ${fxUsd('pnl', 't')} as pnl,
               ${fxUsd('pnl', 't')} + COALESCE(${fxUsd('commission', 't')}, 0) + COALESCE(${fxUsd('fees', 't')}, 0) as gross_pnl,
               r_value,
-              stop_loss
+              stop_loss,
+              ${riskAmountSql('t')} as risk_amount
             FROM trades t
-            WHERE t.user_id = $1 ${filterConditions} AND tags IS NOT NULL
+            WHERE t.user_id = $1 ${filterConditions} AND ${CLOSED_TRADE_SQL} AND tags IS NOT NULL
           ),
           positions AS (
             SELECT
               tag,
               SUM(pnl) as pnl,
               SUM(gross_pnl) as gross_pnl,
-              SUM(r_value) as r_value,
+              ${weightedRSql('r_value', 'risk_amount')} as r_value,
               MIN(stop_loss) as stop_loss
             FROM leg_tags
             GROUP BY tag, ${POSITION_GROUP_KEY}
@@ -1456,7 +1457,7 @@ const analyticsController = {
             COALESCE(AVG(r_value) FILTER (WHERE stop_loss IS NOT NULL), 0) as avg_r_value,
             COUNT(CASE WHEN stop_loss IS NOT NULL THEN 1 END) as trades_with_r
           FROM trades t
-          WHERE t.user_id = $1 ${filterConditions} AND tags IS NOT NULL
+          WHERE t.user_id = $1 ${filterConditions} AND ${CLOSED_TRADE_SQL} AND tags IS NOT NULL
           GROUP BY tag
           ORDER BY total_trades DESC
         `;
@@ -1494,10 +1495,10 @@ const analyticsController = {
               MIN(NULLIF(strategy, '')) as leg_strategy,
               SUM(${fxUsd('pnl', 't')}) as pnl,
               SUM(${fxUsd('pnl', 't')} + COALESCE(${fxUsd('commission', 't')}, 0) + COALESCE(${fxUsd('fees', 't')}, 0)) as gross_pnl,
-              SUM(r_value) as r_value,
+              ${weightedRSql('t.r_value', riskAmountSql('t'))} as r_value,
               MIN(stop_loss) as stop_loss
             FROM trades t
-            WHERE t.user_id = $1 ${filterConditions}
+            WHERE t.user_id = $1 ${filterConditions} AND ${CLOSED_TRADE_SQL}
               AND (strategy IS NOT NULL OR position_group_id IS NOT NULL)
             GROUP BY position_group_id, ${POSITION_GROUP_KEY}
           ),
@@ -1541,7 +1542,7 @@ const analyticsController = {
             COALESCE(AVG(r_value) FILTER (WHERE stop_loss IS NOT NULL), 0) as avg_r_value,
             COUNT(CASE WHEN stop_loss IS NOT NULL THEN 1 END) as trades_with_r
           FROM trades t
-          WHERE t.user_id = $1 ${filterConditions} AND strategy IS NOT NULL AND strategy != ''
+          WHERE t.user_id = $1 ${filterConditions} AND ${CLOSED_TRADE_SQL} AND strategy IS NOT NULL AND strategy != ''
           GROUP BY strategy
           ORDER BY total_trades DESC
         `;
@@ -1588,10 +1589,10 @@ const analyticsController = {
               EXTRACT(HOUR FROM (MIN(entry_time) AT TIME ZONE $${tzParam})) as hour,
               SUM(${fxUsd('pnl', 't')}) as pnl,
               SUM(${fxUsd('pnl', 't')} + COALESCE(${fxUsd('commission', 't')}, 0) + COALESCE(${fxUsd('fees', 't')}, 0)) as gross_pnl,
-              SUM(r_value) as r_value,
+              ${weightedRSql('t.r_value', riskAmountSql('t'))} as r_value,
               MIN(stop_loss) as stop_loss
             FROM trades t
-            WHERE t.user_id = $1 ${filterConditions}
+            WHERE t.user_id = $1 ${filterConditions} AND ${CLOSED_TRADE_SQL}
               AND entry_time IS NOT NULL
             GROUP BY ${POSITION_GROUP_KEY}
           )
@@ -1651,7 +1652,7 @@ const analyticsController = {
             (SELECT SUM(x) FROM unnest((array_agg(r_value ORDER BY r_value DESC NULLS LAST) FILTER (WHERE stop_loss IS NOT NULL AND r_value IS NOT NULL))[1:2]) x) as top2_r,
             COUNT(CASE WHEN stop_loss IS NOT NULL THEN 1 END) as trades_with_r
           FROM trades t
-          WHERE t.user_id = $1 ${filterConditions}
+          WHERE t.user_id = $1 ${filterConditions} AND ${CLOSED_TRADE_SQL}
             AND entry_time IS NOT NULL
           GROUP BY EXTRACT(HOUR FROM (entry_time AT TIME ZONE $${tzParam}))
           ORDER BY hour
@@ -1708,10 +1709,10 @@ const analyticsController = {
               MIN(entry_time) as entry_time,
               SUM(${fxUsd('pnl', 't')}) as pnl,
               SUM(${fxUsd('pnl', 't')} + COALESCE(${fxUsd('commission', 't')}, 0) + COALESCE(${fxUsd('fees', 't')}, 0)) as gross_pnl,
-              SUM(r_value) as r_value,
+              ${weightedRSql('t.r_value', riskAmountSql('t'))} as r_value,
               MIN(stop_loss) as stop_loss
             FROM trades t
-            WHERE t.user_id = $1 ${filterConditions}
+            WHERE t.user_id = $1 ${filterConditions} AND ${CLOSED_TRADE_SQL}
               AND entry_time IS NOT NULL
             GROUP BY ${POSITION_GROUP_KEY}
           )
@@ -1733,7 +1734,7 @@ const analyticsController = {
             (stop_loss IS NOT NULL) as has_stop,
             (${be.is}) as is_breakeven
           FROM trades t
-          WHERE t.user_id = $1 ${filterConditions}
+          WHERE t.user_id = $1 ${filterConditions} AND ${CLOSED_TRADE_SQL}
             AND entry_time IS NOT NULL
         `;
 
@@ -1874,46 +1875,18 @@ const analyticsController = {
           ORDER BY ${tableAlias}.id
         `;
 
-        const riskMetricsQuery = `
-          SELECT
-            ${tradeDay}::text AS trade_date,
-            ${tableAlias}.r_value,
-            ${tableAlias}.entry_price,
-            ${tableAlias}.stop_loss,
-            ${tableAlias}.quantity,
-            ${tableAlias}.side,
-            ${tableAlias}.instrument_type,
-            ${tableAlias}.contract_size,
-            ${tableAlias}.point_value,
-            ${tableAlias}.symbol,
-            ${tableAlias}.underlying_asset,
-            ${tableAlias}.original_currency,
-            ${tableAlias}.exchange_rate,
-            ${tableAlias}.original_entry_price_currency
-          FROM trades ${tableAlias}
-          WHERE ${tableAlias}.user_id = $1
-            AND (${tableAlias}.exit_time IS NOT NULL OR ${tableAlias}.exit_price IS NOT NULL)
-            AND ${tradeDay} >= $${paramOffset + 1}::date
-            AND ${tradeDay} <= $${paramOffset + 2}::date
-            ${fc}
-        `;
-
         // Add start date, end date, and user timezone to params
         const finalParams = [...params, startDate, endDate, userTz];
-        const [calendarTradesResult, riskMetricsResult] = await Promise.all([
-          db.query(calendarTradesQuery, finalParams),
-          db.query(riskMetricsQuery, finalParams)
-        ]);
+        const calendarTradesResult = await db.query(calendarTradesQuery, finalParams);
 
         await normalizeTradeRowsToUsd(calendarTradesResult.rows);
-        await normalizeTradeRowsToUsd(riskMetricsResult.rows);
         const calendarResultRows = buildCalendarOverviewRows(
           calendarTradesResult.rows,
           startDate,
           endDate,
           userTz
         );
-        const riskMetricsByDate = buildCalendarRiskMetrics(riskMetricsResult.rows);
+        const riskMetricsByDate = buildCalendarRiskMetrics(calendarTradesResult.rows, userTz);
         const calendarRows = calendarResultRows.map((row) => {
           const riskMetrics = riskMetricsByDate.get(row.trade_date) || {
             dailyRValue: 0,
@@ -2720,7 +2693,7 @@ const analyticsController = {
               SUM(${fxUsd('pnl', 't')}) as pnl,
               SUM(${fxUsd('pnl', 't')} + COALESCE(${fxUsd('commission', 't')}, 0) + COALESCE(${fxUsd('fees', 't')}, 0)) as gross_pnl
             FROM trades t
-            WHERE t.user_id = $1 ${filterConditions}
+            WHERE t.user_id = $1 ${filterConditions} AND ${CLOSED_TRADE_SQL}
             GROUP BY COALESCE(NULLIF(underlying_symbol, ''), symbol), ${POSITION_GROUP_KEY}
           )
           SELECT
@@ -2741,7 +2714,7 @@ const analyticsController = {
             COALESCE(SUM(${fxUsd('pnl', 't')}), 0) as total_pnl,
             COUNT(CASE WHEN ${be.isNot} AND pnl > 0 THEN 1 END) as winning_trades
           FROM trades t
-          WHERE t.user_id = $1 ${filterConditions}
+          WHERE t.user_id = $1 ${filterConditions} AND ${CLOSED_TRADE_SQL}
           GROUP BY symbol
           HAVING COUNT(*) > 0
           ORDER BY total_pnl DESC
@@ -2843,7 +2816,7 @@ const analyticsController = {
             SUM(${fxUsd('pnl', 't')}) as pnl,
             SUM(${fxUsd('pnl', 't')} + COALESCE(${fxUsd('commission', 't')}, 0) + COALESCE(${fxUsd('fees', 't')}, 0)) as gross_pnl
           FROM trades t
-          WHERE t.user_id = $1 ${filterConditions}
+          WHERE t.user_id = $1 ${filterConditions} AND ${CLOSED_TRADE_SQL}
           GROUP BY COALESCE(NULLIF(underlying_symbol, ''), symbol), ${POSITION_GROUP_KEY}
         )
         SELECT
@@ -2865,7 +2838,7 @@ const analyticsController = {
           COALESCE(AVG(${fxUsd('pnl', 't')}), 0) as avg_pnl,
           COUNT(CASE WHEN ${be.isNot} AND pnl > 0 THEN 1 END) as winning_trades
         FROM trades t
-        WHERE t.user_id = $1 ${filterConditions}
+        WHERE t.user_id = $1 ${filterConditions} AND ${CLOSED_TRADE_SQL}
         GROUP BY symbol
         HAVING COUNT(*) > 0
         ORDER BY total_pnl DESC
@@ -3059,7 +3032,7 @@ const analyticsController = {
             SUM(${fxUsd('pnl', 't')}) as pnl,
             SUM(${fxUsd('pnl', 't')} + COALESCE(${fxUsd('commission', 't')}, 0) + COALESCE(${fxUsd('fees', 't')}, 0)) as gross_pnl
           FROM trades t
-          WHERE t.user_id = $1 ${filterConditions}
+          WHERE t.user_id = $1 ${filterConditions} AND ${CLOSED_TRADE_SQL}
           GROUP BY COALESCE(NULLIF(underlying_symbol, ''), symbol), ${POSITION_GROUP_KEY}
         )
         SELECT
@@ -3081,7 +3054,7 @@ const analyticsController = {
           COALESCE(AVG(${fxUsd('pnl', 't')}), 0) as avg_pnl,
           COUNT(CASE WHEN ${be.isNot} AND pnl > 0 THEN 1 END) as winning_trades
         FROM trades t
-        WHERE t.user_id = $1 ${filterConditions}
+        WHERE t.user_id = $1 ${filterConditions} AND ${CLOSED_TRADE_SQL}
         GROUP BY symbol
         HAVING COUNT(*) > 0
         ORDER BY total_pnl DESC

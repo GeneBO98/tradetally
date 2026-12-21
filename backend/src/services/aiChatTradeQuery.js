@@ -3,6 +3,8 @@ const TradeQueries = require('./tradeQueries');
 const AIChatContext = require('./aiChatContext');
 const AIProvider = require('../utils/aiProvider');
 const { fxUsd } = require('../utils/tradeFx');
+const { profitFactorText } = require('../utils/profitFactor');
+const { getReportTimezone } = require('../utils/tradeDay');
 const { POSITION_GROUP_KEY, isPositionGroupingEnabled } = require('../utils/positionGrouping');
 const { restrictFiltersToTier } = require('../utils/tradeFilters');
 
@@ -689,9 +691,14 @@ ${clipped}`;
     }
   }
 
-  static async buildWhere(userId, filters) {
+  /**
+   * Pass `reportTimezone` when the rows sit next to getAnalytics() totals, so a
+   * date range selects by local exit day like those totals do. Without it the
+   * range matches a trade's entry or exit date, like the trade list.
+   */
+  static async buildWhere(userId, filters, reportTimezone = null) {
     try {
-      const built = await TradeQueries._buildWhereClause(userId, { ...filters });
+      const built = await TradeQueries._buildWhereClause(userId, { ...filters }, reportTimezone);
       return built?.whereClause ? { whereClause: built.whereClause, values: [...built.values] } : null;
     } catch (error) {
       console.warn('[AI_TRADE_QUERY] Could not build filter clause:', error.message);
@@ -875,7 +882,7 @@ ${clipped}`;
     const openOnly = filters.status === 'open';
 
     const grouped = ranking ? await isPositionGroupingEnabled(userId).catch(() => false) : false;
-    const where = await this.buildWhere(userId, filters);
+    const where = await this.buildWhere(userId, filters, openOnly ? null : await getReportTimezone(userId));
     const [analytics, rows, coverage, ranked] = await Promise.all([
       TradeQueries.getAnalytics(userId, filters).catch(error => {
         console.warn('[AI_TRADE_QUERY] Analytics failed:', error.message);
@@ -908,8 +915,7 @@ ${clipped}`;
       lines.push('- The trader\'s message refers back to the earlier question, so its filter was reused; the message\'s own details (if any) were applied on top.');
     }
     if (summary && total > 0) {
-      const pf = Number(summary.profitFactor ?? 0);
-      const profitFactor = pf >= 999 ? 'N/A (no losses)' : pf.toFixed(2);
+      const profitFactor = profitFactorText(summary.profitFactor ?? 0);
       lines.push(`- Totals: P&L ${currency.format(currency.fromUsd(summary.totalPnL))}, win rate ${Number(summary.winRate ?? 0).toFixed(1)}%, profit factor ${profitFactor}, avg win ${currency.format(currency.fromUsd(summary.avgWin))}, avg loss ${currency.format(currency.fromUsd(summary.avgLoss))}, best ${currency.format(currency.fromUsd(summary.bestTrade))}, worst ${currency.format(currency.fromUsd(summary.worstTrade))}`);
     }
     if (coverage && coverage.total > 0) {

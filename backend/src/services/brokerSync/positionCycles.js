@@ -31,6 +31,11 @@ const cache = require('../../utils/cache');
 const db = require('../../config/database');
 const { dateInTimezone } = require('../pnlEngine');
 
+const CONTRACT_FIELDS = [
+  'instrumentType', 'underlyingSymbol', 'strikePrice', 'expirationDate', 'optionType', 'contractSize',
+  'underlyingAsset', 'contractMonth', 'contractYear', 'pointValue'
+];
+
 const sigfig = value => Number(Number(value).toPrecision(12));
 
 function isNearZero(value) {
@@ -422,7 +427,11 @@ async function importCycleTrades(connection, trades, {
         const writeOptions = { skipApiCalls: true, skipAchievements: true, skipOptionGrouping: true, skipEconomicsEditTracking: true };
         if (prior || adoptTradeId) {
           const targetId = prior ? prior.id : adoptTradeId;
-          await Trade.update(targetId, connection.userId, { executions: trade.executionData }, writeOptions);
+          // Contract fields correct rows an earlier sync saved as a stock.
+          const contract = ['option', 'future'].includes(trade.instrumentType)
+            ? Object.fromEntries(CONTRACT_FIELDS.filter(field => trade[field] != null).map(field => [field, trade[field]]))
+            : {};
+          await Trade.update(targetId, connection.userId, { executions: trade.executionData, ...contract }, writeOptions);
           if (!prior) {
             // Trade.update has no broker_trade_id field; claim the row only
             // if nothing else has.

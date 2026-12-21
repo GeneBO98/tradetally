@@ -124,6 +124,10 @@ class BrokerSyncService {
       throw new Error(`Cannot sync: connection status is ${connection.connectionStatus}`);
     }
 
+    // New fills arrive in current share units, so stored ones must be too.
+    await require('../splitPositions').applyToTrades({ user_id: connection.userId, fetch: false }).catch(error =>
+      console.warn(`[BROKER-SYNC] Could not apply recorded splits: ${error.message}`));
+
     // Apply the connection's configured sync floor when the caller didn't pass
     // an explicit startDate. This makes scheduled syncs respect the user's
     // chosen lookback window (e.g. "this year only") without re-specifying it
@@ -566,13 +570,13 @@ class BrokerSyncService {
 
   /**
    * Auto-close open option positions where the expiration date has passed.
-   * If no exercise/assignment transaction was received from the broker, the option expired worthless.
-   * Closes them with exit_price = 0 and calculates final P&L.
+   * Only options that finished out of the money are closed, at 0. The rest were
+   * exercised, assigned or cash settled and stay open until that is recorded.
    * This is broker-agnostic and runs after every sync.
    */
   async closeExpiredOptions(userId) {
     try {
-      return (await close_expired_options('broker', userId)).length;
+      return (await close_expired_options('broker', userId)).closed.length;
     } catch (error) {
       console.error('[BROKER-SYNC] Error checking for expired options:', error.message);
       return 0;

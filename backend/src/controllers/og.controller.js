@@ -1,5 +1,6 @@
 const Trade = require('../models/Trade');
 const { fetchCurrentPriceForSymbol, computeUnrealized } = require('../services/openPositionPricing');
+const { hasOwnQuote, quoteSymbol } = require('../utils/ownQuote');
 const { renderTradeCardPng } = require('../services/shareCardImageService');
 
 const FALLBACK_IMAGE = '/social-preview-v3.png';
@@ -47,8 +48,8 @@ function setCrawlerCacheHeaders(res, cacheControl) {
 // mirroring the trade detail endpoint so the card matches the in-app one.
 async function enrichOpenPosition(trade) {
   const isOpen = !trade.exit_time && !trade.exit_price;
-  if (!isOpen || trade.instrument_type === 'option') return;
-  const price = await fetchCurrentPriceForSymbol(trade.underlying_symbol || trade.symbol, null);
+  if (!isOpen || !hasOwnQuote(trade)) return;
+  const price = await fetchCurrentPriceForSymbol(quoteSymbol(trade), null);
   if (price == null) return;
   trade.current_price = price;
   const { unrealizedPnl, unrealizedPnlPercent } = computeUnrealized(trade, price);

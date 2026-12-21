@@ -1,3 +1,4 @@
+const { hasStockCandles } = require('../utils/ownQuote');
 const { normalizePositionQuantity, addQuantity } = require('../utils/tradeQuantity');
 const db = require('../config/database');
 const { insertRestTrade } = require('../services/restTradeCreation');
@@ -5,7 +6,7 @@ const AchievementService = require('../services/achievementService');
 const { getUserLocalDate, getUserTimezone, getDateInTimezone } = require('../utils/timezone');
 const { getFuturesPointValue, getFuturesTickSize, extractUnderlyingFromFuturesSymbol, resolveFuturesRoot } = require('../utils/futuresUtils');
 const { applyExecutionEdits } = require('../services/executionEdits');
-const { computeTradePnl, closingFills } = require('../services/pnlEngine');
+const { computeTradePnl, addFillToGroupedLegs, remaining_quantity, hasGroupedShape, closingFills } = require('../services/pnlEngine');
 const logger = require('../utils/logger');
 const { toSnakeCase } = require('../utils/caseConvert');
 
@@ -20,6 +21,7 @@ const OptionStrategyGroupingService = require('../services/optionStrategyGroupin
 const { getPublicTradeSqlColumns } = require('../utils/publicTrade');
 const BrokerTradeExclusions = require('../services/brokerTradeExclusions');
 const AppError = require('../utils/AppError');
+const { riskAmountSql, weightedRSql } = require('../utils/riskSql');
 const { convertExcursionInputs } = require('../utils/excursionUnits');
 const memoryCache = require('../utils/cache');
 /**
@@ -83,7 +85,9 @@ function optionFieldsError(missing) {
 function normalizeInstrumentType(instrumentType, symbol = null) {
   const normalized = String(instrumentType || '').trim().toLowerCase();
   if (normalized === 'future' || normalized === 'futures') return 'future';
-  if (normalized !== 'option' && extractUnderlyingFromFuturesSymbol(symbol)) return 'future';
+  // A trade saved as a stock is only read as a future when the product is known;
+  // listed tickers can have the same shape as a contract.
+  if (normalized === 'stock' ? resolveFuturesRoot(symbol) : normalized !== 'option' && extractUnderlyingFromFuturesSymbol(symbol)) return 'future';
   if (normalized === 'option' || normalized === 'crypto' || normalized === 'stock') return normalized;
   return normalized || 'stock';
 }
@@ -908,36 +912,22 @@ class Trade {
     const isEntryFill = (trade.side === 'long' && action === 'buy') ||
                         (trade.side === 'short' && action === 'sell');
 
-    // Validate: can't add exit fill if no entry fills exist
+    // Fills come in several shapes (buy/sell fills, entry/exit legs, grouped
+    // round trips); the engine reads the open size from any of them.
     if (!isEntryFill) {
-      const entryFills = executions.filter(e => {
-        const eAction = e.action;
-        return (trade.side === 'long' && eAction === 'buy') ||
-               (trade.side === 'short' && eAction === 'sell');
-      });
-      if (entryFills.length === 0) {
+      const openQuantity = remaining_quantity({ side: trade.side, executions, quantity: 0 });
+      if (executions.length === 0) {
         const error = new Error('Cannot add exit fill before any entry fills exist');
         error.status = 400;
         throw error;
       }
-
-      // Validate: exit quantity cannot exceed entry quantity
-      const totalEntryQty = entryFills.reduce((sum, e) => addQuantity(sum, e.quantity), 0);
-      const existingExitFills = executions.filter(e => {
-        const eAction = e.action;
-        return (trade.side === 'long' && eAction === 'sell') ||
-               (trade.side === 'short' && eAction === 'buy');
-      });
-      const totalExitQty = existingExitFills.reduce((sum, e) => addQuantity(sum, e.quantity), 0);
-
-      if (addQuantity(totalExitQty, quantity) > totalEntryQty) {
-        const error = new Error(`Exit quantity (${totalExitQty + Number(quantity)}) would exceed entry quantity (${totalEntryQty})`);
+      if (normalizePositionQuantity(quantity) > openQuantity) {
+        const error = new Error(`Exit quantity (${Number(quantity)}) would exceed the open quantity (${openQuantity})`);
         error.status = 400;
         throw error;
       }
     }
 
-    // Append the new fill
     const newFill = {
       action,
       quantity: parseFloat(quantity),
@@ -946,7 +936,13 @@ class Trade {
       commission: parseFloat(commission) || 0,
       fees: parseFloat(fees) || 0
     };
-    executions.push(newFill);
+    // A plain fill beside grouped legs would make the engine read every leg as
+    // an open entry, so add it in the shape the trade already uses.
+    if (hasGroupedShape(executions)) {
+      executions = addFillToGroupedLegs(executions, newFill, trade.side, isEntryFill);
+    } else {
+      executions.push(newFill);
+    }
 
     const fillTimezone = await getUserTimezone(userId);
     const engineResult = computeTradePnl({
@@ -1596,6 +1592,7 @@ class Trade {
           // Full replacement for imports or when execution count changes
           executionsToSet = updates.executions;
         }
+        executionsToSet = require('../utils/splitFills').carrySplits(currentTrade.executions, executionsToSet);
 
         console.log(`\n=== EXECUTION UPDATE for Trade ${id} ===`);
         console.log(`Replacing ${(currentTrade.executions || []).length} existing executions with ${executionsToSet.length} new executions`);
@@ -3217,7 +3214,7 @@ class Trade {
           MIN(COALESCE(NULLIF(underlying_symbol, ''), symbol)) as symbol,
           SUM(${fxUsdTrade('pnl', '')}) as pnl,
           SUM(COALESCE(${fxUsdTrade('pnl', '')}, 0) + COALESCE(${fxUsdTrade('commission', '')}, 0) + COALESCE(${fxUsdTrade('fees', '')}, 0)) as gross_pnl,
-          SUM(r_value) FILTER (WHERE r_value IS NOT NULL AND stop_loss IS NOT NULL) as r_value,
+          ${weightedRSql('(CASE WHEN stop_loss IS NOT NULL THEN r_value END)', riskAmountSql('trades'))} as r_value,
           BOOL_OR(stop_loss IS NOT NULL) as has_stop
         FROM trades
         ${whereBody}
@@ -3949,7 +3946,8 @@ class Trade {
       // Only fetch candles (skip expensive technical indicators for performance)
       console.log(`Full classification for significant trade ${trade.id}: $${value.toFixed(2)} value`);
       
-      const candles = await finnhub.getCandles(symbol, '60', analysisStart, analysisEnd, userId).catch(() => null);
+      const candles = hasStockCandles(trade)
+        ? await finnhub.getCandles(symbol, '60', analysisStart, analysisEnd, userId).catch(() => null) : null;
 
       // Skip news data and technical indicators for performance
       // Analyze the trade based on basic price movement

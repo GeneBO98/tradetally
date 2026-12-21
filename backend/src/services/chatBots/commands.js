@@ -8,6 +8,7 @@
 const db = require('../../config/database');
 const TradeQueries = require('../tradeQueries');
 const Trade = require('../../models/Trade');
+const { profitFactorText } = require('../../utils/profitFactor');
 const { renderTradeCardPng } = require('../shareCardImageService');
 const { getUserTimezone, getDateInTimezone, getDayOfWeekInTimezone } = require('../../utils/timezone');
 const { resolveDisplayCurrency, getRatesToDisplay } = require('../../utils/displayCurrency');
@@ -136,7 +137,7 @@ function renderPnl({ ctx, range, summary, totalTrades }) {
     `P&L ${range.label}: ${formatMoney(summary.totalPnL, ctx)}`,
     `${totalTrades} trade${totalTrades === 1 ? '' : 's'} - ${Number(summary.winningTrades) || 0} won, ${Number(summary.losingTrades) || 0} lost - win rate ${(Number(summary.winRate) || 0).toFixed(1)}%`
   ];
-  if (Number(summary.profitFactor) > 0) lines.push(`Profit factor ${Number(summary.profitFactor).toFixed(2)}`);
+  if (Number(summary.profitFactor) > 0) lines.push(`Profit factor ${profitFactorText(summary.profitFactor)}`);
   if (totalTrades > 1) {
     lines.push(`Best ${formatMoney(summary.bestTrade, ctx)} - worst ${formatMoney(summary.worstTrade, ctx)}`);
   }

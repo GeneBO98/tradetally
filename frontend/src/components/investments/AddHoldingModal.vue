@@ -43,7 +43,7 @@
             Cost Per Share
           </label>
           <div class="relative">
-            <span class="absolute left-3 top-2 text-gray-500">$</span>
+            <span class="absolute left-3 top-2 text-gray-500">{{ currencySymbol }}</span>
             <input
               v-model.number="form.costPerShare"
               type="number"
@@ -51,7 +51,7 @@
               step="0.0001"
               min="0.0001"
               placeholder="e.g., 150.00"
-              class="input pl-7"
+              :class="['input', currencySymbol.length > 1 ? 'pl-12' : 'pl-7']"
             />
           </div>
         </div>
@@ -206,5 +206,5 @@ onMounted(() => {
   })
 })
 
-const { formatCurrency } = useCurrencyFormatter()
+const { formatCurrency, currencySymbol } = useCurrencyFormatter()
 </script>

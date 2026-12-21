@@ -1,5 +1,7 @@
 const db = require('../config/database');
 const marketData = require('../utils/finnhub');
+const { toEpochSeconds } = require('../utils/tradeFills');
+const { easternParts } = require('../utils/usMarketSchedule');
 
 /**
  * Trade Quality Grading Service
@@ -34,7 +36,11 @@ const marketData = require('../utils/finnhub');
 const DEFAULT_MIN_COVERAGE = 0.4;
 
 // Increment when stored quality_metrics must be recalculated after scoring changes.
-const QUALITY_CALCULATION_VERSION = 2;
+// Version 3: the gap uses the previous trading day across weekends and holidays.
+const QUALITY_CALCULATION_VERSION = 3;
+
+// Calendar days of daily bars fetched to find the previous trading day.
+const QUOTE_LOOKBACK_DAYS = 7;
 
 // Per-instrument grading profiles. Weights are decimals summing to 1.0.
 const QUALITY_PROFILES = {
@@ -585,9 +591,10 @@ class TradeQualityService {
         return null;
       }
 
-      // Get data for 2 days (current day and previous day) to calculate gap
+      // The gap needs the previous trading day, which is up to five calendar
+      // days back over a holiday weekend.
       const startDate = new Date(entryDate);
-      startDate.setDate(startDate.getDate() - 2); // Go back 2 days to ensure we get previous trading day
+      startDate.setDate(startDate.getDate() - QUOTE_LOOKBACK_DAYS);
       startDate.setHours(0, 0, 0, 0);
 
       const endDate = new Date(entryDate);
@@ -606,17 +613,16 @@ class TradeQualityService {
         console.log(`[QUALITY] Candle fetch failed for ${symbol}: ${candleError.message}`);
       }
 
-      if (Array.isArray(candles) && candles.length > 0) {
+      const entryIndex = this.entryDayBarIndex(candles, entryDate);
+      if (entryIndex >= 0) {
         if (entryPrice > 0) {
           const aligned = await require('../utils/stockPriceBasis').align({
             symbol, entry_time: entryTime, entry_price: entryPrice, quantity: 1
           }, candles);
           candles = aligned.bars;
         }
-        // Get the most recent day's data (last element)
-        const lastIndex = candles.length - 1;
-        const latest = candles[lastIndex];
-        const previousClose = lastIndex > 0 ? candles[lastIndex - 1].close : null;
+        const latest = candles[entryIndex];
+        const previousClose = entryIndex > 0 ? candles[entryIndex - 1].close : null;
 
         console.log(`[QUALITY] Historical data for ${symbol}: open=${latest.open}, close=${latest.close}, previousClose=${previousClose}`);
 
@@ -640,6 +646,25 @@ class TradeQualityService {
       console.error(`[QUALITY] Error fetching historical quote for ${symbol}:`, error.message);
       return null;
     }
+  }
+
+  /**
+   * Index of the daily bar for the entry's trading day, or -1 when the provider
+   * has not published it. An earlier bar must not stand in for it: its open and
+   * volume belong to another day. Daily bars are stamped with their date in
+   * UTC. An entry at exactly midnight UTC came from a date-only import, so its
+   * UTC date is the trading day. Bars without a time are assumed to end on the
+   * entry day.
+   */
+  entryDayBarIndex(candles, entryDate) {
+    if (!Array.isArray(candles) || candles.length === 0) return -1;
+    if (candles.some(bar => !toEpochSeconds(bar.time ?? bar.timestamp))) return candles.length - 1;
+    const isoDay = date => date.toISOString().slice(0, 10);
+    const { year, month, day } = easternParts(entryDate);
+    const entryDay = entryDate.getTime() % 86400000 === 0
+      ? isoDay(entryDate)
+      : isoDay(new Date(Date.UTC(year, month - 1, day)));
+    return candles.findIndex(bar => isoDay(new Date(toEpochSeconds(bar.time ?? bar.timestamp) * 1000)) === entryDay);
   }
 
   /**

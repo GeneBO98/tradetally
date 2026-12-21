@@ -1,8 +1,10 @@
 const { brokerParsers } = require('../brokerParsers');
-const { isExecutionDuplicate } = require('../dedup');
+const { isExecutionDuplicateMultiKey } = require('../dedup');
+const { findExistingPosition, positionLookupKeys } = require('../../positionKeys');
+const { readRecordCurrency } = require('../tradeCurrency');
 const { extractAccountFromRecord } = require('../detect');
 const { buildGenericValidationReason } = require('../diagnostics');
-const { normalizePositionQuantity, addQuantity, parseQuantity, parseDate, parseDateTime, getExecutionTimeBounds, parseSide, parseInstrumentData, parseNumeric } = require('../shared');
+const { createCostReader, markAsListedSecurity, normalizePositionQuantity, addQuantity, parseQuantity, parseDate, parseDateTime, getExecutionTimeBounds, parseSide, parseInstrumentData, parseNumeric } = require('../shared');
 
 
 const ISIN_PATTERN = /^[A-Z]{2}[A-Z0-9]{9}\d$/;
@@ -102,6 +104,9 @@ async function parseGenericTransactions(records, existingPositions = {}, customM
   const diagnostics = context.diagnostics;
   const securitySymbols = new Set();
 
+  const readCommission = createCostReader(records, customMapping?.commission_column);
+  const readFees = createCostReader(records, customMapping?.fees_column);
+
   // First, parse all records into transactions
   let rowIndex = 0;
   for (const record of records) {
@@ -137,8 +142,8 @@ async function parseGenericTransactions(records, existingPositions = {}, customM
             entryPrice: Math.abs(rawPrice), // Use absolute value for price
             quantity: Math.abs(rawQuantity), // Use absolute value for quantity
             side: side,
-            commission: mapping.commission_column ? parseNumeric(row[mapping.commission_column]) : 0,
-            fees: mapping.fees_column ? parseNumeric(row[mapping.fees_column]) : 0,
+            commission: readCommission(row),
+            fees: readFees(row),
             stopLoss: mapping.stop_loss_column ? parseNumeric(row[mapping.stop_loss_column]) : null,
             takeProfit: mapping.take_profit_column ? parseNumeric(row[mapping.take_profit_column]) : null,
             broker: 'custom'
@@ -249,7 +254,9 @@ async function parseGenericTransactions(records, existingPositions = {}, customM
         broker: context.brokerTag || trade.broker || 'generic',
         orderId: trade.orderId || null,
         originalRecord: record,
-        accountIdentifier
+        accountIdentifier,
+        // Only read when the import converts to USD.
+        currency: context.hasCurrencyColumn ? readRecordCurrency(record) : null
       });
     } catch (error) {
       console.error('Error parsing generic transaction:', error, record);
@@ -265,19 +272,21 @@ async function parseGenericTransactions(records, existingPositions = {}, customM
 
   console.log(`Parsed ${transactions.length} valid transactions from ${records.length} records`);
 
-  // Group transactions by symbol
+  // One position per account, currency and symbol
   const symbolGroups = {};
   for (const transaction of transactions) {
-    if (!symbolGroups[transaction.symbol]) {
-      symbolGroups[transaction.symbol] = [];
+    const groupKey = JSON.stringify([transaction.accountIdentifier, transaction.currency, transaction.symbol]);
+    if (!symbolGroups[groupKey]) {
+      symbolGroups[groupKey] = [];
     }
-    symbolGroups[transaction.symbol].push(transaction);
+    symbolGroups[groupKey].push(transaction);
   }
 
   console.log(`Processing ${Object.keys(symbolGroups).length} symbols`);
 
   // Process each symbol's transactions
-  for (const [symbol, symbolTransactions] of Object.entries(symbolGroups)) {
+  for (const symbolTransactions of Object.values(symbolGroups)) {
+    const { symbol, currency, accountIdentifier } = symbolTransactions[0];
     console.log(`\nProcessing ${symbol}: ${symbolTransactions.length} transactions`);
 
     // Apply contract values to gross P&L while prices stay quoted per unit.
@@ -294,7 +303,12 @@ async function parseGenericTransactions(records, existingPositions = {}, customM
       : null;
 
     // Initialize position tracking
-    const existingPosition = existingPositions[symbol];
+    const lookupKeys = positionLookupKeys(symbol, symbolInstrumentData);
+    let existingPosition = findExistingPosition(existingPositions, symbol, symbolInstrumentData);
+    if (accountIdentifier && existingPosition?.account_identifier &&
+        String(existingPosition.account_identifier) !== String(accountIdentifier)) {
+      existingPosition = null; // the same symbol held in another account
+    }
     const initialQuantity = normalizePositionQuantity(existingPosition?.quantity);
     let currentPosition = existingPosition?.side === 'short' ? -initialQuantity : initialQuantity;
 
@@ -303,6 +317,7 @@ async function parseGenericTransactions(records, existingPositions = {}, customM
       entryTime: existingPosition.entryTime,
       tradeDate: existingPosition.tradeDate,
       side: existingPosition.side,
+      ...(currency && { currency }),
       executions: Array.isArray(existingPosition.executions)
         ? existingPosition.executions
         : (existingPosition.executions ? JSON.parse(existingPosition.executions) : []),
@@ -343,7 +358,8 @@ async function parseGenericTransactions(records, existingPositions = {}, customM
           entryValue: 0,
           exitValue: 0,
           broker: transaction.broker,
-          accountIdentifier: transaction.accountIdentifier
+          accountIdentifier: transaction.accountIdentifier,
+          ...(currency && { currency })
         };
         console.log(`  → Started new ${currentTrade.side} trade`);
       }
@@ -361,7 +377,7 @@ async function parseGenericTransactions(records, existingPositions = {}, customM
         };
 
         // First, check if this execution exists in ANY existing trade (complete or open)
-        const existsGlobally = isExecutionDuplicate(newExecution, symbol, context);
+        const existsGlobally = isExecutionDuplicateMultiKey(newExecution, lookupKeys, context);
 
         // Then check for duplicate executions in current trade
         // For fresh imports, we trust each CSV row is a unique execution
@@ -542,10 +558,10 @@ async function parseGenericTransactions(records, existingPositions = {}, customM
 
   console.log(`\n[SUCCESS] Created ${completedTrades.length} trades from ${transactions.length} transactions`);
   // Tell later instrument normalization not to promote ISIN-identified
-  // securities to futures. Non-enumerable so it never reaches the database.
+  // securities to futures.
   for (const trade of completedTrades) {
     if (trade?.symbol && securitySymbols.has(String(trade.symbol).toUpperCase())) {
-      Object.defineProperty(trade, 'securityIdentifiedByIsin', { value: true, enumerable: false });
+      markAsListedSecurity(trade);
     }
   }
 

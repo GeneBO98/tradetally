@@ -278,6 +278,7 @@ import { useNotification } from "@/composables/useNotification";
 import api from "@/services/api";
 import { useCurrencyFormatter } from "@/composables/useCurrencyFormatter";
 import { formatPercent } from "@/utils/formatters";
+import { formatLocalDate } from "@/utils/date";
 
 const { formatCurrency, currencySymbol } = useCurrencyFormatter();
 
@@ -310,6 +311,10 @@ const dayHeaders = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 // Current date state
 let currentDate = new Date();
 
+
+// Snapshot dates are calendar days. Compare them as YYYY-MM-DD text: going
+// through a Date moves them by a day outside UTC.
+const snapshotDay = (snapshot) => String(snapshot.snapshot_date || "").slice(0, 10);
 
 function isToday(date) {
     const today = new Date();
@@ -354,50 +359,12 @@ function updateCalendarData() {
     const startDate = new Date(firstDay);
     startDate.setDate(startDate.getDate() - firstDay.getDay());
 
-    console.log("Calendar generation for:", {
-        year,
-        month,
-        firstDay,
-        lastDay,
-        startDate,
-    });
-
     const days = [];
     const currentDateIterator = new Date(startDate);
 
     for (let i = 0; i < 42; i++) {
-        const dateStr = currentDateIterator.toISOString().split("T")[0];
-        // Try multiple date format matches to handle potential timezone issues
-        const equity = equitySnapshots.value.find((s) => {
-            const dbDate = s.snapshot_date;
-            // Try exact match first
-            if (dbDate === dateStr) return true;
-            // Try matching just the date part if it's a full timestamp
-            if (dbDate && dbDate.split("T")[0] === dateStr) return true;
-            // Try parsing the database date and comparing
-            try {
-                const dbDateOnly = new Date(dbDate).toISOString().split("T")[0];
-                return dbDateOnly === dateStr;
-            } catch (e) {
-                return false;
-            }
-        });
-
-        if (equity) {
-            console.log("Found equity for", dateStr, ":", equity);
-        }
-
-        // Debug today's date specifically
-        if (dateStr === "2025-07-09") {
-            console.log("Processing today (2025-07-09):");
-            console.log("  dateStr:", dateStr);
-            console.log("  equitySnapshots:", equitySnapshots.value);
-            console.log("  search result:", equity);
-            console.log(
-                "  available dates:",
-                equitySnapshots.value.map((s) => s.snapshot_date),
-            );
-        }
+        const dateStr = formatLocalDate(currentDateIterator);
+        const equity = equitySnapshots.value.find((s) => snapshotDay(s) === dateStr);
 
         days.push({
             date: new Date(currentDateIterator),
@@ -419,15 +386,11 @@ function updateCalendarData() {
 }
 
 function updateMonthlyStats() {
-    const year = currentDate.getFullYear();
-    const month = currentDate.getMonth();
+    const monthPrefix = formatLocalDate(currentDate).slice(0, 7);
 
     const monthlyEquities = equitySnapshots.value
-        .filter((s) => {
-            const date = new Date(s.snapshot_date);
-            return date.getFullYear() === year && date.getMonth() === month;
-        })
-        .sort((a, b) => new Date(a.snapshot_date) - new Date(b.snapshot_date));
+        .filter((s) => snapshotDay(s).startsWith(monthPrefix))
+        .sort((a, b) => snapshotDay(a).localeCompare(snapshotDay(b)));
 
     monthStartEquity.value =
         monthlyEquities.length > 0 ? monthlyEquities[0].equity_amount : null;
@@ -576,15 +539,8 @@ async function loadEquitySnapshots() {
             calendarEndDate.getDate() + (6 - lastDay.getDay()),
         );
 
-        const startDate = calendarStartDate.toISOString().split("T")[0];
-        const endDate = calendarEndDate.toISOString().split("T")[0];
-
-        console.log("Current date object:", currentDate);
-        console.log("Year:", year, "Month:", month);
-        console.log("Calendar range:", startDate, "to", endDate);
-
-        console.log("Loading equity snapshots for:", { startDate, endDate });
-        console.log("Today is:", new Date().toISOString().split("T")[0]);
+        const startDate = formatLocalDate(calendarStartDate);
+        const endDate = formatLocalDate(calendarEndDate);
 
         const response = await api.get("/equity/snapshots", {
             params: {
@@ -594,19 +550,7 @@ async function loadEquitySnapshots() {
             },
         });
 
-        console.log("API response:", response.data);
-
         equitySnapshots.value = response.data.data || [];
-        console.log("Processed equity snapshots:", equitySnapshots.value);
-        console.log(
-            "Equity snapshots details:",
-            equitySnapshots.value.map((s) => ({
-                id: s.id,
-                equity_amount: s.equity_amount,
-                snapshot_date: s.snapshot_date,
-                notes: s.notes,
-            })),
-        );
         updateCalendarData();
     } catch (error) {
         console.error("Error loading equity snapshots:", error);

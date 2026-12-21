@@ -1,6 +1,7 @@
 /** Reconcile broker fills before the round-trip parser discards duplicates.
  * Parsing/preview remains read-only unless the caller explicitly supplies this hook.
  */
+const { rawFill } = require('../../utils/splitFills');
 const { normalizePositionQuantity, addQuantity } = require('../../utils/tradeQuantity');
 const db = require('../../config/database');
 const { computeTradePnl } = require('../pnlEngine');
@@ -107,7 +108,9 @@ function reconcileRecords(records, trades, context = {}, exclusions = []) {
       && sameContract(trade, fill) && executionsOf(trade.executions).some(execution => stableMatch(execution, fill) || executionIdentityMatches(execution, fill)));
     if (excluded_fill) { excluded++; continue; }
     if (!matches.length && !fill.correction) { remaining.push({ ...record, ibkr_report_type: fill.ibkr_report_type }); continue; }
-    const total_quantity = matches.reduce((sum, match) => addQuantity(sum, Math.abs(Number(match.execution.quantity))), 0);
+    // The broker reports a pre-split fill in the units of the day.
+    const reported = execution => rawFill(execution);
+    const total_quantity = matches.reduce((sum, match) => addQuantity(sum, Math.abs(Number(reported(match.execution).quantity))), 0);
     const ambiguous = fill.correction || (legacy && matches.length !== 1) || matches.some(({ trade }) => hasUnrepresentedClose(trade))
       || !Number.isFinite(fill.price) || !Number.isFinite(fill.quantity) || !(fill.quantity > 0)
       || normalizePositionQuantity(total_quantity) !== normalizePositionQuantity(fill.quantity)
@@ -121,15 +124,17 @@ function reconcileRecords(records, trades, context = {}, exclusions = []) {
     for (const { trade, execution } of matches) {
       if (execution.ibkr_report_type === 'activity' && fill.ibkr_report_type === 'trade_confirmation') continue;
       const before = JSON.stringify(execution);
-      const allocation = Math.abs(Number(execution.quantity)) / fill.quantity;
+      const allocation = Math.abs(Number(reported(execution).quantity)) / fill.quantity;
       const rate = Number(trade.exchange_rate) || 1;
       if (fill.ibkr_commission !== null && Number.isFinite(fill.ibkr_commission)) {
         execution.commission = fill.ibkr_commission * allocation * rate;
         execution.fees = 0;
         execution.ibkr_commission = fill.ibkr_commission * allocation;
       } else if (execution.ibkr_commission === undefined) execution.ibkr_commission = null;
-      if (Number(execution.price) !== fill.price * rate && fill.ibkr_report_type === 'activity') {
-        execution.price = fill.price * rate;
+      if (Number(reported(execution).price) !== fill.price * rate && fill.ibkr_report_type === 'activity') {
+        const { split } = execution;
+        execution.price = split ? split.events.reduce((price, event) => price / event.ratio, fill.price * rate) : fill.price * rate;
+        if (split) split.original.price = fill.price * rate;
         price_changed.add(trade);
       }
       if (!(fill.ibkr_report_type === 'activity' && fill.ibkr_commission === null && execution.ibkr_report_type === 'trade_confirmation')) {

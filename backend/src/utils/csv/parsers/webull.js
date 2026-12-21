@@ -1,4 +1,5 @@
-const { isExecutionDuplicate } = require('../dedup');
+const { isExecutionDuplicateMultiKey } = require('../dedup');
+const { findExistingPosition, positionLookupKeys } = require('../../positionKeys');
 const { extractAccountFromRecord } = require('../detect');
 const { normalizeExecutionCollections } = require('../grouping');
 const { normalizePositionQuantity, addQuantity, parseQuantity, parseDate, parseDateTime, getExecutionTimeBounds, cleanString, parseInstrumentData, parseNumeric } = require('../shared');
@@ -234,20 +235,10 @@ async function parseWebullTransactions(records, existingPositions = {}, context 
                             instrumentData.instrumentType === 'future' ? (instrumentData.pointValue || 1) : 1;
 
     // Track position and round-trip trades
-    // For options, try looking up by underlying symbol since that's what gets saved to database
-    let existingPosition = existingPositions[symbol];
-    if (!existingPosition && instrumentData.instrumentType === 'option' && instrumentData.underlyingSymbol) {
-      existingPosition = existingPositions[instrumentData.underlyingSymbol];
-      if (existingPosition) {
-        console.log(`  → Found existing position using underlying symbol: ${instrumentData.underlyingSymbol}`);
-      }
-    }
-
+    const lookupKeys = positionLookupKeys(symbol, instrumentData);
+    const existingPosition = findExistingPosition(existingPositions, symbol, instrumentData);
     if (!existingPosition) {
-      console.log(`  → No existing position found for symbol: ${symbol}`);
-      if (instrumentData.instrumentType === 'option' && instrumentData.underlyingSymbol) {
-        console.log(`  → Also checked underlying symbol: ${instrumentData.underlyingSymbol}`);
-      }
+      console.log(`  → No existing position found for: ${lookupKeys.join(', ')}`);
     }
 
     let currentPosition = normalizePositionQuantity(existingPosition ?
@@ -313,7 +304,7 @@ async function parseWebullTransactions(records, existingPositions = {}, context 
         };
 
         // First, check if this execution exists in ANY existing trade (complete or open)
-        const existsGlobally = isExecutionDuplicate(newExecution, symbol, context);
+        const existsGlobally = isExecutionDuplicateMultiKey(newExecution, lookupKeys, context);
 
         // Then check if it exists in the current trade being built
         // For fresh imports, we trust each CSV row is a unique execution

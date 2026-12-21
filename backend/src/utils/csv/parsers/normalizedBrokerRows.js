@@ -1,4 +1,5 @@
-const { parseQuantity, cleanString, parseNumeric } = require('../shared');
+const { parseQuantity, cleanString, parseNumeric, parseDate } = require('../shared');
+const { isNewestFirst } = require('../rowOrder');
 
 function buildOccOptionSymbol(underlying, expiry, optionType, strike) {
   const cleanUnderlying = cleanString(underlying).replace(/[^A-Z0-9.]/gi, '').toUpperCase();
@@ -220,6 +221,15 @@ function normalizeWealthsimpleRecord(record) {
   };
 }
 
+// These account histories carry dates without times.
+const DATE_ONLY_BROKERS = new Set(['etrade', 'fidelity']);
+
+function positionEffect(row, action) {
+  if (/opening|to open|short sale|sold short/.test(action)) return 'open';
+  if (/closing|to close|cover/.test(action)) return 'close';
+  return row.Side === 'Buy' ? 'open' : 'close';
+}
+
 function normalizeSupportedBrokerRows(records, broker) {
   const normalizers = {
     etrade: normalizeEtradeRecord,
@@ -231,11 +241,13 @@ function normalizeSupportedBrokerRows(records, broker) {
   if (!normalizer) return { records, ignored: [] };
 
   const normalized = [];
+  const actions = new Map();
   const ignored = [];
   records.forEach((record, index) => {
     const row = normalizer(record);
     if (row && row.Symbol && row.Quantity > 0) {
       normalized.push(row);
+      actions.set(row, cleanString(record.Action || record.action || record['Activity Type'] || record['Transaction Type']).toLowerCase());
     } else {
       const reason = broker === 'projectx_orders'
         ? getIgnoredProjectXOrderReason(record)
@@ -243,6 +255,14 @@ function normalizeSupportedBrokerRows(records, broker) {
       ignored.push({ row: index + 1, reason });
     }
   });
+
+  if (DATE_ONLY_BROKERS.has(broker) && isNewestFirst(normalized.map(row => ({
+    date: parseDate(row['Trade Date']),
+    key: `${row.Account || ''}|${row.Symbol}`,
+    effect: positionEffect(row, actions.get(row))
+  })))) {
+    normalized.reverse();
+  }
 
   return { records: normalized, ignored };
 }

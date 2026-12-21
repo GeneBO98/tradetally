@@ -1,4 +1,5 @@
 const { quantitiesMatch } = require('./tradeQuantity');
+const { optionContractKey } = require('./positionKeys');
 /**
  * Duplicate detection for CSV trade imports.
  *
@@ -9,7 +10,7 @@ const { quantitiesMatch } = require('./tradeQuantity');
  *
  * Candidate selection preserves the original matching order:
  * - A (new, existing) pair is only ever considered when
- *   (symbols match strictly AND instrument types match) OR conids match.
+ *   (symbols match strictly AND it is the same instrument) OR conids match.
  *   Time buckets narrow the search before these conditions are checked.
  * - Candidates are evaluated in the original row order of the existing-trades
  *   query result, preserving `.some()` first-match/last-mutation behavior.
@@ -27,15 +28,39 @@ function parseExecutions(raw) {
   return Array.isArray(raw) ? raw : [];
 }
 
-function execTimestampMs(exec) {
+function execTimestampMs(exec, mirrored = false) {
   const timestamp = exec?.datetime || exec?.entry_time || exec?.entryTime;
   if (!timestamp) return null;
   const time = new Date(timestamp).getTime();
-  return isNaN(time) ? null : time;
+  if (isNaN(time)) return null;
+  return mirrored && isMirroredExecution(exec) ? new Date(exec.exit_time ?? exec.exitTime).getTime() : time;
+}
+
+/**
+ * TradingView performance shorts used to be saved as longs that exit before
+ * they enter. Their earlier time is the real entry, which is what a new import
+ * of the same file reports.
+ */
+function isMirroredExecution(exec) {
+  if (!exec || exec.datetime) return false;
+  const entry = new Date(exec.entry_time ?? exec.entryTime ?? NaN).getTime();
+  const exit = new Date(exec.exit_time ?? exec.exitTime ?? NaN).getTime();
+  return exit < entry;
 }
 
 function newTradeInstrumentType(tradeData) {
   return tradeData.instrumentType || tradeData.instrument_type || 'stock';
+}
+
+/**
+ * Same type, or a type an older import got wrong: MetaTrader rows were all
+ * saved as stocks, and listed shares shaped like a contract (PAH3) as futures.
+ */
+function isSameInstrument(row, type) {
+  const stored_type = row.instrument_type || 'stock';
+  return stored_type === type
+    || row.broker === 'metatrader5'
+    || (stored_type === 'future' && type === 'stock' && /^[A-Z0-9]+[FGHJKMNQUVXZ]\d{1,2}$/.test(row.symbol));
 }
 
 function normalizeAccount(value) {
@@ -50,16 +75,17 @@ function normalizeAccount(value) {
  *
  * @param {Array} rows - rows from the existing-trades SELECT (must include
  *   id, symbol, entry_time, entry_price, exit_price, pnl, quantity, side,
- *   executions, instrument_type, conid)
+ *   executions, instrument_type, conid, broker and the option contract columns)
  * @returns {object} index for classifyImportTrade
  */
 function buildExistingTradeIndex(rows) {
   const by_second = new Map();
   rows.forEach((row, rowIndex) => {
     const executions = parseExecutions(row.executions);
+    const mirrored = row.broker === 'tradingview' && row.side === 'long' && executions.some(isMirroredExecution);
     const execTimes = [];
     for (const exec of executions) {
-      const time = execTimestampMs(exec);
+      const time = execTimestampMs(exec, mirrored);
       if (time !== null) execTimes.push(time);
     }
 
@@ -68,6 +94,8 @@ function buildExistingTradeIndex(rows) {
       row_index: rowIndex,
       executions,
       exec_times: execTimes,
+      mirrored,
+      contract: optionContractKey(row),
       account: normalizeAccount(row.account_identifier ?? row.accountIdentifier)
     };
 
@@ -96,12 +124,20 @@ function getCandidates(index, tradeData, ctx = buildNewTradeContext(tradeData)) 
     seconds.add(start);
     seconds.add(start + 1);
   }
+  const contract = optionContractKey(tradeData);
   const candidates = new Set();
   for (const second of seconds) {
     for (const entry of index.by_second.get(second) || []) {
       if (account !== null && account !== entry.account) continue;
       const { row } = entry;
-      if ((row.symbol === tradeData.symbol && (row.instrument_type || 'stock') === type) ||
+      // Two contracts on one ticker are different trades even at the same
+      // second. The same contract still matches when an older import saved it
+      // under the broker's full symbol and typed it as a stock.
+      if (contract && entry.contract) {
+        if (contract === entry.contract) candidates.add(entry);
+        continue;
+      }
+      if ((row.symbol === tradeData.symbol && isSameInstrument(row, type)) ||
           (tradeData.conid && tradeData.conid === row.conid)) candidates.add(entry);
     }
   }
@@ -222,6 +258,15 @@ function evaluateCandidate(tradeData, ctx, candidate, logger) {
 function classifyImportTrade(tradeData, index, logger) {
   const ctx = buildNewTradeContext(tradeData);
   const candidates = getCandidates(index, tradeData, ctx);
+
+  // Mirrored shorts were grouped with longs, so their fills can be spread over
+  // other trades than the new import builds. All of them being stored is enough.
+  if (ctx.timestamps.size > 0 && candidates.some(candidate => candidate.mirrored)) {
+    const stored = new Set(candidates.flatMap(candidate => candidate.exec_times));
+    if ([...ctx.timestamps].every(time => stored.has(time))) {
+      return { is_duplicate: true, update_target: null };
+    }
+  }
 
   let updateTarget = null;
   for (const candidate of candidates) {

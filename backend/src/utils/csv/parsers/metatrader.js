@@ -36,6 +36,27 @@ function parseMetaTraderDateTime(value) {
   return parseDateTime(s);
 }
 
+const ISO_CURRENCIES = new Set([
+  'USD', 'EUR', 'GBP', 'JPY', 'CHF', 'AUD', 'NZD', 'CAD', 'SEK', 'NOK', 'DKK', 'PLN', 'HUF', 'CZK',
+  'TRY', 'ZAR', 'MXN', 'SGD', 'HKD', 'CNH', 'CNY', 'ILS', 'RON', 'BRL', 'THB', 'RUB'
+]);
+
+/**
+ * MetaTrader counts lots. A forex lot is 100,000 units of the base currency, a
+ * gold lot 100 ounces and a silver lot 5,000; saving the bare lot count made
+ * position size, risk and percent return wrong by that factor. Contract sizes
+ * of indices, shares and crypto differ per broker and are not in the report, so
+ * those stay in lots.
+ */
+function metaTraderLotSize(symbol) {
+  if (symbol === 'XAUUSD' || symbol === 'GOLD') return { units: 100, instrument_type: 'cfd' };
+  if (symbol === 'XAGUSD' || symbol === 'SILVER') return { units: 5000, instrument_type: 'cfd' };
+  if (symbol.length === 6 && ISO_CURRENCIES.has(symbol.slice(0, 3)) && ISO_CURRENCIES.has(symbol.slice(3))) {
+    return { units: 100000, instrument_type: 'forex' };
+  }
+  return { units: 1, instrument_type: null };
+}
+
 // MetaTrader 5 history/position report parser.
 //
 // These exports are semicolon-delimited with a localized title row above the
@@ -110,15 +131,18 @@ async function parseMetaTrader5History(csvString, context = {}) {
       // Strip broker-specific symbol suffixes (XAUUSD.x, EURUSD.m, ...).
       const symbol = symbolRaw.replace(/\.[A-Za-z0-9]+$/, '').toUpperCase();
       const side = typeRaw === 'buy' ? 'long' : 'short';
-      const quantity = normalizePositionQuantity(Math.abs(parseEuropeanNumber(cells[volumeIdx])));
+      const lot = metaTraderLotSize(symbol);
+      const quantity = normalizePositionQuantity(Math.abs(parseEuropeanNumber(cells[volumeIdx])) * lot.units);
       const entryPrice = parseEuropeanNumber(cells[openPriceIdx]);
       const exitPrice = parseEuropeanNumber(cells[closePriceIdx]);
       const entryTime = parseMetaTraderDateTime(cells[openTimeIdx]);
       const exitTime = parseMetaTraderDateTime(cells[closeTimeIdx]);
       const tradeDate = entryTime ? entryTime.slice(0, 10) : null;
       const commission = Math.abs(parseEuropeanNumber(cells[commissionIdx]));
-      const swap = parseEuropeanNumber(cells[swapIdx]);
-      const pnl = parseEuropeanNumber(cells[profitIdx]);
+      // Swap is a cash amount: negative was paid, positive was received.
+      const fees = -parseEuropeanNumber(cells[swapIdx]) || 0;
+      const grossPnl = parseEuropeanNumber(cells[profitIdx]);
+      const pnl = grossPnl - commission - fees;
 
       if (!symbol || !tradeDate || !(quantity > 0) || !(entryPrice > 0)) {
         if (diagnostics) {
@@ -131,7 +155,9 @@ async function parseMetaTrader5History(csvString, context = {}) {
         continue;
       }
 
-      const instrumentData = parseInstrumentData(symbol);
+      const instrumentData = lot.instrument_type
+        ? { instrumentType: lot.instrument_type }
+        : parseInstrumentData(symbol);
       const trade = {
         symbol,
         tradeDate,
@@ -142,14 +168,34 @@ async function parseMetaTrader5History(csvString, context = {}) {
         quantity,
         side,
         commission,
-        fees: Math.abs(swap), // record swap/financing as a fee
+        fees,
         pnl,
         profitLoss: pnl,
+        // P&L is rebuilt from executions when the trade is saved. Without the
+        // contract size that needs the broker's own figure.
+        executions: [{
+          side,
+          quantity,
+          entryTime,
+          exitTime,
+          entryPrice,
+          exitPrice,
+          commission,
+          fees,
+          broker_pnl: {
+            source: 'metatrader5',
+            side,
+            entry_price: entryPrice,
+            exit_price: exitPrice,
+            quantity,
+            gross_pnl: grossPnl
+          }
+        }],
         broker: 'metatrader5',
         currency: context.currency || 'USD',
         notes: ''
       };
-      if (instrumentData.instrumentType === 'future' || instrumentData.instrumentType === 'option') {
+      if (instrumentData.instrumentType !== 'stock') {
         Object.assign(trade, instrumentData);
       }
 

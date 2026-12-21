@@ -310,8 +310,6 @@ class EnrichmentCacheService {
           strategy_confidence = CASE WHEN manual_override THEN strategy_confidence ELSE COALESCE(strategy_confidence, $3) END,
           classification_method = CASE WHEN manual_override THEN classification_method ELSE COALESCE(classification_method, $4) END,
           classification_metadata = CASE WHEN manual_override THEN classification_metadata ELSE COALESCE(classification_metadata, $5) END,
-          mae = COALESCE(mae, $6),
-          mfe = COALESCE(mfe, $7),
           enrichment_status = CASE 
             WHEN enrichment_status = 'pending' THEN 'completed'
             ELSE enrichment_status 
@@ -338,9 +336,7 @@ class EnrichmentCacheService {
         cachedData.strategy,
         cachedData.strategy_confidence,
         cachedData.classification_method,
-        JSON.stringify(metadata),
-        cachedData.typical_mae_percent,
-        cachedData.typical_mfe_percent
+        JSON.stringify(metadata)
       ];
 
       const result = await db.query(updateQuery, values);

@@ -2,6 +2,7 @@ const { GoogleGenerativeAI } = require('@google/generative-ai');
 const { sanitizeErrorForLogging } = require('./logSanitizer');
 const { resolveGeminiModel } = require('./geminiModels');
 const { getEnvKey } = require('./envKeys');
+const { profitFactorText } = require('./profitFactor');
 
 class GeminiRecommendations {
   constructor() {
@@ -117,7 +118,7 @@ TRADING PERFORMANCE METRICS:
 - Win Rate: ${parseFloat(metrics.win_rate) || 0}%
 - Total Trades: ${parseInt(metrics.total_trades) || 0}
 - Average Trade P&L: $${(parseFloat(metrics.avg_pnl) || 0).toFixed(2)}
-- Profit Factor: ${(parseFloat(metrics.profit_factor) || 0).toFixed(2)}
+- Profit Factor: ${profitFactorText(metrics.profit_factor)}
 - Best Trade: $${(parseFloat(metrics.best_trade) || 0).toFixed(2)}
 - Worst Trade: $${(parseFloat(metrics.worst_trade) || 0).toFixed(2)}
 

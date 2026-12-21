@@ -78,7 +78,7 @@ describe('TaxReportView', () => {
     const totals = wrapper.get('[data-testid="tax-totals"]').text()
     expect(totals).toContain('Short-term')
     expect(totals).toContain('-$600.00')
-    expect(totals).toContain('Futures (section 1256)')
+    expect(totals).toContain('Futures and index options (section 1256)')
     expect(wrapper.get('[data-testid="tax-1256"]').text()).toContain('60% (+$600.00)')
 
     const rows = wrapper.get('[data-testid="tax-rows"]').findAll('tbody tr')
