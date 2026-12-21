@@ -8,6 +8,7 @@ const { realTradeSql } = require('../utils/sampleDataSql');
 const { computeTradePnl } = require('./pnlEngine');
 const { getUserTimezone } = require('../utils/timezone');
 const { toEpochSeconds } = require('../utils/tradeFills');
+const Trade = require('../models/Trade');
 
 const times = leg => [toEpochSeconds(leg.entryTime ?? leg.entry_time), toEpochSeconds(leg.exitTime ?? leg.exit_time)];
 const reversed = leg => {
@@ -40,7 +41,12 @@ function separateSides(trade, timezone) {
     });
     // Fill times are UTC but carry no offset, which PostgreSQL would read as local.
     const utc = value => new Date(toEpochSeconds(value) * 1000).toISOString();
-    return { side, ...aggregate, entry_time: utc(aggregate.entry_time), exit_time: aggregate.exit_time && utc(aggregate.exit_time),
+    // A stop belongs to one side only; on the other side it cannot define risk.
+    const r_value = trade.stop_loss == null || aggregate.exit_price == null ? null
+      : Trade.calculateRValue(aggregate.entry_price, Number(trade.stop_loss), aggregate.exit_price, side, {
+        quantity: aggregate.quantity, commission: aggregate.commission, fees: aggregate.fees, instrumentType: trade.instrument_type,
+        contractSize: trade.contract_size, pointValue: trade.point_value, symbol: trade.symbol, underlyingAsset: trade.underlying_asset });
+    return { side, ...aggregate, r_value, entry_time: utc(aggregate.entry_time), exit_time: aggregate.exit_time && utc(aggregate.exit_time),
       trade_date: String(aggregate.entry_time).slice(0, 10), executions: annotatedExecutions };
   });
   const total = key => parts.reduce((sum, part) => sum + Number(part[key]), 0);
@@ -53,8 +59,8 @@ function separateSides(trade, timezone) {
 }
 
 const FIELDS = ['side', 'quantity', 'entry_price', 'exit_price', 'entry_time', 'exit_time', 'trade_date',
-  'commission', 'fees', 'pnl', 'pnl_percent', 'executions'];
-const DERIVED = { mae: null, mfe: null, post_exit_mae: null, post_exit_mfe: null, r_value: null, management_r: null,
+  'commission', 'fees', 'pnl', 'pnl_percent', 'r_value', 'executions'];
+const DERIVED = { mae: null, mfe: null, post_exit_mae: null, post_exit_mfe: null, management_r: null,
   quality_grade: null, quality_score: null, quality_metrics: null };
 
 async function repair(user_id) {
@@ -104,7 +110,6 @@ async function repair(user_id) {
     await db.query(`INSERT INTO job_queue (type, data, priority, user_id, status, created_at)
       SELECT kind, data, 4, $1::uuid, 'pending', NOW() FROM (VALUES
         ('mae_recalc', jsonb_build_object('userId', $1::uuid, 'tradeIds', $2::jsonb, 'includePostExit', true)),
-        ('r_value_backfill', jsonb_build_object('userId', $1::uuid)),
         ('quality_backfill', jsonb_build_object('userId', $1::uuid))) AS jobs(kind, data)
       WHERE kind = 'mae_recalc' OR NOT EXISTS (SELECT 1 FROM job_queue q
         WHERE q.type = kind AND q.user_id = $1::uuid AND q.status = 'pending')`, [user_id, JSON.stringify(ids)]);

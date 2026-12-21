@@ -126,7 +126,7 @@ test('954 restores contracts that were stored as shares', async () => {
   const fills = quantity => [{ action: 'buy', price: 2, quantity, datetime: '2026-03-02T15:00:00', commission: 0, fees: 1.32, realized_pnl: null, exit_date: null },
     { action: 'sell', price: 3.5, quantity, datetime: '2026-03-02T16:00:00', commission: 0, fees: 1.32, realized_pnl: 0.36, exit_date: '2026-03-02' }];
   const schwab = { symbol: 'AAPL 03/20/2026 200.00 C', broker: 'schwab', quantity: 2, entry_price: 2, exit_price: 3.5, fees: 2.64, pnl: 0.36, pnl_percent: 9 };
-  const closed = await insert({ ...schwab, executions: fills(2) });
+  const closed = await insert({ ...schwab, stop_loss: 1, r_value: 0.18, executions: fills(2) });
   const open = await insert({ ...schwab, symbol: 'MRVL 03/20/2026 90.00 P', side: 'short', exit_price: null, exit_time: null, pnl: null, pnl_percent: null, executions: fills(2).slice(0, 1) });
   const futures = await insert({ ...schwab, broker: 'generic', symbol: 'MNQ 260612P29640', quantity: 1, entry_price: 197, exit_price: 205, fees: 2.54, pnl: 5.46 });
   const unbalanced = await insert({ ...schwab, pnl: 297.36 });
@@ -142,6 +142,8 @@ test('954 restores contracts that were stored as shares', async () => {
   expect(fixed).toMatchObject({ instrument_type: 'option', symbol: 'AAPL', underlying_symbol: 'AAPL', option_type: 'call', contract_size: 100 });
   expect(Number(fixed.strike_price)).toBe(200);
   expect(fixed.pnl).toBeCloseTo(297.36);
+  // $1 of risk on 2 contracts is $200.
+  expect(fixed.r_value).toBeCloseTo(1.49, 2);
   expect(fixed.pnl_percent).toBeCloseTo(74.34);
   expect(fixed.executions[1].realized_pnl).toBeUndefined();
   expect(await read(open)).toMatchObject({ instrument_type: 'option', option_type: 'put', pnl: null });
@@ -171,7 +173,7 @@ const reversedShort = () => ({ ...future, broker: 'tradingview', quantity: 2, en
   executions: [leg('13:25:53', '10:37:54', 25410, 25397.25, 2)] });
 
 test('955 turns reversed TradingView longs into shorts without changing P&L', async () => {
-  const short = await insert(reversedShort());
+  const short = await insert({ ...reversedShort(), stop_loss: 25422.75, r_value: -1 });
   const both = await insert({ ...reversedShort(), quantity: 3, entry_price: 25100, exit_price: 25110, pnl: 60, notes: 'keep me',
     entry_time: '2026-03-30T09:00:00Z', exit_time: '2026-03-30T12:00:00Z',
     executions: [leg('09:00:00', '09:30:00', 25000, 25040), leg('12:00:00', '11:00:00', 25150, 25145, 2)] });
@@ -187,7 +189,8 @@ test('955 turns reversed TradingView longs into shorts without changing P&L', as
   expect(await service.repair(user.id)).toEqual({ flipped: 0, separated: 0, skipped: 1 });
 
   const flipped = await read(short);
-  expect(flipped).toMatchObject({ side: 'short', pnl: -51, mae: null, mfe: null });
+  // 25.5 points of risk, 12.75 points lost.
+  expect(flipped).toMatchObject({ side: 'short', pnl: -51, r_value: -0.5, mae: null, mfe: null });
   expect([Number(flipped.entry_price), Number(flipped.exit_price)]).toEqual([25397.25, 25410]);
   expect(flipped.entry_time.toISOString()).toBe('2026-03-30T10:37:54.000Z');
   expect(flipped.exit_time.toISOString()).toBe('2026-03-30T13:25:53.000Z');
