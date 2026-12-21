@@ -1493,6 +1493,7 @@
 </template>
 
 <script setup>
+import { previewPnl } from '@/utils/pnlPreview'
 import BaseDatePicker from '@/components/common/BaseDatePicker.vue'
 import { getExcursionScale, normalizeExcursionDollars, getExcursionFormSource } from '@/utils/excursionUnits'
 import { pnlClass } from '@/utils/metricTone'
@@ -1766,86 +1767,11 @@ const computedPnlPreview = computed(() => {
   const contractSize = instrumentType === 'option' ? (parseFloat(form.value.contractSize) || 100) : 1
   const multiplier = instrumentType === 'future' ? pointValue : (instrumentType === 'option' ? contractSize : 1)
 
-  let totalPnl = 0
-  let hasValidData = false
-
-  // Check if we have individual fills (action-based executions)
-  const hasIndividualFills = form.value.executions &&
-    form.value.executions.length > 0 &&
-    form.value.executions.some(exec => exec.action !== undefined)
-
-  if (hasIndividualFills) {
-    // Calculate from individual fills
-    const executions = form.value.executions.filter(e => e.action && e.price && e.quantity)
-    if (executions.length >= 2) {
-      // Separate buys and sells
-      let totalBuyQty = 0, totalBuyValue = 0
-      let totalSellQty = 0, totalSellValue = 0
-
-      executions.forEach(exec => {
-        const qty = parseFloat(exec.quantity) || 0
-        const price = parseFloat(exec.price) || 0
-        if (exec.action === 'buy') {
-          totalBuyQty += qty
-          totalBuyValue += qty * price
-        } else if (exec.action === 'sell') {
-          totalSellQty += qty
-          totalSellValue += qty * price
-        }
-      })
-
-      // Calculate P&L based on trade side
-      const matchedQty = Math.min(totalBuyQty, totalSellQty)
-      if (matchedQty > 0) {
-        const avgBuyPrice = totalBuyValue / totalBuyQty
-        const avgSellPrice = totalSellValue / totalSellQty
-        // For short: profit when sell high, buy low (sell - buy)
-        // For long: profit when buy low, sell high (sell - buy)
-        totalPnl = (avgSellPrice - avgBuyPrice) * matchedQty * multiplier
-        hasValidData = true
-      }
-    }
-  } else if (hasGroupedExecutions.value) {
-    // Calculate from grouped executions (entryPrice/exitPrice format)
-    form.value.executions.forEach(exec => {
-      const entryPrice = parseFloat(exec.entryPrice)
-      const exitPrice = parseFloat(exec.exitPrice)
-      const quantity = parseFloat(exec.quantity) || 0
-      const execSide = exec.side || side
-
-      if (!isNaN(entryPrice) && !isNaN(exitPrice) && quantity > 0) {
-        if (execSide === 'long') {
-          totalPnl += (exitPrice - entryPrice) * quantity * multiplier
-        } else if (execSide === 'short') {
-          totalPnl += (entryPrice - exitPrice) * quantity * multiplier
-        }
-        hasValidData = true
-      }
-    })
-  } else {
-    // Simple trade (single entry/exit at form level)
-    const entryPrice = parseFloat(form.value.entryPrice)
-    const exitPrice = parseFloat(form.value.exitPrice)
-    const quantity = parseFloat(form.value.quantity) || 0
-
-    if (!isNaN(entryPrice) && !isNaN(exitPrice) && quantity > 0 && side) {
-      if (side === 'long') {
-        totalPnl = (exitPrice - entryPrice) * quantity * multiplier
-      } else if (side === 'short') {
-        totalPnl = (entryPrice - exitPrice) * quantity * multiplier
-      }
-      hasValidData = true
-    }
-  }
-
-  // Subtract commission and fees
-  const commission = (parseFloat(form.value.entryCommission) || 0) + (parseFloat(form.value.exitCommission) || 0)
-  const fees = parseFloat(form.value.fees) || 0
-  totalPnl -= (commission + fees)
+  const value = previewPnl({ ...form.value, side, multiplier })
 
   return {
-    value: totalPnl,
-    hasValidData,
+    value,
+    hasValidData: value !== null,
     multiplier,
     instrumentType
   }
@@ -3048,7 +2974,7 @@ watch(() => form.value.entryTime, async (newTime) => {
         ...form.value,
         entryTime: toUTC(newTime),
         entryPrice: parseFloat(form.value.entryPrice),
-        quantity: parseInt(form.value.quantity)
+        quantity: parseFloat(form.value.quantity)
       }
       await analyzeForRevengeTrading(tradeData)
     }

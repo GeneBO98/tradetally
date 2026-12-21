@@ -122,7 +122,7 @@
                 <div>
                   <span class="text-gray-500 dark:text-gray-400">Qty:</span>
                   <span class="ml-1 font-medium text-gray-900 dark:text-white">
-                    {{ formatNumber(trade.quantity, 0) }}
+                    {{ formatQuantity(trade.quantity) }}
                   </span>
                 </div>
               </div>
@@ -169,7 +169,7 @@ import { formatTradeDate } from '@/utils/date'
 import { DocumentTextIcon } from '@heroicons/vue/24/outline'
 import api from '@/services/api'
 import { useCurrencyFormatter } from '@/composables/useCurrencyFormatter'
-import { formatDecimal } from '@/utils/formatters'
+import { formatDecimal, formatQuantity } from '@/utils/formatters'
 
 const { formatCurrency } = useCurrencyFormatter()
 
@@ -180,13 +180,6 @@ const tradesLoading = ref(false)
 const error = ref(null)
 const profile = ref(null)
 const trades = ref([])
-
-function formatNumber(num, decimals = 2) {
-  return new Intl.NumberFormat('en-US', {
-    minimumFractionDigits: decimals,
-    maximumFractionDigits: decimals
-  }).format(num || 0)
-}
 
 function formatDate(date) {
   return formatTradeDate(date, 'MMM dd, yyyy')

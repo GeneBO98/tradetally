@@ -61,7 +61,7 @@
             <input
               v-model="stopLoss"
               type="number"
-              step="0.01"
+              step="any"
               required
               :placeholder="stopLossPlaceholder"
               class="input pl-7"
@@ -105,7 +105,7 @@
             <input
               v-model="takeProfit"
               type="number"
-              step="0.01"
+              step="any"
               :placeholder="takeProfitPlaceholder"
               class="input pl-7"
             />
@@ -181,6 +181,7 @@ import { formatDecimal } from '@/utils/formatters'
 import { ref, computed, watch } from 'vue'
 import api from '@/services/api'
 import { useCurrencyFormatter } from '@/composables/useCurrencyFormatter'
+import { toTradePriceInput } from '@/composables/useTradePriceFormatter'
 import TakeProfitTargetsForm from './TakeProfitTargetsForm.vue'
 
 const { formatCurrency, currencySymbol } = useCurrencyFormatter()
@@ -212,16 +213,16 @@ const entryPrice = computed(() => parseFloat(props.trade.entry_price))
 
 const stopLossPlaceholder = computed(() => {
   if (props.trade.side === 'long') {
-    return `e.g., ${(entryPrice.value * 0.98).toFixed(2)} (2% below entry)`
+    return `e.g., ${toTradePriceInput(props.trade, entryPrice.value * 0.98)} (2% below entry)`
   }
-  return `e.g., ${(entryPrice.value * 1.02).toFixed(2)} (2% above entry)`
+  return `e.g., ${toTradePriceInput(props.trade, entryPrice.value * 1.02)} (2% above entry)`
 })
 
 const takeProfitPlaceholder = computed(() => {
   if (props.trade.side === 'long') {
-    return `e.g., ${(entryPrice.value * 1.06).toFixed(2)} (6% above entry)`
+    return `e.g., ${toTradePriceInput(props.trade, entryPrice.value * 1.06)} (6% above entry)`
   }
-  return `e.g., ${(entryPrice.value * 0.94).toFixed(2)} (6% below entry)`
+  return `e.g., ${toTradePriceInput(props.trade, entryPrice.value * 0.94)} (6% below entry)`
 })
 
 const stopLossError = computed(() => {
@@ -255,9 +256,9 @@ const isValid = computed(() => {
 function setStopLossPercent(pct) {
   const risk = entryPrice.value * (pct / 100)
   if (props.trade.side === 'long') {
-    stopLoss.value = (entryPrice.value - risk).toFixed(2)
+    stopLoss.value = toTradePriceInput(props.trade, entryPrice.value - risk)
   } else {
-    stopLoss.value = (entryPrice.value + risk).toFixed(2)
+    stopLoss.value = toTradePriceInput(props.trade, entryPrice.value + risk)
   }
 }
 

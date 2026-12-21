@@ -84,7 +84,7 @@
               <dd class="text-xs text-gray-500 dark:text-gray-400">{{ formatPercent(tradesStore.winRateExcludingBreakeven) }} excl. BE</dd>
             </div>
             <div v-if="isUnrealizedColumnVisible">
-              <dt class="text-xs text-gray-500 dark:text-gray-400">Unrealized</dt>
+              <dt class="text-xs text-gray-500 dark:text-gray-400">{{ unrealizedLabel }}</dt>
               <dd class="stat-value stat-value-sm" :class="pnlClass(totalUnrealizedPnl)">
                 {{ formatSignedCurrency(totalUnrealizedPnl) }}
               </dd>
@@ -116,7 +116,7 @@
                 </div>
               </div>
               <div v-if="isUnrealizedColumnVisible" class="text-center">
-                <div class="text-xs text-gray-500 dark:text-gray-400 mb-0.5">Unrealized</div>
+                <div class="text-xs text-gray-500 dark:text-gray-400 mb-0.5">{{ unrealizedLabel }}</div>
                 <div class="stat-value" :class="[
                   pnlClass(totalUnrealizedPnl)
                 ]">
@@ -1298,6 +1298,12 @@ const tableColumns = ref([])
 const isUnrealizedColumnVisible = computed(() => {
   return tableColumns.value.some(c => c.key === 'unrealizedPnl' && c.visible)
 })
+
+// Quotes are only fetched for the trades on screen, so unlike the figures next
+// to it this one covers the current page.
+const unrealizedLabel = computed(() => (
+  tradesStore.pagination.totalPages > 1 ? 'Unrealized (this page)' : 'Unrealized'
+))
 
 const totalUnrealizedPnl = computed(() => {
   return tradesStore.trades.reduce((sum, trade) => {
