@@ -1,3 +1,4 @@
+const basis = require('./stockPriceBasis');
 const finnhub = require('./finnhub');
 const { resolveFuturesRoot, extractUnderlyingFromFuturesSymbol } = require('./futuresUtils');
 const databento = require('./databento');
@@ -102,6 +103,7 @@ class MAEEstimator {
   }
 
   static calculateExcursionsFromCandles(trade, candles) {
+    if (candles?.splitPosition) return basis.excursions(candles.splitPosition, candles.daily);
     const { entry_price, side } = trade;
     const { quantity, multiplier } = this.resolveQuantity(trade);
     const normalizedCandles = this.normalizeCandles(candles);
@@ -297,12 +299,22 @@ class MAEEstimator {
       spanHoldingPeriod: true
     });
 
-    return this.stockCandlesInWindow(trade, candles, startMs, endMs, effectiveResolution, 'Yahoo Finance');
+    return this.alignedWindow(trade, candles, startMs, endMs, effectiveResolution, 'Yahoo Finance');
+  }
+
+  static async alignedWindow(trade, data, startMs, endMs, resolution, provider) {
+    const bars = Array.isArray(data) ? data : data.c.map((close, i) => ({
+      time: data.t?.[i], open: data.o?.[i], high: data.h[i], low: data.l[i], close
+    }));
+    const position = await basis.align(trade, bars);
+    const result = this.stockCandlesInWindow(position.trade, position.bars, startMs, endMs,
+      resolution, provider, position);
+    return result;
   }
 
   // Providers can return entire sessions and split-adjusted prices. Validate
   // against the actual fills before multiplying price differences by shares.
-  static stockCandlesInWindow(trade, data, startMs, endMs, effectiveResolution, provider) {
+  static stockCandlesInWindow(trade, data, startMs, endMs, effectiveResolution, provider, position = null) {
     const candles = Array.isArray(data) ? data : data.c.map((close, i) => ({
       time: data.t?.[i], open: data.o?.[i], high: data.h[i], low: data.l[i], close
     }));
@@ -343,13 +355,21 @@ class MAEEstimator {
     if (!heldCandles.length) {
       throw new Error(`No ${provider} candles within the trade window for ${trade.symbol}`);
     }
-    this.validateStockPriceSanity(trade, heldCandles);
+    const fills = position?.fills;
+    const anchors = fills?.length ? { ...trade, entry_price: fills[0].price,
+      exit_price: trade.exit_price && fills.at(-1).price } : trade;
+    this.validateStockPriceSanity(anchors, heldCandles);
     const last = filteredCandles.at(-1);
     if (effectiveResolution === 'D' && last === candles.at(-1) && last.close > 0 &&
         (last.open === last.high || last.open === last.low) && Math.abs(last.open / last.close - 1) > 0.5) {
       throw new Error(`Suspect final daily opening price for ${trade.symbol}`);
     }
-    return this.normalizeCandles(filteredCandles);
+    const result = this.normalizeCandles(filteredCandles);
+    if (position?.crossing) {
+      result.splitPosition = { ...position, bars: filteredCandles };
+      result.daily = effectiveResolution === 'D';
+    }
+    return result;
   }
 
   static async getCandlesForExcursion(trade, startTime, endTime) {
@@ -389,9 +409,12 @@ class MAEEstimator {
       // stockCandlesInWindow still uses the original unpadded end.
       const dailyStock = instrumentType === 'stock' && resolution === 'D';
       const requestEnd = dailyStock ? Math.min(to + 7 * 86400, Math.floor(Date.now() / 1000)) : to;
-      const candles = await finnhub.getStockCandles(trade.symbol, resolution, from, requestEnd);
+      // Daily timestamps are midnight UTC. A mid-session start can otherwise
+      // drop the entry date, including the last pre-split session.
+      const requestStart = dailyStock ? Math.floor(from / 86400) * 86400 : from;
+      const candles = await finnhub.getStockCandles(trade.symbol, resolution, requestStart, requestEnd);
       if (instrumentType === 'stock' && (Array.isArray(candles) || candles?.c?.length)) {
-        return this.stockCandlesInWindow(trade, candles, from * 1000, to * 1000, resolution, finnhub.displayName || 'primary');
+        return await this.alignedWindow(trade, candles, from * 1000, to * 1000, resolution, finnhub.displayName || 'primary');
       }
       const normalized = this.normalizeCandles(candles);
       if (normalized && normalized.c && normalized.c.length > 0) {

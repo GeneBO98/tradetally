@@ -851,7 +851,7 @@ class JobQueue {
     const result = await db.query(
       `SELECT id, symbol, entry_time, exit_time, entry_price, exit_price, side,
               pnl, commission, fees, quantity, instrument_type, point_value,
-              underlying_asset, contract_size, mae, mfe,
+              underlying_asset, contract_size, executions, split_adjusted, mae, mfe,
               post_exit_mae, post_exit_mfe, post_exit_window_override_minutes
        FROM trades
        WHERE ${pageCondition}

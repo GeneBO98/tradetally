@@ -87,7 +87,7 @@ async function main() {
 
   const result = await db.query(`
     SELECT id, user_id, symbol, side, entry_time, exit_time, entry_price, exit_price, pnl,
-           commission, fees, quantity, instrument_type, point_value, underlying_asset,
+           commission, fees, quantity, executions, split_adjusted, instrument_type, point_value, underlying_asset,
            contract_size, post_exit_window_override_minutes
     FROM trades
     WHERE exit_time IS NOT NULL

@@ -2490,8 +2490,8 @@ class Trade {
     if (!long && side !== 'short' && side !== 'sell') return null;
     try {
       const price = long
-        ? await this.getLowOfDayAtEntry(symbol, entry_time, userId)
-        : await this.getHighOfDayAtEntry(symbol, entry_time, userId);
+        ? await this.getLowOfDayAtEntry(symbol, entry_time, userId, trade)
+        : await this.getHighOfDayAtEntry(symbol, entry_time, userId, trade);
       if (Number.isFinite(Number(price)) && Number(price) > 0) {
         const stop = this.isValidStopForEntry(price, entry, side)
           ? Number(price) : Math.round((entry + (long ? -0.01 : 0.01)) * 10000) / 10000;
@@ -4530,17 +4530,17 @@ class Trade {
     }
   }
 
-  static getLowOfDayAtEntry(symbol, entryTime, userId = null) {
-    return this.dayExtremeBeforeEntry(symbol, entryTime, userId, 'low');
+  static getLowOfDayAtEntry(symbol, entryTime, userId = null, trade = null) {
+    return this.dayExtremeBeforeEntry(symbol, entryTime, userId, 'low', trade);
   }
 
-  static getHighOfDayAtEntry(symbol, entryTime, userId = null) {
-    return this.dayExtremeBeforeEntry(symbol, entryTime, userId, 'high');
+  static getHighOfDayAtEntry(symbol, entryTime, userId = null, trade = null) {
+    return this.dayExtremeBeforeEntry(symbol, entryTime, userId, 'high', trade);
   }
 
   // Anchor the session at 04:00 Eastern, including after-hours entries
   // which already fall on the next UTC date. Exclude unfinished candles.
-  static async dayExtremeBeforeEntry(symbol, entryTime, userId, field) {
+  static async dayExtremeBeforeEntry(symbol, entryTime, userId, field, trade) {
     const { getDateInTimezone, localToUTC } = require('../utils/timezone');
     const feed = require('../utils/finnhub');
     const fallback = require('../utils/priceFallbackManager');
@@ -4559,8 +4559,11 @@ class Trade {
           (sym, interval, from, to) => feed.getStockCandles(sym, interval, from, to, userId),
           feed.providerName || 'finnhub'
         );
+        const bars = trade ? (await require('../utils/stockPriceBasis').align({
+          ...trade, executions: null, exit_time: null, exit_price: null
+        }, data)).bars : data;
         let extreme = null;
-        for (const candle of data || []) {
+        for (const candle of bars || []) {
           const time = Number(candle.time);
           const price = Number(candle[field]);
           if (!(time >= start && time + Number(resolution) * 60 <= entry)) continue;

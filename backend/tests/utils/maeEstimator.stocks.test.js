@@ -220,7 +220,7 @@ describe('primary stock excursion price scale', () => {
     ]);
     await expect(MAEEstimator.calculateFromCandleData(trade)).resolves.toEqual({ mae: 100, mfe: 125 });
     expect(finnhub.getStockCandles).toHaveBeenCalledWith('TEST', 'D',
-      Date.parse(trade.entry_time) / 1000, Date.parse(trade.exit_time) / 1000 + 7 * 86400);
+      Date.parse('2021-12-23') / 1000, Date.parse(trade.exit_time) / 1000 + 7 * 86400);
   });
 
   test('rejects a contaminated final opening even if the exit close matches', async () => {

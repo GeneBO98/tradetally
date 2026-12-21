@@ -261,6 +261,8 @@ async function autoCalculatePostExitMAEMFE(userId, trade) {
       point_value: trade.point_value ?? trade.pointValue,
       underlying_asset: trade.underlying_asset || trade.underlyingAsset,
       contract_size: trade.contract_size ?? trade.contractSize,
+      executions: trade.executions,
+      split_adjusted: trade.split_adjusted,
       post_exit_window_override_minutes: trade.post_exit_window_override_minutes || trade.postExitWindowOverrideMinutes
     };
 
@@ -4410,6 +4412,7 @@ const tradeController = {
         entryTime: trade.entry_time,
         exitTime: trade.exit_time,
         tradeDate: trade.trade_date,
+        split_adjusted: trade.split_adjusted,
         entryDateField: trade.entry_date,
         exitDateField: trade.exit_date,
         createdAt: trade.created_at,

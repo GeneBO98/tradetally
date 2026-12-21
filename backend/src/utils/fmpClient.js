@@ -636,8 +636,8 @@ class FmpClient {
     const splits = (Array.isArray(data) ? data : []).map(row => ({
       symbol: row.symbol || symbolUpper,
       date: row.date,
-      fromFactor: asNumber(row.numerator ?? row.fromFactor),
-      toFactor: asNumber(row.denominator ?? row.toFactor),
+      fromFactor: asNumber(row.denominator ?? row.fromFactor),
+      toFactor: asNumber(row.numerator ?? row.toFactor),
       ratio: row.ratio || null
     }));
     await cache.set('stock_splits', cacheKey, splits, 24 * 60 * 60 * 1000);

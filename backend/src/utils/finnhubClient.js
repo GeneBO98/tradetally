@@ -1550,6 +1550,7 @@ Please provide just the ticker symbol (like "AAPL" for Apple). If you don't know
         console.warn(`[FINNHUB-SCHEDULER] Stock split check deferred for ${symbol}: ${error.message}`);
         throw error;
       }
+      if (options.strict) throw error;
       console.error(`Error fetching stock splits for ${symbol}:`, error.message);
       return [];
     }
