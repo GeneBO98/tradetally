@@ -32,7 +32,7 @@ function reconcile(trade, bars, events) {
   const actions = events.filter(e => e.date > (dates[0] < start ? dates[0] : start));
   if (!actions.length) return unchanged;
   const cumulative = date => actions.reduce((r, e) => e.date <= date ? r * e.ratio : r, 1);
-  const basis = cumulative(trade.split_adjusted ? end : start);
+  let basis = cumulative(trade.split_adjusted ? end : start);
   const factor = date => cumulative(date) / basis;
   const crossing = actions.some(e => e.date > start && e.date <= end);
   const actual = normalizeFills(trade, false);
@@ -52,14 +52,22 @@ function reconcile(trade, bars, events) {
       const multiplier = factor(day(f.time));
       return { ...f, price: f.price * multiplier, quantity: f.quantity / multiplier };
     });
-    let balance = 0;
-    for (const f of fills) {
-      balance += signed(f);
-      if (balance < -1e-7) throw Error('Inconsistent split execution order');
+    // Some brokers restate both legs in post-split units. Only accept
+    // that interpretation if quantities net to zero without adjustment,
+    // and every fill can be verified on that same basis below.
+    function balanced(list) {
+      let balance = 0;
+      for (const f of list) {
+        balance += signed(f);
+        if (balance < -1e-7) return false;
+      }
+      return !exit || Math.abs(balance) < 1e-7;
     }
-    // Brokers can report pre-adjusted quantities, fractional cash-outs or
-    // incomplete fills. Never invent a closing leg to make those balance.
-    if (exit && Math.abs(balance) > 1e-7) throw Error('Unbalanced split executions');
+    if (!balanced(fills)) {
+      if (!exit || !balanced(raw)) throw Error('Unbalanced split executions');
+      basis = cumulative(end);
+      fills = raw;
+    }
     const entries = fills.filter(f => f.action === opening);
     const exits = fills.filter(f => f.action !== opening);
     const total = list => list.reduce((n, f) => n + f.quantity, 0);
@@ -77,6 +85,8 @@ function reconcile(trade, bars, events) {
   });
   // Daily APIs sometimes omit the entry day when queried mid-session.
   if (!anchors.length) throw Error('No fills inside split price history');
+  const restated = crossing && hasExecutions && fills === raw;
+  if (restated && anchors.length !== raw.length) throw Error('Unbalanced split executions');
   // Calculate the factor once per actual trading date.
   const factors = new Map([...new Set([...dates, ...actions.map(e => e.date)])].map(d => [d, factor(d)]));
   const boundaries = dates.flatMap((d, i) => i && actions.some(e =>
@@ -99,6 +109,7 @@ function reconcile(trade, bars, events) {
     }
     if (!best || score < best.score) best = { multipliers, score, errors };
   }
+  if (restated && best.errors.some(e => e > Math.log(1.05))) throw Error('Unbalanced split executions');
   if (!Number.isFinite(best.score) || best.errors.some(e => e > Math.log(1.25))) {
     throw Error('Split history does not match execution prices');
   }

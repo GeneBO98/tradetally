@@ -119,3 +119,14 @@ test('known split after exit applies to post-exit candles only on a raw feed', (
   bars.push({time:time('2021-01-06'), open:56,high:60,low:54,close:58});
   expect(reconcile(trade,bars,[events[0]]).bars.map(b => b.close)).toEqual([100,110,116]);
 });
+
+test('broker-restated fills must balance and match both ends without another adjustment', () => {
+  const restated = { ...spanning, entry_price: 50, executions: [
+    {datetime:trade.entry_time,price:50,quantity:20,action:'buy'},
+    {datetime:trade.exit_time,price:55,quantity:20,action:'sell'}
+  ] };
+  const result = reconcile(restated,candles(100,55),inside);
+  expect(result.bars.map(b => b.open)).toEqual([50,55]);
+  expect(result.fills.map(f => f.quantity)).toEqual([20,20]);
+  expect(excursions(result,true).mfe).toBeCloseTo(210);
+});
