@@ -69,7 +69,8 @@
     { "symbol": "ESZ26", "point_value": null, "expected": 50 },
     { "symbol": "MES", "point_value": null, "expected": 5 },
     { "symbol": "UNKNOWN", "point_value": 12.5, "expected": 12.5 },
-    { "symbol": "UNKNOWN", "point_value": null, "expected": null }
+    { "symbol": "UNKNOWN", "point_value": null, "expected": null },
+    { "symbol": "HGZ26", "point_value": null, "expected": 25000 }
   ],
   "fractional_targets": {
     "entry_price": 100, "exit_price": 108, "stop_loss": 95, "quantity": 2,
@@ -936,6 +937,51 @@
           6.5
         ]
       }
+    },
+    {
+      "id": "metatrader_reported_pnl_with_received_swap",
+      "input": {
+        "side": "long",
+        "instrumentType": "forex",
+        "executions": [
+          {
+            "entry_price": 1.005,
+            "exit_price": 1.0117,
+            "quantity": 1000,
+            "side": "long",
+            "entry_time": "2026-10-01T12:00:00Z",
+            "exit_time": "2026-10-02T12:00:00Z",
+            "commission": 1.2,
+            "fees": -2,
+            "broker_pnl": {
+              "source": "metatrader5",
+              "entry_price": 1.005,
+              "exit_price": 1.0117,
+              "quantity": 1000,
+              "side": "long",
+              "gross_pnl": 100
+            }
+          }
+        ],
+        "timezone": "UTC"
+      },
+      "expected": {
+        "aggregate": {
+          "entry_price": 1.005,
+          "exit_price": 1.0117,
+          "quantity": 1000,
+          "commission": 1.2,
+          "fees": -2,
+          "pnl": 100.8,
+          "is_fully_closed": true
+        },
+        "realized_pnl": [
+          100.8
+        ],
+        "gross_realized_pnl": [
+          100
+        ]
+      }
     }
   ],
   "chart_pnl_measurement_cases": [
@@ -1023,7 +1069,37 @@
         "id": "existing_both_preserves_imported_costs",
         "trade": { "symbol": "ESZ6", "quantity": 2, "exitPrice": 4510, "pnl": 100, "commission": 6, "fees": 1 },
         "expected": { "commission": 6, "fees": 1, "pnl": 100 }
+      },
+    {
+      "id": "partial_close_charges_exited_contracts",
+      "trade": {
+        "symbol": "ESZ6",
+        "side": "long",
+        "quantity": 5,
+        "pnl": null,
+        "commission": 0,
+        "fees": 0,
+        "executions": [
+          {
+            "action": "buy",
+            "quantity": 5,
+            "price": 4500,
+            "datetime": "2026-01-05T15:00:00Z"
+          },
+          {
+            "action": "sell",
+            "quantity": 2,
+            "price": 4501,
+            "datetime": "2026-01-05T15:05:00Z"
+          }
+        ]
+      },
+      "expected": {
+        "commission": 9.75,
+        "fees": 1.4,
+        "pnl": null
       }
+    }
     ]
   },
   "analytics_summary": {
@@ -1221,6 +1297,21 @@
         "pnl": -2.5,
         "execution_count": 2,
         "account_identifier": "RTSL00000000000"
+      }
+    },
+    {
+      "id": "schwab_option_newest_first_round_trip",
+      "csv": "Date,Action,Symbol,Description,Quantity,Price,Fees & Comm,Amount\n02/03/2026,Sell to Close,AAPL 03/20/2026 200.00 C,CALL APPLE INC,2,$3.50,$1.32,$698.68\n02/02/2026,Buy to Open,AAPL 03/20/2026 200.00 C,CALL APPLE INC,2,$2.00,$1.32,-$401.32",
+      "expected": {
+        "detected_broker": "schwab",
+        "symbol": "AAPL",
+        "broker": "schwab",
+        "side": "long",
+        "quantity": 2,
+        "entry_price": 2,
+        "exit_price": 3.5,
+        "trade_date": "2026-02-02",
+        "instrument_type": "option"
       }
     }
   ],

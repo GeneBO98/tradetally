@@ -121,6 +121,48 @@ test('953 requeues impossible stock values and calculated futures values by trad
   expect(job.data.tradeIds.sort()).toEqual([impossible, loss, calculated].sort());
 });
 
+test('954 restores contracts that were stored as shares', async () => {
+  const fills = quantity => [{ action: 'buy', price: 2, quantity, datetime: '2026-03-02T15:00:00', commission: 0, fees: 1.32, realized_pnl: null, exit_date: null },
+    { action: 'sell', price: 3.5, quantity, datetime: '2026-03-02T16:00:00', commission: 0, fees: 1.32, realized_pnl: 0.36, exit_date: '2026-03-02' }];
+  const schwab = { symbol: 'AAPL 03/20/2026 200.00 C', broker: 'schwab', quantity: 2, entry_price: 2, exit_price: 3.5, fees: 2.64, pnl: 0.36, pnl_percent: 9 };
+  const closed = await insert({ ...schwab, executions: fills(2) });
+  const open = await insert({ ...schwab, symbol: 'MRVL 03/20/2026 90.00 P', side: 'short', exit_price: null, exit_time: null, pnl: null, pnl_percent: null, executions: fills(2).slice(0, 1) });
+  const futures = await insert({ ...schwab, broker: 'generic', symbol: 'MNQ 260612P29640', quantity: 1, entry_price: 197, exit_price: 205, fees: 2.54, pnl: 5.46 });
+  const unbalanced = await insert({ ...schwab, pnl: 297.36 });
+  const company = await insert({ ...schwab, symbol: 'GLOBAL X S&P 500 COVERED CALL' });
+  await db.query(sql(954));
+  await db.query(sql(954));
+  expect((await jobs()).map(job => job.type)).toEqual(['option_reclassification']);
+
+  const service = require('../../src/services/optionReclassification');
+  expect(await service.reclassify(user.id)).toEqual({ updated: 3, skipped: 1 });
+  expect(await service.reclassify(user.id)).toEqual({ updated: 0, skipped: 1 });
+  const fixed = await read(closed);
+  expect(fixed).toMatchObject({ instrument_type: 'option', symbol: 'AAPL', underlying_symbol: 'AAPL', option_type: 'call', contract_size: 100 });
+  expect(Number(fixed.strike_price)).toBe(200);
+  expect(fixed.pnl).toBeCloseTo(297.36);
+  expect(fixed.pnl_percent).toBeCloseTo(74.34);
+  expect(fixed.executions[1].realized_pnl).toBeUndefined();
+  expect(await read(open)).toMatchObject({ instrument_type: 'option', option_type: 'put', pnl: null });
+  expect(await read(futures)).toMatchObject({ contract_size: 2 });
+  expect((await read(futures)).pnl).toBeCloseTo(13.46);
+  expect((await read(unbalanced)).instrument_type).toBe('stock');
+  expect((await read(company)).instrument_type).toBe('stock');
+});
+
+test('954 keeps P&L when the file already counted contracts as shares', async () => {
+  const row = { broker: 'schwab', quantity: 100, entry_price: 7.2, exit_price: 9.88, fees: 1.32, pnl: 266.68, pnl_percent: 37.04 };
+  const ids = [];
+  for (const strike of [70, 75, 80]) ids.push(await insert({ ...row, symbol: `IREN 12/19/2025 ${strike}.00 C`,
+    executions: [{ action: 'buy', price: 7.2, quantity: 100, fees: 0.66 }, { action: 'sell', price: 9.88, quantity: 100, fees: 0.66 }] }));
+  await require('../../src/services/optionReclassification').reclassify(user.id);
+  for (const id of ids) {
+    const trade = await read(id);
+    expect(trade.pnl).toBeCloseTo(266.68);
+    expect([Number(trade.quantity), trade.executions[0].quantity, trade.contract_size]).toEqual([1, 1, 100]);
+  }
+});
+
 const leg = (entryTime, exitTime, entryPrice, exitPrice, quantity = 1) => ({ side: 'long', entryTime: `2026-03-30T${entryTime}`, exitTime: `2026-03-30T${exitTime}`,
   entryPrice, exitPrice, quantity, commission: 0, fees: 0, realized_pnl: (exitPrice - entryPrice) * quantity * 2, exit_date: '2026-03-30' });
 const reversedShort = () => ({ ...future, broker: 'tradingview', quantity: 2, entry_price: 25410, exit_price: 25397.25, pnl: -51, pnl_percent: -0.05,

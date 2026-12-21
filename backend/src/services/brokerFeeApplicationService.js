@@ -1,3 +1,7 @@
+const { deriveAction, hasGroupedShape, isOpeningFill } = require('./pnlEngine');
+const { extractUnderlyingFromFuturesSymbol, resolveFuturesRoot } = require('../utils/futuresUtils');
+const { normalizePositionQuantity, addQuantity } = require('../utils/tradeQuantity');
+
 function normalizeBrokerName(name) {
   const normalized = (name || '').toLowerCase().trim();
   const brokerAliases = {
@@ -84,19 +88,82 @@ function getBrokerLookupNames(broker, trades = []) {
   return { brokersToLookup, expandedBrokersToLookup };
 }
 
+// Contract roots a fee row may be saved under, e.g. "ENQZ6" -> ENQ, NQ.
+function futuresRootsOf(symbol) {
+  return [extractUnderlyingFromFuturesSymbol(symbol), resolveFuturesRoot(symbol)].filter(Boolean);
+}
+
+/**
+ * Contracts bought and sold, counted from the fills. A position that is only
+ * partly closed has paid for its exits too, and its quantity alone says nothing
+ * about them. Returns null when the trade carries no readable fills.
+ */
+function countContracts(trade) {
+  const raw = trade.executions || trade.executionData;
+  const executions = Array.isArray(raw) ? raw.filter(Boolean) : [];
+  if (executions.length === 0) return null;
+  const side = String(trade.side || 'long').toLowerCase();
+  const grouped = hasGroupedShape(executions);
+  let entered = 0;
+  let exited = 0;
+  for (const execution of executions) {
+    const quantity = Math.abs(normalizePositionQuantity(execution.quantity));
+    if (!(quantity > 0)) return null;
+    if (grouped) {
+      entered = addQuantity(entered, quantity);
+      if ((execution.exitPrice ?? execution.exit_price) != null) exited = addQuantity(exited, quantity);
+    } else if (isOpeningFill(deriveAction(execution, side), side)) {
+      entered = addQuantity(entered, quantity);
+    } else {
+      exited = addQuantity(exited, quantity);
+    }
+  }
+  return entered > 0 ? { entered, exited } : null;
+}
+
+const executionCost = execution => Math.abs(Number(execution.commission) || 0) + Math.abs(Number(execution.fees) || 0);
+
+/**
+ * Fills added to a stored position arrive without costs while the stored fills
+ * kept theirs. Charge only the new ones.
+ */
+function chargeNewFills(trade, { commissionPerContract, commissionPerSide, feesPerContract }) {
+  const side = String(trade.side || 'long').toLowerCase();
+  const opens = execution => isOpeningFill(deriveAction(execution, side), side);
+  const charged_sides = new Set(trade.executions.filter(executionCost).map(opens));
+  let commission = 0;
+  let fees = 0;
+  trade.executions = trade.executions.map(execution => {
+    if (executionCost(execution)) return execution;
+    const quantity = Math.abs(normalizePositionQuantity(execution.quantity));
+    const first_on_side = !charged_sides.has(opens(execution));
+    charged_sides.add(opens(execution));
+    const charged = {
+      ...execution,
+      commission: commissionPerContract * quantity + (first_on_side ? commissionPerSide : 0),
+      fees: feesPerContract * quantity
+    };
+    commission += charged.commission;
+    fees += charged.fees;
+    return charged;
+  });
+  trade.executionData = trade.executions;
+  trade.commission = (Number(trade.commission) || 0) + commission;
+  trade.fees = (Number(trade.fees) || 0) + fees;
+  if (trade.pnl != null) trade.pnl -= commission + fees;
+  return trade;
+}
+
 function resolveFeeSettings(symbol, brokerSettings, logger = null) {
   const feeSettingsMap = brokerSettings.instruments;
   const defaultFeeSettings = brokerSettings.default;
   let feeSettings = feeSettingsMap.get(symbol);
 
   if (!feeSettings) {
-    const futuresMatch = symbol.match(/^([A-Z][A-Z0-9]{1,3})([FGHJKMNQUVXZ])(\d{1,2})$/);
-    if (futuresMatch) {
-      const baseSymbol = futuresMatch[1];
+    const baseSymbol = futuresRootsOf(symbol).find(root => feeSettingsMap.has(root));
+    if (baseSymbol) {
       feeSettings = feeSettingsMap.get(baseSymbol);
-      if (feeSettings) {
-        logger?.logImport?.(`[BROKER FEES] Matched ${symbol} to base symbol ${baseSymbol}`);
-      }
+      logger?.logImport?.(`[BROKER FEES] Matched ${symbol} to base symbol ${baseSymbol}`);
     }
   }
 
@@ -115,9 +182,9 @@ function getMatchType(symbol, feeSettingsMap) {
     return 'exact-symbol';
   }
 
-  const futuresMatch = symbol.match(/^([A-Z][A-Z0-9]{1,3})([FGHJKMNQUVXZ])(\d{1,2})$/);
-  if (futuresMatch && feeSettingsMap.has(futuresMatch[1])) {
-    return `base-symbol (${futuresMatch[1]})`;
+  const baseSymbol = futuresRootsOf(symbol).find(root => feeSettingsMap.has(root));
+  if (baseSymbol) {
+    return `base-symbol (${baseSymbol})`;
   }
 
   return 'broker-default';
@@ -174,7 +241,10 @@ function applyBrokerFeeSettingsToTrades({
     const hasCommission = hasNonZeroCost(trade.commission);
     const hasFees = hasNonZeroCost(trade.fees);
 
-    if (hasCommission && hasFees) {
+    const isContinuation = Boolean(trade.isExistingPosition || trade.existingTradeId) &&
+      Array.isArray(trade.executions) && !hasGroupedShape(trade.executions) &&
+      trade.executions.some(executionCost) && !trade.executions.every(executionCost);
+    if (!isContinuation && hasCommission && hasFees) {
       return trade;
     }
 
@@ -212,12 +282,14 @@ function applyBrokerFeeSettingsToTrades({
     }
 
     const { commissionPerContract, commissionPerSide, feesPerContract } = feeSettings;
-    const isRoundTrip = !!(trade.exitPrice ?? trade.exit_price);
-    const sides = isRoundTrip ? 2 : 1;
-    const totalCommission = (commissionPerContract * quantity * sides) + (commissionPerSide * sides);
-    const totalFees = feesPerContract * quantity * sides;
-    const entryCommission = (commissionPerContract * quantity) + commissionPerSide;
-    const exitCommission = isRoundTrip ? (commissionPerContract * quantity) + commissionPerSide : 0;
+    if (isContinuation) return chargeNewFills(trade, feeSettings);
+
+    const isRoundTrip = (trade.exitPrice ?? trade.exit_price) != null;
+    const { entered, exited } = countContracts(trade) || { entered: quantity, exited: isRoundTrip ? quantity : 0 };
+    const entryCommission = (commissionPerContract * entered) + commissionPerSide;
+    const exitCommission = exited > 0 ? (commissionPerContract * exited) + commissionPerSide : 0;
+    const totalCommission = entryCommission + exitCommission;
+    const totalFees = feesPerContract * (entered + exited);
     const appliedCommission = hasCommission ? 0 : totalCommission;
     const appliedFees = hasFees ? 0 : totalFees;
 

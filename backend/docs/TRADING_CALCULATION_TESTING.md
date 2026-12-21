@@ -73,3 +73,17 @@ Instrument-specific whole-contract validation still applies.
 
 Run the `import_quantities` cases from the shared fixture through new fill-based
 importers. Check the final quantity, close state, and P&L for each round trip.
+
+## Import interpretation
+
+`tests/utils/csvParser.importMath.test.js` checks imports against the P&L that
+`Trade.create` stores, because the parser's own `pnl` is not saved. When a
+parser changes, cover these cases:
+
+- An option never matches a stored share position of the same ticker. Look up
+  stored positions through `src/utils/positionKeys.js`.
+- The broker's asset class decides between a share and a future. Without one, a
+  symbol is only a future when `isPlausibleFuturesSymbol` accepts it.
+- Importing the same file again writes nothing, including when the rows were
+  saved by an earlier version under another symbol, side or instrument type.
+- A trade is converted to USD once. Converted fills carry `converted_to_usd`.

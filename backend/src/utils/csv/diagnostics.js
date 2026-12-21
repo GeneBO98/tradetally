@@ -222,6 +222,19 @@ function wrapResultWithDiagnostics(trades, diagnostics, unresolvedCusips = [], u
     });
     return false;
   });
+  // trades.contract_size holds whole numbers. Micro Dow options are worth $0.50 a
+  // point, and rounding that would change the P&L.
+  trades = trades.filter(trade => {
+    if ((trade.instrumentType || trade.instrument_type) !== 'option') return true;
+    const contract_size = Number(trade.contractSize ?? trade.contract_size ?? 100);
+    if (Number.isInteger(contract_size)) return true;
+    diagnostics.invalidRows++;
+    diagnostics.skippedReasons.push({
+      symbol: trade.symbol,
+      reason: `${trade.symbol} is worth $${contract_size} per point. Options with a fractional multiplier cannot be imported yet.`
+    });
+    return false;
+  });
   trades = repairTradeReversals(trades, diagnostics);
 
   // Update diagnostics with final counts

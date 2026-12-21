@@ -1,6 +1,6 @@
 const FOREX_CURRENCIES = new Set([
   'AUD', 'BRL', 'CAD', 'CHF', 'CNH', 'CNY', 'CZK', 'DKK', 'EUR', 'GBP',
-  'HKD', 'HUF', 'ILS', 'INR', 'JPY', 'MXN', 'NOK', 'NZD', 'PLN', 'RUB',
+  'HKD', 'HUF', 'IDR', 'ILS', 'INR', 'JPY', 'KRW', 'MXN', 'MYR', 'NOK', 'NZD', 'PHP', 'PLN', 'RUB',
   'SEK', 'SGD', 'THB', 'TRY', 'USD', 'XAG', 'XAU', 'ZAR'
 ]);
 

@@ -1,11 +1,29 @@
 const { normalizePositionQuantity, addQuantity, quantitiesMatch } = require('../tradeQuantity');
 const { rawFill } = require('../splitFills');
+const { localToUTC } = require('../timezone');
 
 
 // CUSIP resolution is now handled by the cusipQueue module
 
 function hasValue(value) {
   return value !== null && value !== undefined && value !== '';
+}
+
+/**
+ * Parsers check for duplicates before wall-clock times become UTC, but stored
+ * fills are already UTC. Read a zoneless time in the import's own timezone.
+ */
+function importTimeMs(datetime, context) {
+  const timezone = context?.file_timezone || context?.userTimezone;
+  const value = timezone && typeof datetime === 'string' ? localToUTC(datetime, timezone) : datetime;
+  return new Date(value).getTime();
+}
+
+// A stored fill that was converted to USD has another price than the same row in
+// the file. Time, direction and size have to identify it.
+function fillPricesMatch(stored, execution) {
+  if (Boolean(stored.converted_to_usd) !== Boolean(execution.converted_to_usd)) return true;
+  return Math.abs((stored.price || 0) - (execution.price || 0)) < 0.01;
 }
 
 /**
@@ -113,7 +131,7 @@ function storedFillDirection(fill) {
  */
 function isReversalSplitDuplicate(execution, keys, context) {
   if (!execution || !execution.datetime || !context || !context.existingExecutions) return false;
-  const newTime = new Date(execution.datetime).getTime();
+  const newTime = importTimeMs(execution.datetime, context);
   if (isNaN(newTime)) return false;
   const newAction = execution.action ? String(execution.action).toLowerCase() : null;
 
@@ -127,7 +145,7 @@ function isReversalSplitDuplicate(execution, keys, context) {
       const existingTime = new Date(existing.datetime).getTime();
       return !isNaN(existingTime)
         && Math.abs(existingTime - newTime) <= 1000
-        && Math.abs((existing.price || 0) - (execution.price || 0)) < 0.01;
+        && fillPricesMatch(existing, execution);
     });
     if (legs.length < 2) return false;
 
@@ -155,6 +173,7 @@ function isExecutionDuplicate(execution, symbol, context) {
   }
 
   const symbolExecutions = context.existingExecutions[symbol];
+  const newTime = importTimeMs(execution.datetime, context);
 
   return symbolExecutions.some(existingExec => {
     // Skip if existingExec is invalid
@@ -175,14 +194,13 @@ function isExecutionDuplicate(execution, symbol, context) {
         return false;
       }
 
-      const newTime = new Date(execution.datetime).getTime();
       return storedExecutionFills(existingExec).some(existingFill => {
         const existingTime = new Date(existingFill.datetime).getTime();
         return !isNaN(existingTime) &&
                !isNaN(newTime) &&
                Math.abs(existingTime - newTime) <= 1000 &&
                quantitiesMatch(existingFill.quantity, execution.quantity) &&
-               Math.abs((existingFill.price || 0) - (execution.price || 0)) < 0.01;
+               fillPricesMatch(existingFill, execution);
       });
     }
 
@@ -204,7 +222,6 @@ function isExecutionDuplicate(execution, symbol, context) {
 
     // No shared identifier: compare against every fill the stored record
     // holds (entry and/or exit) by timestamp + quantity + price.
-    const newTime = new Date(execution.datetime).getTime();
     return storedExecutionFills(existingExec).some(existingFill => {
       if (executionIdentityMatches(execution, existingFill)) {
         return true;
@@ -220,7 +237,7 @@ function isExecutionDuplicate(execution, symbol, context) {
       // Allow up to 1 second difference in timestamps (some brokers round differently)
       return Math.abs(existingTime - newTime) <= 1000 &&
              quantitiesMatch(existingFill.quantity, execution.quantity) &&
-             Math.abs((existingFill.price || 0) - (execution.price || 0)) < 0.01;
+             fillPricesMatch(existingFill, execution);
     });
   });
 }
@@ -238,7 +255,32 @@ function isExecutionDuplicateMultiKey(execution, keys, context) {
   return keys.some(key => isExecutionDuplicate(execution, key, context));
 }
 
+/**
+ * Date-only exports get made-up seconds that only keep rows in order, so one
+ * fill can sit on a different second in the next file. Match those by day,
+ * direction, size and price instead: the nth copy in a file is already saved
+ * when at least n copies are stored.
+ */
+function createDateOnlyFillMatcher(keys, context) {
+  const records = new Set(keys.flatMap(key => context?.existingExecutions?.[key] || []));
+  const unclaimed = [...records].flatMap(storedExecutionFills);
+  return execution => {
+    const minute = Math.floor(importTimeMs(execution.datetime, context) / 60000);
+    const index = unclaimed.findIndex(stored => {
+      const action = storedFillDirection(stored);
+      return Math.floor(new Date(stored.datetime).getTime() / 60000) === minute
+        && (!action || !execution.action || action === execution.action)
+        && quantitiesMatch(stored.quantity, execution.quantity)
+        && fillPricesMatch(stored, execution);
+    });
+    if (index === -1) return false;
+    unclaimed.splice(index, 1);
+    return true;
+  };
+}
+
 module.exports = {
+  createDateOnlyFillMatcher,
   isExecutionDuplicate,
   isExecutionDuplicateMultiKey,
   executionIdentityMatches,
@@ -285,7 +327,7 @@ function executionIdentityMatches(left, right) {
   const sameQuantity = Number.isFinite(leftQuantity) && Number.isFinite(rightQuantity)
     ? quantitiesMatch(leftQuantity, rightQuantity)
     : true;
-  const pricesMatch = Number.isFinite(leftPrice) && Number.isFinite(rightPrice)
+  const pricesMatch = Boolean(left.converted_to_usd) === Boolean(right.converted_to_usd) && Number.isFinite(leftPrice) && Number.isFinite(rightPrice)
     ? Math.abs(leftPrice - rightPrice) < 0.01
     : true;
   const actionsMatch = !left.action || !right.action || left.action === right.action;

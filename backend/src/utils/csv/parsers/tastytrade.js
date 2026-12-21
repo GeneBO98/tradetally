@@ -1,4 +1,5 @@
-const { isExecutionDuplicate, isReversalSplitDuplicate, openQuantityFromStoredExecutions } = require('../dedup');
+const { isExecutionDuplicateMultiKey, isReversalSplitDuplicate, openQuantityFromStoredExecutions } = require('../dedup');
+const { findExistingPosition, positionLookupKeys } = require('../../positionKeys');
 const { extractAccountFromRecord } = require('../detect');
 const { normalizePositionQuantity, addQuantity, parseQuantity, cleanString, parseDateTime, parseNumeric, parseInteger, parseInstrumentData } = require('../shared');
 
@@ -281,7 +282,8 @@ async function parseTastytradeTransactions(records, existingPositions = {}, cont
     let currentTrade = null;
 
     // Check for existing position
-    const existingPosition = existingPositions[firstTx.symbol] || existingPositions[symbolKey];
+    const lookupKeys = [...new Set([symbolKey, ...positionLookupKeys(firstTx.symbol, instrumentData)])];
+    const existingPosition = findExistingPosition(existingPositions, firstTx.symbol, instrumentData);
     if (existingPosition) {
       // trades.quantity is the total entered; start from what is still open.
       const openQuantity = openQuantityFromStoredExecutions(existingPosition.executions, existingPosition.side) ?? normalizePositionQuantity(existingPosition.quantity);
@@ -317,8 +319,8 @@ async function parseTastytradeTransactions(records, existingPositions = {}, cont
       };
       // A reversal fill is stored as a closing leg plus an opening leg, so it
       // also counts as a duplicate when those stored legs add up to it.
-      const isDuplicate = isExecutionDuplicate(executionToCheck, symbolKey, context)
-        || isReversalSplitDuplicate(executionToCheck, [symbolKey], context);
+      const isDuplicate = isExecutionDuplicateMultiKey(executionToCheck, lookupKeys, context)
+        || isReversalSplitDuplicate(executionToCheck, lookupKeys, context);
       console.log(`  [DUPLICATE CHECK] ${transaction.action.toUpperCase()} ${transaction.quantity} @ $${transaction.price.toFixed(2)} at ${transaction.datetime} → ${isDuplicate ? 'DUPLICATE' : 'NEW'}`);
       if (isDuplicate) {
         console.log(`  [SKIP] Duplicate execution: ${transaction.action.toUpperCase()} ${transaction.quantity} @ $${transaction.price.toFixed(2)}`);

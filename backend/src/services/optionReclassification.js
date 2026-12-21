@@ -27,7 +27,8 @@ function restate(trade, contract, inShares) {
   const multiplier = Number(contract.contractSize);
   const quantity = Number(trade.quantity) / (inShares ? multiplier : 1);
   const entry_price = Number(trade.entry_price);
-  if (!(multiplier > 0) || !(quantity > 0) || !(entry_price >= 0)) return null;
+  // contract_size is a whole number, so options on half-dollar futures cannot be stored.
+  if (!(Number.isInteger(multiplier) && multiplier > 0) || !(quantity > 0) || !(entry_price >= 0)) return null;
 
   let { pnl, pnl_percent } = trade;
   if (trade.exit_time) {
