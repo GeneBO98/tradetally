@@ -777,6 +777,7 @@ class JobQueue {
            AND user_id = $1
            AND status = 'pending'
            AND (data->>'importId') IS NULL
+           AND (data->'tradeIds') IS NULL
            AND (data->>'cursorId') IS NULL
          LIMIT 1`,
         [userId]
@@ -798,6 +799,7 @@ class JobQueue {
       batchSize = 5,
       maxTrades = 50,
       importId = null,
+      tradeIds = null,
       includePostExit = false,
       cursorEntryTime = null,
       cursorId = null,
@@ -834,6 +836,12 @@ class JobQueue {
     if (importId) {
       params.push(importId);
       pendingCondition += ` AND import_id = $${params.length}`;
+    }
+    // A repair names its trades, so it can redo post-exit values for those
+    // without sweeping the user's whole history.
+    if (tradeIds) {
+      params.push(tradeIds);
+      pendingCondition += ` AND id = ANY($${params.length}::uuid[])`;
     }
     pendingCondition += includePostExit
       ? ` AND (mae IS NULL OR mfe IS NULL OR post_exit_mae IS NULL OR post_exit_mfe IS NULL)`
@@ -941,6 +949,7 @@ class JobQueue {
           batchSize,
           maxTrades: limit,
           importId,
+          tradeIds,
           includePostExit,
           cursorEntryTime: lastTrade.entry_time,
           cursorId: lastTrade.id,

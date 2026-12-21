@@ -1,0 +1,136 @@
+// The repair migrations, run against real rows and run twice: a second pass
+// must change nothing.
+const { randomUUID } = require('crypto');
+const fs = require('fs');
+const path = require('path');
+const db = require('../../src/config/database');
+
+const sql = number => {
+  const dir = path.join(__dirname, '../../migrations');
+  return fs.readFileSync(path.join(dir, fs.readdirSync(dir).find(name => name.startsWith(`${number}_`))), 'utf8');
+};
+
+let user;
+beforeEach(async () => {
+  const id = randomUUID().slice(0, 8);
+  ({ rows: [user] } = await db.query(`INSERT INTO users (email, username, password_hash, is_verified, is_active, admin_approved, role)
+    VALUES ($1, $2, 'x', true, true, true, 'user') RETURNING *`, [`repair-${id}@example.com`, `repair_${id}`]));
+});
+afterEach(async () => {
+  await db.query('DELETE FROM job_queue WHERE user_id = $1', [user.id]);
+  await db.query('DELETE FROM users WHERE id = $1', [user.id]);
+});
+afterAll(async () => { await db.pool.end(); });
+
+const defaults = { symbol: 'ABC', side: 'long', quantity: 1, entry_price: 100, exit_price: 110, instrument_type: 'stock',
+  trade_date: '2026-03-02', entry_time: '2026-03-02T15:00:00Z', exit_time: '2026-03-02T16:00:00Z', commission: 0, fees: 0 };
+const option = { symbol: 'ABC', underlying_symbol: 'ABC', instrument_type: 'option', contract_size: 100, strike_price: 100, option_type: 'call', expiration_date: '2026-03-20' };
+const future = { symbol: 'MNQH6', instrument_type: 'future', underlying_asset: 'MNQ', contract_month: 'H', contract_year: 2026, point_value: 2 };
+
+async function insert(row) {
+  const values = { user_id: user.id, ...defaults, ...row };
+  if (values.executions) values.executions = JSON.stringify(values.executions);
+  const names = Object.keys(values);
+  const { rows } = await db.query(`INSERT INTO trades (${names.join(',')})
+    VALUES (${names.map((_, i) => `$${i + 1}`).join(',')}) RETURNING id`, Object.values(values));
+  return rows[0].id;
+}
+const read = async id => {
+  const { rows: [row] } = await db.query('SELECT * FROM trades WHERE id = $1', [id]);
+  for (const key of ['pnl', 'pnl_percent', 'mae', 'mfe', 'post_exit_mae', 'post_exit_mfe', 'point_value', 'r_value']) {
+    if (row[key] !== null) row[key] = Number(row[key]);
+  }
+  return row;
+};
+const jobs = async () => (await db.query('SELECT type, data FROM job_queue WHERE user_id = $1 ORDER BY type', [user.id])).rows;
+async function twice(number) {
+  await db.query(sql(number));
+  const { rows: before } = await db.query('SELECT * FROM trades WHERE user_id = $1 ORDER BY id', [user.id]);
+  const queued = await jobs();
+  await db.query(sql(number));
+  const { rows: after } = await db.query('SELECT * FROM trades WHERE user_id = $1 ORDER BY id', [user.id]);
+  expect(after).toEqual(before);
+  expect(await jobs()).toEqual(queued);
+}
+
+test('950 deducts recorded costs from gross P&L and leaves net P&L alone', async () => {
+  const expired = await insert({ ...option, quantity: 3, entry_price: 5.08, exit_price: 0, commission: 1.05, fees: 0.49, pnl: -1524, pnl_percent: -100,
+    executions: [{ side: 'long', price: 5.08, quantity: 3, realized_pnl: null, exit_date: null }, { action: 'sell', price: 0, quantity: 3, realized_pnl: -1524, exit_date: '2026-03-20' }] });
+  const short = await insert({ side: 'short', quantity: 10, entry_price: 50, exit_price: 45, commission: 2, pnl: 50, pnl_percent: 10 });
+  const net = await insert({ commission: 1, fees: 0.5, pnl: 8.5, pnl_percent: 8.5 });
+  const free = await insert({ pnl: 10, pnl_percent: 10 });
+  const futures = await insert({ ...future, commission: 1, pnl: 20, pnl_percent: 10 });
+  await twice(950);
+  const fixed = await read(expired);
+  expect(fixed.pnl).toBeCloseTo(-1525.54);
+  expect(fixed.pnl_percent).toBeCloseTo(-100.10105, 4);
+  expect(fixed.executions).toEqual([{ side: 'long', price: 5.08, quantity: 3 }, { action: 'sell', price: 0, quantity: 3 }]);
+  expect(await read(short)).toMatchObject({ pnl: 48, pnl_percent: 9.6 });
+  expect((await read(net)).pnl).toBe(8.5);
+  expect((await read(free)).pnl).toBe(10);
+  expect((await read(futures)).pnl).toBe(20);
+});
+
+test('951 reprices Micro Bitcoin at ten cents a point', async () => {
+  const micro = { ...future, symbol: 'MBTG6', underlying_asset: 'MBT', point_value: 50, entry_price: 70000, exit_price: 70525 };
+  const wrong = await insert({ ...micro, quantity: 2, commission: 1, pnl: 52499, pnl_percent: 0.75, stop_loss: 69000, r_value: 0.52, mae: 500, mfe: 60000 });
+  const right = await insert({ ...micro, quantity: 2, commission: 1, pnl: 104, pnl_percent: 0.74 });
+  const other = await insert({ ...future, symbol: 'ESH6', underlying_asset: 'ES', point_value: 50, pnl: 500 });
+  await twice(951);
+  expect(await read(wrong)).toMatchObject({ point_value: 0.1, pnl: 104, r_value: null, mae: null, mfe: null });
+  expect((await read(wrong)).pnl_percent).toBeCloseTo(0.742857, 5);
+  expect(await read(right)).toMatchObject({ point_value: 0.1, pnl: 104, pnl_percent: 0.74 });
+  expect(await read(other)).toMatchObject({ point_value: 50, pnl: 500 });
+  const queued = await jobs();
+  expect(queued.map(job => job.type)).toEqual(['mae_recalc', 'r_value_backfill']);
+  expect(queued[0].data.tradeIds.sort()).toEqual([wrong, right].sort());
+});
+
+test('952 clears option excursions measured on the underlying and keeps plausible ones', async () => {
+  const long = await insert({ ...option, entry_price: 2, exit_price: 3, pnl: 100, mae: 0, mfe: 9800, post_exit_mae: 0, post_exit_mfe: 9900 });
+  const short = await insert({ ...option, side: 'short', entry_price: 2, exit_price: 1, pnl: 100, mae: 9800, mfe: 0 });
+  const impossible = await insert({ ...option, entry_price: 2, exit_price: 3, pnl: 100, mae: 20, mfe: 50 });
+  const typed = await insert({ ...option, entry_price: 2, exit_price: 3, pnl: 100, mae: 40, mfe: 130 });
+  const stock = await insert({ pnl: 10, mae: 0, mfe: 500 });
+  await twice(952);
+  for (const id of [long, short, impossible]) {
+    expect(await read(id)).toMatchObject({ mae: null, mfe: null, post_exit_mae: null, post_exit_mfe: null });
+  }
+  expect(await read(typed)).toMatchObject({ mae: 40, mfe: 130 });
+  expect(await read(stock)).toMatchObject({ mae: 0, mfe: 500 });
+  expect(await jobs()).toEqual([]);
+});
+
+test('953 requeues impossible stock values and calculated futures values by trade', async () => {
+  const impossible = await insert({ quantity: 10, pnl: 100, mae: 5, mfe: 60, post_exit_mfe: 70, post_exit_mae: 5 });
+  const loss = await insert({ side: 'short', quantity: 10, pnl: -100, mae: 90, mfe: 10 });
+  const fine = await insert({ quantity: 10, pnl: 100, mae: 5, mfe: 100 });
+  const sample = await insert({ quantity: 10, pnl: 100, mae: 5, mfe: 60, broker: 'Sample', tags: ['sample'] });
+  const calculated = await insert({ ...future, broker: 'tradovate', pnl: 20, mae: 0, mfe: 900 });
+  const supplied = await insert({ ...future, broker: 'ninjatrader', pnl: 20, mae: 4, mfe: 26 });
+  await twice(953);
+  for (const id of [impossible, loss, calculated]) {
+    expect(await read(id)).toMatchObject({ mae: null, mfe: null, post_exit_mae: null, post_exit_mfe: null });
+  }
+  expect(await read(fine)).toMatchObject({ mae: 5, mfe: 100 });
+  expect(await read(sample)).toMatchObject({ mae: 5, mfe: 60 });
+  expect(await read(supplied)).toMatchObject({ mae: 4, mfe: 26 });
+  const [job, ...rest] = await jobs();
+  expect(rest).toEqual([]);
+  expect(job).toMatchObject({ type: 'mae_recalc', data: { userId: user.id, includePostExit: true } });
+  expect(job.data.tradeIds.sort()).toEqual([impossible, loss, calculated].sort());
+});
+
+test('the queued job recalculates only the trades it names', async () => {
+  const named = await insert({ pnl: 10 });
+  const other = await insert({ pnl: 10 });
+  const estimator = require('../../src/utils/maeEstimator');
+  const calculate = jest.spyOn(estimator, 'calculateFromCandleData').mockResolvedValue({ mae: 3, mfe: 12 });
+  jest.spyOn(estimator, 'calculatePostExitFromCandleData').mockResolvedValue({ post_exit_mae: 4, post_exit_mfe: 14 });
+  jest.spyOn(require('../../src/services/tierService'), 'isProUser').mockResolvedValue(true);
+  await require('../../src/utils/jobQueue').processMAERecalc({ userId: user.id, tradeIds: [named], includePostExit: true });
+  expect(calculate).toHaveBeenCalledTimes(1);
+  expect(await read(named)).toMatchObject({ mae: 3, mfe: 12 });
+  expect(await read(other)).toMatchObject({ mae: null, mfe: null });
+  jest.restoreAllMocks();
+});

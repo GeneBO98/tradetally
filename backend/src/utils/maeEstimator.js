@@ -3,7 +3,7 @@ const finnhub = require('./finnhub');
 const { resolveFuturesRoot, extractUnderlyingFromFuturesSymbol } = require('./futuresUtils');
 const databento = require('./databento');
 const yahooFinance = require('./yahooFinance');
-const { asNumber } = require('./tradeFills');
+const { asNumber, normalizeFills } = require('./tradeFills');
 
 class MAEEstimator {
   /**
@@ -227,7 +227,7 @@ class MAEEstimator {
     const relativeDifference = Math.abs(firstPrice - entryPrice) / entryPrice;
     if (relativeDifference > 0.03) {
       throw new Error(
-        `Yahoo continuous contract price differs from ${trade.symbol} entry price by ${(relativeDifference * 100).toFixed(1)}%`
+        `Continuous contract price differs from ${trade.symbol} entry price by ${(relativeDifference * 100).toFixed(1)}%`
       );
     }
   }
@@ -242,13 +242,35 @@ class MAEEstimator {
     const candles = await yahooFinance.fetchCandles(yahooSymbol, startTime, endTime, resolution);
     const fromSeconds = Math.floor(new Date(startTime).getTime() / 1000);
     const toSeconds = Math.floor(new Date(endTime).getTime() / 1000);
-    const filteredCandles = candles.filter(candle => candle.time >= fromSeconds && candle.time <= toSeconds);
+    return this.normalizeCandles(this.futuresCandlesInWindow(trade, candles, fromSeconds, toSeconds,
+      resolution === 'D' ? 86400 : Number(resolution) * 60));
+  }
 
-    if (!filteredCandles.length) {
-      throw new Error(`No Yahoo Finance candles within the trade window for ${trade.symbol}`);
+  // Futures history comes from the continuous front month, which can be a
+  // different delivery month than the one traded and then sits a nearly
+  // constant amount above or below it. The fills say which: each must fall
+  // inside its own bar once that amount is added.
+  static futuresCandlesInWindow(trade, candles, fromSeconds, toSeconds, barSeconds) {
+    let held = candles.filter(candle => candle.time >= fromSeconds && candle.time <= toSeconds);
+    // A hold shorter than one bar sits inside the bar that encloses it.
+    if (!held.length) held = candles.filter(candle => candle.time <= toSeconds && candle.time + barSeconds > fromSeconds);
+    if (!held.length) throw new Error(`No futures candles within the trade window for ${trade.symbol}`);
+    this.validateFuturesContinuousContract(trade, held);
+
+    let lowest = -Infinity;
+    let highest = Infinity;
+    for (const { time, price } of normalizeFills({ quantity: 1, ...trade })) {
+      const bar = candles.find(candle => candle.time <= time && time < candle.time + barSeconds);
+      if (!bar) continue;
+      const slack = price * 0.0002;
+      lowest = Math.max(lowest, price - Number(bar.high) - slack);
+      highest = Math.min(highest, price - Number(bar.low) + slack);
     }
-    this.validateFuturesContinuousContract(trade, filteredCandles);
-    return this.normalizeCandles(filteredCandles);
+    if (lowest === -Infinity) throw new Error(`No futures candle covers a fill of ${trade.symbol}`);
+    if (lowest > highest) throw new Error(`Futures candles do not match the fills of ${trade.symbol}`);
+    if (lowest <= 0 && highest >= 0) return held;
+    const offset = (lowest + highest) / 2;
+    return held.map(bar => ({ ...bar, high: Number(bar.high) + offset, low: Number(bar.low) + offset, close: Number(bar.close) + offset }));
   }
 
   static validateStockPriceSanity(trade, candles) {
@@ -420,9 +442,8 @@ class MAEEstimator {
       if (databento.isConfigured()) {
         try {
           const candles = await databento.getFuturesCandles(underlying, fromDate, toDate, this.getDatabentoInterval(startTime, endTime));
-          const filteredCandles = candles.filter(candle => candle.time >= fromSeconds && candle.time <= toSeconds);
-          const finalCandles = filteredCandles.length > 0 ? filteredCandles : candles;
-          return this.normalizeCandles(finalCandles);
+          return this.normalizeCandles(this.futuresCandlesInWindow(trade, candles, fromSeconds, toSeconds,
+            { minute: 60, hour: 3600, day: 86400 }[this.getDatabentoInterval(startTime, endTime)]));
         } catch (error) {
           console.warn(`[MAE/MFE] Databento unavailable for ${trade.symbol}; trying Yahoo Finance: ${error.message}`);
         }
