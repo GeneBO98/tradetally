@@ -63,7 +63,22 @@ class ChartService {
         exit_time: trade.exit_time ?? trade.exitTime ?? trade.exitDate,
         trade_date: trade.trade_date ?? trade.tradeDate
       };
-      const aligned = await require('../utils/stockPriceBasis').align(record, converted.candles);
+      let aligned;
+      try {
+        aligned = await require('../utils/stockPriceBasis').align(record, converted.candles);
+      } catch (error) {
+        // Retry a mismatched daily chart at hourly resolution using the
+        // same provider and user context. Convert the raw replacement once.
+        if (chart_data.interval !== 'daily' || !record.exit_time ||
+            !error.message.includes('Split history does not match')) throw error;
+        const hourly = await require('../utils/splitHourlyCandles').hourlyWindow(record,
+          toEpochSeconds(record.entry_time), toEpochSeconds(record.exit_time), req.user?.id);
+        if (!hourly) throw error;
+        return this.convertTradeChartForDisplay(req, {
+          ...chart_data, candles: hourly, type: 'intraday', interval: '1hour', fallback: true,
+          fallback_reason: 'Daily prices could not be reconciled with the split history.'
+        }, candles_source);
+      }
       if (aligned.fills) {
         converted.candles = aligned.bars;
         converted.price_scale = aligned.scale;

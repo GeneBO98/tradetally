@@ -408,6 +408,15 @@ class MAEEstimator {
       // weekends and holidays don't leave the exit as the final bar.
       // stockCandlesInWindow still uses the original unpadded end.
       const dailyStock = instrumentType === 'stock' && resolution === 'D';
+      if (dailyStock) {
+        try {
+          const hourly = await require('./splitHourlyCandles').hourlyWindow(trade, from, to);
+          if (hourly) return await this.alignedWindow(trade, hourly, from * 1000, to * 1000, '60', 'hourly');
+        } catch {
+          // Finer history can be unavailable or have a different share basis.
+          // The daily and independent fallback paths validate separately.
+        }
+      }
       const requestEnd = dailyStock ? Math.min(to + 7 * 86400, Math.floor(Date.now() / 1000)) : to;
       // Daily timestamps are midnight UTC. A mid-session start can otherwise
       // drop the entry date, including the last pre-split session.
