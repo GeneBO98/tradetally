@@ -362,6 +362,12 @@ class JobQueue {
         case 'mae_recalc':
           result = await this.processMAERecalc(data);
           break;
+        case 'option_reclassification':
+          result = await require('../services/optionReclassification').reclassify(data.userId);
+          break;
+        case 'tradingview_side_repair':
+          result = await require('../services/tradingViewSideRepair').repair(data.userId);
+          break;
         case 'r_value_backfill':
           result = await this.processRValueBackfill(data);
           break;

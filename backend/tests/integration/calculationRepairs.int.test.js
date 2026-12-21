@@ -121,6 +121,45 @@ test('953 requeues impossible stock values and calculated futures values by trad
   expect(job.data.tradeIds.sort()).toEqual([impossible, loss, calculated].sort());
 });
 
+const leg = (entryTime, exitTime, entryPrice, exitPrice, quantity = 1) => ({ side: 'long', entryTime: `2026-03-30T${entryTime}`, exitTime: `2026-03-30T${exitTime}`,
+  entryPrice, exitPrice, quantity, commission: 0, fees: 0, realized_pnl: (exitPrice - entryPrice) * quantity * 2, exit_date: '2026-03-30' });
+const reversedShort = () => ({ ...future, broker: 'tradingview', quantity: 2, entry_price: 25410, exit_price: 25397.25, pnl: -51, pnl_percent: -0.05,
+  entry_time: '2026-03-30T13:25:53Z', exit_time: '2026-03-30T10:37:54Z', trade_date: '2026-03-30', mae: 5, mfe: 5,
+  executions: [leg('13:25:53', '10:37:54', 25410, 25397.25, 2)] });
+
+test('955 turns reversed TradingView longs into shorts without changing P&L', async () => {
+  const short = await insert(reversedShort());
+  const both = await insert({ ...reversedShort(), quantity: 3, entry_price: 25100, exit_price: 25110, pnl: 60, notes: 'keep me',
+    entry_time: '2026-03-30T09:00:00Z', exit_time: '2026-03-30T12:00:00Z',
+    executions: [leg('09:00:00', '09:30:00', 25000, 25040), leg('12:00:00', '11:00:00', 25150, 25145, 2)] });
+  const long = await insert({ ...reversedShort(), side: 'long', entry_time: '2026-03-30T09:00:00Z', exit_time: '2026-03-30T09:30:00Z', quantity: 1, pnl: 80,
+    executions: [leg('09:00:00', '09:30:00', 25000, 25040)] });
+  const wrongTotal = await insert({ ...reversedShort(), pnl: 999 });
+  await db.query(sql(955));
+  await db.query(sql(955));
+  expect((await jobs()).map(job => job.type)).toEqual(['tradingview_side_repair']);
+
+  const service = require('../../src/services/tradingViewSideRepair');
+  expect(await service.repair(user.id)).toEqual({ flipped: 1, separated: 1, skipped: 1 });
+  expect(await service.repair(user.id)).toEqual({ flipped: 0, separated: 0, skipped: 1 });
+
+  const flipped = await read(short);
+  expect(flipped).toMatchObject({ side: 'short', pnl: -51, mae: null, mfe: null });
+  expect([Number(flipped.entry_price), Number(flipped.exit_price)]).toEqual([25397.25, 25410]);
+  expect(flipped.entry_time.toISOString()).toBe('2026-03-30T10:37:54.000Z');
+  expect(flipped.exit_time.toISOString()).toBe('2026-03-30T13:25:53.000Z');
+  expect(flipped.executions[0]).toMatchObject({ side: 'short', entryPrice: 25397.25, exitPrice: 25410, realized_pnl: -51 });
+
+  const kept = await read(both);
+  expect(kept).toMatchObject({ side: 'long', pnl: 80, notes: 'keep me' });
+  expect(Number(kept.quantity)).toBe(1);
+  const { rows: [added] } = await db.query('SELECT * FROM trades WHERE user_id = $1 AND NOT (id = ANY($2::uuid[]))', [user.id, [short, both, long, wrongTotal]]);
+  expect(added).toMatchObject({ side: 'short', symbol: 'MNQH6', broker: 'tradingview' });
+  expect([Number(added.quantity), Number(added.pnl), Number(added.entry_price), Number(added.exit_price)]).toEqual([2, -20, 25145, 25150]);
+  expect((await read(long)).pnl).toBe(80);
+  expect((await read(wrongTotal)).side).toBe('long');
+});
+
 test('the queued job recalculates only the trades it names', async () => {
   const named = await insert({ pnl: 10 });
   const other = await insert({ pnl: 10 });
