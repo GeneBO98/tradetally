@@ -50,6 +50,32 @@ describe('DCFValuationService calculation rules', () => {
     expect(result.fair_value_medium).toBeLessThan(result.fair_value_high);
   });
 
+  test('current price return uses only the cash flows of the methods behind the fair value', () => {
+    // P/FCF is left blank, so the fair value rests on earnings alone and the
+    // return must not average in free cash flow.
+    const pfcfBlank = { ...baseParams, pfcf_low: null, pfcf_medium: null, pfcf_high: null };
+    const modest = DCFValuationService.calculateDCF({ ...pfcfBlank, current_fcf: 120 });
+    const rich = DCFValuationService.calculateDCF({ ...pfcfBlank, current_fcf: 600 });
+
+    expect(rich.fair_value_medium).toBeCloseTo(modest.fair_value_medium, 10);
+    expect(rich.current_price_return_medium).toBeCloseTo(modest.current_price_return_medium, 10);
+    // Discounting at the implied return gives back the current price.
+    const atReturn = DCFValuationService.calculateDCF({
+      ...pfcfBlank, current_price: modest.fair_value_medium
+    });
+    expect(atReturn.current_price_return_medium).toBeCloseTo(0.12, 6);
+  });
+
+  test('a method that is missing in one scenario is left out of every return', () => {
+    const params = { ...baseParams, pfcf_low: null };
+    const modest = DCFValuationService.calculateDCF({ ...params, current_fcf: 120 });
+    const rich = DCFValuationService.calculateDCF({ ...params, current_fcf: 600 });
+
+    for (const key of ['low', 'medium', 'high']) {
+      expect(rich[`current_price_return_${key}`]).toBeCloseTo(modest[`current_price_return_${key}`], 10);
+    }
+  });
+
   test('current price return is an output based on projected future price', () => {
     const result = DCFValuationService.calculateDCF({
       ...baseParams,
