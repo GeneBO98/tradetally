@@ -258,11 +258,13 @@ test('a long quality backfill continues where the previous page stopped', async 
   const seen = [];
   jest.spyOn(require('../../src/services/tradeQuality.service'), 'calculateQuality').mockImplementation(async symbol => { seen.push(symbol); return null; });
   const queue = require('../../src/utils/jobQueue');
-  const add = jest.spyOn(queue, 'addJob').mockResolvedValue(null);
+  jest.spyOn(queue, 'startProcessing').mockImplementation(() => {});
   await queue.processQualityBackfill({ userId: user.id, batchSize: 100 });
   expect(seen).toHaveLength(100);
-  await queue.processQualityBackfill(add.mock.calls[0][1]);
-  expect(add).toHaveBeenCalledTimes(1);
+  const [page] = await jobs();
+  expect(page.type).toBe('quality_backfill_page');
+  await queue.processQualityBackfill(page.data);
+  expect(await jobs()).toHaveLength(1);
   expect(new Set(seen).size).toBe(150);
 });
 
@@ -287,4 +289,13 @@ test('959 clears only stored management R that left out costs', async () => {
   await twice(959);
   expect((await read(gross)).management_r).toBeNull();
   for (const id of [free, automatic]) expect(Number((await read(id)).management_r)).toBe(1.5);
+});
+
+test('960 clears grades from futures only', async () => {
+  const graded = { quality_grade: 'D', quality_score: 2, quality_metrics: '{"gapScore":0.5}' };
+  const contract = await insert({ ...future, ...graded });
+  const stock = await insert(graded);
+  await twice(960);
+  expect(await read(contract)).toMatchObject({ quality_grade: null, quality_score: null, quality_metrics: null });
+  expect((await read(stock)).quality_grade).toBe('D');
 });
