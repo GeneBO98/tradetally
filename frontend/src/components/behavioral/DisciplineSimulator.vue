@@ -227,7 +227,7 @@
                 <tr>
                   <th class="table-th px-3 py-2 text-left">Stop</th>
                   <th class="table-th px-3 py-2">Losses capped</th>
-                  <th class="table-th px-3 py-2">Winners stopped</th>
+                  <th class="table-th px-3 py-2">Stopped early</th>
                   <th class="table-th px-3 py-2">Impact</th>
                   <th class="table-th px-3 py-2"></th>
                 </tr>
@@ -246,9 +246,9 @@
                     >Best</span>
                   </th>
                   <td class="order-last col-span-3 text-left text-xs md:px-3 md:py-2 md:text-right md:text-sm"><span class="md:hidden">Losses capped </span>{{ pt.losses_capped }} ({{ signed(pt.loss_cap_savings) }})</td>
-                  <td class="order-last col-span-3 text-left text-xs md:px-3 md:py-2 md:text-right md:text-sm" :class="pt.winners_stopped_out > 0 ? loss : 'text-gray-500 dark:text-gray-400'"><span class="md:hidden">Winners stopped </span>
-                    {{ pt.winners_stopped_out }}
-                    <span v-if="pt.winner_stopout_cost > 0">({{ signed(-pt.winner_stopout_cost) }})</span>
+                  <td class="order-last col-span-3 text-left text-xs md:px-3 md:py-2 md:text-right md:text-sm" :class="stoppedEarly(pt).count > 0 ? loss : 'text-gray-500 dark:text-gray-400'"><span class="md:hidden">Stopped early </span>
+                    {{ stoppedEarly(pt).count }}
+                    <span v-if="stoppedEarly(pt).cost > 0">({{ signed(-stoppedEarly(pt).cost) }})</span>
                   </td>
                   <td class="px-3 py-2 font-semibold" :class="tone(pt.delta_pnl)">{{ signed(pt.delta_pnl) }}</td>
                   <td class="pl-1 md:px-3 md:py-1">
@@ -1080,9 +1080,20 @@ const isHindsightStop = computed(() => enabled.stopCapMultiplier && summary.valu
   (isPercent.value || summary.value.median_loss > 0) && (!hasMaeCoverage.value || !includeMaeStopouts.value))
 const stopBreakdown = computed(() => {
   const s = summary.value
-  if (!enabled.stopCapMultiplier || isHindsightStop.value || !s.winners_stopped_out) return ''
-  return `Stops saved ${money(s.loss_cap_savings)} on losses and cost ${money(s.winner_stopout_cost)} on recovering winners.`
+  if (!enabled.stopCapMultiplier || isHindsightStop.value || !stoppedEarly(s).count) return ''
+  const costs = []
+  if (s.winners_stopped_out) costs.push(`${money(s.winner_stopout_cost)} on recovering winners`)
+  if (s.losers_stopped_out) costs.push(`${money(s.loser_stopout_cost)} on losses that recovered part of the way`)
+  return `Stops saved ${money(s.loss_cap_savings)} on losses and cost ${costs.join(' and ')}.`
 })
+
+// Trades that touched the stop and then closed better than it.
+function stoppedEarly(result) {
+  return {
+    count: (result.winners_stopped_out || 0) + (result.losers_stopped_out || 0),
+    cost: (result.winner_stopout_cost || 0) + (result.loser_stopout_cost || 0)
+  }
+}
 
 const counted = (count, singular, plural = singular + 's') => `${count} ${count === 1 ? singular : plural}`
 
@@ -1092,6 +1103,7 @@ const kpis = computed(() => {
   if (s.trades_removed) affectedParts.push(`${s.trades_removed} skipped`)
   if (s.losses_capped) affectedParts.push(`${counted(s.losses_capped, 'loss', 'losses')} capped`)
   if (s.winners_stopped_out > 0) affectedParts.push(`${counted(s.winners_stopped_out, 'winner')} stopped`)
+  if (s.losers_stopped_out > 0) affectedParts.push(`${counted(s.losers_stopped_out, 'smaller loss', 'smaller losses')} stopped earlier`)
   if (s.exit_trades_modified > 0) affectedParts.push(`${counted(s.exit_trades_modified, 'exit')} changed`)
   if (data.value.exit_scenarios?.stop_first.changed) affectedParts.push(`${counted(data.value.exit_scenarios.stop_first.changed, 'exit')} changed`)
   return [
@@ -1123,8 +1135,12 @@ const impacts = computed(() => {
     if (rule.key === 'stopCapMultiplier') {
       if (result.mode === 'percent') setting = positionLabel(result.enabled_value)
       else if (result.cap_amount != null) setting = `${money(result.cap_amount)} max/trade (${result.enabled_value}×)`
-      impactNote = result.winners_stopped_out > 0
-        ? `${counted(result.losses_capped, 'loss', 'losses')} capped · ${counted(result.winners_stopped_out, 'winner')} stopped`
+      impactNote = stoppedEarly(result).count > 0
+        ? [
+            `${counted(result.losses_capped, 'loss', 'losses')} capped`,
+            result.winners_stopped_out > 0 && `${counted(result.winners_stopped_out, 'winner')} stopped`,
+            result.losers_stopped_out > 0 && `${counted(result.losers_stopped_out, 'smaller loss', 'smaller losses')} stopped earlier`
+          ].filter(Boolean).join(' · ')
         : `${counted(result.losses_capped, 'oversized loss', 'oversized losses')} capped`
     } else if (rule.key === 'excludeOneOffTickers') {
       setting = counted(result.unique_one_off_symbols, 'one-off symbol')

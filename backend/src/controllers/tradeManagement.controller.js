@@ -2006,12 +2006,10 @@ const tradeManagementController = {
         });
       }
 
-      // Fetch full trade data needed for recalculating management_r
+      // The whole row: Management R needs costs, fills and the contract fields,
+      // and a missing one silently changes the result.
       const result = await db.query(
-        `SELECT id, symbol, entry_price, exit_price, stop_loss, take_profit,
-                take_profit_targets, side, pnl, quantity, instrument_type,
-                contract_size, point_value, risk_level_history
-         FROM trades WHERE id = $1 AND user_id = $2`,
+        'SELECT * FROM trades WHERE id = $1 AND user_id = $2',
         [tradeId, userId]
       );
 
@@ -2020,7 +2018,7 @@ const tradeManagementController = {
         return res.status(404).json({ error: 'Trade not found' });
       }
 
-      const trade = result.rows[0];
+      const trade = parseTradeJsonFields(result.rows[0]);
       logger.debug('[MANUAL-TARGET] Current trade state:', {
         id: trade.id,
         stop_loss: trade.stop_loss,

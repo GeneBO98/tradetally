@@ -1,6 +1,7 @@
 jest.mock('../../src/config/database', () => ({ query: jest.fn() }));
 const db = require('../../src/config/database');
 const Simulator = require('../../src/services/disciplineSimulatorService');
+const contracts = require('../../../tests/fixtures/trading-calculation-contracts.json');
 const { simulateTrades, computeDiagnostics } = Simulator;
 
 const rows = (pnls, day = '2026-04-01', symbol = 'A') => pnls.map((pnl, i) => ({
@@ -136,8 +137,8 @@ describe('profit-taking exits', () => {
     const options = { ...off, stopCapMultiplier: 2, exitStrategy };
     const result = simulateTrades(breached, options);
     expect(result.summary).toMatchObject({
-      simulated_pnl: -10, mae_covered_winners: 1, total_winners: 2, winners_stopped_out: 1,
-      losses_capped: 0, exit_trades_modified: 0, trades_affected: 1
+      simulated_pnl: -70, mae_covered_winners: 1, total_winners: 2, winners_stopped_out: 1,
+      losers_stopped_out: 5, loser_stopout_cost: 60, losses_capped: 0, exit_trades_modified: 0, trades_affected: 6
     });
     expect(result.exit_comparison.models.every(m => m.exit_delta_pnl === 0)).toBe(true);
     expect(simulateTrades(breached, { ...options, includeMaeStopouts: false }).summary.exit_gains_added).toBeGreaterThan(0);
@@ -254,7 +255,8 @@ describe('discipline replay', () => {
       actual_win_rate: 20, simulated_win_rate: 20, actual_profit_factor: 0.43, simulated_profit_factor: 1.25,
       actual_avg_win: 100, actual_avg_loss: 58.75, median_loss: 15, payoff_ratio: 1.7,
       trades_removed: 0, losses_capped: 1, loss_cap_savings: 155,
-      winners_stopped_out: 0, winner_stopout_cost: 0, mae_covered_winners: 0, total_winners: 1,
+      winners_stopped_out: 0, winner_stopout_cost: 0, losers_stopped_out: 0, loser_stopout_cost: 0,
+      mae_covered_winners: 0, total_winners: 1,
       exit_trades_modified: 0, exit_gains_added: 0, exit_upside_capped: 0, trades_affected: 1
     });
     expect(simulateTrades(rows([-10, -10, -30, 12, 15]), { lockoutLosses: 0 }).summary.losses_capped).toBe(0);
@@ -293,6 +295,36 @@ describe('discipline replay', () => {
     expect(maeOff.summary).toMatchObject({ simulated_pnl: 50, delta_pnl: 170, winners_stopped_out: 0, winner_stopout_cost: 0 });
   });
 
+  test('a loser that breached the stop first takes the full cap, even if it recovered', () => {
+    // Cap 20. The -5 trade was down 50 before it recovered to -5.
+    const stock = { instrument_type: 'stock', entry_price: 100, quantity: 10 };
+    const { pnl, mae, stop_cap_multiplier, ...expected } = contracts.stopped_loser_replay;
+    const trades = rows(pnl).map((row, i) => ({ ...row, ...stock, mae: mae[i] }));
+    const { summary } = simulateTrades(trades, { ...off, stopCapMultiplier: stop_cap_multiplier });
+    expect(summary).toMatchObject({
+      ...expected, losses_capped: 0, losers_stopped_out: 1, trades_affected: 1
+    });
+    expect(simulateTrades(trades, { ...off, stopCapMultiplier: 2, includeMaeStopouts: false }).summary.simulated_pnl).toBe(65);
+  });
+
+  test.each([
+    // Closed at +24 net (+30 gross) after a gross peak of 80. Median loss 10, costs 6.
+    ['fixed_target', 4, 40 - 6], ['partial_scale', 4, 0.5 * (40 - 6) + 0.5 * 24],
+    ['trailing_stop', 25, 80 * 0.75 - 6], ['breakeven_stop', 1, 24]
+  ])('%s exits pay commission and fees like the trade did', (exitStrategy, exitParam, expected) => {
+    const stock = { instrument_type: 'stock', entry_price: 100, quantity: 10, commission: 4, fees: 2 };
+    const trades = rows([24, -10, -10, -10, -10]).map((row, i) => ({ ...row, ...stock, mae: 0, mfe: i === 0 ? 80 : 0 }));
+    const { summary } = simulateTrades(trades, { ...off, exitStrategy, exitParam });
+    expect(summary.simulated_pnl).toBeCloseTo(expected - 40, 2);
+  });
+
+  test('a breakeven stop still costs commission and fees', () => {
+    const stock = { instrument_type: 'stock', entry_price: 100, quantity: 10, commission: 4, fees: 2 };
+    const trades = rows([-30, -10, -10, -10, 50]).map((row, i) => ({ ...row, ...stock, mae: 0, mfe: i === 0 ? 80 : 0 }));
+    const { summary } = simulateTrades(trades, { ...off, exitStrategy: 'breakeven_stop', exitParam: 1 });
+    expect(summary.simulated_pnl).toBe(-6 - 30 + 50);
+  });
+
   test('percent caps use each entry size, skip missing notional and apply the same MAE rule throughout the sweep', () => {
     const trades = rows([-200, -200, 80, 40, -100]).map((trade, i) => ({
       ...trade, entry_price: 100, quantity: [10, 200, 10, 200, null][i], mae: [200, 200, 50, 50, 100][i]
@@ -302,7 +334,7 @@ describe('discipline replay', () => {
     expect(result.rules).toMatchObject({ stop_cap_mode: 'percent', stop_cap_percent: 3, stop_cap_amount: null });
     const impact = {
       simulated_pnl: -320, delta_pnl: 60, losses_capped: 1, loss_cap_savings: 170,
-      winners_stopped_out: 1, winner_stopout_cost: 110, flipped_profitable: false
+      winners_stopped_out: 1, winner_stopout_cost: 110, losers_stopped_out: 0, loser_stopout_cost: 0, flipped_profitable: false
     };
     expect(result.summary).toMatchObject({ actual_pnl: -380, ...impact });
     expect(result.individual_rules.hard_stop_cap).toEqual({

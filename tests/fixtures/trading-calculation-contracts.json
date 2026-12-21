@@ -1046,6 +1046,30 @@
       "win_rate_excluding_breakeven": 100
     }
   },
+  "mean_expectancy": {
+    "pnl": [10, 10, 1000, -50, -50],
+    "median_avg_win": 10,
+    "median_avg_loss": -50,
+    "median_avg_pnl": 10,
+    "expectancy": 184,
+    "payoff_ratio": 6.8
+  },
+  "position_risk_r": {
+    "legs": [
+      { "symbol": "SPREADP1", "side": "short", "entry_price": 10, "stop_loss": 20, "exit_price": 13, "pnl": -300, "r_value": -0.3 },
+      { "symbol": "SPREADP2", "side": "long", "entry_price": 1, "stop_loss": 0.8, "exit_price": 1.4, "pnl": 40, "r_value": 2 }
+    ],
+    "net_pnl": -260,
+    "risk_amount": 1020
+  },
+  "stopped_loser_replay": {
+    "pnl": [-5, -10, -10, -10, 100],
+    "mae": [50, 1, 1, 1, 1],
+    "stop_cap_multiplier": 2,
+    "actual_pnl": 65,
+    "simulated_pnl": 50,
+    "loser_stopout_cost": 15
+  },
   "dollar_breakeven_tolerance": {
     "config": {
       "mode": "dollars",

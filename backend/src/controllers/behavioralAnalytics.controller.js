@@ -26,7 +26,7 @@ const BEHAVIORAL_MONEY_KEYS = new Set([
   'actual_pnl', 'simulated_pnl', 'delta_pnl', 'daily_pnl', 'cumulative_pnl',
   'actual_avg_win', 'actual_avg_loss', 'median_loss', 'stop_cap_amount', 'cap_amount',
   'big_win_lock_amount', 'threshold_amount', 'big_win_threshold',
-  'loss_cap_savings', 'winner_stopout_cost',
+  'loss_cap_savings', 'winner_stopout_cost', 'loser_stopout_cost',
   'exit_delta_pnl', 'exit_gains_added', 'exit_upside_capped', 'gains_added', 'upside_capped', 'unit_r_amount',
   'avg_pnl', 'total_pnl', 'core_pnl', 'one_off_pnl', 'worst_loss', 'biggest_win',
   'noted_pnl', 'unnoted_pnl',
@@ -1060,7 +1060,7 @@ const behavioralAnalyticsController = {
         insights.push({
           type: 'risk',
           title: 'Position Size Escalation',
-          message: `Your revenge trades after ${stats.total_events} losses were sized ${parseFloat(stats.avg_size_increase).toFixed(0)}% differently from the losing position on average.`,
+          message: `Your revenge trades after ${stats.total_events} losses were sized up to ${parseFloat(stats.avg_size_increase).toFixed(0)}% larger than the losing position on average.`,
           recommendation: 'Check your size on the next entry after a loss against your normal size.',
           severity: 'medium'
         });
