@@ -262,6 +262,8 @@ const worstTrade = computed(() => parseFloat(props.summary.worstTrade) || 0)
 
 const expectancy = computed(() => {
   if (totalTrades.value === 0) return 0
+  // avgWin and avgLoss can be medians; expectancy is the mean result per trade.
+  if (props.summary.expectancy != null) return parseFloat(props.summary.expectancy) || 0
   const wRate = winning.value / totalTrades.value
   const lRate = losing.value / totalTrades.value
   return wRate * avgWin.value - lRate * avgLoss.value

@@ -2724,9 +2724,11 @@ const totalCurrentValueAccount = computed(() => sumInAccountCurrency(position =>
   position.requires_manual_price ? getOptionPnL(position).currentValue : position.currentValue
 )))
 
-const totalUnrealizedPnLAccount = computed(() => sumInAccountCurrency(position => (
-  position.requires_manual_price ? getOptionPnL(position).unrealizedPnL : position.unrealizedPnL
-)))
+function positionUnrealizedPnL(position) {
+  return position.requires_manual_price ? getOptionPnL(position).unrealizedPnL : position.unrealizedPnL
+}
+
+const totalUnrealizedPnLAccount = computed(() => sumInAccountCurrency(positionUnrealizedPnL))
 
 const totalOpenCostLabel = computed(() => (
   totalOpenCostAccount.value === null
@@ -2749,8 +2751,11 @@ const totalUnrealizedPnLLabel = computed(() => (
 const totalUnrealizedPnLPercent = computed(() => {
   // Both sides are normalised to the account currency, so this ratio is
   // meaningful even for a book held across several currencies.
+  // Positions without a quote add nothing to the P&L, so their cost stays out too.
   const pnl = totalUnrealizedPnLAccount.value
-  const cost = totalOpenCostAccount.value
+  const cost = sumInAccountCurrency(position => (
+    positionUnrealizedPnL(position) == null ? 0 : position.totalCost || 0
+  ))
   if (pnl === null || !cost) return 0
   return (pnl / cost) * 100
 })

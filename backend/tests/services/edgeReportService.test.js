@@ -222,6 +222,18 @@ describe('EdgeReportService', () => {
       expect(report.action_item).toContain('reversal');
     });
 
+    it.each([[999.99, 1.2], [1.8, 999.99], [999.99, 999.99]])(
+      'has no profit factor change when a week had no losses (%s, then %s)',
+      async (current, previous) => {
+        TradeQueries.getAnalytics.mockReset()
+          .mockResolvedValueOnce(mockAnalytics({ totalTrades: 3, winRate: 100, totalPnL: 60, profitFactor: current }))
+          .mockResolvedValueOnce(mockAnalytics({ totalTrades: 3, winRate: 100, totalPnL: 60, profitFactor: previous }));
+        const report = await EdgeReportService.buildReport('user-1', PERIOD);
+        expect(report.week.profit_factor).toBe(current);
+        expect(report.deltas.profit_factor).toBeNull();
+      }
+    );
+
     it('uses the comparison period (prior 7 days) for the second analytics call', async () => {
       await EdgeReportService.buildReport('user-1', PERIOD);
 

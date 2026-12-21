@@ -17,6 +17,7 @@ const { isTokenSessionValid } = require('../middleware/auth');
 const { getDateInTimezone } = require('../utils/timezone');
 const { tradeDaySql, getReportTimezone } = require('../utils/tradeDay');
 const { fxUsd } = require('../utils/tradeFx');
+const { getBreakevenToleranceConfig, breakevenPredicate } = require('../utils/breakeven');
 
 
 // Get diary entries for user with filtering and pagination
@@ -990,6 +991,15 @@ const getSessionSummary = async (req, res) => {
       sessionDate = getDateInTimezone(new Date(), tz, false) || new Date().toISOString().slice(0, 10);
     }
 
+    // The user's breakeven setting decides wins and losses, as on the Dashboard.
+    const breakevenRule = breakevenPredicate({
+      gross: `(${fxUsd('pnl', 't')} + COALESCE(${fxUsd('commission', 't')}, 0) + COALESCE(${fxUsd('fees', 't')}, 0))`,
+      tickSize: 't.tick_size',
+      pointValue: 't.point_value',
+      quantity: 't.quantity',
+      underlying: 't.underlying_asset'
+    }, await getBreakevenToleranceConfig(userId));
+
     const [tradesResult, existingEntryResult] = await Promise.all([
       db.query(
         `
@@ -998,7 +1008,8 @@ const getSessionSummary = async (req, res) => {
             t.symbol,
             t.entry_time,
             t.exit_time,
-            ${fxUsd('pnl', 't')} AS pnl
+            ${fxUsd('pnl', 't')} AS pnl,
+            ${breakevenRule.is} AS is_breakeven
           FROM trades t
           WHERE t.user_id = $1
             AND ${tradeDaySql('t', '$3')} = $2::date
@@ -1032,7 +1043,8 @@ const getSessionSummary = async (req, res) => {
     const trades = tradesResult.rows.map(row => ({
       id: row.id,
       symbol: String(row.symbol || '').trim().toUpperCase(),
-      pnl: Number(row.pnl) || 0
+      pnl: Number(row.pnl) || 0,
+      is_breakeven: row.is_breakeven === true
     }));
 
     // Revenge trades under the shared rule (revengeRule.js), detected over the
@@ -1056,18 +1068,18 @@ const getSessionSummary = async (req, res) => {
     for (const t of trades) {
       netPnl += t.pnl;
       if (t.symbol) symbolSet.add(t.symbol);
+      if (t.is_breakeven || t.pnl === 0) breakeven += 1;
+      else if (t.pnl > 0) wins += 1;
+      else losses += 1;
+
       if (t.pnl > 0) {
-        wins += 1;
         if (!bestTrade || t.pnl > bestTrade.pnl) {
           bestTrade = { id: t.id, symbol: t.symbol, pnl: Math.round(t.pnl * 100) / 100 };
         }
       } else if (t.pnl < 0) {
-        losses += 1;
         if (!worstTrade || t.pnl < worstTrade.pnl) {
           worstTrade = { id: t.id, symbol: t.symbol, pnl: Math.round(t.pnl * 100) / 100 };
         }
-      } else {
-        breakeven += 1;
       }
     }
 

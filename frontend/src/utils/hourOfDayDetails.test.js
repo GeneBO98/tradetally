@@ -34,6 +34,16 @@ describe('buildHourDetails', () => {
     expect(h.breakEvenWinRate).toBeCloseTo(66.6, 0)
     expect(h.beatsBreakEven).toBe(false)
   })
+  it('leaves breakeven trades out of the break-even comparison', () => {
+    // 4 wins of 100, 4 losses of 80 and 12 flat trades: a profitable hour.
+    const [h] = buildHourDetails([row(10, {
+      total_trades: '20', winning_trades: '4', losing_trades: '4', breakeven_trades: '12',
+      avg_win_pnl: '100', avg_loss_pnl: '-80', total_pnl: '80'
+    })])
+    expect(h.winRate).toBe(20)
+    expect(h.decidedWinRate).toBe(50)
+    expect(h.beatsBreakEven).toBe(true)
+  })
   it('nulls without-top-2 when fewer than 3 trades and handles missing sides', () => {
     const [h] = buildHourDetails([row(1, { total_trades: '2', winning_trades: '2', avg_loss_pnl: null })])
     expect(h.withoutTop2).toBeNull()

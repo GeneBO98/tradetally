@@ -399,6 +399,8 @@ function formatValue(val) {
 
 // ---- derived stats ----
 function asNumber(value) {
+  // Number(null) is 0, which would turn a missing excursion into a real zero.
+  if (value === null || value === undefined || value === '') return null
   const number = Number(value)
   return Number.isFinite(number) ? number : null
 }

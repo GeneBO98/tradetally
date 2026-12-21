@@ -1,6 +1,7 @@
 const db = require('../../config/database');
 const { fxUsd } = require('../../utils/tradeFx');
 const { tradeDaySql } = require('../../utils/tradeDay');
+const { breakevenPredicateFromSettings } = require('../../utils/breakeven');
 const { reportingAccountSql } = require('../../utils/reportingAccounts');
 
 const THRESHOLDS = {
@@ -30,6 +31,13 @@ function weekWindowSql(tzExpr, startParam = '$1', endParam = '$2') {
 
 async function fetchWeeklyAggregates(startDate, endDate, { bypassMarketingConsent = false } = {}) {
   const consentFilter = bypassMarketingConsent ? '' : 'AND u.marketing_consent = true';
+  const breakeven = breakevenPredicateFromSettings({
+    gross: `(${fxUsd('pnl', 't')} + COALESCE(${fxUsd('commission', 't')}, 0) + COALESCE(${fxUsd('fees', 't')}, 0))`,
+    tickSize: 't.tick_size',
+    pointValue: 't.point_value',
+    quantity: 't.quantity',
+    underlying: 't.underlying_asset'
+  }, 'us');
   const query = `
     WITH valid_timezones AS (
       SELECT DISTINCT name FROM pg_timezone_names
@@ -41,6 +49,7 @@ async function fetchWeeklyAggregates(startDate, endDate, { bypassMarketingConsen
         -- Normalized once here; every total, streak and per-symbol ranking
         -- below reads this CTE, and a digest can span currencies.
         ${fxUsd('pnl', 't')} AS pnl,
+        ${breakeven.is} AS is_breakeven,
         t.entry_time,
         t.exit_time,
         u.email,
@@ -53,6 +62,7 @@ async function fetchWeeklyAggregates(startDate, endDate, { bypassMarketingConsen
        ${consentFilter}
       -- An unknown stored zone would fail the whole batch; report it in UTC.
       LEFT JOIN valid_timezones vtz ON vtz.name = u.timezone
+      LEFT JOIN user_settings us ON us.user_id = u.id
       WHERE ${weekWindowSql("COALESCE(vtz.name, 'UTC')")}
         AND t.exit_price IS NOT NULL
         AND t.pnl IS NOT NULL
@@ -67,8 +77,8 @@ async function fetchWeeklyAggregates(startDate, endDate, { bypassMarketingConsen
         full_name,
         COUNT(*)::int AS trade_count,
         COALESCE(SUM(pnl), 0)::double precision AS total_pnl,
-        SUM(CASE WHEN pnl > 0 THEN 1 ELSE 0 END)::int AS win_count,
-        SUM(CASE WHEN pnl < 0 THEN 1 ELSE 0 END)::int AS loss_count,
+        SUM(CASE WHEN pnl > 0 AND NOT is_breakeven THEN 1 ELSE 0 END)::int AS win_count,
+        SUM(CASE WHEN pnl < 0 AND NOT is_breakeven THEN 1 ELSE 0 END)::int AS loss_count,
         COALESCE(SUM(CASE WHEN pnl > 0 THEN pnl ELSE 0 END), 0)::double precision AS gross_wins,
         COALESCE(SUM(CASE WHEN pnl < 0 THEN pnl ELSE 0 END), 0)::double precision AS gross_losses,
         AVG(

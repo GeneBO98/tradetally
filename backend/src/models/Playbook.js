@@ -1,5 +1,6 @@
 const db = require('../config/database');
 const { fxUsd } = require('../utils/tradeFx');
+const { NO_LOSS_PROFIT_FACTOR } = require('../utils/profitFactor');
 
 class Playbook {
   static getReviewTypeForPlaybook(playbook) {
@@ -449,7 +450,7 @@ class Playbook {
             COALESCE(
               SUM(CASE WHEN pnl > 0 THEN pnl ELSE 0 END)
               / NULLIF(ABS(SUM(CASE WHEN pnl < 0 THEN pnl ELSE 0 END)), 0),
-              0
+              CASE WHEN COUNT(*) FILTER (WHERE pnl > 0) > 0 THEN ${NO_LOSS_PROFIT_FACTOR} ELSE 0 END
             )::numeric,
             2
           ) AS profit_factor,

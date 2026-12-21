@@ -23,7 +23,7 @@
             </div>
             <div v-if="payoffFor(h.hour)" class="mt-1 text-xs text-gray-500 dark:text-gray-400" data-testid="payoff-line">
               Avg win {{ fmtMag(payoffFor(h.hour).avgWin) }} vs avg loss {{ fmtMag(payoffFor(h.hour).avgLoss) }} ·
-              needs {{ payoffFor(h.hour).breakEvenWinRate.toFixed(0) }}% to break even
+              <template v-if="payoffFor(h.hour).breakeven > 0">wins {{ payoffFor(h.hour).decidedWinRate.toFixed(0) }}% of decided trades, </template>needs {{ payoffFor(h.hour).breakEvenWinRate.toFixed(0) }}% to break even
               <span :class="payoffFor(h.hour).beatsBreakEven ? GAIN : LOSS" aria-hidden="true">{{ payoffFor(h.hour).beatsBreakEven ? '✓' : '✗' }}</span>
               <span class="sr-only">{{ payoffFor(h.hour).beatsBreakEven ? '(beats break-even)' : '(below break-even)' }}</span>
             </div>

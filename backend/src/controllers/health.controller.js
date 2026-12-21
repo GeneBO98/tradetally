@@ -238,6 +238,7 @@ class HealthController {
           COUNT(CASE WHEN pnl > 0 THEN 1 END) as wins
         FROM trades 
         WHERE user_id = $1 AND trade_date >= $2 AND trade_date <= $3
+          AND exit_price IS NOT NULL AND pnl IS NOT NULL
         GROUP BY DATE(trade_date)
         ORDER BY trade_date
       `;

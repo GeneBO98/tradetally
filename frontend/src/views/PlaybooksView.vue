@@ -149,7 +149,7 @@
                     <td class="pr-4 font-medium text-gray-900 dark:text-white px-4 py-3">{{ row.name }}</td>
                     <td class="pr-4 px-4 py-3">{{ row.reviewed_trade_count }}</td>
                     <td class="pr-4 px-4 py-3">{{ formatPercent(row.win_rate || 0) }}</td>
-                    <td class="pr-4 px-4 py-3">{{ formatDecimal(row.profit_factor || 0) }}</td>
+                    <td class="pr-4 px-4 py-3" :title="profitFactorTitle(row.profit_factor)">{{ formatProfitFactor(row.profit_factor || 0) }}</td>
                     <td class="pr-4 px-4 py-3">{{ formatR(Number(row.avg_r || 0)) }}</td>
                     <td class="px-4 py-3">{{ formatDecimal(row.adherence_average || 0) }}</td>
                   </tr>
@@ -434,7 +434,7 @@ import api from '@/services/api'
 import { useGlobalAccountFilter } from '@/composables/useGlobalAccountFilter'
 import { useNotification } from '@/composables/useNotification'
 import BaseSelect from '@/components/common/BaseSelect.vue'
-import { formatDecimal, formatPercent } from '@/utils/formatters'
+import { formatDecimal, formatPercent, formatProfitFactor, profitFactorTitle } from '@/utils/formatters'
 import { formatR } from '@/utils/rFormat'
 
 const { showSuccess, showError, showConfirmation } = useNotification()

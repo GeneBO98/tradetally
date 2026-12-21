@@ -2,6 +2,7 @@ const { instructionsForPrompt } = require('../utils/aiAnalysisInstructions');
 const { loadImageContext, describeImageContext } = require('./aiImageContext');
 const db = require('../config/database');
 const Trade = require('../models/Trade');
+const { profitFactorText } = require('../utils/profitFactor');
 const TradeQueries = require('./tradeQueries');
 const { isPositionGroupingEnabled, hasBrokerageOrder } = require('../utils/positionGrouping');
 const AICreditService = require('./aiCreditService');
@@ -543,7 +544,7 @@ ${profileSection}TRADING PERFORMANCE METRICS:
 - Win Rate: ${metrics.win_rate}%
 - Total Trades: ${metrics.trade_count}
 - Average Trade P&L: ${sym}${metrics.avg_pnl}
-- Profit Factor: ${metrics.profit_factor}
+- Profit Factor: ${profitFactorText(metrics.profit_factor)}
 - Best Trade: ${sym}${metrics.best_trade}
 - Worst Trade: ${sym}${metrics.worst_trade}
 ${positionGroupingNote}
@@ -1697,8 +1698,7 @@ ${clipped}`;
 
     const current = await this.settleFollowupSection('current figures', () => {
       const stats = AIChatContext.summarizeAnalytics(analytics, currency);
-      const pf = Number(stats.profit_factor ?? 0);
-      const profitFactor = pf >= 999 ? 'N/A (no losses)' : pf.toFixed(2);
+      const profitFactor = profitFactorText(stats.profit_factor ?? 0);
       return [
         `CURRENT FIGURES FOR THE ANALYZED SET (recomputed now, ${today}; same filters as the report):`,
         `- Closed trades: ${stats.total_trades}`,
@@ -2005,7 +2005,7 @@ FIGURES FROM THE ORIGINAL REPORT (stored ${reportDate}):
 - Total P&L: ${fmtStored(tradeSummary.metrics?.total_pnl)}
 - Win Rate: ${tradeSummary.metrics?.win_rate ?? 'N/A'}%
 - Total Trades: ${tradeSummary.metrics?.trade_count ?? 'N/A'}
-- Profit Factor: ${tradeSummary.metrics?.profit_factor ?? 'N/A'}
+- Profit Factor: ${profitFactorText(tradeSummary.metrics?.profit_factor)}
 ${tradeSummary.metrics?.best_trade !== undefined ? `- Best / Worst Trade: ${fmtStored(tradeSummary.metrics.best_trade)} / ${fmtStored(tradeSummary.metrics.worst_trade)}\n` : ''}${tradeSummary.position_grouping?.enabled ? '- Position grouping is enabled: multi-leg option strategies are counted as single positions, so trade counts and win rate are per position, not per leg.\n' : ''}${block(performance.current)}${block(performance.extremes)}${tradeQuery?.text ? `\n${tradeQuery.text}\n- This matched set is drawn from inside the analyzed set above.\n` : ''}${marketSection}
 CONVERSATION HISTORY:
 ${conversationHistory}

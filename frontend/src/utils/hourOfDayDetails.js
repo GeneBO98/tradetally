@@ -1,6 +1,8 @@
 // Pure helpers for the Hour of Day "Details" tab and the win-rate card line.
 // Input rows are /analytics/hours rows. Win rate = winning_trades / total_trades
 // (breakeven trades count as non-wins, matching the rest of the hour views).
+// The break-even win rate is derived from wins and losses only, so it is
+// compared with decidedWinRate = wins / (wins + losses).
 
 const numOrNull = v => {
   if (v === null || v === undefined || v === '') return null
@@ -31,7 +33,9 @@ export function buildHourDetails(stats, { rValueMode = false } = {}) {
     const trades = Number(row?.total_trades) || 0
     if (trades <= 0) continue
     const wins = Number(row?.winning_trades) || 0
+    const losses = Number(row?.losing_trades) || 0
     const winRate = (wins / trades) * 100
+    const decidedWinRate = wins + losses > 0 ? (wins / (wins + losses)) * 100 : null
     const avgWin = numOrNull(rValueMode ? row?.avg_win_r : row?.avg_win_pnl)
     const avgLoss = numOrNull(rValueMode ? row?.avg_loss_r : row?.avg_loss_pnl)
     const { payoff, breakEvenWinRate } = payoffMetrics(avgWin, avgLoss)
@@ -45,11 +49,12 @@ export function buildHourDetails(stats, { rValueMode = false } = {}) {
       wins,
       breakeven: Number(row?.breakeven_trades) || 0,
       winRate,
+      decidedWinRate,
       avgWin,
       avgLoss,
       payoff,
       breakEvenWinRate,
-      beatsBreakEven: breakEvenWinRate === null ? null : winRate >= breakEvenWinRate,
+      beatsBreakEven: breakEvenWinRate === null || decidedWinRate === null ? null : decidedWinRate >= breakEvenWinRate,
       total,
       avg,
       withoutTop2: n >= 3 && total !== null && top2 !== null ? total - top2 : null,

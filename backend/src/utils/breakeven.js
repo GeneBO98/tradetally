@@ -173,6 +173,26 @@ function breakevenPredicate(cols, config) {
 }
 
 /**
+ * Same rule as breakevenPredicate(), reading each user's tolerance from a
+ * joined user_settings row. For queries that cover many users at once.
+ *
+ * @param {object} cols - as breakevenPredicate(); `underlying` is required
+ * @param {string} settings - alias of the (possibly missing) user_settings row
+ */
+function breakevenPredicateFromSettings(cols, settings) {
+  const override = `${settings}.breakeven_tolerance_ticks_by_underlying ->> UPPER(${cols.underlying})`;
+  const ticks = `CASE WHEN (${override}) ~ '^[0-9]+([.][0-9]+)?$' THEN (${override})::numeric
+      ELSE COALESCE(${settings}.breakeven_tolerance_ticks, 0) END`;
+  const bound = `CASE WHEN ${settings}.breakeven_tolerance_mode = 'dollars'
+      THEN COALESCE(${settings}.breakeven_tolerance_dollars, 0)
+      ELSE (${ticks}) * COALESCE(${cols.tickSize}, 0) * COALESCE(${cols.pointValue}, 0) * COALESCE(${cols.quantity}, 0) END`;
+  return {
+    is: `ABS(${cols.gross}) <= (${bound})`,
+    isNot: `ABS(${cols.gross}) > (${bound})`
+  };
+}
+
+/**
  * Grouped multi-leg positions cannot use a per-leg tick tolerance. Preserve
  * their historical exact-net behavior in tick mode, but apply a fixed-dollar
  * tolerance to the combined gross P&L when dollar mode is selected.
@@ -204,6 +224,7 @@ module.exports = {
   getBreakevenToleranceConfig,
   getBreakevenToleranceTicks,
   breakevenPredicate,
+  breakevenPredicateFromSettings,
   groupedBreakevenPredicate,
   isBreakevenGrossPnl,
   normalizeTolerance,

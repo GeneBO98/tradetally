@@ -163,6 +163,40 @@ function realizedEventsForTrade(trade, timezone) {
     : [];
 }
 
+// R earned on each local exit day. Whole-trade P&L can be zero even when the
+// individual exits are not, so divide each exit by the risk when it is known.
+// Otherwise split the stored R in proportion to the P&L.
+function realizedRByDate(trade, timezone, riskAmount, storedR) {
+  const byDate = new Map();
+  const events = realizedEventsForTrade(trade, timezone);
+  const total = events.reduce((sum, event) => sum + event.pnl, 0);
+  for (const event of events) {
+    let r = null;
+    if (riskAmount > 0) r = event.pnl / riskAmount;
+    else if (storedR != null && total !== 0) r = storedR * (event.pnl / total);
+    if (r != null) byDate.set(event.date, (byDate.get(event.date) || 0) + r);
+  }
+  return byDate;
+}
+
+// Combined risk of each position with at least one usable stop, the same unit
+// as positionRSql (utils/riskSql.js). Dividing every leg's P&L by it keeps the
+// position's R on the same side of zero as its P&L. A position without a usable
+// stop has no entry: its legs all use the single dollar default, if there is one.
+function positionRiskUnits(trades) {
+  const units = new Map();
+  const usable = new Set();
+  for (const trade of trades) {
+    const key = trade.position_key || trade.trade_id;
+    if (parseNumericValue(trade.stop_risk_amount) > 0) usable.add(key);
+    if (trade.stop_loss != null) {
+      units.set(key, (units.get(key) || 0) + (parseNumericValue(trade.risk_amount) || 0));
+    }
+  }
+  for (const key of units.keys()) if (!usable.has(key)) units.delete(key);
+  return units;
+}
+
 function buildCalendarOverviewRows(trades, startDateStr, endDateStr, timezone) {
   const byDate = new Map();
 
@@ -211,17 +245,20 @@ function buildExecutionDailyPnlRows(
   { startDate, endDate, groupByPosition = false, bucket = null } = {}
 ) {
   const byDate = new Map();
+  const units = groupByPosition ? positionRiskUnits(trades) : null;
 
   for (const trade of trades) {
     const events = realizedEventsForTrade(trade, timezone);
     if (events.length === 0) continue;
 
-    const risk_amount = parseNumericValue(trade.risk_amount);
     const eventTotalPnl = events.reduce((sum, event) => sum + event.pnl, 0);
     const derivedRValue = parseNumericValue(trade.derived_r_value);
     const countKey = groupByPosition
       ? (trade.position_key || trade.trade_id)
       : trade.trade_id;
+    const position_risk = units?.get(countKey);
+    const risk_amount = position_risk ?? parseNumericValue(trade.risk_amount);
+    const has_r = position_risk === undefined || (trade.stop_loss != null && trade.risk_amount != null);
 
     for (const event of events) {
       if (startDate && event.date < startDate) continue;
@@ -246,6 +283,7 @@ function buildExecutionDailyPnlRows(
 
       // Whole-trade P&L can be zero even when individual exits are not.
       // Legacy callers may only have the previously derived R ratio.
+      if (!has_r) continue;
       if (risk_amount > 0) {
         day.dailyRValue += event.pnl / risk_amount;
         day.rCountKeys.add(countKey);
@@ -281,5 +319,6 @@ module.exports = {
   buildExecutionDailyPnlRows,
   getExecutionDateString,
   parseNumericValue,
+  realizedRByDate,
   tradeExitEvents
 };

@@ -2,6 +2,7 @@ const db = require('../config/database');
 const { remaining_quantity } = require('./pnlEngine');
 const TradeQueries = require('./tradeQueries');
 const finnhub = require('../utils/finnhubClient');
+const { profitFactorText } = require('../utils/profitFactor');
 const { fxUsd } = require('../utils/tradeFx');
 const AICurrency = require('./aiCurrency');
 const AITraderContext = require('./aiTraderContext');
@@ -1530,7 +1531,7 @@ class AIChatContext {
   static formatStats(label, stats, currency) {
     if (!stats) return `${label}: unavailable`;
     const money = value => currency.format(value);
-    return `${label}: ${stats.total_trades} trades, P&L ${money(stats.total_pnl)}, win rate ${this.percent(stats.win_rate)}, profit factor ${this.toNumber(stats.profit_factor)?.toFixed(2) ?? 'N/A'}, avg win ${money(stats.avg_win)}, avg loss ${money(stats.avg_loss)}, best ${money(stats.best_trade)}, worst ${money(stats.worst_trade)}, max drawdown ${money(stats.max_drawdown)}`;
+    return `${label}: ${stats.total_trades} trades, P&L ${money(stats.total_pnl)}, win rate ${this.percent(stats.win_rate)}, profit factor ${profitFactorText(stats.profit_factor)}, avg win ${money(stats.avg_win)}, avg loss ${money(stats.avg_loss)}, best ${money(stats.best_trade)}, worst ${money(stats.worst_trade)}, max drawdown ${money(stats.max_drawdown)}`;
   }
 
   static WEEKDAY_NAMES = { 1: 'Mon', 2: 'Tue', 3: 'Wed', 4: 'Thu', 5: 'Fri', 6: 'Sat', 7: 'Sun' };
