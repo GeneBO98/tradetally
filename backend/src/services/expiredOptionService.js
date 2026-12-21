@@ -92,7 +92,7 @@ async function close_expired_options(source, user_id, dry_run = false) {
   const outcomes = new Map();
   for (const row of rows) {
     // Legs of one expiry share a price, so ask once per contract.
-    const contract = [row.underlying_symbol || row.symbol, row.expiration_date, row.option_type, row.strike_price, row.entry_time?.toISOString().slice(0, 10)].join('|');
+    const contract = [row.underlying_symbol || row.symbol, row.expiration_date, row.option_type, row.strike_price, row.contract_size, row.entry_time?.toISOString().slice(0, 10)].join('|');
     if (!outcomes.has(contract)) outcomes.set(contract, await expirationOutcome(row));
     const reason = outcomes.get(contract);
     if (reason !== 'worthless') {

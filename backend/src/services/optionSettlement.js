@@ -1,6 +1,7 @@
 // Decides whether an option that is still open after its expiration date
 // really expired worthless. Only the underlying's price that day can say so.
 const yahooFinance = require('../utils/yahooFinance');
+const { resolveFuturesRoot } = require('../utils/futuresUtils');
 
 const DAY = 86400;
 
@@ -33,9 +34,10 @@ async function dailyBars(symbol, from, to) {
 // expiration day. Null when that cannot be established.
 async function settlementPrices(trade) {
   const root = String(trade.underlying_symbol || trade.symbol || '').trim().toUpperCase().split(/[\s_]/)[0];
-  // Other multipliers mean options on futures or adjusted deliverables, whose
-  // underlying is not the stock with this ticker.
-  if (!root || Number(trade.contract_size || 100) !== 100) return null;
+  // An unusual multiplier can mean an option on a future (ES, CL), whose
+  // underlying is not the stock with that ticker.
+  const standard = Number(trade.contract_size || 100) === 100;
+  if (!root || (!standard && resolveFuturesRoot(root))) return null;
   const symbol = INDEX_ROOTS[root] || root;
   const expiry = day(trade.expiration_date);
   const at = Date.parse(expiry) / 1000;
@@ -45,6 +47,8 @@ async function settlementPrices(trade) {
   const held = bars.filter(bar => day(bar.time * 1000) <= expiry).sort((a, b) => a.time - b.time);
   const bar = held.at(-1);
   if (!(bar?.close > 0)) return null;
+  const distance = Number(trade.strike_price) / bar.close;
+  if (!standard && !(distance > 1 / 3 && distance < 3)) return null;
 
   let scale = 1;
   if (!INDEXES.has(symbol)) {

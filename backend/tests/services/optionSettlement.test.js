@@ -60,6 +60,11 @@ test('no price, no strike or a non-standard contract is unknown, never worthless
   // Options on E-mini futures: ES is also a utility stock.
   expect(await expirationOutcome({ ...option, underlying_symbol: 'ES', contract_size: 50 })).toBe('unknown');
   expect(mockCandles).toHaveBeenCalledTimes(2);
+  // DAX index options: the ticker also names a US fund trading near 45.
+  mockCandles.mockResolvedValue([bar('2026-01-16', 45, 45)]);
+  expect(await expirationOutcome({ ...option, underlying_symbol: 'DAX', contract_size: 5, strike_price: 24000 })).toBe('unknown');
+  // A mini contract on an ordinary stock is still settled by that stock.
+  expect(await expirationOutcome({ ...option, contract_size: 10, strike_price: 50 })).toBe('worthless');
 });
 
 test('the configured provider is preferred, with Yahoo behind it', async () => {
