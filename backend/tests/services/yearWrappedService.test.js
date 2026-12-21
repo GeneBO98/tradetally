@@ -27,6 +27,21 @@ describe('YearWrappedService', () => {
     });
   });
 
+  describe('calculateTradingDayStreak', () => {
+    const days = (...dates) => dates.map(date => new Date(`${date}T00:00:00`));
+
+    it('does not break on a holiday observed on a Friday or a Monday', () => {
+      // July 4, 2026 is a Saturday, so markets closed on Friday July 3.
+      expect(YearWrappedService.calculateTradingDayStreak(days('2026-07-02', '2026-07-06'), 2026)).toBe(2);
+      // December 25, 2022 was a Sunday, so markets closed on Monday the 26th.
+      expect(YearWrappedService.calculateTradingDayStreak(days('2022-12-23', '2022-12-27'), 2022)).toBe(2);
+    });
+
+    it('still breaks on a skipped session', () => {
+      expect(YearWrappedService.calculateTradingDayStreak(days('2026-07-01', '2026-07-06'), 2026)).toBe(1);
+    });
+  });
+
   describe('calculateTradeStreaks', () => {
     it('respects breakeven outcome without breaking win or loss streaks', () => {
       const trades = [
