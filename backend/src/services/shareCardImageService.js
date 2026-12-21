@@ -1,5 +1,7 @@
 const sharp = require('sharp');
 const path = require('path');
+const { currencySymbolFor } = require('../utils/displayCurrency');
+const { tradeBaseCurrency } = require('../utils/tradeFx');
 
 // Server-rendered version of the in-app TradeShareCard (frontend canvas). Built
 // as an SVG and rasterized with sharp so shared trade links unfurl into a card.
@@ -58,17 +60,11 @@ function num(value) {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-function formatMoney(value) {
-  const abs = Math.abs(value);
-  const formatted = abs.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  return `${value < 0 ? '-' : '+'}$${formatted}`;
-}
-
-function formatPrice(value) {
+function formatPrice(value, currency) {
   const parsed = num(value);
   if (parsed === null) return '-';
   const decimals = Math.abs(parsed) < 10 ? 4 : 2;
-  return `$${parsed.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: decimals })}`;
+  return `${currencySymbolFor(currency)}${parsed.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: decimals })}`;
 }
 
 function formatDate(value) {
@@ -129,13 +125,14 @@ function buildTradeCardSvg(trade) {
   else hero = isWin ? 'WIN' : 'LOSS';
 
   // Stats
-  const stats = [{ label: 'ENTRY', value: formatPrice(trade.entry_price) }];
+  const currency = tradeBaseCurrency(trade);
+  const stats = [{ label: 'ENTRY', value: formatPrice(trade.entry_price, currency) }];
   if (isOpen) {
-    stats.push({ label: 'CURRENT', value: currentPrice !== null ? formatPrice(currentPrice) : '-' });
+    stats.push({ label: 'CURRENT', value: currentPrice !== null ? formatPrice(currentPrice, currency) : '-' });
     const stop = num(trade.stop_loss ?? trade.stopLoss);
-    if (stop !== null) stats.push({ label: 'STOP', value: formatPrice(stop) });
+    if (stop !== null) stats.push({ label: 'STOP', value: formatPrice(stop, currency) });
   } else {
-    stats.push({ label: 'EXIT', value: formatPrice(trade.exit_price) });
+    stats.push({ label: 'EXIT', value: formatPrice(trade.exit_price, currency) });
     const hold = formatHoldTime(trade);
     if (hold) stats.push({ label: 'HOLD', value: hold });
   }

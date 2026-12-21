@@ -197,6 +197,19 @@ function buildAccountFilter(column, accounts, values, startingParamIndex) {
   };
 }
 
+// Dividends are recorded per holding, not per account. Under an account filter
+// each payment belongs to the filtered accounts in proportion to the shares
+// they held on the payment date (all recorded lots when none is dated earlier).
+// Correlated on an investment_dividends row "d"; filterClause filters lots "l".
+function accountDividendShareSql(filterClause) {
+  const share = (dateClause) => `(
+    SELECT COALESCE(SUM(l.shares) FILTER (WHERE TRUE ${filterClause}), 0) / NULLIF(SUM(l.shares), 0)
+    FROM investment_lots l
+    WHERE l.holding_id = d.holding_id AND l.user_id = d.user_id ${dateClause}
+  )`;
+  return `COALESCE(${share('AND l.purchase_date <= d.payment_date')}, ${share('')}, 0)`;
+}
+
 function annualizeReturn(totalReturnDecimal, observationCount) {
   if (!Number.isFinite(totalReturnDecimal) || observationCount < 1) {
     return 0;
@@ -1378,6 +1391,11 @@ class PortfolioService {
   static async _getManualPositions(userId, accounts) {
     const params = [userId];
     const { clause } = buildAccountFilter('l.account_identifier', accounts, params, 2);
+    const dividendsReceived = clause
+      ? `(SELECT COALESCE(SUM(d.total_amount * ${accountDividendShareSql(clause)}), 0)
+          FROM investment_dividends d
+          WHERE d.holding_id = h.id AND d.user_id = h.user_id)`
+      : 'h.total_dividends_received';
     const query = `
       SELECT
         h.id AS holding_id,
@@ -1385,8 +1403,10 @@ class PortfolioService {
         h.notes,
         h.sector,
         h.target_allocation_percent,
-        h.total_dividends_received,
-        h.dividend_yield_on_cost,
+        ${dividendsReceived} AS total_dividends_received,
+        ${clause
+          ? `${dividendsReceived} / NULLIF(SUM(l.total_cost), 0) * 100`
+          : 'h.dividend_yield_on_cost'} AS dividend_yield_on_cost,
         h.last_dividend_date,
         COALESCE(SUM(l.shares), 0) AS total_shares,
         COALESCE(SUM(l.total_cost), 0) AS total_cost_basis,
@@ -1704,9 +1724,11 @@ class PortfolioService {
   static async _getRecordedDividendsForRange(userId, accounts, startDate, endDate) {
     const params = [userId, startDate, endDate];
     let accountClause = '';
+    let amountSql = 'd.total_amount';
 
     if (accounts.length > 0) {
       const filter = buildAccountFilter('l.account_identifier', accounts, params, 4);
+      amountSql = `d.total_amount * ${accountDividendShareSql(filter.clause)}`;
       accountClause = `
         AND EXISTS (
           SELECT 1
@@ -1721,7 +1743,7 @@ class PortfolioService {
       `SELECT
          d.symbol,
          d.payment_date,
-         d.total_amount
+         ${amountSql} AS total_amount
        FROM investment_dividends d
        WHERE d.user_id = $1
          AND d.payment_date BETWEEN $2 AND $3

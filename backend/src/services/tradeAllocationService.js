@@ -1,6 +1,7 @@
 const db = require('../config/database');
 const AnalyticsCache = require('./analyticsCache');
 const { tradeDaySql, getReportTimezone } = require('../utils/tradeDay');
+const { fxUsd } = require('../utils/tradeFx');
 
 const RATIO_TOLERANCE = 0.000001;
 const COLOR_PATTERN = /^#[0-9A-Fa-f]{6}$/;
@@ -455,9 +456,9 @@ async function getSummary(userId, { accounts } = {}) {
        ag.sort_order,
        ag.archived_at,
        COUNT(DISTINCT t.id)::int AS trade_count,
-       COALESCE(SUM(t.pnl * ta.allocation_ratio), 0) AS allocated_pnl,
-       COALESCE(SUM(t.commission * ta.allocation_ratio), 0) AS allocated_commission,
-       COALESCE(SUM(t.fees * ta.allocation_ratio), 0) AS allocated_fees,
+       COALESCE(SUM(${fxUsd('pnl')} * ta.allocation_ratio), 0) AS allocated_pnl,
+       COALESCE(SUM(${fxUsd('commission')} * ta.allocation_ratio), 0) AS allocated_commission,
+       COALESCE(SUM(${fxUsd('fees')} * ta.allocation_ratio), 0) AS allocated_fees,
        COALESCE(SUM(ABS(t.quantity) * ta.allocation_ratio), 0) AS allocated_quantity,
        COUNT(*) FILTER (WHERE t.pnl > 0)::int AS winning_trades,
        COUNT(*) FILTER (WHERE t.pnl < 0)::int AS losing_trades,
@@ -480,7 +481,7 @@ async function getSummary(userId, { accounts } = {}) {
        ag.name AS allocation_group_name,
        ag.color AS allocation_group_color,
        ag.archived_at AS allocation_group_archived_at,
-       COALESCE(SUM(t.pnl * ta.allocation_ratio), 0) AS allocated_pnl
+       COALESCE(SUM(${fxUsd('pnl')} * ta.allocation_ratio), 0) AS allocated_pnl
      FROM trade_allocations ta
      JOIN allocation_groups ag ON ag.id = ta.allocation_group_id
      JOIN trades t ON t.id = ta.trade_id
