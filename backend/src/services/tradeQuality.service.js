@@ -354,7 +354,7 @@ class TradeQualityService {
         this.getUserQualityWeights(userId, profileType),
         this.getUserMinimumCoverage(userId, profileType),
         this.getStockProfile(dataSymbol),
-        this.getQuote(dataSymbol, entryTime),
+        this.getQuote(dataSymbol, entryTime, profileType === 'stock' ? entryPrice : null),
         this.getBasicFinancials(dataSymbol)
       ]);
 
@@ -576,7 +576,7 @@ class TradeQualityService {
    * Get stock quote data for a specific date (historical)
    * Uses candlestick data to get OHLCV for the trade entry date and previous day
    */
-  async getQuote(symbol, entryTime) {
+  async getQuote(symbol, entryTime, entryPrice = null) {
     try {
       // Convert entryTime to Unix timestamp (seconds)
       const entryDate = new Date(entryTime);
@@ -607,6 +607,12 @@ class TradeQualityService {
       }
 
       if (Array.isArray(candles) && candles.length > 0) {
+        if (entryPrice > 0) {
+          const aligned = await require('../utils/stockPriceBasis').align({
+            symbol, entry_time: entryTime, entry_price: entryPrice, quantity: 1
+          }, candles);
+          candles = aligned.bars;
+        }
         // Get the most recent day's data (last element)
         const lastIndex = candles.length - 1;
         const latest = candles[lastIndex];

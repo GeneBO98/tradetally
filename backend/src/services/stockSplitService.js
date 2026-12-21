@@ -234,6 +234,11 @@ class StockSplitService {
       console.error('[StockSplitService] Initial check failed:', error);
     });
     
+    // Historical reference data is independent of open-position processing.
+    const refreshHistory = () => require('./splitHistory').backfill().catch(error => {
+      console.error('[StockSplitService] History refresh failed:', error.message);
+    });
+
     // Then run daily at 2 AM
     const checkTime = new Date();
     checkTime.setHours(2, 0, 0, 0);
@@ -249,12 +254,14 @@ class StockSplitService {
     
     // Schedule the first check
     this.initialCheckTimeout = setTimeout(() => {
+      refreshHistory();
       this.checkForStockSplits().catch(error => {
         console.error('[StockSplitService] Scheduled check failed:', error);
       });
       
       // Then schedule daily checks
       this.checkInterval = setInterval(() => {
+        refreshHistory();
         this.checkForStockSplits().catch(error => {
           console.error('[StockSplitService] Daily check failed:', error);
         });

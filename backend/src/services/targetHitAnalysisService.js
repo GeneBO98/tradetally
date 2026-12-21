@@ -183,6 +183,12 @@ class TargetHitAnalysisService {
         };
       }
 
+      if (instrumentType === 'stock') {
+        const aligned = await require('../utils/stockPriceBasis').align(trade, chartData.candles);
+        trade = aligned.trade;
+        chartData = { ...chartData, candles: aligned.bars };
+      }
+
       // Analyze the candles
       const analysis = this.analyzeCandles({
         candles: chartData.candles,
