@@ -83,7 +83,9 @@ describe('MAEEstimator stock Yahoo Finance fallback', () => {
       fees: 0
     });
 
-    expect(result).toEqual({ mae: 10, mfe: 120 });
+    // Bought 14:30 on the first day and sold 15:00 on the last, so neither day's
+    // full range was held. The exit at 290 is the best proven price.
+    expect(result).toEqual({ mae: 0, mfe: 100 });
   });
 
   test('refuses to fabricate intraday (<24h) stock MAE/MFE from daily Yahoo candles', async () => {
@@ -218,7 +220,7 @@ describe('primary stock excursion price scale', () => {
     finnhub.getStockCandles.mockResolvedValue([
       bar('2021-12-23', 6), bar('2022-01-05', 6.25), bar('2022-01-06', 170)
     ]);
-    await expect(MAEEstimator.calculateFromCandleData(trade)).resolves.toEqual({ mae: 100, mfe: 125 });
+    await expect(MAEEstimator.calculateFromCandleData(trade)).resolves.toEqual({ mae: 100, mfe: 100 });
     expect(finnhub.getStockCandles).toHaveBeenCalledWith('TEST', 'D',
       Date.parse('2021-12-23') / 1000, Date.parse(trade.exit_time) / 1000 + 7 * 86400);
   });
@@ -247,7 +249,7 @@ describe('primary stock excursion price scale', () => {
     yahooFinance.getYahooSymbol.mockReturnValue('TEST');
     yahooFinance.effectiveResolution.mockReturnValue('D');
     yahooFinance.fetchCandles.mockResolvedValue([bar('2021-12-23', 6), bar('2022-01-05', 6.25)]);
-    await expect(MAEEstimator.calculateFromCandleData(trade)).resolves.toEqual({ mae: 100, mfe: 125 });
+    await expect(MAEEstimator.calculateFromCandleData(trade)).resolves.toEqual({ mae: 100, mfe: 100 });
   });
 
   test('bounds intraday provider data to the position and compares exit only during the hold', async () => {
@@ -259,5 +261,38 @@ describe('primary stock excursion price scale', () => {
     await expect(MAEEstimator.calculateFromCandleData(position)).resolves.toEqual({ mae: 100, mfe: 125 });
     await expect(MAEEstimator.calculatePostExitFromCandleData(position, '2021-12-23T13:40:00Z'))
       .resolves.toEqual({ post_exit_mae: 100, post_exit_mfe: 500 });
+  });
+});
+
+describe('excursions only use prices the position could have seen', () => {
+  const day = (date, open, high, low, close) => ({ time: Date.parse(date) / 1000, open, high, low, close });
+  const held = { symbol: 'TEST', instrument_type: 'stock', side: 'long', entry_price: 100, exit_price: 104, quantity: 10,
+    entry_time: '2026-03-02T19:00:00Z', exit_time: '2026-03-13T15:00:00Z' };
+  const bars = [day('2026-03-02', 99, 108, 92, 101), day('2026-03-03', 101, 106, 97, 103), day('2026-03-13', 103, 115, 90, 95)];
+
+  beforeEach(() => {
+    jest.resetAllMocks();
+    yahooFinance.isEnabled.mockReturnValue(false);
+    finnhub.getStockCandles.mockResolvedValue(bars);
+  });
+
+  test('entry and exit days contribute their close and open, not their full range', async () => {
+    expect(await MAEEstimator.calculateFromCandleData(held)).toEqual({ mae: 30, mfe: 60 });
+    expect(await MAEEstimator.calculateFromCandleData({ ...held, side: 'short' })).toEqual({ mae: 60, mfe: 30 });
+  });
+
+  test('a date without a time keeps the whole day', async () => {
+    const dated = { ...held, entry_time: '2026-03-02T00:00:00Z', exit_time: '2026-03-13T00:00:00Z' };
+    expect(await MAEEstimator.calculateFromCandleData(dated)).toEqual({ mae: 100, mfe: 150 });
+  });
+
+  test('a fill beyond every bar still counts, so MFE is never below the realized gain', async () => {
+    expect((await MAEEstimator.calculateFromCandleData({ ...held, exit_price: 110 })).mfe).toBe(100);
+    expect((await MAEEstimator.calculateFromCandleData({ ...held, exit_price: 94 })).mae).toBe(60);
+  });
+
+  test('an option is refused instead of being measured on its underlying', async () => {
+    await expect(MAEEstimator.calculateFromCandleData({ ...held, instrument_type: 'option', contract_size: 100 })).rejects.toThrow();
+    expect(finnhub.getStockCandles).not.toHaveBeenCalled();
   });
 });

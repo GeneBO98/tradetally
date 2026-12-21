@@ -1,3 +1,4 @@
+const { hasStockCandles } = require('../utils/ownQuote');
 const { normalizePositionQuantity, addQuantity } = require('../utils/tradeQuantity');
 const db = require('../config/database');
 const { insertRestTrade } = require('../services/restTradeCreation');
@@ -1596,6 +1597,7 @@ class Trade {
           // Full replacement for imports or when execution count changes
           executionsToSet = updates.executions;
         }
+        executionsToSet = require('../utils/splitFills').carrySplits(currentTrade.executions, executionsToSet);
 
         console.log(`\n=== EXECUTION UPDATE for Trade ${id} ===`);
         console.log(`Replacing ${(currentTrade.executions || []).length} existing executions with ${executionsToSet.length} new executions`);
@@ -3949,7 +3951,8 @@ class Trade {
       // Only fetch candles (skip expensive technical indicators for performance)
       console.log(`Full classification for significant trade ${trade.id}: $${value.toFixed(2)} value`);
       
-      const candles = await finnhub.getCandles(symbol, '60', analysisStart, analysisEnd, userId).catch(() => null);
+      const candles = hasStockCandles(trade)
+        ? await finnhub.getCandles(symbol, '60', analysisStart, analysisEnd, userId).catch(() => null) : null;
 
       // Skip news data and technical indicators for performance
       // Analyze the trade based on basic price movement

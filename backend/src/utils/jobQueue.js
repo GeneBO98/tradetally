@@ -829,6 +829,7 @@ class JobQueue {
       AND entry_price IS NOT NULL AND exit_price IS NOT NULL
       AND entry_price > 0 AND exit_price > 0
       AND pnl IS NOT NULL
+      AND instrument_type IS DISTINCT FROM 'option'
     `;
     if (importId) {
       params.push(importId);

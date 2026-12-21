@@ -386,7 +386,7 @@ class OverconfidenceAnalyticsService {
       const tradeQuery = `
         SELECT id, symbol, entry_time, exit_time, entry_price, exit_price,
                quantity, side, pnl, stop_loss, commission, fees,
-               instrument_type, point_value, contract_size, underlying_asset
+               instrument_type, point_value, contract_size, underlying_asset, executions, split_adjusted
         FROM trades
         WHERE id = $1 AND user_id = $2
       `;
@@ -405,15 +405,7 @@ class OverconfidenceAnalyticsService {
       const LossAversionService = require('./lossAversionAnalyticsService');
 
       // 1. Analyze entry timing - was entry near peak/trough?
-      const entryAnalysis = await LossAversionService.analyzeBetterEntryPrice(
-        trade.symbol,
-        parseFloat(trade.entry_price),
-        new Date(trade.entry_time),
-        trade.side,
-        parseFloat(trade.exit_price),
-        holdTimeMinutes,
-        trade
-      ).catch(err => {
+      const entryAnalysis = await LossAversionService.analyzeBetterEntryPrice(trade, holdTimeMinutes).catch(err => {
         console.warn(`[OVERCONFIDENCE] Entry analysis failed for ${trade.symbol}: ${err.message}`);
         return null;
       });
@@ -428,15 +420,7 @@ class OverconfidenceAnalyticsService {
       });
 
       // 3. Analyze price movement after exit
-      const exitAnalysis = await LossAversionService.analyzePriceMovementAfterExit(
-        trade.symbol,
-        parseFloat(trade.exit_price),
-        new Date(trade.exit_time),
-        trade.side,
-        userId,
-        new Date(trade.entry_time),
-        holdTimeMinutes
-      ).catch(err => {
+      const exitAnalysis = await LossAversionService.analyzePriceMovementAfterExit(trade, holdTimeMinutes).catch(err => {
         console.warn(`[OVERCONFIDENCE] Exit analysis failed for ${trade.symbol}: ${err.message}`);
         return null;
       });

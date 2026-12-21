@@ -26,8 +26,8 @@ class OptionsScheduler extends IntervalScheduler {
     try {
       console.log(`${logPrefix} Starting automatic expired options closure check`);
 
-      const closed = await close_expired_options('scheduler');
-      console.log(`${logPrefix} [SUCCESS] Closed ${closed.length} expired options`);
+      const { closed, needs_review } = await close_expired_options('scheduler');
+      console.log(`${logPrefix} [SUCCESS] Closed ${closed.length} expired options, left ${needs_review.length} open for review`);
     } catch (error) {
       console.error(`${logPrefix} [ERROR] Error in automatic expired options closure:`, error);
     }

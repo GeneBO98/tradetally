@@ -131,11 +131,14 @@ describe('historical candle boundaries', () => {
     jest.spyOn(feed, 'isConfigured').mockReturnValue(true);
     const quote = jest.spyOn(feed, 'getCandles').mockResolvedValue(null);
     const trade = { symbol: 'ABC', entry_time: '2026-01-08T15:00Z', exit_time: '2026-01-08T15:30Z',
-      entry_price: 100, exit_price: 93, quantity: 1, instrument_type: 'option', side: 'short', hold_time_minutes: 30 };
+      entry_price: 100, exit_price: 93, quantity: 100, instrument_type: 'stock', side: 'short', hold_time_minutes: 30 };
     const start = Date.parse(trade.entry_time) / 1000;
     const end = start + 1800;
     await Trade.classifyTradeStrategyWithAnalysis(trade);
     expect(quote.mock.calls[0].slice(0, 4)).toEqual(['ABC', '60', start - 43200, end + 21600]);
+    // An option's premium cannot be compared with its underlying's candles.
+    await Trade.classifyTradeStrategyWithAnalysis({ ...trade, instrument_type: 'option' });
+    expect(quote).toHaveBeenCalledTimes(1);
     expect(Trade.analyzeTradeCharacteristics({ trade }).priceMove).toBe(7);
     expect(Trade.analyzeTradeCharacteristics({ trade: { ...trade, entry_price: 0 } }).priceMove).toBeNull();
     const indicator = jest.spyOn(feed, 'getTechnicalIndicator').mockImplementation(async (_, interval, from, to, name) => {

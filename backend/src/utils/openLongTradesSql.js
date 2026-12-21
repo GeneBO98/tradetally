@@ -1,4 +1,5 @@
 const tradeMultiplierSql = require('./tradeMultiplierSql');
+const { hasOwnQuoteSql } = require('./ownQuote');
 
 // Keep this in sync with pnlEngine.remaining_quantity. Aggregate fills once per
 // open long so a closed lot cannot cancel another lot in the same symbol.
@@ -12,6 +13,7 @@ function openTradesSql(account_filter = '', include_shorts = true) {
       t.account_identifier, t.broker, t.instrument_type, t.contract_size,
       t.side, t.stop_loss, t.strategy, t.original_currency, t.exchange_rate, t.original_entry_price_currency,
       ${tradeMultiplierSql('t')} AS cost_multiplier,
+      ${hasOwnQuoteSql('t')} AS has_own_quote,
       CASE WHEN fills.has_entry THEN GREATEST(fills.balance, 0)
            ELSE ABS(t.quantity) END AS net_position,
       COALESCE(fills.volume, ABS(t.quantity)) AS shares_traded

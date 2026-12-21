@@ -135,5 +135,6 @@ test('daily Yahoo post-exit bars remain available without changing the held pric
   })));
   const trade = { symbol: 'XYZ', entry_price: 100, exit_price: 102, exit_time: '2025-01-07T16:00Z' };
   const bars = await MAEEstimator.getYahooStockCandles(trade, '2025-01-06T15:00Z', '2025-01-08T16:00Z');
-  expect(bars.h).toEqual([101, 103, 201]);
+  // 10:00 on the first day to 11:00 on the last: only the middle day was held whole.
+  expect(bars.h).toEqual([100, 103, 200]);
 });

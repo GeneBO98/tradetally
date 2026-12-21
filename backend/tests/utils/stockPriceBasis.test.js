@@ -88,9 +88,12 @@ test('estimator and post-exit use the same fills and honor the window', async ()
   bars.push({ time: time('2020-01-15'), open:55, high:70, low:55, close:60 });
   provider.getStockCandles.mockResolvedValue(bars);
   const result = await estimator.calculateFromCandleData(spanning);
-  expect(result.mfe).toBeCloseTo(210);
+  // Sold at 11:30 for 55 (110 before the split); the day's later high was not held.
+  expect(result.mfe).toBeCloseTo(100);
   const post = await estimator.calculatePostExitFromCandleData(spanning,'2020-01-15T17:00:00Z');
-  expect(post.post_exit_mfe).toBeCloseTo(400);
+  // The window closes at noon on the 15th, so that day's 70 high is outside it.
+  // The best held-through price is the 14th's 60.5 (121 before the split).
+  expect(post.post_exit_mfe).toBeCloseTo(210);
 });
 
 test('share consolidation and fractional split ratios preserve exposure', () => {
@@ -141,7 +144,8 @@ test('split swing prefers complete hourly history and falls back on gaps', async
   expect(provider.getStockCandles.mock.calls[0][1]).toBe('60');
   expect(result).toEqual({mae:40,mfe:120});
   provider.getStockCandles.mockResolvedValueOnce([hourly[0],hourly.at(-1)]).mockResolvedValueOnce(candles(50,55));
-  expect((await estimator.calculateFromCandleData(trade)).mfe).toBeCloseTo(210);
+  // Daily bars cannot prove the exit day's high was held at 11:30.
+  expect((await estimator.calculateFromCandleData(trade)).mfe).toBeCloseTo(100);
   expect(provider.getStockCandles.mock.calls.at(-1)[1]).toBe('D');
   delete provider.getStoredCandles;
 });

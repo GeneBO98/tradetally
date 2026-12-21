@@ -3627,11 +3627,13 @@ async function fetchExpiredOptionsCount() {
       try {
         const closeResponse = await api.post('/trades/expired-options/auto-close', { dryRun: false })
         console.log('[Dashboard] Auto-close response:', closeResponse.data)
+        // Options that finished in the money stay open for the user to complete.
+        if (!closeResponse.data.closedCount) return
 
         // Show success notification
         showSuccessModal(
           'Expired Options Auto-Closed',
-          `Automatically closed ${closeResponse.data.closedCount} expired option${closeResponse.data.closedCount !== 1 ? 's' : ''}. These have been marked as "auto-closed" with full loss calculated.`
+          `Automatically closed ${closeResponse.data.closedCount} expired option${closeResponse.data.closedCount !== 1 ? 's' : ''}. They finished out of the money and were closed at $0.`
         )
 
         // Refresh dashboard data

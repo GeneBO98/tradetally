@@ -14,6 +14,7 @@ const cache = require('../utils/cache');
 const AnalyticsCache = require('../services/analyticsCache');
 const { close_expired_options } = require('../services/expiredOptionService');
 const { computeUnrealized } = require('../services/openPositionPricing');
+const { hasOwnQuote, quoteSymbol } = require('../utils/ownQuote');
 const { remaining_quantity } = require('../services/pnlEngine');
 const splitTrade = require('../services/tradeSplitService');
 const { convertForDisplay } = require('../utils/displayCurrency');
@@ -339,8 +340,7 @@ const TRADE_LIST_QUOTE_BUDGET_MS = 500;
 
 function isOpenTradeForQuoteHydration(trade) {
   const isOpen = !trade.exit_price && !trade.exit_time;
-  const instrumentType = trade.instrument_type || trade.instrumentType || 'stock';
-  return isOpen && instrumentType !== 'option';
+  return isOpen && hasOwnQuote(trade);
 }
 
 function isFreshPositivePrice(trade) {
@@ -399,8 +399,8 @@ async function hydrateOpenTradePrices(trades, userId) {
 
     // Do not let stale price_monitoring rows drive current unrealized P&L.
     trade.current_price = null;
-    const symbol = trade.underlying_symbol || trade.symbol;
-    if (symbol) symbolsToFetch.add(String(symbol).toUpperCase());
+    const symbol = quoteSymbol(trade);
+    if (symbol) symbolsToFetch.add(symbol);
   }
 
   if (symbolsToFetch.size === 0 || !finnhub.isConfigured()) return;
@@ -420,7 +420,7 @@ async function hydrateOpenTradePrices(trades, userId) {
 
     const persistJobs = [];
     for (const trade of openTrades) {
-      const symbol = String(trade.underlying_symbol || trade.symbol || '').toUpperCase();
+      const symbol = quoteSymbol(trade);
       const quote = quotes?.[symbol];
       const price = Number(quote?.c);
       if (!Number.isFinite(price) || price <= 0) continue;
@@ -1030,8 +1030,8 @@ const tradeController = {
       // Open Positions table does. Non-options only (open option premiums are entered
       // manually); best-effort, so any quote failure just leaves the trade as "Open".
       const isOpenPosition = !trade.exit_price && !trade.exit_time;
-      if (isOpenPosition && trade.instrument_type !== 'option') {
-        const price = await fetchCurrentPriceForSymbol(trade.underlying_symbol || trade.symbol, req.user?.id);
+      if (isOpenPosition && hasOwnQuote(trade)) {
+        const price = await fetchCurrentPriceForSymbol(quoteSymbol(trade), req.user?.id);
         if (price != null) trade.current_price = price;
       }
       enrichOpenTradePnL(trade);
@@ -1996,6 +1996,9 @@ const tradeController = {
           openPositionsQuery += openPositionsAccountScope.clause;
           openPositionsParams.push(...openPositionsAccountScope.params);
           openPositionsQuery += ` ORDER BY symbol, entry_time`;
+          // New fills are in current share units, so stored ones must be too.
+          await require('../services/splitPositions').applyToTrades({ user_id: fileUserId, fetch: false }).catch(error =>
+            logger.logWarn(`Could not apply recorded splits before import: ${error.message}`));
           const openPositionsResult = await db.query(openPositionsQuery, openPositionsParams);
           logger.logImport(`Found ${openPositionsResult.rows.length} existing open positions${selectedAccountId ? ` for account ${selectedAccountId}` : ''}`);
 
@@ -3076,7 +3079,7 @@ const tradeController = {
       }
 
       // Get unique stock/futures symbols for Finnhub quotes (options use Alpaca instead)
-      const stockPositions = Object.values(positionMap).filter(p => p.instrumentType !== 'option');
+      const stockPositions = Object.values(positionMap).filter(hasOwnQuote);
       const symbols = [...new Set(stockPositions.map(p => p.symbol))];
       console.log('Symbols to get quotes for:', symbols);
 
@@ -3244,7 +3247,7 @@ const tradeController = {
 
         await Promise.all(
           Object.entries(positionMap).map(async ([posKey, position]) => {
-            if (!unquoted.has(position.symbol)) return;
+            if (!hasOwnQuote(position) || !unquoted.has(position.symbol)) return;
             const quote = rawQuotes.get(position.symbol);
             if (!quote) return;
 
@@ -3303,7 +3306,8 @@ const tradeController = {
           };
         }
 
-        const quote = convertedQuotesByPosition[posKey] || quotes[position.symbol];
+        // A stock and a future can share a ticker; only one of them owns the quote.
+        const quote = hasOwnQuote(position) ? convertedQuotesByPosition[posKey] || quotes[position.symbol] : null;
 
         if (quote) {
           const currentPrice = quote.c; // Current price
@@ -5390,14 +5394,15 @@ const tradeController = {
         });
       }
 
-      const options = await close_expired_options('api', req.user.id, dryRun);
+      const { closed: options, needs_review } = await close_expired_options('api', req.user.id, dryRun);
 
       if (options.length === 0) {
         return res.json({
           success: true,
           message: 'No expired options found to close',
           closedCount: 0,
-          dryRun
+          dryRun,
+          needs_review
         });
       }
 
@@ -5409,6 +5414,7 @@ const tradeController = {
           message: `Would close ${options.length} expired option(s)`,
           closedCount: 0,
           dryRun: true,
+          needs_review,
           options: options.map(opt => ({
             id: opt.id,
             symbol: opt.symbol,
@@ -5424,7 +5430,8 @@ const tradeController = {
         success: true,
         message: `Successfully auto-closed ${options.length} expired option(s)`,
         closedCount: options.length,
-        closedTrades: options
+        closedTrades: options,
+        needs_review
       });
 
     } catch (error) {

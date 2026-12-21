@@ -1,3 +1,4 @@
+const { hasOwnQuoteSql } = require('../utils/ownQuote');
 const tradeMultiplierSql = require('../utils/tradeMultiplierSql');
 const { realTradeSql } = require('../utils/sampleDataSql');
 // TradeQueries — single seam for filtering trade data.
@@ -510,7 +511,7 @@ class TradeQueries {
         tpg.leg_count as group_leg_count
       FROM (${subquery}) AS trade_ids
       INNER JOIN trades t ON t.id = trade_ids.id
-      LEFT JOIN price_monitoring pm ON pm.symbol = t.symbol
+      LEFT JOIN price_monitoring pm ON pm.symbol = t.symbol AND ${hasOwnQuoteSql('t')}
       LEFT JOIN trade_attachments ta ON t.id = ta.trade_id
       LEFT JOIN trade_comments tc ON t.id = tc.trade_id
       LEFT JOIN symbol_categories sc ON t.symbol = sc.symbol

@@ -1,5 +1,7 @@
 jest.mock('../../src/config/database', () => ({ query: jest.fn() }));
 jest.mock('../../src/utils/finnhub', () => ({ isConfigured: () => false, getCandles: jest.fn() }));
+const mockHistory = jest.fn().mockResolvedValue([]);
+jest.mock('../../src/services/splitHistory', () => ({ history: (...args) => mockHistory(...args) }));
 const service = require('../../src/services/lossAversionAnalyticsService');
 
 test('financial impact uses the whole analysis period and the ratio of average win to average loss', async () => {
@@ -61,7 +63,8 @@ describe('contract-aware timing analysis', () => {
 
   test('entry timing uses the actual position, zero exit, and only earlier prices', async () => {
     finnhub.getCandles.mockResolvedValue({ t: [90, 101], c: [99, 80], l: [98, 75] });
-    const result = await service.analyzeBetterEntryPrice('ABC', 100, 100000, 'long', 0, 10, { quantity: 3 });
+    const result = await service.analyzeBetterEntryPrice({ symbol: 'ABC', entry_price: 100, entry_time: new Date(100000),
+      side: 'long', exit_price: 0, quantity: 3 }, 10);
     expect(result).toMatchObject({ bestEntryPrice: 98, improvementPercent: 2,
       improvedPnL: { actual: -300, withBetterEntry: -294, improvement: 6 } });
   });
@@ -98,8 +101,9 @@ test.each([[10, '1', 120], [90, '5', 180], [240, '15', 1440], [1500, '60', 1500]
     const exit = new Date('2026-01-01T00:00:00Z');
     const start = exit.getTime() / 1000;
     provider.getCandles.mockResolvedValueOnce({ t: [start + 3600], c: [1], h: [2], l: [0] });
-    const result = await service.analyzePriceMovementAfterExit('ABC', 10, exit, 'short', null, null, minutes);
-    expect(provider.getCandles).toHaveBeenLastCalledWith('ABC', resolution, start, start + forward * 60);
+    const result = await service.analyzePriceMovementAfterExit({ symbol: 'ABC', exit_price: 10, exit_time: exit, side: 'short' }, minutes);
+    // The request starts early enough to include the exit itself.
+    expect(provider.getCandles).toHaveBeenLastCalledWith('ABC', resolution, start - 21600, Math.max(start + forward * 60, start + 21600));
     expect(result).toMatchObject({ priceAfter1Hour: 0, minPriceWithin24Hours: 0, maxPriceWithin24Hours: 10 });
   });
 
@@ -147,8 +151,8 @@ describe('loss aversion report calculations', () => {
   test.each([[90, '5', 180], [1440, '60', 1440], [50000, 'D', 20160]])(
     'lookback for %i minutes held', async (minutes, resolution, window) => {
       feed.getCandles.mockResolvedValueOnce(null);
-      await service.analyzeBetterEntryPrice('ABC', 10, new Date(2000000000), 'short', 9, minutes);
-      expect(feed.getCandles).toHaveBeenLastCalledWith('ABC', resolution, 2000000 - window * 60, 2000000);
+      await service.analyzeBetterEntryPrice({ symbol: 'ABC', entry_price: 10, entry_time: new Date(2000000000), side: 'short', exit_price: 9 }, minutes);
+      expect(feed.getCandles).toHaveBeenLastCalledWith('ABC', resolution, 2000000 - Math.max(window * 60, 21600), 2021600);
     });
 
   test('infer hold time and detect swing history at the 50% boundary', async () => {
@@ -156,8 +160,8 @@ describe('loss aversion report calculations', () => {
       .mockResolvedValueOnce({ rows: [{ hold_time_days: 1 }, { hold_time_days: 0.5 }] });
     expect((await service.getAnalysisParameters('u')).traderType).toBe('swing');
     feed.getCandles.mockResolvedValueOnce(null);
-    await service.analyzePriceMovementAfterExit('ABC', 100, new Date(5400000), 'long', null, new Date(0));
-    expect(feed.getCandles).toHaveBeenLastCalledWith('ABC', '5', 5400, 16200);
+    await service.analyzePriceMovementAfterExit({ symbol: 'ABC', exit_price: 100, exit_time: new Date(5400000), side: 'long', entry_time: new Date(0) });
+    expect(feed.getCandles).toHaveBeenLastCalledWith('ABC', '5', 5400 - 21600, 27000);
   });
 
   test.each([['long', 'room_to_grow'], ['short', 'room_to_fall']])('nearest levels for %s', async (side, signal) => {
@@ -168,5 +172,31 @@ describe('loss aversion report calculations', () => {
     const result = await service.analyzeMarketIndicatorsAtExit('ABC', new Date(), side);
     expect(result.signals.map(row => row.signal)).toEqual([signal]);
     expect(result.confidence).toBe(0.6);
+  });
+});
+
+describe('missed profit uses the traded instrument in the units it was traded in', () => {
+  const feed = require('../../src/utils/finnhub');
+  const exit = Date.parse('2026-01-05T15:00:00Z') / 1000;
+  const trade = { symbol: 'ABC', side: 'long', quantity: 100, entry_price: 1.9, exit_price: 2, instrument_type: 'stock',
+    entry_time: '2026-01-05T14:50:00Z', exit_time: '2026-01-05T15:00:00Z' };
+  // Providers restate the past, so a later 1:20 reverse split makes $2 read as $40.
+  const flat = close => ({ t: [exit, exit + 60, exit + 3600], o: [close, close, close], h: [close, close, close], l: [close, close, close], c: [close, close, close] });
+
+  test('a later split is not a missed gain or a better entry', async () => {
+    mockHistory.mockResolvedValue([{ date: '2026-03-02', ratio: 1 / 20 }]);
+    feed.getCandles.mockResolvedValue(flat(40));
+    const after = await service.analyzePriceMovementAfterExit(trade, 10);
+    expect(after.error).toBeUndefined();
+    expect(after.maxPriceWithin24Hours).toBeCloseTo(2, 8);
+    mockHistory.mockResolvedValue([]);
+  });
+
+  test.each(['option', 'future', 'crypto'])('%s trades never read stock candles', async instrument_type => {
+    feed.getCandles.mockClear();
+    const other = { ...trade, instrument_type };
+    expect(await service.analyzePriceMovementAfterExit(other, 10)).toMatchObject({ error: true });
+    expect(await service.analyzeBetterEntryPrice(other, 10)).toMatchObject({ error: true });
+    expect(feed.getCandles).not.toHaveBeenCalled();
   });
 });

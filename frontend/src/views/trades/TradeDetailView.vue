@@ -414,6 +414,9 @@
                 <div v-if="trade.instrument_type === 'option' && trade.expiration_date">
                   <dt class="text-sm font-medium text-gray-500 dark:text-gray-400">Expiration Date</dt>
                   <dd class="mt-1 text-sm text-gray-900 dark:text-white">{{ formatDate(trade.expiration_date) }}</dd>
+                  <dd v-if="expiredUnsettled" class="mt-1 text-xs text-amber-700 dark:text-amber-400">
+                    Expired but still open. It finished in the money, or its closing price could not be checked. Edit the trade and enter the settlement price, or 0 if it expired worthless.
+                  </dd>
                 </div>
                 <div v-if="trade.instrument_type === 'option' && trade.contract_size">
                   <dt class="text-sm font-medium text-gray-500 dark:text-gray-400">Contract Size</dt>
@@ -1749,6 +1752,12 @@ onBeforeUnmount(() => {
   document.removeEventListener('keydown', onMoreActionsKey)
 })
 // Notional at entry: options carry contract_size, futures point_value.
+const expiredUnsettled = computed(() => {
+  const t = trade.value
+  if (t?.instrument_type !== 'option' || !t.expiration_date || t.exit_time) return false
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date())
+  return String(t.expiration_date).slice(0, 10) < today
+})
 const tradeValueMultiplier = computed(() => {
   const t = trade.value
   if (!t) return 1

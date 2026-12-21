@@ -488,9 +488,10 @@ class PortfolioService {
           : 0
       ),
       targetAllocationPercent: roundNullable(
-        targetsBySymbol.has(position.symbol)
-          ? targetsBySymbol.get(position.symbol)
-          : position.targetAllocationPercent,
+        position.hasOwnQuote === false ? null
+          : targetsBySymbol.has(position.symbol)
+            ? targetsBySymbol.get(position.symbol)
+            : position.targetAllocationPercent,
         2
       )
     }));
@@ -1451,13 +1452,14 @@ class PortfolioService {
         STRING_AGG(DISTINCT broker, ', ') AS brokers,
         COUNT(*) AS trade_count,
         MIN(entry_time) AS opened_at,
+        has_own_quote,
         MAX(instrument_type) AS instrument_type,
         MAX(contract_size) AS contract_size,
         MAX(cost_multiplier) FILTER (WHERE instrument_type IN ('future', 'futures')
           OR (COALESCE(instrument_type, 'stock') = 'stock' AND cost_multiplier <> 1)) AS point_value
       FROM trade_executions
       WHERE net_position > 0
-      GROUP BY symbol
+      GROUP BY symbol, has_own_quote
     `;
 
     const result = await db.query(query, params);
@@ -1478,6 +1480,7 @@ class PortfolioService {
       lotCount: parseInt(row.trade_count, 10) || 0,
       openedAt: row.opened_at,
       brokers: row.brokers,
+      hasOwnQuote: row.has_own_quote !== false,
       instrumentType: row.point_value != null ? 'future' : (row.instrument_type || 'stock'),
       contractSize: row.contract_size !== null ? parseFloat(row.contract_size) : null,
       pointValue: row.point_value !== null ? parseFloat(row.point_value) : null
@@ -1488,9 +1491,11 @@ class PortfolioService {
     const bySymbol = new Map();
 
     const upsert = (position) => {
-      const existing = bySymbol.get(position.symbol);
+      // Contracts are not shares of the same ticker and must not be added to them.
+      const key = position.hasOwnQuote === false ? `${position.symbol} contracts` : position.symbol;
+      const existing = bySymbol.get(key);
       if (!existing) {
-        bySymbol.set(position.symbol, {
+        bySymbol.set(key, {
           ...position,
           accountIdentifiers: [...new Set(position.accountIdentifiers || [])],
           instrumentType: position.instrumentType || 'stock',
@@ -1536,7 +1541,7 @@ class PortfolioService {
     }
 
     for (const tradePosition of tradePositions) {
-      const dividendData = tradeDividendsBySymbol[tradePosition.symbol];
+      const dividendData = tradePosition.hasOwnQuote === false ? null : tradeDividendsBySymbol[tradePosition.symbol];
       upsert({
         ...tradePosition,
         totalDividendsReceived: (tradePosition.totalDividendsReceived || 0) + (dividendData?.totalAmount || 0),
@@ -1563,7 +1568,7 @@ class PortfolioService {
       return;
     }
 
-    const symbols = [...new Set(positions.map(position => position.symbol))];
+    const symbols = [...new Set(positions.filter(position => position.hasOwnQuote !== false).map(position => position.symbol))];
     const cacheResult = await db.query(
       `SELECT symbol, current_price, last_updated
        FROM price_monitoring
@@ -1584,10 +1589,11 @@ class PortfolioService {
     const symbolsNeedingRefresh = new Set();
 
     for (const position of positions) {
-      const cached = cachedPrices.get(position.symbol);
+      const quoted = position.hasOwnQuote !== false;
+      const cached = quoted ? cachedPrices.get(position.symbol) : null;
       const currentPrice = cached && cached.price !== null ? cached.price : null;
       const ageMs = cached?.updatedAt ? now - cached.updatedAt.getTime() : Infinity;
-      const priceStale = currentPrice === null || ageMs > PRICE_FRESH_MS;
+      const priceStale = quoted && (currentPrice === null || ageMs > PRICE_FRESH_MS);
 
       if (priceStale) {
         symbolsNeedingRefresh.add(position.symbol);
@@ -1768,7 +1774,7 @@ class PortfolioService {
       `${openLongTradesSql(clause)}
        SELECT *
        FROM trade_executions
-       WHERE net_position > 0 AND cost_multiplier IS NOT NULL`,
+       WHERE net_position > 0 AND cost_multiplier IS NOT NULL AND has_own_quote`,
       params
     );
 

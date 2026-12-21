@@ -1,3 +1,5 @@
+const { hasStockCandles } = require('../utils/ownQuote');
+const { align } = require('../utils/stockPriceBasis');
 const { resolveMultiplier, signedPriceMove } = require('../utils/excursionMetrics');
 const db = require('../config/database');
 const TierService = require('./tierService');
@@ -10,6 +12,28 @@ function positionUnits(trade) {
   const multiplier = resolveMultiplier(trade);
   const quantity = Math.abs(Number(trade?.quantity));
   return multiplier != null && Number.isFinite(quantity) && quantity > 0 ? quantity * multiplier : null;
+}
+
+// Candles around a fill, in the units the trade was recorded in. Feeds restate
+// the past for later splits, and only shares have candles of their own: an
+// option or futures ticker returns some other instrument.
+async function tradeCandles(trade, resolution, start, end, fill) {
+  if (!hasStockCandles(trade)) throw new Error(`No price history for ${trade.instrument_type} trades`);
+  // Include the fill itself so its price can be checked against the candles.
+  const pad = 6 * 3600;
+  const from = Math.min(start, fill - pad);
+  const to = Math.max(end, fill + pad);
+  const candles = await finnhub.getCandles(trade.symbol, resolution, from, Math.min(to, Math.floor(Date.now() / 1000)));
+  if (!candles?.c?.length) throw new Error(`No price data available for ${trade.symbol}`);
+  const bars = candles.c.map((close, i) => ({
+    time: candles.t[i], open: candles.o?.[i], high: candles.h?.[i] ?? close, low: candles.l?.[i] ?? close, close
+  }));
+  const aligned = await align(trade, bars);
+  if (aligned.crossing) throw new Error(`${trade.symbol} was held through a split`);
+  const window = aligned.bars.filter(bar => bar.time >= start && bar.time <= end);
+  if (!window.length) throw new Error(`No price data available for ${trade.symbol}`);
+  const pick = field => window.map(bar => bar[field]);
+  return { t: pick('time'), h: pick('high'), l: pick('low'), c: pick('close') };
 }
 
 function missedProfit(trade, analysis) {
@@ -466,7 +490,8 @@ class LossAversionAnalyticsService {
         // Get the full trade details from database
         const tradeQuery = `
           SELECT id, symbol, entry_time, exit_time, entry_price, exit_price, 
-                 quantity, side, pnl, commission, fees, instrument_type, point_value, contract_size, underlying_asset
+                 quantity, side, pnl, commission, fees, instrument_type, point_value, contract_size, underlying_asset,
+                 executions, split_adjusted
           FROM trades 
           WHERE id = $1
         `;
@@ -480,15 +505,7 @@ class LossAversionAnalyticsService {
         const holdTimeMinutes = (exitTime - entryTime) / (1000 * 60);
 
         // Get price data for time horizons proportional to hold time
-        const priceAnalysis = await this.analyzePriceMovementAfterExit(
-          trade.symbol,
-          trade.exit_price,
-          exitTime,
-          trade.side,
-          userId,
-          entryTime,
-          holdTimeMinutes
-        );
+        const priceAnalysis = await this.analyzePriceMovementAfterExit(trade, holdTimeMinutes);
         
         // Skip market indicators for now to reduce API calls
         const indicators = {
@@ -580,7 +597,10 @@ class LossAversionAnalyticsService {
   // Logic: If you held for 10 minutes, we look 1 hour ahead. If you held for 1 day,
   // we look 1 day ahead. This reflects realistic missed opportunities based on your
   // actual trading timeframe and style.
-  static async analyzePriceMovementAfterExit(symbol, exitPrice, exitTime, side, userId = null, entryTime = null, holdTimeMinutes = null) {
+  static async analyzePriceMovementAfterExit(trade, holdTimeMinutes = null) {
+    const { symbol, side, entry_time: entryTime } = trade;
+    const exitPrice = parseFloat(trade.exit_price);
+    const exitTime = new Date(trade.exit_time);
     try {
       // Calculate hold time if not provided
       let actualHoldTimeMinutes = holdTimeMinutes;
@@ -641,11 +661,7 @@ class LossAversionAnalyticsService {
       console.log(`[MISSED PROFIT] ${symbol}: Held ${Math.round(actualHoldTimeMinutes)} min (${Math.round(actualHoldTimeMinutes / 1440)} days), analyzing ${Math.round(lookforwardMinutes)} min (${Math.round(lookforwardMinutes / 1440)} days) forward using ${candleResolution} candles (${analysisDescription})`);
       console.log(`[MISSED PROFIT] ${symbol}: Date range: ${new Date(startTime * 1000).toISOString()} to ${new Date(endTime * 1000).toISOString()}`);
 
-      const candles = await finnhub.getCandles(symbol, candleResolution, startTime, endTime);
-
-      if (!candles || !candles.c || candles.c.length === 0) {
-        throw new Error(`No price data available for ${symbol}`);
-      }
+      const candles = await tradeCandles(trade, candleResolution, startTime, endTime, startTime);
 
       const prices = candles.c;
       const times = candles.t;
@@ -727,7 +743,10 @@ class LossAversionAnalyticsService {
 
   // Analyze price movement BEFORE entry to find better entry opportunities
   // This looks back proportionally to hold time to see if waiting would have improved entry
-  static async analyzeBetterEntryPrice(symbol, entryPrice, entryTime, side, exitPrice = null, holdTimeMinutes = null, trade = null) {
+  static async analyzeBetterEntryPrice(trade, holdTimeMinutes = null) {
+    const { symbol, side, entry_time: entryTime } = trade;
+    const entryPrice = parseFloat(trade.entry_price);
+    const exitPrice = parseFloat(trade.exit_price);
     try {
       // Determine lookback window based on hold time
       // Look back similar duration to what they held for
@@ -768,11 +787,7 @@ class LossAversionAnalyticsService {
 
       console.log(`[ENTRY TIMING] ${symbol}: Analyzing ${Math.round(lookbackMinutes)} min before entry (${analysisDescription})`);
 
-      const candles = await finnhub.getCandles(symbol, candleResolution, startTime, endTime);
-
-      if (!candles || !candles.c || candles.c.length === 0) {
-        throw new Error(`No price data available for ${symbol}`);
-      }
+      const candles = await tradeCandles(trade, candleResolution, startTime, endTime, entryTimestamp);
 
       const long = side === 'long' || side === 'buy';
       const prices = (long ? candles.l : candles.h) || candles.c;
@@ -789,7 +804,7 @@ class LossAversionAnalyticsService {
       }
       const improvementDollar = Math.abs(entryPrice - bestEntryPrice);
       const improvementPercent = entryPrice ? (improvementDollar / Math.abs(entryPrice)) * 100 : 0;
-      const units = trade ? positionUnits(trade) : null;
+      const units = positionUnits(trade);
       let improvedPnL = null;
       if (Number.isFinite(exitPrice) && units != null) {
         const actualPnL = signedPriceMove(entryPrice, exitPrice, side) * units;
@@ -1570,6 +1585,7 @@ class LossAversionAnalyticsService {
           t.entry_price,
           t.exit_price,
           t.quantity, t.instrument_type, t.point_value, t.contract_size, t.underlying_asset,
+          t.executions, t.split_adjusted,
           t.side,
           t.pnl,
           t.commission,
@@ -1635,15 +1651,7 @@ class LossAversionAnalyticsService {
                 await new Promise(resolve => setTimeout(resolve, 600));
               }
 
-              const priceAnalysis = await this.analyzePriceMovementAfterExit(
-                trade.symbol,
-                parseFloat(trade.exit_price),
-                new Date(trade.exit_time),
-                trade.side,
-                userId,
-                new Date(trade.entry_time),
-                parseFloat(trade.hold_time_minutes)
-              );
+              const priceAnalysis = await this.analyzePriceMovementAfterExit(trade, parseFloat(trade.hold_time_minutes));
 
               const measured = missedProfit(trade, priceAnalysis);
               if (measured != null) {
@@ -1663,15 +1671,7 @@ class LossAversionAnalyticsService {
               try {
                 await new Promise(resolve => setTimeout(resolve, 600));
 
-                entryAnalysis = await this.analyzeBetterEntryPrice(
-                  trade.symbol,
-                  parseFloat(trade.entry_price),
-                  new Date(trade.entry_time),
-                  trade.side,
-                  parseFloat(trade.exit_price),
-                  parseFloat(trade.hold_time_minutes),
-                  trade
-                );
+                entryAnalysis = await this.analyzeBetterEntryPrice(trade, parseFloat(trade.hold_time_minutes));
 
                 console.log(`[ENTRY TIMING] ${trade.symbol}: Entry analysis - ${entryAnalysis.improvementPercent}% improvement possible`);
               } catch (entryError) {

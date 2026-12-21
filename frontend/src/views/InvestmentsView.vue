@@ -578,7 +578,7 @@
                             <tbody class="bg-white dark:bg-gray-800 divide-y divide-gray-200 dark:divide-gray-700">
                                 <tr
                                     v-for="position in rebalanceRows"
-                                    :key="position.symbol"
+                                    :key="`${position.symbol}-${position.hasOwnQuote === false}`"
                                 >
                                     <td class="align-top px-4 py-3">
                                         <div class="flex items-center gap-3">
@@ -598,7 +598,7 @@
                                                     </span>
                                                 </div>
                                                 <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                                                    {{ formatNumber(position.totalShares) }} shares
+                                                    {{ formatNumber(position.totalShares) }} {{ position.hasOwnQuote === false ? 'contracts' : 'shares' }}
                                                     <span v-if="position.brokers"> • {{ position.brokers }}</span>
                                                 </p>
                                             </div>
@@ -626,6 +626,7 @@
                                               title="Weighted by account value. Select an account to edit its targets.">
                                             {{ position.normalizedTargetPercent == null ? '—' : formatPercent(position.normalizedTargetPercent, false) }}
                                         </span>
+                                        <span v-else-if="position.hasOwnQuote === false" title="Contracts have no live price here, so they cannot be given a target.">—</span>
                                         <div v-else class="flex flex-col items-end gap-1">
                                             <input
                                                 v-model="targetAllocationDrafts[position.symbol]"

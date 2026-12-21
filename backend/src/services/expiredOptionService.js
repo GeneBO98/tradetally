@@ -3,6 +3,7 @@ const { realTradeSql } = require('../utils/sampleDataSql');
 const { computeTradePnl, hasGroupedShape, deriveAction, isOpeningFill, isBuyAction, isSellAction } = require('./pnlEngine');
 const AnalyticsCache = require('./analyticsCache');
 const OptionStrategyGroupingService = require('./optionStrategyGroupingService');
+const { expirationOutcome } = require('./optionSettlement');
 
 const reasons = {
   api: 'option expired worthless',
@@ -64,11 +65,14 @@ function calculate_expiration(trade) {
   };
 }
 
+// Closes the options that expired worthless. Ones that finished in the money, or
+// whose underlying price cannot be found, stay open and are returned for review:
+// they were exercised, assigned or cash settled at a price only the user knows.
 async function close_expired_options(source, user_id, dry_run = false) {
   const scheduled = source === 'scheduler';
   if (!Object.hasOwn(reasons, source) || (!scheduled && !user_id)) throw new Error('Invalid option expiry scope');
   const { rows } = await db.query(`
-    SELECT t.id, t.symbol, t.expiration_date, t.quantity, t.side, t.entry_price, t.entry_time,
+    SELECT t.id, t.symbol, t.underlying_symbol, t.strike_price, t.option_type, t.expiration_date::text, t.quantity, t.side, t.entry_price, t.entry_time,
            t.contract_size, t.executions, t.commission, t.fees, t.xmin::text AS version, u.timezone,
            (t.expiration_date + TIME '16:00') AT TIME ZONE 'America/New_York' AS expiry_time
     FROM trades t JOIN users u ON u.id = t.user_id
@@ -77,13 +81,25 @@ async function close_expired_options(source, user_id, dry_run = false) {
       AND t.expiration_date < (CURRENT_TIMESTAMP AT TIME ZONE 'America/New_York')::date
       AND ${scheduled
         ? 'EXISTS (SELECT 1 FROM user_settings s WHERE s.user_id = t.user_id AND s.auto_close_expired_options)'
-        : 't.user_id = $1'}
+        : `t.user_id = $1 AND NOT EXISTS (SELECT 1 FROM user_settings s
+            WHERE s.user_id = t.user_id AND s.auto_close_expired_options IS FALSE)`}
     ORDER BY t.expiration_date DESC
   `, scheduled ? [] : [user_id]);
 
   const updates = [];
   const preview = [];
+  const needs_review = [];
+  const outcomes = new Map();
   for (const row of rows) {
+    // Legs of one expiry share a price, so ask once per contract.
+    const contract = [row.underlying_symbol || row.symbol, row.expiration_date, row.option_type, row.strike_price, row.entry_time?.toISOString().slice(0, 10)].join('|');
+    if (!outcomes.has(contract)) outcomes.set(contract, await expirationOutcome(row));
+    const reason = outcomes.get(contract);
+    if (reason !== 'worthless') {
+      const { id, symbol, expiration_date } = row;
+      needs_review.push({ id, symbol, expiration_date, reason });
+      continue;
+    }
     try {
       updates.push(calculate_expiration(row));
       if (dry_run) preview.push(row);
@@ -91,8 +107,8 @@ async function close_expired_options(source, user_id, dry_run = false) {
       console.warn(`[OPTIONS] Skipping trade ${row.id}: ${error.message}`);
     }
   }
-  if (dry_run) return preview;
-  if (!updates.length) return [];
+  if (dry_run) return { closed: preview, needs_review };
+  if (!updates.length) return { closed: [], needs_review };
 
   // One write per batch. A concurrent edit or another expiry worker changes
   // xmin, so stale calculations cannot overwrite a newer trade.
@@ -114,7 +130,7 @@ async function close_expired_options(source, user_id, dry_run = false) {
     await AnalyticsCache.invalidate(id);
     await OptionStrategyGroupingService.rebuildUserGroupsSafe(id, reasons[source]);
   }
-  return result.rows.map(({ user_id, ...trade }) => trade);
+  return { closed: result.rows.map(({ user_id, ...trade }) => trade), needs_review };
 }
 
 module.exports = { close_expired_options, calculate_expiration };

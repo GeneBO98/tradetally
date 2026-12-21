@@ -1,5 +1,6 @@
-const { normalizeFills, toEpochSeconds } = require('./tradeFills');
+const { normalizeFills, parseExecutions, toEpochSeconds } = require('./tradeFills');
 const { history } = require('../services/splitHistory');
+const { rawFill } = require('./splitFills');
 
 const day = seconds => new Date(seconds * 1000).toISOString().slice(0, 10);
 const distance = (a, b) => Math.abs(Math.log(a / b));
@@ -35,7 +36,10 @@ function reconcile(trade, bars, events) {
   let basis = cumulative(trade.split_adjusted ? end : start);
   const factor = date => cumulative(date) / basis;
   const crossing = actions.some(e => e.date > start && e.date <= end);
-  const actual = normalizeFills(trade, false);
+  // Positions adjusted for a split keep the broker's own units alongside. Those
+  // are what the reported dates and prices below are checked against.
+  const reported = { ...trade, executions: parseExecutions(trade.executions).map(rawFill) };
+  const actual = normalizeFills(reported, false);
   const hasExecutions = actual.length > 0;
   const raw = hasExecutions ? actual : normalizeFills(trade);
   const opening = trade.side === 'short' ? 'sell' : 'buy';

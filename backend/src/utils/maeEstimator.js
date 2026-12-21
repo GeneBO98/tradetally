@@ -3,6 +3,7 @@ const finnhub = require('./finnhub');
 const { resolveFuturesRoot, extractUnderlyingFromFuturesSymbol } = require('./futuresUtils');
 const databento = require('./databento');
 const yahooFinance = require('./yahooFinance');
+const { asNumber } = require('./tradeFills');
 
 class MAEEstimator {
   /**
@@ -110,6 +111,15 @@ class MAEEstimator {
 
     let worstPrice = parseFloat(entry_price);
     let bestPrice = parseFloat(entry_price);
+    // The exit is part of the position's range too. Candles can miss it (feed
+    // gaps, extended hours), which made MFE smaller than the profit taken.
+    const exitPrice = asNumber(trade.exit_price);
+    if (exitPrice !== null) {
+      const adverse = side === 'long' ? Math.min : Math.max;
+      const favorable = side === 'long' ? Math.max : Math.min;
+      worstPrice = adverse(worstPrice, exitPrice);
+      bestPrice = favorable(bestPrice, exitPrice);
+    }
 
     for (let i = 0; i < normalizedCandles.c.length; i++) {
       const high = normalizedCandles.h[i];
@@ -312,6 +322,26 @@ class MAEEstimator {
     return result;
   }
 
+  // A daily bar covers the whole session, including prices from before the entry
+  // or after the exit. On those two days only the close (entry day) or the open
+  // (exit day) is known to fall inside the holding period.
+  static trimDailyEdges(bars, startMs, endMs) {
+    const day = value => new Date(value).toISOString().slice(0, 10);
+    const sessionTime = new Intl.DateTimeFormat('en-GB', { timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit' });
+    // Midnight UTC is how a date without a time is stored, so the hour is unknown.
+    const timed = value => new Date(value).toISOString().slice(11, 19) !== '00:00:00';
+    const startsLate = timed(startMs) && sessionTime.format(startMs) > '09:30';
+    const endsEarly = timed(endMs) && sessionTime.format(endMs) < '16:00';
+    return bars.flatMap(bar => {
+      const date = day(bar.time * 1000);
+      const first = startsLate && date === day(startMs);
+      const last = endsEarly && date === day(endMs);
+      if (first && last) return [];
+      const price = first ? bar.close : last ? bar.open ?? bar.close : null;
+      return price == null ? [bar] : [{ ...bar, open: price, high: price, low: price, close: price }];
+    });
+  }
+
   // Providers can return entire sessions and split-adjusted prices. Validate
   // against the actual fills before multiplying price differences by shares.
   static stockCandlesInWindow(trade, data, startMs, endMs, effectiveResolution, provider, position = null) {
@@ -364,9 +394,10 @@ class MAEEstimator {
         (last.open === last.high || last.open === last.low) && Math.abs(last.open / last.close - 1) > 0.5) {
       throw new Error(`Suspect final daily opening price for ${trade.symbol}`);
     }
-    const result = this.normalizeCandles(filteredCandles);
+    const heldBars = effectiveResolution === 'D' ? this.trimDailyEdges(filteredCandles, startMs, endMs) : filteredCandles;
+    const result = this.normalizeCandles(heldBars);
     if (position?.crossing) {
-      result.splitPosition = { ...position, bars: filteredCandles };
+      result.splitPosition = { ...position, bars: heldBars };
       result.daily = effectiveResolution === 'D';
     }
     return result;
@@ -374,6 +405,7 @@ class MAEEstimator {
 
   static async getCandlesForExcursion(trade, startTime, endTime) {
     const instrumentType = trade.instrument_type || trade.instrumentType || 'stock';
+    if (instrumentType === 'option') throw new Error(`No option price history for ${trade.symbol}`);
 
     if (instrumentType === 'future') {
       const underlying = trade.underlying_asset || trade.underlyingAsset || resolveFuturesRoot(trade.symbol) || extractUnderlyingFromFuturesSymbol(trade.symbol);
@@ -439,11 +471,17 @@ class MAEEstimator {
     }
   }
 
+  static isOption(trade) {
+    return (trade.instrument_type || trade.instrumentType) === 'option';
+  }
+
   /**
    * Check if trade has required data for MAE/MFE estimation
    */
   static isValidTradeForEstimation(trade) {
     return (
+      // Candles are for the underlying, so they say nothing about a premium.
+      !this.isOption(trade) &&
       trade.symbol &&
       trade.entry_time &&
       trade.exit_time &&
@@ -464,6 +502,7 @@ class MAEEstimator {
 
   static getInvalidReason(trade) {
     if (!trade.symbol) return 'Missing symbol';
+    if (this.isOption(trade)) return 'No option price history';
     if (!trade.entry_time) return 'Missing entry_time';
     if (!trade.exit_time) return 'Missing exit_time';
     if (trade.entry_price === null) return 'Missing entry_price';

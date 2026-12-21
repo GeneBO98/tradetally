@@ -20,17 +20,6 @@ class StockSplit {
     return result.rows[0];
   }
 
-  static async findUnprocessed() {
-    const query = `
-      SELECT * FROM stock_splits
-      WHERE processed = FALSE
-      ORDER BY split_date DESC
-    `;
-    
-    const result = await db.query(query);
-    return result.rows;
-  }
-
   static async findBySymbol(symbol, startDate = null) {
     let query = `
       SELECT * FROM stock_splits
@@ -49,32 +38,8 @@ class StockSplit {
     return result.rows;
   }
 
-  static async markAsProcessed(splitId) {
-    const query = `
-      UPDATE stock_splits
-      SET processed = TRUE, updated_at = CURRENT_TIMESTAMP
-      WHERE id = $1
-      RETURNING *
-    `;
-    
-    const result = await db.query(query, [splitId]);
-    return result.rows[0];
-  }
-
-  static async logSplitAdjustment(adjustmentData) {
-    const { tradeId, splitId, originalQuantity, adjustedQuantity, originalPrice, adjustedPrice, adjustmentRatio } = adjustmentData;
-    
-    const query = `
-      INSERT INTO trade_split_adjustments 
-      (trade_id, split_id, original_quantity, adjusted_quantity, original_price, adjusted_price, adjustment_ratio)
-      VALUES ($1, $2, $3, $4, $5, $6, $7)
-      ON CONFLICT (trade_id, split_id) DO NOTHING
-      RETURNING *
-    `;
-    
-    const values = [tradeId, splitId, originalQuantity, adjustedQuantity, originalPrice, adjustedPrice, adjustmentRatio];
-    const result = await db.query(query, values);
-    return result.rows[0];
+  static async markAllProcessed() {
+    await db.query('UPDATE stock_splits SET processed = TRUE, updated_at = CURRENT_TIMESTAMP WHERE NOT processed');
   }
 
   static async getAdjustmentsForTrade(tradeId) {
@@ -128,58 +93,6 @@ class StockSplit {
 
     const result = await db.query(query, [Math.max(1, parseInt(hoursAgo, 10) || 24), activeUserIds]);
     return result.rows.map(row => row.symbol);
-  }
-
-  static async adjustTradeForSplit(tradeId, splitRatio) {
-    const client = await db.pool.connect();
-    
-    try {
-      await client.query('BEGIN');
-      
-      // Get the current trade
-      const tradeQuery = 'SELECT * FROM trades WHERE id = $1';
-      const tradeResult = await client.query(tradeQuery, [tradeId]);
-      const trade = tradeResult.rows[0];
-      
-      if (!trade) {
-        throw new Error(`Trade ${tradeId} not found`);
-      }
-      
-      // Store original values if not already stored
-      if (!trade.split_adjusted) {
-        const storeOriginalQuery = `
-          UPDATE trades
-          SET original_quantity = quantity,
-              original_entry_price = entry_price,
-              original_exit_price = exit_price
-          WHERE id = $1 AND original_quantity IS NULL
-        `;
-        await client.query(storeOriginalQuery, [tradeId]);
-      }
-      
-      // Adjust the trade values
-      const adjustQuery = `
-        UPDATE trades
-        SET quantity = quantity * $1,
-            entry_price = entry_price / $1,
-            exit_price = CASE WHEN exit_price IS NOT NULL THEN exit_price / $1 ELSE NULL END,
-            split_adjusted = TRUE,
-            updated_at = CURRENT_TIMESTAMP
-        WHERE id = $2
-        RETURNING *
-      `;
-      
-      const adjustResult = await client.query(adjustQuery, [splitRatio, tradeId]);
-      
-      await client.query('COMMIT');
-      
-      return adjustResult.rows[0];
-    } catch (error) {
-      await client.query('ROLLBACK');
-      throw error;
-    } finally {
-      client.release();
-    }
   }
 }
 

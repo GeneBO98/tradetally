@@ -1,4 +1,5 @@
 const { normalizePositionQuantity, addQuantity, quantitiesMatch } = require('../tradeQuantity');
+const { rawFill } = require('../splitFills');
 
 
 // CUSIP resolution is now handled by the cusipQueue module
@@ -24,6 +25,12 @@ function hasValue(value) {
  */
 function storedExecutionFills(execution) {
   if (!execution) return [];
+  // A fill adjusted for a split still arrives from the broker in its original
+  // units, unless the broker restates its history. Accept either.
+  if (execution.split?.original) {
+    const { split, ...restated } = execution;
+    return [...storedExecutionFills(rawFill(execution)), ...storedExecutionFills(restated)];
+  }
 
   if (hasValue(execution.datetime)) {
     if (hasValue(execution.price)) return [execution];
@@ -241,6 +248,11 @@ module.exports = {
 };
 function executionIdentityMatches(left, right) {
   if (!left || !right) return false;
+  if (left.split?.original) {
+    const { split, ...restated } = left;
+    return executionIdentityMatches(rawFill(left), right) || executionIdentityMatches(restated, right);
+  }
+  if (right.split?.original) return executionIdentityMatches(right, left);
 
   const leftExecutionId = left.execution_id ?? left.executionId ?? left.ibExecID ?? left.IBExecID;
   const rightExecutionId = right.execution_id ?? right.executionId ?? right.ibExecID ?? right.IBExecID;
