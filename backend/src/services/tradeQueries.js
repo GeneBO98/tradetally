@@ -1,5 +1,4 @@
 const { hasOwnQuoteSql } = require('../utils/ownQuote');
-const tradeMultiplierSql = require('../utils/tradeMultiplierSql');
 const { riskAmountSql, positionRSql } = require('../utils/riskSql');
 const { realTradeSql } = require('../utils/sampleDataSql');
 // TradeQueries — single seam for filtering trade data.

@@ -17,6 +17,7 @@ beforeEach(async () => {
     VALUES ($1, $2, 'x', true, true, true, 'user') RETURNING *`, [`repair-${id}@example.com`, `repair_${id}`]));
 });
 afterEach(async () => {
+  jest.restoreAllMocks();
   await db.query('DELETE FROM job_queue WHERE user_id = $1', [user.id]);
   await db.query('DELETE FROM users WHERE id = $1', [user.id]);
 });
@@ -224,5 +225,66 @@ test('the queued job recalculates only the trades it names', async () => {
   expect(calculate).toHaveBeenCalledTimes(1);
   expect(await read(named)).toMatchObject({ mae: 3, mfe: 12 });
   expect(await read(other)).toMatchObject({ mae: null, mfe: null });
-  jest.restoreAllMocks();
+});
+
+test('957 regrades old setup quality page by page and keeps a grade when market data is missing', async () => {
+  const graded = { quality_grade: 'B', quality_score: 3.5 };
+  const metrics = (calculationVersion, missingMetrics = []) => JSON.stringify({ calculationVersion, missingMetrics });
+  const old = await insert({ ...graded, symbol: 'OLD', quality_metrics: metrics(2) });
+  const outage = await insert({ ...graded, symbol: 'OUT', trade_date: '2026-03-01', quality_metrics: metrics(2) });
+  const current = await insert({ ...graded, symbol: 'NEW', quality_metrics: metrics(3) });
+  const ungraded = await insert({ symbol: 'NONE' });
+  await insert({ ...future, ...graded, quality_metrics: metrics(2) });
+  await twice(957);
+  const [job] = await jobs();
+  expect(job).toEqual({ type: 'quality_backfill_page', data: { userId: user.id, regradeOnly: true } });
+
+  const quality = require('../../src/services/tradeQuality.service');
+  const calculate = jest.spyOn(quality, 'calculateQuality').mockImplementation(async symbol => symbol === 'OUT'
+    ? { grade: 'D', score: 1, metrics: { calculationVersion: 3, missingMetrics: ['Gap'] } }
+    : { grade: 'A', score: 4.5, metrics: { calculationVersion: 3, missingMetrics: [] } });
+  const queue = require('../../src/utils/jobQueue');
+  await queue.processQualityBackfill(job.data);
+  expect(calculate.mock.calls.map(([symbol]) => symbol)).toEqual(['OLD', 'OUT']);
+  expect((await read(old)).quality_grade).toBe('A');
+  expect((await read(outage)).quality_grade).toBe('B');
+  expect((await read(current)).quality_grade).toBe('B');
+  expect((await read(ungraded)).quality_grade).toBeNull();
+});
+
+test('a long quality backfill continues where the previous page stopped', async () => {
+  await db.query(`INSERT INTO trades (user_id, symbol, side, quantity, entry_price, trade_date, entry_time)
+    SELECT $1, 'S' || n, 'long', 1, 10, DATE '2026-03-02' - n / 40, TIMESTAMPTZ '2026-03-02T15:00Z' FROM generate_series(1, 150) n`, [user.id]);
+  const seen = [];
+  jest.spyOn(require('../../src/services/tradeQuality.service'), 'calculateQuality').mockImplementation(async symbol => { seen.push(symbol); return null; });
+  const queue = require('../../src/utils/jobQueue');
+  const add = jest.spyOn(queue, 'addJob').mockResolvedValue(null);
+  await queue.processQualityBackfill({ userId: user.id, batchSize: 100 });
+  expect(seen).toHaveLength(100);
+  await queue.processQualityBackfill(add.mock.calls[0][1]);
+  expect(add).toHaveBeenCalledTimes(1);
+  expect(new Set(seen).size).toBe(150);
+});
+
+test('958 queues a new revenge analysis for old events and skips users without access', async () => {
+  const event = version => db.query(`INSERT INTO revenge_trading_events (user_id, trigger_trade_id, trigger_loss_amount, trigger_timestamp, time_window_minutes, calculation_version)
+    VALUES ($1, $2, 10, '2026-03-02T16:00:00Z', 60, $3)`, [user.id, trade, version]);
+  const trade = await insert({ pnl: -10 });
+  await event('2026-12-comparable-size-v5');
+  await twice(958);
+  expect(await jobs()).toEqual([]);
+  await event('2026-07-risk-v4');
+  await twice(958);
+  expect(await jobs()).toEqual([{ type: 'revenge_analysis', data: { userId: user.id } }]);
+  jest.spyOn(require('../../src/services/tierService'), 'hasFeatureAccess').mockResolvedValue(false);
+  await expect(require('../../src/utils/jobQueue').processRevengeAnalysis({ userId: user.id })).resolves.toMatchObject({ skipped: true });
+});
+
+test('959 clears only stored management R that left out costs', async () => {
+  const gross = await insert({ manual_target_hit_first: 'take_profit', commission: 2, management_r: 1.5 });
+  const free = await insert({ manual_target_hit_first: 'take_profit', management_r: 1.5 });
+  const automatic = await insert({ commission: 2, management_r: 1.5 });
+  await twice(959);
+  expect((await read(gross)).management_r).toBeNull();
+  for (const id of [free, automatic]) expect(Number((await read(id)).management_r)).toBe(1.5);
 });

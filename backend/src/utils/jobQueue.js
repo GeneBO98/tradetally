@@ -357,6 +357,7 @@ class JobQueue {
           result = await this.processNewsEnrichment(data);
           break;
         case 'quality_backfill':
+        case 'quality_backfill_page':
           result = await this.processQualityBackfill(data);
           break;
         case 'mae_recalc':
@@ -658,25 +659,35 @@ class JobQueue {
    */
   async processQualityBackfill(data) {
     const tradeQualityService = require('../services/tradeQuality.service');
-    const { userId, batchSize = 10, maxTrades = null } = data;
+    // Without maxTrades the whole history is covered, one page per job, so a
+    // long history does not hold up the rest of the queue. regradeOnly limits
+    // the work to trades that already have a grade. Both run as
+    // quality_backfill_page, so a pending page never stands in for the full
+    // backfill that other repairs queue.
+    const { userId, batchSize = 10, maxTrades = null, regradeOnly = false, cursorDate = null, cursorId = null } = data;
     const staleQualityCondition = tradeQualityService.getStaleQualityCondition();
-    const tradeLimit = parseInt(maxTrades, 10);
+    const cappedLimit = parseInt(maxTrades, 10);
+    const paged = !(cappedLimit > 0);
+    const tradeLimit = paged ? 100 : cappedLimit;
 
     logger.logImport(`Starting quality backfill for user ${userId}`);
 
     // Get trades that need quality grading
     const tradesQuery = `
       SELECT id, symbol, entry_time, entry_price, side, news_sentiment,
-             instrument_type, underlying_symbol, strike_price, expiration_date, option_type
+             instrument_type, underlying_symbol, strike_price, expiration_date, option_type,
+             quality_grade, quality_metrics, trade_date::text AS trade_day
       FROM trades
       WHERE user_id = $1
         AND ${staleQualityCondition}
         AND (instrument_type IS NULL OR instrument_type != 'future')
-      ORDER BY trade_date DESC
-      ${Number.isInteger(tradeLimit) && tradeLimit > 0 ? `LIMIT ${tradeLimit}` : ''}
+        ${regradeOnly ? 'AND quality_grade IS NOT NULL' : ''}
+        ${cursorId ? 'AND (trade_date, id) < ($2::date, $3::uuid)' : ''}
+      ORDER BY trade_date DESC, id DESC
+      LIMIT ${tradeLimit}
     `;
 
-    const result = await db.query(tradesQuery, [userId]);
+    const result = await db.query(tradesQuery, cursorId ? [userId, cursorDate, cursorId] : [userId]);
     const trades = result.rows;
 
     logger.logImport(`Found ${trades.length} trades to grade for quality`);
@@ -706,7 +717,13 @@ class JobQueue {
             }
           );
 
-          if (quality && (quality.grade || quality.metrics)) {
+          // A failed market-data request must not replace a grade that had
+          // more to go on. The trade stays stale, so a later run retries it.
+          const known = trade.quality_grade && trade.quality_metrics?.missingMetrics;
+          const lostData = Array.isArray(known)
+            && quality?.metrics?.missingMetrics?.some(metric => !known.includes(metric));
+
+          if (!lostData && quality && (quality.grade || quality.metrics)) {
             // Update trade with quality data, including partial metrics when
             // coverage is insufficient so a later threshold change can re-grade.
             await db.query(
@@ -732,6 +749,13 @@ class JobQueue {
       if (i + batchSize < trades.length) {
         await new Promise(resolve => setTimeout(resolve, 1000));
       }
+    }
+
+    if (graded) await require('../services/analyticsCache').invalidate(userId);
+    if (paged && trades.length === tradeLimit) {
+      const last = trades[trades.length - 1];
+      await this.addJob('quality_backfill_page',
+        { userId, batchSize, regradeOnly, cursorDate: last.trade_day, cursorId: last.id }, 5, userId);
     }
 
     logger.logImport(`Quality backfill completed: ${graded} graded, ${skipped} skipped`);
@@ -983,7 +1007,13 @@ class JobQueue {
   async processRevengeAnalysis(data) {
     const BehavioralAnalyticsServiceV2 = require('../services/behavioralAnalyticsServiceV2');
     const AchievementService = require('../services/achievementService');
+    const TierService = require('../services/tierService');
     const { userId } = data;
+
+    // A user who left Pro after the job was queued cannot see the results.
+    if (!(await TierService.hasFeatureAccess(userId, 'behavioral_analytics'))) {
+      return { message: 'Revenge analysis skipped: user is not Pro', skipped: true };
+    }
 
     const analysis = await BehavioralAnalyticsServiceV2.analyzeHistoricalTradesV2(userId, {}, { keepAlerts: true });
     const awarded = await AchievementService.checkAndAwardAchievements(userId, { skipRevengeAnalysis: true });
