@@ -153,3 +153,25 @@ test('manual investment lots follow the split and linked accounts do not', async
     { source: 'plaid', shares: 10, cost_per_share: 1000, total_cost: 10000 }
   ]);
 });
+
+test('prices from before repeated reverse splits fit once restated', async () => {
+  await addSplit('TINY', '2026-06-10', 1, 100);
+  await addPrice('TINY', '2019-01-04', 4483200000, '2026-06-09T20:00:00Z');
+  await addPrice('TINY', '2026-06-09', 0.05, '2026-06-09T20:00:00Z');
+  await addPrice('TINY', '2026-06-10', 5, '2026-06-11T20:00:00Z');
+  await splits.repairCachedPrices();
+  const { rows } = await db.query('SELECT close::float FROM historical_prices ORDER BY price_date');
+  expect(rows.map(row => row.close)).toEqual([448320000000, 5, 5]);
+});
+
+test('a price cache failure does not hold up open positions', async () => {
+  const id = await addTrade({});
+  await addSplit();
+  const query = db.query;
+  jest.spyOn(db, 'query').mockImplementation((text, ...args) => /UPDATE historical_prices/.test(text)
+    ? Promise.reject(new Error('numeric field overflow')) : query(text, ...args));
+  const logged = jest.spyOn(console, 'error').mockImplementation(() => {});
+  await splits.applyAll();
+  expect(numbers(await load(id)).slice(0, 2)).toEqual([100, 100]);
+  expect(logged).toHaveBeenCalledWith(expect.stringContaining('numeric field overflow'));
+});
