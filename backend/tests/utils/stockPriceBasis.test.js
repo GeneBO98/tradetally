@@ -130,3 +130,18 @@ test('broker-restated fills must balance and match both ends without another adj
   expect(result.fills.map(f => f.quantity)).toEqual([20,20]);
   expect(excursions(result,true).mfe).toBeCloseTo(210);
 });
+
+test('split swing prefers complete hourly history and falls back on gaps', async () => {
+  db.query.mockResolvedValue({rows:[{start:'2019-12-01',finish:'2099-01-01',events}]});
+  provider.getStoredCandles = jest.fn();
+  const hourly = [0,3,6,9,12].map(d => ({ time:time(trade.entry_time)+d*86400,
+    open:100,high:112,low:96,close:110 }));
+  provider.getStockCandles.mockReset().mockResolvedValueOnce(hourly);
+  const result = await estimator.calculateFromCandleData(trade);
+  expect(provider.getStockCandles.mock.calls[0][1]).toBe('60');
+  expect(result).toEqual({mae:40,mfe:120});
+  provider.getStockCandles.mockResolvedValueOnce([hourly[0],hourly.at(-1)]).mockResolvedValueOnce(candles(50,55));
+  expect((await estimator.calculateFromCandleData(trade)).mfe).toBeCloseTo(210);
+  expect(provider.getStockCandles.mock.calls.at(-1)[1]).toBe('D');
+  delete provider.getStoredCandles;
+});
