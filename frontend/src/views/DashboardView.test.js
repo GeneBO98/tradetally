@@ -761,6 +761,18 @@ describe('DashboardView loading and advanced filter wiring', () => {
       // NVDA had no data in the response: now it says so.
       expect(wrapper.text()).toContain('No 52-week data')
     })
+
+    it('leaves the cost of unpriced positions out of the total return', async () => {
+      const positions = [position('NVDA', 1000, 110), position('VOO', 9000, null)]
+      apiMock.get.mockImplementation(url => (
+        url === '/trades/open-positions-quotes'
+          ? Promise.resolve({ data: { positions } })
+          : defaultGetImplementation(url)
+      ))
+      wrapper = await mountDashboard()
+      expect(wrapper.vm.totalUnrealizedPnLAccount).toBe(100)
+      expect(wrapper.vm.totalUnrealizedPnLPercent).toBeCloseTo(10, 6)
+    })
   })
 
   describe('Pro gating', () => {

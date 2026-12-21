@@ -198,7 +198,8 @@ class TargetHitAnalysisService {
         takeProfitTargets,
         isLong: side === 'long',
         exitPrice: trade.exit_price ? parseFloat(trade.exit_price) : null,
-        entryPrice: trade.entry_price ? parseFloat(trade.entry_price) : null
+        entryPrice: trade.entry_price ? parseFloat(trade.entry_price) : null,
+        stopMovedAt: this.stopMovedDuringTrade(trade)
       });
 
       return {
@@ -256,9 +257,29 @@ class TargetHitAnalysisService {
   }
 
   /**
+   * When the stop was moved to its current level, if that was recorded while
+   * the trade was open. History entries saved after the exit only say when the
+   * journal was edited, so they return null.
+   */
+  static stopMovedDuringTrade(trade) {
+    const entry = new Date(trade.entry_time).getTime();
+    const exit = trade.exit_time ? new Date(trade.exit_time).getTime() : Infinity;
+    const moves = (Array.isArray(trade.risk_level_history) ? trade.risk_level_history : [])
+      .filter(move => move.type === 'stop_loss' && move.old_value != null)
+      .map(move => new Date(move.timestamp).getTime())
+      .filter(time => time > entry && time < exit);
+    return moves.length > 0 ? new Date(Math.max(...moves)) : null;
+  }
+
+  /**
    * Analyze candles to find first target crossing
    */
-  static analyzeCandles({ candles, entryTime, exitTime, stopLoss, takeProfitTargets, isLong, exitPrice = null, entryPrice = null }) {
+  static analyzeCandles({ candles, entryTime, exitTime, stopLoss, takeProfitTargets, isLong, exitPrice = null, entryPrice = null, stopMovedAt = null }) {
+    // A stop at or beyond the entry on the profit side was trailed there. It
+    // could not have been working before price moved past it.
+    const trailedIntoProfit = entryPrice !== null && (isLong ? stopLoss >= entryPrice : stopLoss <= entryPrice);
+    let stopWorking = !trailedIntoProfit;
+
     const crossings = {
       stop_loss: null,
       take_profits: {}
@@ -285,7 +306,7 @@ class TargetHitAnalysisService {
       const low = parseFloat(candle.low);
 
       // Check stop loss crossing
-      if (!crossings.stop_loss) {
+      if (!crossings.stop_loss && stopWorking && !(stopMovedAt && candleTime < stopMovedAt)) {
         const slCrossed = isLong
           ? low <= stopLoss  // Long: price falls to SL
           : high >= stopLoss; // Short: price rises to SL
@@ -305,6 +326,10 @@ class TargetHitAnalysisService {
           };
         }
       }
+
+      // One candle does not show whether its high or low came first, so a trailed
+      // stop starts working on the candle after price moved past it.
+      if (!stopWorking) stopWorking = isLong ? high > stopLoss : low < stopLoss;
 
       // Check each take profit target
       for (const target of takeProfitTargets) {

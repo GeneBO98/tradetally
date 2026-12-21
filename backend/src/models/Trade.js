@@ -21,6 +21,7 @@ const OptionStrategyGroupingService = require('../services/optionStrategyGroupin
 const { getPublicTradeSqlColumns } = require('../utils/publicTrade');
 const BrokerTradeExclusions = require('../services/brokerTradeExclusions');
 const AppError = require('../utils/AppError');
+const { riskAmountSql, weightedRSql } = require('../utils/riskSql');
 const { convertExcursionInputs } = require('../utils/excursionUnits');
 const memoryCache = require('../utils/cache');
 /**
@@ -3213,7 +3214,7 @@ class Trade {
           MIN(COALESCE(NULLIF(underlying_symbol, ''), symbol)) as symbol,
           SUM(${fxUsdTrade('pnl', '')}) as pnl,
           SUM(COALESCE(${fxUsdTrade('pnl', '')}, 0) + COALESCE(${fxUsdTrade('commission', '')}, 0) + COALESCE(${fxUsdTrade('fees', '')}, 0)) as gross_pnl,
-          SUM(r_value) FILTER (WHERE r_value IS NOT NULL AND stop_loss IS NOT NULL) as r_value,
+          ${weightedRSql('(CASE WHEN stop_loss IS NOT NULL THEN r_value END)', riskAmountSql('trades'))} as r_value,
           BOOL_OR(stop_loss IS NOT NULL) as has_stop
         FROM trades
         ${whereBody}

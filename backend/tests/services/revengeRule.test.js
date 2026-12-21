@@ -120,6 +120,39 @@ describe('detectRevengeEvents across sensitivities', () => {
   });
 });
 
+describe('position sizes are compared like with like', () => {
+  const withStop = (options, stopRisk) => {
+    const result = position(options);
+    result.position_risk = { amount: stopRisk, basis: 'stop_loss', confidence: 'high', is_approximate: false, details: { notional_amount: result.position_size } };
+    return result;
+  };
+  const industryMap = new Map([['NVDA', 'Semiconductors'], ['AMD', 'Semiconductors']]);
+
+  test('halving a stopped position without a stop is not sizing up', () => {
+    const trigger = withStop({ entry: 0, exit: 10, pnl: -600, size: 10000, id: 'trigger' }, 300);
+    const other = position({ symbol: 'AMD', entry: 20, pnl: -50, size: 5000, id: 'reentry' });
+    expect(revengeIds([trigger, other], { industryMap })).toEqual([]);
+
+    // Same symbol still counts, with no size increase.
+    const same = position({ entry: 20, pnl: -50, size: 5000, id: 'reentry' });
+    const [event] = RevengeRule.detectRevengeEvents([trigger, same]);
+    expect(event.maxPositionIncrease).toBe(0);
+    expect(event.revengeTrades[0]).toMatchObject({ size_change_percent: -50, risk_escalation_detected: false });
+  });
+
+  test('uses money at risk when both positions have a stop', () => {
+    const trigger = withStop({ entry: 0, exit: 10, pnl: -600, size: 10000, id: 'trigger' }, 300);
+    const reentry = withStop({ entry: 20, pnl: -50, size: 10000, id: 'reentry' }, 600);
+    const [event] = RevengeRule.detectRevengeEvents([trigger, reentry]);
+    expect(event.maxPositionIncrease).toBe(100);
+  });
+
+  test('the account estimate uses notional, so stops do not shrink it', () => {
+    const positions = [0, 100, 200, 300, 400].map(entry => withStop({ entry, pnl: 5, size: 10000 }, 50));
+    expect(RevengeRule.estimateAccountSize(positions)).toBe(100000);
+  });
+});
+
 describe('checkDraftEntry (Add Trade live check)', () => {
   const history = [
     position({ symbol: 'NVDA', entry: 0, exit: 10, pnl: -600, id: 'trigger' }),

@@ -492,7 +492,8 @@ describe('AIChatTradeQuery scope', () => {
     const expected = expect.objectContaining({ pnlType: 'loss', side: 'short', accounts: ['__unsorted__'] });
     expect(TradeQueries.getAnalytics).toHaveBeenCalledWith('user-1', expected);
     expect(TradeQueries.findByUser).toHaveBeenCalledWith('user-1', expected);
-    expect(TradeQueries._buildWhereClause).toHaveBeenCalledWith('user-1', expected);
+    // The report timezone puts coverage and ranking on the same days as the totals.
+    expect(TradeQueries._buildWhereClause).toHaveBeenCalledWith('user-1', expected, 'UTC');
     expect(section.carried_over).toBe(true);
     expect(section.text).toContain('(carried over from the earlier question: Oct 1, 2026 to Oct 31, 2026 · losers):');
     terms.mockRestore();

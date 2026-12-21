@@ -93,8 +93,8 @@
               </div>
               <div>
                 <div class="text-label">Profit Factor</div>
-                <div class="mt-1 text-xl font-semibold text-gray-900 dark:text-white">
-                  {{ formatDecimal(week.profit_factor) }}
+                <div class="mt-1 text-xl font-semibold text-gray-900 dark:text-white" :title="profitFactorTitle(week.profit_factor)">
+                  {{ formatProfitFactor(week.profit_factor) }}
                 </div>
               </div>
             </div>
@@ -197,7 +197,7 @@ import { ref, computed, onMounted } from 'vue'
 import { DocumentChartBarIcon } from '@heroicons/vue/24/outline'
 import api from '@/services/api'
 import { formatTradeDate } from '@/utils/date'
-import { formatDecimal, formatPercent as formatPercentBase } from '@/utils/formatters'
+import { formatPercent as formatPercentBase, formatProfitFactor, profitFactorTitle } from '@/utils/formatters'
 import { useNotification } from '@/composables/useNotification'
 
 const { showError, showSuccess } = useNotification()

@@ -83,6 +83,18 @@ const TRADES_SNAPSHOT_QUERY = `
   ORDER BY t.exit_time DESC NULLS LAST, t.entry_time DESC
 `;
 
+// Days with an entry, on the same calendar as entry_date above.
+const TRADING_DAYS_QUERY = `
+  SELECT DISTINCT
+    (CASE WHEN (t.entry_time AT TIME ZONE 'UTC')::time <> '00:00:00'
+          THEN t.entry_time AT TIME ZONE COALESCE(NULLIF(u.timezone, ''), 'UTC')
+          ELSE t.entry_time AT TIME ZONE 'UTC' END)::date::text AS entry_date,
+    (CURRENT_TIMESTAMP AT TIME ZONE COALESCE(NULLIF(u.timezone, ''), 'UTC'))::date::text AS today_local
+  FROM trades t
+  JOIN users u ON u.id = t.user_id
+  WHERE ${realTradeSql('t')} AND t.user_id = $1 AND t.entry_time IS NOT NULL
+`;
+
 const REVIEWS_SNAPSHOT_QUERY = `
   SELECT
     r.followed_plan,
@@ -931,59 +943,10 @@ class AchievementService {
   // Calculate and update current trading streak
   static async updateTradingStreak(userId) {
     try {
-      const streakQuery = `
-        WITH trading_days AS (
-          SELECT DISTINCT DATE(entry_time AT TIME ZONE 'UTC') as trade_date
-          FROM trades
-          WHERE ${realTradeSql()} AND user_id = $1
-          ORDER BY trade_date DESC
-        ),
-        dated_trades AS (
-          SELECT
-            trade_date,
-            ROW_NUMBER() OVER (ORDER BY trade_date DESC) as row_num,
-            trade_date + INTERVAL '1 day' * ROW_NUMBER() OVER (ORDER BY trade_date DESC) as expected_date
-          FROM trading_days
-        ),
-        current_streak AS (
-          SELECT COUNT(*) as streak_days
-          FROM dated_trades
-          WHERE trade_date = CURRENT_DATE - INTERVAL '1 day' * (row_num - 1)
-          AND trade_date <= CURRENT_DATE
-        ),
-        longest_streak AS (
-          SELECT
-            trade_date,
-            LAG(trade_date) OVER (ORDER BY trade_date) as prev_date,
-            CASE
-              WHEN LAG(trade_date) OVER (ORDER BY trade_date) = trade_date - INTERVAL '1 day'
-              THEN 0
-              ELSE 1
-            END as is_break
-          FROM trading_days
-        ),
-        streak_groups AS (
-          SELECT
-            trade_date,
-            SUM(is_break) OVER (ORDER BY trade_date ROWS UNBOUNDED PRECEDING) as group_id
-          FROM longest_streak
-        ),
-        streak_lengths AS (
-          SELECT
-            group_id,
-            COUNT(*) as streak_length,
-            MIN(trade_date) as streak_start,
-            MAX(trade_date) as streak_end
-          FROM streak_groups
-          GROUP BY group_id
-        )
-        SELECT
-          COALESCE((SELECT streak_days FROM current_streak), 0) as current_streak_days,
-          COALESCE((SELECT MAX(streak_length) FROM streak_lengths), 0) as longest_streak_days
-      `;
-
-      const result = await db.query(streakQuery, [userId]);
-      const { current_streak_days, longest_streak_days } = result.rows[0];
+      const { rows } = await db.query(TRADING_DAYS_QUERY, [userId]);
+      const days = rows.map(row => row.entry_date).filter(Boolean);
+      const longest_streak_days = AchievementService.longestTradingStreak(days);
+      const current_streak_days = AchievementService.currentTradingStreak(days, rows[0]?.today_local);
 
       // Update user gamification stats
       await db.query(`
@@ -1508,10 +1471,7 @@ class AchievementService {
   // so a gap made up only of Saturdays/Sundays (Fri -> Mon) does not break a
   // streak. Market holidays are not skipped.
   static longestTradingStreak(dateStrs) {
-    const days = [...new Set(dateStrs.filter(Boolean))]
-      .map(d => Date.parse(`${d}T00:00:00Z`) / (DAY_SECONDS * 1000))
-      .filter(d => Number.isFinite(d))
-      .sort((x, y) => x - y);
+    const days = AchievementService.sortedDayNumbers(dateStrs);
 
     let longest = 0;
     let current = 0;
@@ -1524,6 +1484,31 @@ class AchievementService {
       if (current > longest) longest = current;
     }
     return longest;
+  }
+
+  // Run of trading days that is still going on `today` (YYYY-MM-DD). It ends
+  // once a whole weekday has passed without a trade.
+  static currentTradingStreak(dateStrs, today) {
+    const [todayNumber] = AchievementService.sortedDayNumbers([today]);
+    const days = AchievementService.sortedDayNumbers(dateStrs).filter(day => day <= todayNumber);
+    if (days.length === 0) return 0;
+
+    let i = days.length - 1;
+    if (!AchievementService.onlyWeekendBetween(days[i], todayNumber)) return 0;
+    let streak = 1;
+    while (i > 0 && AchievementService.onlyWeekendBetween(days[i - 1], days[i])) {
+      streak += 1;
+      i -= 1;
+    }
+    return streak;
+  }
+
+  // Distinct dates as day numbers (days since epoch, UTC), oldest first.
+  static sortedDayNumbers(dateStrs) {
+    return [...new Set(dateStrs.filter(Boolean))]
+      .map(d => Date.parse(`${d}T00:00:00Z`) / (DAY_SECONDS * 1000))
+      .filter(d => Number.isFinite(d))
+      .sort((x, y) => x - y);
   }
 
   // True when every calendar day strictly between two day numbers (days since

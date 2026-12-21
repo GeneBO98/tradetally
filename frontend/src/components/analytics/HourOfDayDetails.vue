@@ -122,7 +122,8 @@ const hourLabel = h => formatHourLabel(h, use12Hour.value)
 
 function breakEvenLabel(row) {
   const verdict = row.beatsBreakEven ? 'Beats break-even' : 'Below break-even'
-  return `${verdict}: wins ${row.winRate.toFixed(0)}% of the time, needs ${row.breakEvenWinRate.toFixed(0)}%`
+  const scope = row.breakeven > 0 ? 'of decided trades' : 'of the time'
+  return `${verdict}: wins ${row.decidedWinRate.toFixed(0)}% ${scope}, needs ${row.breakEvenWinRate.toFixed(0)}%`
 }
 
 const unit = computed(() => (props.rValueMode ? ' (R)' : ''))

@@ -2,7 +2,7 @@
 
 **IMPORTANT:** These calculations are critical to the trade management feature. Do not modify without careful consideration and testing.
 
-**Last Updated:** 2026-07-03
+**Last Updated:** 2026-12-21
 
 ---
 
@@ -170,7 +170,7 @@ Management R = Actual R - Planned R
   - Actual R = 2.42R (weighted exit)
   - **Management R = 2.42 - 2.29 = +0.13R**
 
-**Key Insight:** SL Move Impact (R saved from moving stops) is already captured in the Actual R vs Planned R difference. A moved stop loss changes the exit price, which changes Actual R, which is compared against the Planned R (based on original stop).
+**Key Insight:** SL Move Impact (R saved from moving stops) is already captured in the Actual R vs Planned R difference. A moved stop loss changes the exit price, which changes Actual R. Actual R and Planned R both use the **current** stop as their risk unit, so the two are always compared on the same basis. The original stop is only kept in `risk_level_history` for display.
 
 ### TP Hit First
 
@@ -199,7 +199,7 @@ The curve CANNOT stay flat - it either goes **down by -1R** or **up by the weigh
 
 | Target Hit Analysis | Target R Added |
 |---------------------|----------------|
-| **SL Hit First** | **-1R** (expected to lose 1R) |
+| **SL Hit First** | **-1R** (expected to lose 1R), plus the contribution of any target hit before the stop |
 | **TP Hit First** | **Weighted Target R** (expected to hit all targets) |
 | **Not Set** | Nothing (trade not yet analyzed) |
 
@@ -231,6 +231,10 @@ This is different from Weighted Target R (which assumes all targets hit) - it re
 ---
 
 ## Whole-Trade Position Grouping (issue #359)
+
+The same dollar-weighted rule applies to the Dashboard total, average and daily R, the
+tag, strategy and hour tables and monthly performance (`utils/riskSql.js` in SQL,
+`positionRiskUnits` in `utils/executionPnlByDate.js` for the daily series).
 
 When the `analytics_position_grouping` setting is enabled, Trade Management collapses
 multi-leg positions (option spreads, etc., keyed by `POSITION_GROUP_KEY` in
@@ -310,17 +314,14 @@ Use this data to verify calculations:
 const trade = {
   entry_price: 6902.75,
   exit_price: 6887.63,
-  stop_loss: 6902.5,  // Moved from 6909
+  stop_loss: 6909,
   take_profit: 6885.5,
   take_profit_targets: [
-    {price: 6885.5, shares: 7},
+    {price: 6885.5, shares: 7, status: 'hit'},
     {price: 6822.25, shares: 1}
   ],
   quantity: 8,
-  side: 'short',
-  risk_level_history: [
-    {type: 'stop_loss', old_value: 6909, new_value: 6902.5}
-  ]
+  side: 'short'
 };
 
 // Expected Results:
@@ -329,3 +330,8 @@ const trade = {
 // SL Hit First → Management R = 0.13R
 // TP Hit First → Management R = -1.61R
 ```
+
+If the stop on this trade is later trailed to 6902.5, it sits on the profit side of the
+entry and no longer defines a positive risk distance. R values are then unavailable
+(null) unless the user has a dollar default, which becomes the risk unit. The original
+6909 stop is not substituted.

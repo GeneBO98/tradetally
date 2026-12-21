@@ -1,5 +1,6 @@
 const { hasOwnQuoteSql } = require('../utils/ownQuote');
 const tradeMultiplierSql = require('../utils/tradeMultiplierSql');
+const { riskAmountSql, positionRSql } = require('../utils/riskSql');
 const { realTradeSql } = require('../utils/sampleDataSql');
 // TradeQueries — single seam for filtering trade data.
 //
@@ -24,7 +25,8 @@ const { restrictFiltersToTier } = require('../utils/tradeFilters');
 const { computeStreaks, buildStreakRowsSql } = require('./winLossStreaks');
 
 // v2: adds `streaks` (canonical win/loss streaks).
-const ANALYTICS_PAYLOAD_VERSION = 'v2';
+// v3: adds `expectancy` and `payoff_ratio`; position R is dollar-weighted.
+const ANALYTICS_PAYLOAD_VERSION = 'v3';
 
 async function timedDbQuery(label, query, values = []) {
   const startedAt = Date.now();
@@ -82,26 +84,6 @@ async function getTradeListSelectColumns() {
 
   tradeListColumnsCache = { select, expiresAt: now + 5 * 60 * 1000 };
   return select;
-}
-
-function riskPerUnitSql(alias) {
-  return `CASE
-    WHEN LOWER(${alias}.side) IN ('long', 'buy')
-      AND ${alias}.entry_price IS NOT NULL
-      AND ${alias}.stop_loss IS NOT NULL
-      AND ${alias}.stop_loss < ${alias}.entry_price
-      THEN ${alias}.entry_price - ${alias}.stop_loss
-    WHEN LOWER(${alias}.side) IN ('short', 'sell')
-      AND ${alias}.entry_price IS NOT NULL
-      AND ${alias}.stop_loss IS NOT NULL
-      AND ${alias}.stop_loss > ${alias}.entry_price
-      THEN ${alias}.stop_loss - ${alias}.entry_price
-    ELSE NULL
-  END`;
-}
-
-function riskAmountSql(alias) {
-  return `((${riskPerUnitSql(alias)}) * ${alias}.quantity * (${tradeMultiplierSql(alias)}))`;
 }
 
 function derivedRValueSql(alias = 't') {
@@ -615,6 +597,8 @@ class TradeQueries {
           t.trade_date,
           t.executions,
           ${dollarRisk ? `COALESCE(${riskAmountSql('t')}, ${dollarRisk})` : riskAmountSql('t')} AS risk_amount,
+          ${riskAmountSql('t')} AS stop_risk_amount,
+          t.stop_loss,
           t.original_currency,
           t.exchange_rate,
           t.original_entry_price_currency,
@@ -833,7 +817,7 @@ class TradeQueries {
           SUM(COALESCE(${summaryAmount('commission')}, 0) + COALESCE(${summaryAmount('fees')}, 0)) as trade_costs,
           AVG(pnl_percent) as avg_return_pct,
           MIN(trade_date) as first_trade_date,
-          SUM(${derivedRValue}) as r_value
+          ${positionRSql('t', dollarRisk)} as r_value
         FROM trades t
         ${whereClause}
           AND exit_price IS NOT NULL
@@ -879,6 +863,11 @@ class TradeQueries {
             : `AVG(trade_pnl) as avg_pnl,
                AVG(CASE WHEN ${beCte.isNot} AND trade_pnl > 0 THEN trade_pnl END) as avg_win,
                AVG(CASE WHEN ${beCte.isNot} AND trade_pnl < 0 THEN trade_pnl END) as avg_loss,`}
+          -- Expectancy, payoff and Sharpe are defined on means, whichever
+          -- average the user chose to see.
+          AVG(trade_pnl) as expectancy,
+          AVG(trade_pnl) FILTER (WHERE ${beCte.isNot} AND trade_pnl > 0)
+            / ABS(AVG(trade_pnl) FILTER (WHERE ${beCte.isNot} AND trade_pnl < 0)) as payoff_ratio,
           MAX(trade_pnl) as best_trade,
           MIN(trade_pnl) as worst_trade,
           COUNT(DISTINCT symbol) as symbols_traded,
@@ -909,6 +898,8 @@ class TradeQueries {
         ts.avg_r_value,
         ts.total_r_value,
         ts.pnl_stddev,
+        ts.expectancy,
+        ts.payoff_ratio,
         CASE
           WHEN ts.total_gross_losses = 0 THEN
             CASE WHEN ts.total_gross_wins > 0 THEN 999.99 ELSE 0 END
@@ -924,7 +915,7 @@ class TradeQueries {
         END as win_rate_excluding_breakeven,
         CASE
           WHEN ts.pnl_stddev = 0 OR ts.pnl_stddev IS NULL THEN 0
-          ELSE (ts.avg_pnl / ts.pnl_stddev)
+          ELSE (ts.expectancy / ts.pnl_stddev)
         END as sharpe_ratio
       FROM trade_stats ts
     `;
@@ -1218,6 +1209,8 @@ class TradeQueries {
         avgGrossPnL,
         avgWin: parseFloat(analytics.avg_win) || 0,
         avgLoss: parseFloat(analytics.avg_loss) || 0,
+        expectancy: parseFloat(analytics.expectancy) || 0,
+        payoff_ratio: analytics.payoff_ratio == null ? null : parseFloat(analytics.payoff_ratio),
         bestTrade: parseFloat(analytics.best_trade) || 0,
         worstTrade: parseFloat(analytics.worst_trade) || 0,
         totalCosts,

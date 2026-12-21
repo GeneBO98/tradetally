@@ -1,5 +1,6 @@
 const db = require('../config/database');
-const { canonicalEventSql } = require('./revengeRule');
+const { canonicalEventSql, distinctRevengePnlSql } = require('./revengeRule');
+const { profitFactorText } = require('../utils/profitFactor');
 const { fxUsd } = require('../utils/tradeFx');
 const AICurrency = require('./aiCurrency');
 
@@ -229,7 +230,7 @@ class AITraderContext {
                    FROM revenge_trading_events e, unnest(e.revenge_trades) AS revenge_trade_id
                   WHERE e.user_id = $1 AND e.trigger_timestamp >= NOW() - ($2 * INTERVAL '1 day')) AS revenge_trades,
                 AVG(trigger_loss_amount) AS avg_trigger_loss,
-                SUM(total_additional_loss) AS total_additional_loss,
+                ${distinctRevengePnlSql(`rte.user_id = $1 AND rte.trigger_timestamp >= NOW() - ($2 * INTERVAL '1 day') AND ${canonicalEventSql('rte')}`)} AS follow_up_pnl,
                 AVG(position_size_increase_percent) AS avg_size_increase_pct,
                 AVG(time_window_minutes) AS avg_window_minutes,
                 MAX(trigger_timestamp) AS last_event
@@ -276,7 +277,8 @@ class AITraderContext {
         events: revengeRow.events,
         trades: Number(revengeRow.revenge_trades) || revengeRow.events,
         avg_trigger_loss_usd: this.toNumber(revengeRow.avg_trigger_loss),
-        total_additional_loss_usd: this.toNumber(revengeRow.total_additional_loss),
+        // Net P&L of the follow-up trades: negative when they lost more money.
+        total_additional_loss_usd: this.toNumber(revengeRow.follow_up_pnl),
         avg_size_increase_pct: this.toNumber(revengeRow.avg_size_increase_pct),
         avg_window_minutes: this.toNumber(revengeRow.avg_window_minutes),
         last_event: this.isoDate(revengeRow.last_event)
@@ -683,7 +685,7 @@ class AITraderContext {
     lines.push(`LATEST EDGE REPORT (week ${edge.period_start} to ${edge.period_end}):`);
     if (edge.week) {
       const w = edge.week;
-      lines.push(`- Week: ${w.total_trades ?? 'N/A'} trades, P&L ${w.total_pnl !== undefined ? money(w.total_pnl) : 'N/A'}, win rate ${this.percent(w.win_rate, 1)}, profit factor ${this.toNumber(w.profit_factor)?.toFixed(2) ?? 'N/A'}`);
+      lines.push(`- Week: ${w.total_trades ?? 'N/A'} trades, P&L ${w.total_pnl !== undefined ? money(w.total_pnl) : 'N/A'}, win rate ${this.percent(w.win_rate, 1)}, profit factor ${profitFactorText(w.profit_factor)}`);
     }
     if (edge.edge) {
       lines.push(`- Edge: ${edge.edge.name}${edge.edge.type ? ` (${edge.edge.type})` : ''}: ${edge.edge.trades ?? '?'} trades, ${edge.edge.total_pnl !== undefined ? money(edge.edge.total_pnl) : 'N/A'}, win rate ${this.percent(edge.edge.win_rate, 1)}`);

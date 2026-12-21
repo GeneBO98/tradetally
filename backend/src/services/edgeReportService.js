@@ -10,6 +10,7 @@
 
 const db = require('../config/database');
 const { fxUsd } = require('../utils/tradeFx');
+const { isNoLossProfitFactor } = require('../utils/profitFactor');
 const { EVIDENCE_RULES } = require('../utils/aiEvidenceRules');
 const { checkedText } = require('../utils/aiTextChecks');
 const TradeQueries = require('./tradeQueries');
@@ -399,7 +400,10 @@ class EdgeReportService {
         total_trades: week.total_trades - previousWeek.total_trades,
         win_rate: round2(week.win_rate - previousWeek.win_rate),
         total_pnl: round2(week.total_pnl - previousWeek.total_pnl),
-        profit_factor: round2(week.profit_factor - previousWeek.profit_factor)
+        // Undefined when either week had no losses to divide by.
+        profit_factor: [week, previousWeek].some(({ profit_factor }) => isNoLossProfitFactor(profit_factor))
+          ? null
+          : round2(week.profit_factor - previousWeek.profit_factor)
       } : null,
       edge,
       leak,
@@ -417,7 +421,9 @@ class EdgeReportService {
 ${EVIDENCE_RULES}
 
 ${dossierSection}Weekly report (JSON):
-${JSON.stringify(report, null, 2)}
+${JSON.stringify(report, (key, value) => (
+      key === 'profit_factor' && isNoLossProfitFactor(value) ? 'N/A (no losses)' : value
+    ), 2)}
 
 Write the coaching summary now.`;
   }
