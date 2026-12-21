@@ -21,6 +21,15 @@ export function tradePriceFractionDigits(trade, value) {
   return Number.isFinite(abs) && abs > 0 && abs < 1 ? 4 : 2
 }
 
+/**
+ * A price for a form field: rounded to the precision the instrument is quoted
+ * in, with at least cents ("1.07415" for a currency pair, "99.00" for a stock).
+ */
+export function toTradePriceInput(trade, value) {
+  const rounded = Number(value).toFixed(tradePriceFractionDigits(trade, value))
+  return rounded.replace(/(\.\d{2}\d*?)0+$/, '$1')
+}
+
 export function useTradePriceFormatter() {
   const { formatCurrency, currencyCode } = useCurrencyFormatter()
 

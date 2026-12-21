@@ -135,7 +135,8 @@
           class="border-t border-gray-200 px-4 py-3 text-xs text-gray-500 dark:border-gray-700 dark:text-gray-400"
           data-testid="tax-1256"
         >
-          Futures are section 1256 contracts, reported on Form 6781 and not on Form 8949. Of the
+          Futures and broad-based index options (such as SPX, NDX, RUT and VIX) are section 1256
+          contracts, reported on Form 6781 and not on Form 8949. Of the
           {{ signedMoney(summary.section1256.gainLoss) }} net, 60% ({{ signedMoney(summary.section1256.longTermPortion) }})
           is treated as long-term and 40% ({{ signedMoney(summary.section1256.shortTermPortion) }}) as short-term.
         </p>
@@ -202,7 +203,7 @@
                 TurboTax Online does not read .txf files. There, enter the short-term and long-term totals from
                 the table above as summary entries, and keep the CSV as the supporting statement.
               </p>
-              <p>Futures totals are not in either file. Enter the section 1256 figure on Form 6781.</p>
+              <p>Futures and index option totals are not in either file. Enter the section 1256 figure on Form 6781.</p>
             </div>
           </details>
         </div>
@@ -353,7 +354,8 @@
           <p>
             <span class="font-medium text-gray-900 dark:text-white">Not handled.</span>
             Options are not matched against their underlying stock for wash sales, and a replacement's holding
-            period is not extended by the lot it replaced. Open futures are not marked to market at year end.
+            period is not extended by the lot it replaced. Futures and index
+            options still open at year end are not marked to market, which Form 6781 requires.
             Trader tax status with a section 475 election, corporate actions, option exercise and assignment,
             dividends and interest are outside this report. Your broker's 1099-B covers what they report;
             a tax professional covers the rest.
@@ -417,7 +419,7 @@ const totalLines = computed(() => {
   ]
   if (s.section1256.count > 0) {
     // Form 6781 takes the net result only; there are no proceeds or basis columns to fill.
-    lines.push({ label: 'Futures (section 1256)', note: 'Form 6781. Net result only.', gainLoss: s.section1256.gainLoss, netOnly: true })
+    lines.push({ label: 'Futures and index options (section 1256)', note: 'Form 6781. Net result only.', gainLoss: s.section1256.gainLoss, netOnly: true })
   }
   return lines
 })

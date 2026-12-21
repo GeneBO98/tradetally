@@ -31,7 +31,7 @@ vi.mock('@/stores/investments', () => ({
 }))
 
 vi.mock('@/composables/useCurrencyFormatter', () => ({
-  useCurrencyFormatter: () => ({ formatCurrency: value => `$${value}` })
+  useCurrencyFormatter: () => ({ formatCurrency: value => `$${value}`, currencySymbol: '$' })
 }))
 
 const BaseSelectStub = {

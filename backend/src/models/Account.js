@@ -7,17 +7,18 @@ const tradeMultiplierSql = require('../utils/tradeMultiplierSql');
 
 const db = require('../config/database');
 const { normalizeBrokerName } = require('../services/brokerFeeApplicationService');
+const { fxUsd } = require('../utils/tradeFx');
 
 // Trade-level commission is a round-trip total when no per-side amount is
 // recorded. Use the same allocation in cashflow totals and the daily detail.
-const futuresEntryCommissionSql = `CASE
+const entryCommissionSql = `CASE
   WHEN COALESCE(entry_commission, 0) != 0 THEN entry_commission
   WHEN COALESCE(exit_commission, 0) != 0 THEN COALESCE(commission, 0) - exit_commission
   ELSE COALESCE(commission, 0) / 2.0
 END`;
-const futuresExitCommissionSql = `CASE
+const exitCommissionSql = `CASE
   WHEN COALESCE(exit_commission, 0) != 0 THEN exit_commission
-  ELSE COALESCE(commission, 0) - (${futuresEntryCommissionSql})
+  ELSE COALESCE(commission, 0) - (${entryCommissionSql})
 END`;
 // Stored P&L is net of costs. Add them back before allocating entry and exit
 // costs to their dates; use price movement for closed trades without stored P&L.
@@ -26,6 +27,25 @@ const futuresGrossPnlSql = `COALESCE(
   (CASE WHEN side IN ('long', 'buy') THEN exit_price - entry_price
         ELSE entry_price - exit_price END) * quantity * ${tradeMultiplierSql('trades')}
 )`;
+
+// The account's real trades with every amount in the currency the cashflow is
+// shown in: USD (whatever currency the row was stored in) times the display
+// rate in $rateParam. Read it under the alias "trades" so the shared
+// expressions above apply unchanged. Expects $1 = user and $2 = account.
+const ACCOUNT_TRADE_AMOUNTS = ['entry_price', 'exit_price', 'commission', 'entry_commission', 'exit_commission', 'fees', 'pnl'];
+const accountTradesCte = (rateParam) => `account_trades AS (
+        SELECT t.id, t.symbol, t.side, COALESCE(t.instrument_type, 'stock') AS instrument_type, t.quantity,
+          t.trade_date, t.entry_time, t.exit_time, t.underlying_asset, t.point_value, t.contract_size,
+          ${ACCOUNT_TRADE_AMOUNTS.map(column => `${fxUsd(column)} * ${rateParam}::numeric AS ${column}`).join(`,
+          `)}
+        FROM trades t
+        WHERE t.user_id = $1
+          AND COALESCE(t.is_simulated, false) = false
+          AND (
+            ($2::varchar IS NOT NULL AND t.account_identifier = $2)
+            OR ($2::varchar IS NULL AND (t.account_identifier IS NULL OR t.account_identifier = ''))
+          )
+      )`;
 
 class Account {
   /**
@@ -508,9 +528,13 @@ class Account {
    * - Futures: commissions at entry, realized settlement and remaining costs
    *   at exit. Contract notional is exposure, not a cash purchase or sale.
    * - Explicitly simulated trades do not move account cash.
+   * - Currency: balances, deposits and withdrawals are kept as the user typed
+   *   them, in their display currency. Trades are stored in USD, so
+   *   options.tradeRate (display units per USD) brings them to the same units
+   *   before the running balance adds them together.
    */
   static async getCashflow(userId, accountId, options = {}) {
-    const { startDate, endDate } = options;
+    const { startDate, endDate, tradeRate = 1 } = options;
 
     // Get account details
     const account = await this.findById(accountId, userId);
@@ -535,20 +559,22 @@ class Account {
     // - Rebates (negative commissions) have the opposite effect
     // - This matches how broker statements show net cash movements per transaction
     const query = `
-      WITH futures_trades AS (
+      WITH ${accountTradesCte('$6')},
+      futures_trades AS (
         SELECT *,
-          ${futuresEntryCommissionSql} AS opening_commission,
-          ${futuresExitCommissionSql} AS closing_commission,
+          ${entryCommissionSql} AS opening_commission,
+          ${exitCommissionSql} AS closing_commission,
           ${futuresGrossPnlSql} AS gross_pnl
-        FROM trades
-        WHERE user_id = $1
-          AND instrument_type = 'future'
-          AND COALESCE(is_simulated, false) = false
+        FROM account_trades trades
+        WHERE instrument_type = 'future'
           AND entry_price IS NOT NULL
-          AND (
-            ($2::varchar IS NOT NULL AND account_identifier = $2)
-            OR ($2::varchar IS NULL AND (account_identifier IS NULL OR account_identifier = ''))
-          )
+      ),
+      security_trades AS (
+        SELECT *,
+          ${entryCommissionSql} AS opening_commission,
+          ${exitCommissionSql} AS closing_commission
+        FROM account_trades trades
+        WHERE instrument_type != 'future'
       ),
       futures_cashflows AS (
         SELECT DATE(COALESCE(entry_time, trade_date)) AS date,
@@ -603,68 +629,33 @@ class Account {
           -- Fees from SHORT entries (reduce inflow) - positive commission values
           COALESCE(SUM(
             CASE
-              WHEN side IN ('short', 'sell') THEN
-                CASE
-                  WHEN COALESCE(entry_commission, 0) != 0
-                    THEN GREATEST(0, entry_commission)
-                  WHEN COALESCE(commission, 0) > 0
-                    THEN commission / 2.0
-                  ELSE 0
-                END
+              WHEN side IN ('short', 'sell') THEN GREATEST(0, opening_commission)
               ELSE 0
             END
           ), 0) as inflow_fees,
           -- Rebates from SHORT entries (add to inflow) - negative commission values as positive
           COALESCE(SUM(
             CASE
-              WHEN side IN ('short', 'sell') THEN
-                CASE
-                  WHEN COALESCE(entry_commission, 0) != 0
-                    THEN ABS(LEAST(0, entry_commission))
-                  WHEN COALESCE(commission, 0) < 0
-                    THEN ABS(commission / 2.0)
-                  ELSE 0
-                END
+              WHEN side IN ('short', 'sell') THEN ABS(LEAST(0, opening_commission))
               ELSE 0
             END
           ), 0) as inflow_rebates,
           -- Fees from LONG entries (add to outflow) - positive commission values
           COALESCE(SUM(
             CASE
-              WHEN side IN ('long', 'buy') THEN
-                CASE
-                  WHEN COALESCE(entry_commission, 0) != 0
-                    THEN GREATEST(0, entry_commission)
-                  WHEN COALESCE(commission, 0) > 0
-                    THEN commission / 2.0
-                  ELSE 0
-                END
+              WHEN side IN ('long', 'buy') THEN GREATEST(0, opening_commission)
               ELSE 0
             END
           ), 0) as outflow_fees,
           -- Rebates from LONG entries (reduce outflow) - negative commission values as positive
           COALESCE(SUM(
             CASE
-              WHEN side IN ('long', 'buy') THEN
-                CASE
-                  WHEN COALESCE(entry_commission, 0) != 0
-                    THEN ABS(LEAST(0, entry_commission))
-                  WHEN COALESCE(commission, 0) < 0
-                    THEN ABS(commission / 2.0)
-                  ELSE 0
-                END
+              WHEN side IN ('long', 'buy') THEN ABS(LEAST(0, opening_commission))
               ELSE 0
             END
           ), 0) as outflow_rebates
-        FROM trades
-        WHERE user_id = $1
-          AND COALESCE(instrument_type, 'stock') != 'future'
-          AND COALESCE(is_simulated, false) = false
-          AND (
-            ($2::varchar IS NOT NULL AND account_identifier = $2)
-            OR ($2::varchar IS NULL AND (account_identifier IS NULL OR account_identifier = ''))
-          )
-          AND DATE(COALESCE(entry_time, trade_date)) >= $3
+        FROM security_trades
+        WHERE DATE(COALESCE(entry_time, trade_date)) >= $3
           AND DATE(COALESCE(entry_time, trade_date)) <= $4
         GROUP BY DATE(COALESCE(entry_time, trade_date))
       ),
@@ -705,66 +696,35 @@ class Account {
           -- Fees from LONG exits (reduce inflow) - positive commission values
           COALESCE(SUM(
             CASE
-              WHEN side IN ('long', 'buy') AND exit_time IS NOT NULL THEN
-                CASE
-                  WHEN COALESCE(exit_commission, 0) != 0 THEN GREATEST(0, exit_commission)
-                  WHEN COALESCE(entry_commission, 0) != 0 THEN GREATEST(0, COALESCE(commission, 0) - entry_commission)
-                  WHEN COALESCE(commission, 0) > 0 THEN commission / 2.0
-                  ELSE 0
-                END
+              WHEN side IN ('long', 'buy') AND exit_time IS NOT NULL THEN GREATEST(0, closing_commission)
               ELSE 0
             END
           ), 0) as inflow_fees,
           -- Rebates from LONG exits (add to inflow)
           COALESCE(SUM(
             CASE
-              WHEN side IN ('long', 'buy') AND exit_time IS NOT NULL THEN
-                CASE
-                  WHEN COALESCE(exit_commission, 0) != 0 THEN ABS(LEAST(0, exit_commission))
-                  WHEN COALESCE(entry_commission, 0) != 0 THEN ABS(LEAST(0, COALESCE(commission, 0) - entry_commission))
-                  WHEN COALESCE(commission, 0) < 0 THEN ABS(commission / 2.0)
-                  ELSE 0
-                END
+              WHEN side IN ('long', 'buy') AND exit_time IS NOT NULL THEN ABS(LEAST(0, closing_commission))
               ELSE 0
             END
           ), 0) as inflow_rebates,
           -- Fees from SHORT exits (add to outflow) - positive commission values
           COALESCE(SUM(
             CASE
-              WHEN side IN ('short', 'sell') AND exit_time IS NOT NULL THEN
-                CASE
-                  WHEN COALESCE(exit_commission, 0) != 0 THEN GREATEST(0, exit_commission)
-                  WHEN COALESCE(entry_commission, 0) != 0 THEN GREATEST(0, COALESCE(commission, 0) - entry_commission)
-                  WHEN COALESCE(commission, 0) > 0 THEN commission / 2.0
-                  ELSE 0
-                END
+              WHEN side IN ('short', 'sell') AND exit_time IS NOT NULL THEN GREATEST(0, closing_commission)
               ELSE 0
             END
           ), 0) as outflow_fees,
           -- Rebates from SHORT exits (reduce outflow)
           COALESCE(SUM(
             CASE
-              WHEN side IN ('short', 'sell') AND exit_time IS NOT NULL THEN
-                CASE
-                  WHEN COALESCE(exit_commission, 0) != 0 THEN ABS(LEAST(0, exit_commission))
-                  WHEN COALESCE(entry_commission, 0) != 0 THEN ABS(LEAST(0, COALESCE(commission, 0) - entry_commission))
-                  WHEN COALESCE(commission, 0) < 0 THEN ABS(commission / 2.0)
-                  ELSE 0
-                END
+              WHEN side IN ('short', 'sell') AND exit_time IS NOT NULL THEN ABS(LEAST(0, closing_commission))
               ELSE 0
             END
           ), 0) as outflow_rebates,
           -- Separate fees field (always positive = outflow)
           COALESCE(SUM(COALESCE(fees, 0)), 0) as other_fees
-        FROM trades
-        WHERE user_id = $1
-          AND COALESCE(instrument_type, 'stock') != 'future'
-          AND COALESCE(is_simulated, false) = false
-          AND (
-            ($2::varchar IS NOT NULL AND account_identifier = $2)
-            OR ($2::varchar IS NULL AND (account_identifier IS NULL OR account_identifier = ''))
-          )
-          AND exit_time IS NOT NULL
+        FROM security_trades
+        WHERE exit_time IS NOT NULL
           AND DATE(exit_time) >= $3
           AND DATE(exit_time) <= $4
         GROUP BY DATE(exit_time)
@@ -840,7 +800,8 @@ class Account {
       account.account_identifier,
       effectiveStartDate,
       effectiveEndDate,
-      accountId
+      accountId,
+      tradeRate
     ]);
 
     // Calculate YTD deposits and withdrawals (always for current year, independent of filter)
@@ -925,7 +886,7 @@ class Account {
    * commission is returned alongside for context but not netted in here — the
    * authoritative net/fees for the day come from getCashflow.
    */
-  static async getDayActivity(userId, accountId, date) {
+  static async getDayActivity(userId, accountId, date, { tradeRate = 1 } = {}) {
     const account = await this.findById(accountId, userId);
     if (!account) return null;
 
@@ -937,12 +898,8 @@ class Account {
       END
     )`;
 
-    const accountMatch = `(
-      ($2::varchar IS NOT NULL AND account_identifier = $2)
-      OR ($2::varchar IS NULL AND (account_identifier IS NULL OR account_identifier = ''))
-    )`;
-
     const tradesQuery = `
+      WITH ${accountTradesCte('$4')}
       SELECT * FROM (
         SELECT
           id, symbol, side, instrument_type, quantity, pnl,
@@ -952,15 +909,11 @@ class Account {
           CASE WHEN instrument_type = 'future' THEN 0
             ELSE entry_price * quantity * ${multiplierExpr} END AS gross_amount,
           CASE WHEN instrument_type = 'future' THEN
-            CASE WHEN (${futuresEntryCommissionSql}) < 0 THEN 'inflow' ELSE 'outflow' END
+            CASE WHEN (${entryCommissionSql}) < 0 THEN 'inflow' ELSE 'outflow' END
             WHEN side IN ('short', 'sell') THEN 'inflow' ELSE 'outflow' END AS direction,
-          CASE WHEN instrument_type = 'future' THEN ${futuresEntryCommissionSql}
-            ELSE COALESCE(entry_commission, 0) END AS commission
-        FROM trades
-        WHERE user_id = $1
-          AND ${accountMatch}
-          AND COALESCE(is_simulated, false) = false
-          AND entry_price IS NOT NULL
+          ${entryCommissionSql} AS commission
+        FROM account_trades trades
+        WHERE entry_price IS NOT NULL
           AND DATE(COALESCE(entry_time, trade_date)) = $3
         UNION ALL
         SELECT
@@ -973,13 +926,9 @@ class Account {
           CASE WHEN instrument_type = 'future' THEN
             CASE WHEN (${futuresGrossPnlSql}) >= 0 THEN 'inflow' ELSE 'outflow' END
             WHEN side IN ('long', 'buy') THEN 'inflow' ELSE 'outflow' END AS direction,
-          CASE WHEN instrument_type = 'future' THEN ${futuresExitCommissionSql}
-            ELSE COALESCE(exit_commission, 0) END AS commission
-        FROM trades
-        WHERE user_id = $1
-          AND ${accountMatch}
-          AND COALESCE(is_simulated, false) = false
-          AND exit_time IS NOT NULL
+          ${exitCommissionSql} AS commission
+        FROM account_trades trades
+        WHERE exit_time IS NOT NULL
           AND exit_price IS NOT NULL
           AND DATE(exit_time) = $3
       ) events
@@ -996,7 +945,7 @@ class Account {
     `;
 
     const [tradesResult, transactionsResult] = await Promise.all([
-      db.query(tradesQuery, [userId, account.account_identifier, date]),
+      db.query(tradesQuery, [userId, account.account_identifier, date, tradeRate]),
       db.query(transactionsQuery, [userId, accountId, date])
     ]);
 

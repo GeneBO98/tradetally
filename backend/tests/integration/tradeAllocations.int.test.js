@@ -69,4 +69,22 @@ describe('trade allocations (real database)', () => {
     await allocations.clearTradeAllocations(user_id, trade_id);
     expect((await allocations.getTradeAllocations(user_id, trade_id)).allocations).toEqual([]);
   });
+
+  test('totals add trades in USD even when a row is stored in its own currency', async () => {
+    // XTS is the ISO code reserved for testing, so no other suite uses its rate.
+    await db.query("INSERT INTO manual_fx_rates (quote_code, per_usd) VALUES ('XTS', 0.5) ON CONFLICT (quote_code) DO UPDATE SET per_usd = 0.5");
+    const native = await db.query(
+      `INSERT INTO trades (user_id, symbol, side, quantity, entry_price, trade_date, pnl, commission, fees, account_identifier, original_currency)
+       VALUES ($1, 'SAP', 'long', 10, 10, '2026-08-02', 50, 4, 1, 'account-fx', 'XTS') RETURNING id`, [user_id]
+    );
+    try {
+      await allocations.replaceTradeAllocations(user_id, native.rows[0].id, split(2));
+      const report = await allocations.getSummary(user_id, { accounts: ['account-fx'] });
+      const total = (rows, key) => rows.reduce((sum, row) => sum + Number(row[key]), 0);
+      expect(['allocated_pnl', 'allocated_commission', 'allocated_fees'].map(key => total(report.groups, key))).toEqual([100, 8, 2]);
+      expect(total(report.monthly, 'allocated_pnl')).toBe(100);
+    } finally {
+      await db.query("DELETE FROM manual_fx_rates WHERE quote_code = 'XTS'");
+    }
+  });
 });

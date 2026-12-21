@@ -258,4 +258,24 @@ describe('TradeListView column resizing', () => {
     wrapper.unmount()
     vi.unstubAllGlobals()
   })
+
+  it('says the unrealized total covers one page when there are more', async () => {
+    const wrapper = await mountView()
+    const showsLabel = (label) => wrapper.findAll('dt').some(node => node.text() === label)
+    wrapper.vm.handleColumnsUpdate([{ key: 'unrealizedPnl', visible: true }])
+    await nextTick()
+    expect(showsLabel('Unrealized')).toBe(true)
+    wrapper.unmount()
+
+    tradesStoreMock.pagination.totalPages = 3
+    try {
+      const paged = await mountView()
+      paged.vm.handleColumnsUpdate([{ key: 'unrealizedPnl', visible: true }])
+      await nextTick()
+      expect(paged.findAll('dt').some(node => node.text() === 'Unrealized (this page)')).toBe(true)
+      paged.unmount()
+    } finally {
+      tradesStoreMock.pagination.totalPages = 1
+    }
+  })
 })

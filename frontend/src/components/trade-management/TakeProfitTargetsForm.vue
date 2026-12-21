@@ -96,7 +96,7 @@
             <input
               v-model="target.price"
               type="number"
-              step="0.01"
+              step="any"
               :placeholder="getTargetPlaceholder(index)"
               class="input input-sm w-full pl-6 pr-3"
               @input="validateTarget(index)"
@@ -178,6 +178,7 @@
 <script setup>
 import { ref, computed, watch } from 'vue'
 import { useCurrencyFormatter } from '@/composables/useCurrencyFormatter'
+import { toTradePriceInput } from '@/composables/useTradePriceFormatter'
 import { formatR } from '@/utils/rFormat'
 
 const { formatCurrency, currencySymbol } = useCurrencyFormatter()
@@ -309,12 +310,12 @@ function validateQuantities() {
 
 function getTargetPlaceholder(index) {
   const multiplier = isLong.value ? 1 + (0.02 * (index + 1)) : 1 - (0.02 * (index + 1))
-  return (entryPrice.value * multiplier).toFixed(2)
+  return toTradePriceInput(props.trade, entryPrice.value * multiplier)
 }
 
 function setTargetPercent(index, pct) {
   const multiplier = isLong.value ? 1 + (pct / 100) : 1 - (pct / 100)
-  targets.value[index].price = (entryPrice.value * multiplier).toFixed(2)
+  targets.value[index].price = toTradePriceInput(props.trade, entryPrice.value * multiplier)
   validateTarget(index)
 }
 
@@ -337,7 +338,7 @@ function setQuickTargets(preset) {
       targets.value = [
         {
           id: generateId(),
-          price: (entryPrice.value * (isLong.value ? 1.03 : 0.97)).toFixed(2),
+          price: toTradePriceInput(props.trade, entryPrice.value * (isLong.value ? 1.03 : 0.97)),
           quantity: Math.ceil(qty / 2),
           order: 1,
           status: 'pending',
@@ -345,7 +346,7 @@ function setQuickTargets(preset) {
         },
         {
           id: generateId(),
-          price: (entryPrice.value * (isLong.value ? 1.06 : 0.94)).toFixed(2),
+          price: toTradePriceInput(props.trade, entryPrice.value * (isLong.value ? 1.06 : 0.94)),
           quantity: Math.floor(qty / 2),
           order: 2,
           status: 'pending',
@@ -358,7 +359,7 @@ function setQuickTargets(preset) {
       targets.value = [
         {
           id: generateId(),
-          price: (entryPrice.value * (isLong.value ? 1.02 : 0.98)).toFixed(2),
+          price: toTradePriceInput(props.trade, entryPrice.value * (isLong.value ? 1.02 : 0.98)),
           quantity: Math.ceil(qty * 0.5),
           order: 1,
           status: 'pending',
@@ -366,7 +367,7 @@ function setQuickTargets(preset) {
         },
         {
           id: generateId(),
-          price: (entryPrice.value * (isLong.value ? 1.04 : 0.96)).toFixed(2),
+          price: toTradePriceInput(props.trade, entryPrice.value * (isLong.value ? 1.04 : 0.96)),
           quantity: Math.ceil(qty * 0.3),
           order: 2,
           status: 'pending',
@@ -374,7 +375,7 @@ function setQuickTargets(preset) {
         },
         {
           id: generateId(),
-          price: (entryPrice.value * (isLong.value ? 1.06 : 0.94)).toFixed(2),
+          price: toTradePriceInput(props.trade, entryPrice.value * (isLong.value ? 1.06 : 0.94)),
           quantity: qty - Math.ceil(qty * 0.5) - Math.ceil(qty * 0.3),
           order: 3,
           status: 'pending',

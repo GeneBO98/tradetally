@@ -11,7 +11,9 @@
  *  - "Same security" is the same ticker, or the same option contract. Options
  *    are not matched against their underlying stock.
  *  - A replacement is a lot of the same security and direction, opened inside
- *    the window, that is still open at the time of the loss or opened after it.
+ *    the window, that is still open after the loss or opened after it. Lots
+ *    sold in the same closing fill as the loss leave nothing held, so they are
+ *    not replacements for each other.
  *    Each replacement share is used once.
  *  - The holding period of the replacement lot is not extended by the washed
  *    lot's holding period.
@@ -25,6 +27,14 @@
 const WINDOW_DAYS = 30;
 const EPSILON = 1e-9;
 
+// Units of a lot still held once every sale up to and including closedMs is done.
+function heldAfter(lot, closedMs) {
+  return lot.closings.reduce(
+    (held, closing) => (closing.closedMs <= closedMs ? held - closing.quantity : held),
+    lot.quantity
+  );
+}
+
 function applyWashSales(lots, dispositions) {
   const bySecurity = new Map();
   for (const lot of lots) {
@@ -32,6 +42,7 @@ function applyWashSales(lots, dispositions) {
     lot.replacementCapacity = lot.quantity;
     // `remaining` is replayed here in sale order, independent of the builder.
     lot.remaining = lot.quantity;
+    lot.closings = [];
     const key = `${lot.securityKey}|${lot.direction}`;
     if (!bySecurity.has(key)) bySecurity.set(key, []);
     bySecurity.get(key).push(lot);
@@ -41,6 +52,8 @@ function applyWashSales(lots, dispositions) {
   }
 
   const ordered = [...dispositions].sort((a, b) => a.closedMs - b.closedMs || a.openedMs - b.openedMs);
+
+  for (const disposition of ordered) disposition.lot.closings.push(disposition);
 
   for (const disposition of ordered) {
     const lot = disposition.lot;
@@ -70,7 +83,7 @@ function applyWashSales(lots, dispositions) {
       // A lot opened before the loss only counts for the units still held.
       const openedBefore = candidate.openedMs <= disposition.closedMs;
       const usable = openedBefore
-        ? Math.min(candidate.replacementCapacity, candidate.remaining)
+        ? Math.min(candidate.replacementCapacity, heldAfter(candidate, disposition.closedMs))
         : candidate.replacementCapacity;
       if (usable <= EPSILON) continue;
 

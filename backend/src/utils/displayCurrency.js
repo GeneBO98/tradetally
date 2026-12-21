@@ -48,6 +48,18 @@ async function getRatesToDisplay(sourceCurrencies, displayCurrency) {
 }
 
 /**
+ * The user's display currency and how many units of it one USD buys. Use it to
+ * bring an amount the user typed back to the USD base before storing it
+ * (amount / rate), so that reads, which multiply by the same rate, show what
+ * was typed. A null rate means the amount cannot be stored correctly now.
+ */
+async function getDisplayRate(userId) {
+  const currency = await resolveDisplayCurrency(userId);
+  const rates = await getRatesToDisplay(['USD'], currency);
+  return { currency, rate: rates.USD || null };
+}
+
+/**
  * Multiply the listed monetary keys of an object by a rate (in place-safe:
  * returns the same object mutated, or a converted copy when copy=true).
  * Values are only scaled when finite numbers; share counts and ratios must
@@ -456,6 +468,7 @@ module.exports = {
   scaleMoneyLabel,
   scaleMoneyText,
   getRatesToDisplay,
+  getDisplayRate,
   scaleMoneyFields,
   scaleMoneyInPayload,
   convertForDisplay,

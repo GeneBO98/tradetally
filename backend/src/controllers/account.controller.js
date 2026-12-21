@@ -7,6 +7,7 @@
 const Account = require('../models/Account');
 const tradeMultiplierSql = require('../utils/tradeMultiplierSql');
 const { fxUsd } = require('../utils/tradeFx');
+const { getDisplayRate } = require('../utils/displayCurrency');
 const plaidFundingService = require('../services/plaid/plaidFundingService');
 const OptionStrategyGroupingService = require('../services/optionStrategyGroupingService');
 const AnalyticsCache = require('../services/analyticsCache');
@@ -519,10 +520,11 @@ const accountController = {
     try {
       const { startDate, endDate } = req.query;
 
+      const { currency, rate } = await getDisplayRate(req.user.id);
       const cashflow = await Account.getCashflow(
         req.user.id,
         req.params.accountId,
-        { startDate, endDate }
+        { startDate, endDate, tradeRate: rate || 1 }
       );
 
       if (!cashflow) {
@@ -534,7 +536,8 @@ const accountController = {
 
       res.json({
         success: true,
-        data: cashflow
+        data: cashflow,
+        display_currency: rate ? currency : 'USD'
       });
     } catch (error) {
       console.error('[ACCOUNTS] Error fetching cashflow:', error);
@@ -560,7 +563,8 @@ const accountController = {
         });
       }
 
-      const activity = await Account.getDayActivity(req.user.id, req.params.accountId, date);
+      const { currency, rate } = await getDisplayRate(req.user.id);
+      const activity = await Account.getDayActivity(req.user.id, req.params.accountId, date, { tradeRate: rate || 1 });
 
       if (!activity) {
         return res.status(404).json({
@@ -571,7 +575,8 @@ const accountController = {
 
       res.json({
         success: true,
-        data: activity
+        data: activity,
+        display_currency: rate ? currency : 'USD'
       });
     } catch (error) {
       console.error('[ACCOUNTS] Error fetching day activity:', error);

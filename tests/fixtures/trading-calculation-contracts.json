@@ -2352,5 +2352,31 @@
       "points": 0,
       "r": 0
     }
+  ],
+  "cashflow_commission_cases": [
+    {
+      "id": "exit_commission_only",
+      "description": "The recorded exit commission is the whole cost, so the entry is not charged half of it as well.",
+      "trade": { "commission": 6, "exit_commission": 6 },
+      "expected": { "entry_commission": 0, "exit_commission": 6 }
+    },
+    {
+      "id": "exit_commission_is_part_of_the_total",
+      "description": "The entry side gets the rest of the round-trip commission.",
+      "trade": { "commission": 6, "exit_commission": 4 },
+      "expected": { "entry_commission": 2, "exit_commission": 4 }
+    },
+    {
+      "id": "entry_and_exit_commissions",
+      "description": "Recorded commissions for both sides are used as they are.",
+      "trade": { "commission": 6, "entry_commission": 1, "exit_commission": 5 },
+      "expected": { "entry_commission": 1, "exit_commission": 5 }
+    },
+    {
+      "id": "round_trip_commission_only",
+      "description": "A round-trip total with no side recorded is split in half.",
+      "trade": { "commission": 6 },
+      "expected": { "entry_commission": 3, "exit_commission": 3 }
+    }
   ]
 }

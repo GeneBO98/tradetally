@@ -1,6 +1,7 @@
 const asyncHandler = require('../utils/asyncHandler');
 const AppError = require('../utils/AppError');
 const TradeAllocationService = require('../services/tradeAllocationService');
+const { convertForDisplay } = require('../utils/displayCurrency');
 
 function sendServiceError(next, error) {
   if (error.statusCode) {
@@ -106,7 +107,7 @@ const getSummary = asyncHandler(async (req, res, next) => {
       ? String(req.query.accounts).split(',').map((account) => account.trim()).filter(Boolean)
       : undefined;
     const summary = await TradeAllocationService.getSummary(req.user.id, { accounts });
-    res.json(summary);
+    res.json(await convertForDisplay(req, summary));
   } catch (error) {
     sendServiceError(next, error);
   }
