@@ -1008,6 +1008,12 @@ class DCFValuationService {
       bullValuation
     ]);
 
+    // The return figure has to rest on the same methods as the fair value, so a
+    // blank P/E or P/FCF contributes no cash flows either.
+    const methodsUsed = (valuation) => (commonMethods.length > 0
+      ? commonMethods
+      : Object.keys(valuation.methodValues));
+
     if (commonMethods.length > 0) {
       const bearCommon = this.averageValuationMethods(bearValuation, commonMethods);
       const baseCommon = this.averageValuationMethods(baseValuation, commonMethods);
@@ -1073,15 +1079,15 @@ class DCFValuationService {
       future_price_medium: futurePriceMedium,
       future_price_high: futurePriceHigh,
       current_price_return_low: this.calculateCurrentPriceReturn(current_price, futurePriceLow, projection_years, {
-        cashFlowBasis: this.computeCashFlowBasis(baseRevenue, profit_margin_low, fcf_margin_low, baseNetIncome, baseFCF, shares_outstanding),
+        cashFlowBasis: this.computeCashFlowBasis(baseRevenue, profit_margin_low, fcf_margin_low, baseNetIncome, baseFCF, shares_outstanding, methodsUsed(bearValuation)),
         growthRate: revenue_growth_low
       }),
       current_price_return_medium: this.calculateCurrentPriceReturn(current_price, futurePriceMedium, projection_years, {
-        cashFlowBasis: this.computeCashFlowBasis(baseRevenue, profit_margin_medium, fcf_margin_medium, baseNetIncome, baseFCF, shares_outstanding),
+        cashFlowBasis: this.computeCashFlowBasis(baseRevenue, profit_margin_medium, fcf_margin_medium, baseNetIncome, baseFCF, shares_outstanding, methodsUsed(baseValuation)),
         growthRate: revenue_growth_medium
       }),
       current_price_return_high: this.calculateCurrentPriceReturn(current_price, futurePriceHigh, projection_years, {
-        cashFlowBasis: this.computeCashFlowBasis(baseRevenue, profit_margin_high, fcf_margin_high, baseNetIncome, baseFCF, shares_outstanding),
+        cashFlowBasis: this.computeCashFlowBasis(baseRevenue, profit_margin_high, fcf_margin_high, baseNetIncome, baseFCF, shares_outstanding, methodsUsed(bullValuation)),
         growthRate: revenue_growth_high
       }),
       margin_of_safety_low: marginOfSafetyLow,
@@ -1174,9 +1180,10 @@ class DCFValuationService {
    * calculation to match the two-stage DCF in `calculateDCFTraditionalDetailed`.
    * Averages the EPS and FCF-per-share bases when both are available so the
    * IRR is consistent with the averaged fair value across methods. Falls
-   * back to whichever side has data.
+   * back to whichever side has data. `methods` limits it to the valuation
+   * methods that produced the fair value.
    */
-  static computeCashFlowBasis(revenue, profitMargin, fcfMargin, netIncome, fcf, shares) {
+  static computeCashFlowBasis(revenue, profitMargin, fcfMargin, netIncome, fcf, shares, methods = ['pe', 'pfcf']) {
     if (!shares || shares <= 0) return 0;
 
     let epsBasis = 0;
@@ -1193,6 +1200,8 @@ class DCFValuationService {
       fcfBasis = fcf / shares;
     }
 
+    if (!methods.includes('pe')) epsBasis = 0;
+    if (!methods.includes('pfcf')) fcfBasis = 0;
     if (epsBasis > 0 && fcfBasis > 0) return (epsBasis + fcfBasis) / 2;
     return epsBasis > 0 ? epsBasis : fcfBasis;
   }

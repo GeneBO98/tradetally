@@ -16,7 +16,7 @@ Verified against the exchange publications on October 21, 2026:
   MBT and MET each represent 0.1 underlying units; full-sized BTC and ETH
   represent 5 and 50 respectively.
 - [CME Micro Metals table](https://www.cmegroup.com/markets/microsuite/metals.html):
-  MHG 2,500 pounds, MGC 10 ounces, SIL 1,000 ounces, PAM 10 ounces.
+  HG 25,000 pounds (0.0005 tick), MHG 2,500 pounds, MGC 10 ounces, SIL 1,000 ounces, PAM 10 ounces.
   PL and PA use 50 and 100 ounces respectively;
   see the [CME metals product guide](https://www.cmegroup.com/trading/metals/files/metals-product-guide.pdf).
 - [Cboe VX specifications](https://www.cboe.com/tradable-products/vix/vix-futures/specifications)

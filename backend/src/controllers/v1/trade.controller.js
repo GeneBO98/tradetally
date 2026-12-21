@@ -1,5 +1,6 @@
 const db = require('../../config/database');
-const { fxUsd } = require('../../utils/tradeFx');
+const { getDateInTimezone } = require('../../utils/timezone');
+const { weekStartOf, monthStartOf } = require('../../utils/tradeDay');
 const { convertForDisplay } = require('../../utils/displayCurrency');
 const Trade = require('../../models/Trade');
 const TradeQueries = require('../../services/tradeQueries');
@@ -94,37 +95,41 @@ async function queryQuickSummary(userId, timezone = 'UTC', filters = {}) {
   // Scope through the canonical trade WHERE clause so the counts and period
   // totals honor the same filters (accounts, reporting exclusions, ...) as the
   // overview figures they are merged with.
-  const { whereClause, values, paramCount, needsSectorOuterJoin } =
+  const { whereClause, values, needsSectorOuterJoin } =
     await TradeQueries._buildWhereClause(userId, filters);
-  const tzParam = `$${paramCount}`;
   const sectorJoin = needsSectorOuterJoin ? 'LEFT JOIN symbol_categories sc ON t.symbol = sc.symbol' : '';
 
-  const result = await db.query(
-    `
-      WITH scoped AS (
-        SELECT t.trade_date, t.exit_price, t.pnl AS raw_pnl,
-               -- Normalized to USD before summing; the caller converts the totals
-               -- to the user's display currency so they match the overview fields
-               -- it merges them with.
-               ${fxUsd('pnl', 't')} AS pnl
-        FROM trades t
-        ${sectorJoin}
-        ${whereClause}
-      ),
-      completed AS (
-        SELECT trade_date, pnl FROM scoped WHERE raw_pnl IS NOT NULL
-      )
-      SELECT
-        (SELECT COUNT(*)::integer FROM scoped) AS total_trades,
-        (SELECT COUNT(*)::integer FROM scoped WHERE exit_price IS NULL) AS open_trades,
-        COALESCE((SELECT SUM(pnl) FROM completed WHERE trade_date = (NOW() AT TIME ZONE ${tzParam})::date), 0) AS today_pnl,
-        COALESCE((SELECT SUM(pnl) FROM completed WHERE trade_date >= date_trunc('week', NOW() AT TIME ZONE ${tzParam})::date), 0) AS week_pnl,
-        COALESCE((SELECT SUM(pnl) FROM completed WHERE trade_date >= date_trunc('month', NOW() AT TIME ZONE ${tzParam})::date), 0) AS month_pnl
-    `,
-    [...values, timezone]
+  // Period P&L is the Dashboard's realized series: each exit counts on its own
+  // local day, partial exits included.
+  const today = getDateInTimezone(new Date(), timezone, false);
+  const weekStart = weekStartOf(today);
+  const monthStart = monthStartOf(today);
+  const periodStart = [weekStart < monthStart ? weekStart : monthStart, filters.startDate || '']
+    .reduce((latest, date) => (date > latest ? date : latest));
+
+  const [counts, series] = await Promise.all([
+    db.query(
+      `
+      SELECT COUNT(*)::integer AS total_trades,
+             COUNT(*) FILTER (WHERE t.exit_price IS NULL)::integer AS open_trades
+      FROM trades t
+      ${sectorJoin}
+      ${whereClause}
+      `,
+      values
+    ),
+    TradeQueries.getRealizedPnlSeries(userId, { ...filters, startDate: periodStart })
+  ]);
+  const realizedSince = start => series.reduce(
+    (sum, row) => (row.trade_date >= start && row.trade_date <= today ? sum + Number(row.daily_pnl) : sum), 0
   );
 
-  return result.rows[0] || {};
+  return {
+    ...counts.rows[0],
+    today_pnl: realizedSince(today),
+    week_pnl: realizedSince(weekStart),
+    month_pnl: realizedSince(monthStart)
+  };
 }
 
 function publishTradeEvent(eventType, req, payload) {

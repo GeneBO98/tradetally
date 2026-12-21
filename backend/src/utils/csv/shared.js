@@ -1,5 +1,5 @@
 const { normalizePositionQuantity, addQuantity, quantitiesMatch } = require('../tradeQuantity');
-const { getFuturesPointValue, extractUnderlyingFromFuturesSymbol } = require('../futuresUtils');
+const { getFuturesPointValue, getFuturesOptionMultiplier, isPlausibleFuturesSymbol, extractUnderlyingFromFuturesSymbol } = require('../futuresUtils');
 
 const MONTH_NAME_NUMBERS = {
   jan: 1,
@@ -71,6 +71,8 @@ function formatValidatedDate(yearValue, monthValue, dayValue) {
   return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 }
 
+// undefined means another format may match. null means a recognized date
+// is invalid and must not fall through to the permissive JS Date parser.
 function parseSeparatedNumericDate(value, options = {}) {
   const yearFirstMatch = value.match(/^(\d{4})([\/.\-])(\d{1,2})\2(\d{1,2})(?=\D|$)/);
   if (yearFirstMatch) {
@@ -78,7 +80,7 @@ function parseSeparatedNumericDate(value, options = {}) {
   }
 
   const yearLastMatch = value.match(/^(\d{1,2})([\/.\-])(\d{1,2})\2(\d{4})(?=\D|$)/);
-  if (!yearLastMatch) return null;
+  if (!yearLastMatch) return undefined;
 
   const first = Number(yearLastMatch[1]);
   const separator = yearLastMatch[2];
@@ -209,7 +211,7 @@ function parseDate(dateStr, options = {}) {
   );
 
   const separatedDate = parseSeparatedNumericDate(normalizedDateStr, options);
-  if (separatedDate) return separatedDate;
+  if (separatedDate !== undefined) return separatedDate;
 
   const namedDate = parseMonthNameDate(normalizedDateStr);
   if (namedDate) return namedDate;
@@ -266,16 +268,8 @@ function parseDate(dateStr, options = {}) {
       monthNum = secondNum;
     }
 
-    // Validate date components for PostgreSQL 16 compatibility
-    if (monthNum < 1 || monthNum > 12) return null;
-    if (dayNum < 1 || dayNum > 31) return null;
-    if (yearNum < 1900 || yearNum > 2099) return null;
-
-    // Create date in YYYY-MM-DD format
-    const monthPadded = monthNum.toString().padStart(2, '0');
-    const dayPadded = dayNum.toString().padStart(2, '0');
-
-    return `${yearNum}-${monthPadded}-${dayPadded}`;
+    // Validate the calendar date for PostgreSQL 16 compatibility (no 31-02)
+    return formatValidatedDate(yearNum, monthNum, dayNum);
   }
 
   // Try to parse IBKR Flex Query format: YYYYMMDD or YYYYMMDD;HHMMSS
@@ -283,16 +277,9 @@ function parseDate(dateStr, options = {}) {
   const ibkrFlexMatch = normalizedDateStr.match(/^(\d{4})(\d{2})(\d{2})(;(\d{2})(\d{2})(\d{2}))?$/);
   if (ibkrFlexMatch) {
     const [, year, month, day] = ibkrFlexMatch;
-    const yearNum = parseInt(year);
-    const monthNum = parseInt(month);
-    const dayNum = parseInt(day);
 
-    // Validate date components for PostgreSQL 16 compatibility
-    if (monthNum < 1 || monthNum > 12) return null;
-    if (dayNum < 1 || dayNum > 31) return null;
-    if (yearNum < 1900 || yearNum > 2100) return null;
-
-    return `${year}-${month}-${day}`;
+    // Validate the calendar date for PostgreSQL 16 compatibility
+    return formatValidatedDate(year, month, day);
   }
 
   // Try to parse slash-separated YYYY dates. Prefer MM/DD/YYYY for ambiguous
@@ -325,21 +312,20 @@ function parseDate(dateStr, options = {}) {
   }
 
   // Try to parse MM/DD/YY format (2-digit year with slashes, used in some IBKR Flex Query exports)
-  // Also handles MM/DD/YY;HHMMSS by matching only the date portion
+  // Also handles MM/DD/YY;HHMMSS by matching only the date portion. Use the
+  // same day/month order as the four-digit form: DD/MM/YY when the first
+  // component cannot be a month or the caller asked for day-first dates.
   const mmddyySlashMatch = normalizedDateStr.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2})(?:;|$|\s)/);
   if (mmddyySlashMatch) {
-    const [_, month, day, shortYear] = mmddyySlashMatch;
-    const monthNum = parseInt(month);
-    const dayNum = parseInt(day);
+    const [_, first, second, shortYear] = mmddyySlashMatch;
+    const firstNum = parseInt(first, 10);
+    const secondNum = parseInt(second, 10);
+    const dayFirst = firstNum > 12 || (secondNum <= 12 && options.date_order === 'day_first');
+    const monthNum = dayFirst ? secondNum : firstNum;
+    const dayNum = dayFirst ? firstNum : secondNum;
     const yearNum = 2000 + parseInt(shortYear);
 
-    if (monthNum < 1 || monthNum > 12) return null;
-    if (dayNum < 1 || dayNum > 31) return null;
-    if (yearNum < 1900 || yearNum > 2100) return null;
-
-    const monthPadded = monthNum.toString().padStart(2, '0');
-    const dayPadded = dayNum.toString().padStart(2, '0');
-    return `${yearNum}-${monthPadded}-${dayPadded}`;
+    return formatValidatedDate(yearNum, monthNum, dayNum);
   }
 
   const monthNameMatch = normalizedDateStr.match(/^([A-Za-z]+)\s+(\d{1,2}),\s*(\d{4})/);
@@ -384,19 +370,25 @@ function parseTimeOnly(timeStr) {
   // "04:47:39,GMT-04" (Tiger Brokers), "09:30:00 EST", or "13:05 GMT+0530".
   // The lookahead requires end-of-string or a non-time character after the time,
   // so this never grabs a partial time out of a full datetime (which starts with a date).
-  const timeOnlyMatch = cleanTimeStr.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?(?=$|[^\d:])/);
+  // A 12-hour suffix ("1:45:30 PM", "12:05 a.m.") is applied to the hour.
+  const timeOnlyMatch = cleanTimeStr.match(/^(\d{1,2}):(\d{2})(?::(\d{2})(?:[.,]\d+)?)?(?:\s*([AP])\.?M\.?(?![A-Z]))?(?=$|[^\d:])/i);
   if (!timeOnlyMatch) return null;
 
-  const [, hour, minute, second = '00'] = timeOnlyMatch;
-  const hourNum = parseInt(hour, 10);
+  const [, hour, minute, second = '00', meridiem] = timeOnlyMatch;
+  let hourNum = parseInt(hour, 10);
   const minuteNum = parseInt(minute, 10);
   const secondNum = parseInt(second, 10);
+
+  if (meridiem) {
+    if (hourNum < 1 || hourNum > 12) return null;
+    hourNum = (hourNum % 12) + (meridiem.toUpperCase() === 'P' ? 12 : 0);
+  }
 
   if (hourNum < 0 || hourNum > 23 || minuteNum < 0 || minuteNum > 59 || secondNum < 0 || secondNum > 59) {
     return null;
   }
 
-  return `${hour.padStart(2, '0')}:${minute}:${second.padStart(2, '0')}`;
+  return `${String(hourNum).padStart(2, '0')}:${minute}:${second.padStart(2, '0')}`;
 }
 
 function extractDateFromFilename(fileName) {
@@ -449,6 +441,12 @@ function parseDateTime(dateTimeStr, options = {}) {
 
     const excelDateTime = parseExcelSerial(dateTimeBody);
     if (excelDateTime) return excelDateTime.toISOString().slice(0, 19);
+
+    // Reject impossible dates before specialized timestamp paths or JS Date
+    // can silently roll them forward (e.g. February 30 becomes March 2).
+    if (parseSeparatedNumericDate(dateTimeBody, options) === null) return null;
+    const shortDate = dateTimeBody.match(/^(\d{1,2}([/-])\d{1,2}\2\d{2})(?=$|[\sT;])/);
+    if (shortDate && !parseDate(shortDate[1], options)) return null;
 
     // Preserve ISO timestamps that already include timezone information.
     const isoWithTimezoneMatch = dateTimeBody.match(
@@ -547,33 +545,20 @@ function parseDateTime(dateTimeStr, options = {}) {
     const ibkrFlexDateTimeMatch = dateTimeBody.match(/^(\d{4})(\d{2})(\d{2});(\d{2})(\d{2})(\d{2})$/);
     if (ibkrFlexDateTimeMatch) {
       const [, year, month, day, hour, minute, second] = ibkrFlexDateTimeMatch;
-      const yearNum = parseInt(year);
-      const monthNum = parseInt(month);
-      const dayNum = parseInt(day);
+      const flexDate = formatValidatedDate(year, month, day);
+      if (!flexDate) return null;
 
-      // Validate date components
-      if (monthNum < 1 || monthNum > 12) return null;
-      if (dayNum < 1 || dayNum > 31) return null;
-      if (yearNum < 1900 || yearNum > 2100) return null;
-
-      return withTrailingTimezone(`${year}-${month}-${day}T${hour}:${minute}:${second}`);
+      return withTrailingTimezone(`${flexDate}T${hour}:${minute}:${second}`);
     }
 
     // Check for MM/DD/YY;HHMMSS format (IBKR Flex Query with slash-separated dates)
     const mmddyyFlexMatch = dateTimeBody.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2});(\d{2})(\d{2})(\d{2})$/);
     if (mmddyyFlexMatch) {
-      const [, month, day, shortYear, hour, minute, second] = mmddyyFlexMatch;
-      const yearNum = 2000 + parseInt(shortYear);
-      const monthNum = parseInt(month);
-      const dayNum = parseInt(day);
+      const [, , , , hour, minute, second] = mmddyyFlexMatch;
+      const flexDate = parseDate(dateTimeBody.slice(0, dateTimeBody.indexOf(';')), options);
+      if (!flexDate) return null;
 
-      if (monthNum < 1 || monthNum > 12) return null;
-      if (dayNum < 1 || dayNum > 31) return null;
-      if (yearNum < 1900 || yearNum > 2100) return null;
-
-      const monthPadded = monthNum.toString().padStart(2, '0');
-      const dayPadded = dayNum.toString().padStart(2, '0');
-      return withTrailingTimezone(`${yearNum}-${monthPadded}-${dayPadded}T${hour}:${minute}:${second}`);
+      return withTrailingTimezone(`${flexDate}T${hour}:${minute}:${second}`);
     }
 
     // Check for IBKR format "XX-XX-YY H:MM" or "XX-XX-YY HH:MM" (could be MM-DD-YY or DD-MM-YY)
@@ -601,10 +586,11 @@ function parseDateTime(dateTimeStr, options = {}) {
         monthNum = secondNum;
       }
 
-      const monthPadded = monthNum.toString().padStart(2, '0');
-      const dayPadded = dayNum.toString().padStart(2, '0');
+      const ibkrDate = formatValidatedDate(year, monthNum, dayNum);
+      if (!ibkrDate) return null;
+
       const hourPadded = hour.padStart(2, '0');
-      return withTrailingTimezone(`${year}-${monthPadded}-${dayPadded}T${hourPadded}:${minute}:00`);
+      return withTrailingTimezone(`${ibkrDate}T${hourPadded}:${minute}:00`);
     }
 
     // Check if the string is in format "YYYY-MM-DD HH:MM:SS" (local time without timezone)
@@ -851,14 +837,52 @@ function normalizeRecord(record) {
   });
 }
 
-// Parse options/futures instrument data from symbol
-function parseInstrumentData(symbol) {
-  if (!symbol) {
-    return { instrumentType: 'stock' };
-  }
+const MONTH_NUMBERS = {
+  JAN: '01', FEB: '02', MAR: '03', APR: '04', MAY: '05', JUN: '06',
+  JUL: '07', AUG: '08', SEP: '09', OCT: '10', NOV: '11', DEC: '12'
+};
 
-  // Normalize: uppercase and standardize spaces
-  const normalizedSymbol = symbol.toString().toUpperCase().replace(/\s+/g, ' ').trim();
+// Contracts written out in words: "AAPL 03/20/2026 200.00 C" (Schwab),
+// "SPY 20 DEC 2026 $600 CALL" (Webull), "AAPL DEC 19, 2026 250.00 CALL",
+// "AAPL_2026-03-20_C200", "AAPL 260320C200" (TradeStation), "PG251017C160" (no space, plain-dollar strike).
+function parseSpelledOutOption(symbol) {
+  const tail = String.raw`\s+\$?(\d[\d,]*(?:\.\d+)?)\s*(PUT|CALL|P|C)$`;
+  const root = String.raw`^(\d?[A-Z][A-Z0-9./]{0,9})\s+`;
+  let underlying, month, day, year, strike, type;
+  let match = symbol.match(new RegExp(`${root}(\\d{1,2})/(\\d{1,2})/(\\d{4}|\\d{2})${tail}`));
+  if (match) {
+    [, underlying, month, day, year, strike, type] = match;
+  } else if ((match = symbol.match(new RegExp(`${root}(\\d{1,2}) ([A-Z]{3}) (\\d{4})${tail}`)))) {
+    [, underlying, day, month, year, strike, type] = match;
+    month = MONTH_NUMBERS[month];
+  } else if ((match = symbol.match(new RegExp(`${root}([A-Z]{3}) (\\d{1,2}),? (\\d{4})${tail}`)))) {
+    [, underlying, month, day, year, strike, type] = match;
+    month = MONTH_NUMBERS[month];
+  } else if ((match = symbol.match(/^([A-Z][A-Z0-9./]{0,9})_(\d{4})-(\d{2})-(\d{2})_(C|P)(\d+(?:\.\d+)?)$/))) {
+    [, underlying, year, month, day, type, strike] = match;
+  } else if ((match = symbol.match(/^(\d?[A-Z][A-Z0-9./]{0,9}) (\d{2})(\d{2})(\d{2})(C|P)(\d{1,6}(?:\.\d+)?)$/) ||
+    symbol.match(/^([A-Z]{1,6})(\d{2})(\d{2})(\d{2})(C|P)(\d{1,6}(?:\.\d+)?)$/))) {
+    [, underlying, year, month, day, type, strike] = match;
+  }
+  if (!match || !month) return null;
+
+  const expirationDate = formatValidatedDate(year.length === 2 ? `20${year}` : year, month, day);
+  if (!expirationDate) return null;
+  return {
+    instrumentType: 'option',
+    underlyingSymbol: underlying,
+    strikePrice: parseFloat(strike.replace(/,/g, '')),
+    expirationDate,
+    optionType: type.startsWith('P') ? 'put' : 'call',
+    contractSize: 100
+  };
+}
+
+// Option contract a symbol spells out, or null. Sizes are for 100 shares;
+// parseInstrumentData corrects options on futures.
+function parseOptionSymbol(symbol) {
+  // Some exports mark options with a leading minus: "-EBAY240419P50".
+  const normalizedSymbol = symbol.replace(/^-(?=[A-Z])/, '');
 
   // Compact options with space: "Cl 251024C00322500" -> "CL251024C00322500" for pattern matching
   const symbolNoSpaces = normalizedSymbol.replace(/\s+/g, '');
@@ -929,6 +953,36 @@ function parseInstrumentData(symbol) {
       optionType: type.toLowerCase() === 'c' ? 'call' : 'put',
       contractSize: 100
     };
+  }
+
+  return parseSpelledOutOption(normalizedSymbol);
+}
+
+/**
+ * Parse options/futures instrument data from symbol.
+ * Pass { is_future: true } when the broker itself calls the row a future or an
+ * option on one, so a contract that shares its name with a listed stock is
+ * still read.
+ */
+function parseInstrumentData(symbol, { is_future = false } = {}) {
+  if (!symbol) {
+    return { instrumentType: 'stock' };
+  }
+
+  // Normalize: uppercase and standardize spaces
+  const normalizedSymbol = symbol.toString().toUpperCase().replace(/\s+/g, ' ').trim();
+
+  const option = parseOptionSymbol(normalizedSymbol);
+  // The date digits must be a real day; "AAA 99JAN26 99 C" is no contract.
+  if (option && formatValidatedDate(...option.expirationDate.split('-'))) {
+    const multiplier = getFuturesOptionMultiplier(option.underlyingSymbol, {
+      is_future, expiration_date: option.expirationDate
+    });
+    return multiplier ? { ...option, contractSize: multiplier } : option;
+  }
+
+  if (!is_future && !isPlausibleFuturesSymbol(normalizedSymbol)) {
+    return { instrumentType: 'stock' };
   }
 
   // Futures format detection: "ESM4", "NQU24", "CLZ23", "NYMEX_MINI:QG1!", etc.
@@ -1052,6 +1106,13 @@ function parseInstrumentData(symbol) {
   return { instrumentType: 'stock' };
 }
 
+// The broker says this row is a listed security, so later instrument
+// normalization must not promote its ticker to a future. Non-enumerable so it
+// never reaches the database.
+function markAsListedSecurity(trade) {
+  return Object.defineProperty(trade, 'securityIdentifiedByBroker', { value: true, enumerable: false });
+}
+
 // getFuturesPointValue is now imported from futuresUtils
 
 // PostgreSQL 16 compatible numeric parsing
@@ -1134,7 +1195,20 @@ function isValidTrade(trade) {
          trade.quantity > 0;
 }
 
+/**
+ * Read a mapped commission or fee column as a positive cost. Files that write
+ * costs as negative cash amounts are flipped as a whole, so a rebate in an
+ * otherwise positive column (or the reverse) keeps reducing the cost.
+ */
+function createCostReader(records, column) {
+  if (!column) return () => 0;
+  const total = records.reduce((sum, record) => sum + parseNumeric(record[column]), 0);
+  return record => (parseNumeric(record[column]) * (total < 0 ? -1 : 1)) || 0;
+}
+
 module.exports = {
+  createCostReader,
+  markAsListedSecurity,
   parseDate,
   parseTimeOnly,
   extractDateFromFilename,

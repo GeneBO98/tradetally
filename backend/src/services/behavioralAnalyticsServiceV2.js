@@ -6,7 +6,7 @@ const AnalyticsCache = require('./analyticsCache');
 const RevengeRule = require('./revengeRule');
 const RevengeDetectionService = require('./revengeDetectionService');
 
-const REVENGE_CALCULATION_VERSION = '2026-07-risk-v4';
+const { REVENGE_CALCULATION_VERSION } = RevengeRule;
 
 // Enhanced version with proper revenge trade aggregation
 class BehavioralAnalyticsServiceV2 {
@@ -142,6 +142,8 @@ class BehavioralAnalyticsServiceV2 {
       revenge: revengeTrades.map(trade => ({
         id: trade.id,
         symbol: trade.symbol,
+        pnl: trade.pnl,
+        size_change_percent: trade.size_change_percent,
         position_risk: trade.position_risk,
         cross_symbol_qualifier: trade.cross_symbol_qualifier,
         risk_escalation_eligible: trade.risk_escalation_eligible,
@@ -271,7 +273,7 @@ class BehavioralAnalyticsServiceV2 {
   static async shouldCreateRevengeEvent(userId, revengeTrades, triggerTrade, allTrades) {
     const sized = revengeTrades.map(trade => {
       const fullTrade = allTrades.find(candidate => candidate.id === trade.id);
-      return { ...trade, position_size: fullTrade ? RevengeRule.positionSize(fullTrade) : 0 };
+      return { ...trade, position: fullTrade || {} };
     });
     return RevengeRule.followUpLooksReactive(triggerTrade, sized);
   }

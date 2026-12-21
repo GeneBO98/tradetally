@@ -46,4 +46,19 @@ describe('trade form futures preview', () => {
       expect(wrapper.find('#pointValue').exists()).toBe(true)
     }
   })
+
+  it('takes the commission and fees of each execution off the preview', async () => {
+    setActivePinia(createPinia())
+    wrapper = shallowMount(TradeFormView)
+    await flushPromises()
+    Object.assign(wrapper.vm.form, {
+      side: 'long',
+      executions: [
+        { action: 'buy', quantity: 100, price: 10, datetime: '2026-03-02T10:00', commission: 1, fees: 0.5 },
+        { action: 'sell', quantity: 100, price: 11, datetime: '2026-03-02T11:00', commission: 1, fees: 0.5 }
+      ]
+    })
+    await flushPromises()
+    expect(wrapper.get('[data-pnl-preview]').text()).toContain('+$97.00')
+  })
 })

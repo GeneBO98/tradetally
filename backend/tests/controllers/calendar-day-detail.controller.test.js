@@ -378,10 +378,11 @@ describe('analyticsController.getCalendarData', () => {
     expect(payload.calendar[0]).toEqual(expect.objectContaining({
       trade_date: '2026-04-03',
       trades: 1,
-      daily_r_value: 1.5,
       daily_risk_amount: 123.45,
       risk_trade_count: 1
     }));
+    // R comes from the recomputed P&L shown on the day, not the stale stored R.
+    expect(payload.calendar[0].daily_r_value).toBeCloseTo(333.18 / 123.45, 4);
     expect(payload.calendar[0].daily_pnl).toBeCloseTo(333.18, 2);
     expect(payload.calendar[0].daily_gross_pnl).toBeCloseTo(336, 2);
   });

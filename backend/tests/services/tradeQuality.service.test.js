@@ -427,17 +427,17 @@ describe('quality calculation versioning', () => {
     expect(tradeQualityService.needsQualityBackfill(null, { calculationVersion: 2 })).toBe(true);
     expect(tradeQualityService.needsQualityBackfill('A', null)).toBe(true);
     expect(tradeQualityService.needsQualityBackfill('A', { profile: 'option' })).toBe(true);
-    expect(tradeQualityService.needsQualityBackfill('A', { calculationVersion: 1 })).toBe(true);
-    expect(tradeQualityService.needsQualityBackfill('A', { calculationVersion: 2 })).toBe(false);
+    expect(tradeQualityService.needsQualityBackfill('A', { calculationVersion: 2 })).toBe(true);
+    expect(tradeQualityService.needsQualityBackfill('A', { calculationVersion: 3 })).toBe(false);
   });
 
   it('exposes the current calculation version and stale SQL condition', () => {
-    expect(tradeQualityService.getCalculationVersion()).toBe(2);
+    expect(tradeQualityService.getCalculationVersion()).toBe(3);
 
     const condition = tradeQualityService.getStaleQualityCondition('t');
     expect(condition).toContain('t.quality_grade IS NULL');
     expect(condition).toContain("t.quality_metrics->>'calculationVersion'");
-    expect(condition).toContain('< 2');
+    expect(condition).toContain('< 3');
   });
 });
 
@@ -645,5 +645,33 @@ describe('grading weights and market observations', () => {
     const headlines = ['record profit', 'beat estimates', 'guidance cut', ...Array(7).fill('conference'), 'lawsuit'];
     tradeQualityService.marketData.getCompanyNews.mockResolvedValueOnce(headlines.map(headline => ({ headline })));
     await expect(tradeQualityService.getNewsSentimentFromKeywords('XYZ', '2026-01-02')).resolves.toEqual({ sentiment: 0.1 });
+  });
+});
+
+describe('getQuote previous close', () => {
+  const finnhub = require('../../src/utils/finnhub');
+  const bar = (date, close) => ({ time: Date.parse(`${date}T00:00:00Z`) / 1000, open: close, high: close + 1, low: close - 1, close, volume: 1000 });
+  // Friday to Tuesday around the Monday holiday of 2026-01-19.
+  const bars = [bar('2026-01-08', 90), bar('2026-01-09', 100), bar('2026-01-12', 105), bar('2026-01-16', 110), bar('2026-01-20', 120)];
+
+  beforeEach(() => {
+    finnhub.getQuote.mockReset();
+    finnhub.getStockCandles.mockReset();
+    finnhub.getStockCandles.mockImplementation(async (symbol, resolution, from, to) =>
+      bars.filter(candle => candle.time >= from && candle.time <= to));
+  });
+
+  it.each([
+    ['a Monday', '2026-01-12T15:00:00Z', 105, 100],
+    ['the Tuesday after a holiday', '2026-01-20T15:00:00Z', 120, 110],
+    ['a date-only entry', '2026-01-12T00:00:00Z', 105, 100]
+  ])('finds the previous trading day for %s', async (_, entryTime, close, previousClose) => {
+    expect(await tradeQualityService.getQuote('AAPL', entryTime)).toMatchObject({ c: close, previousClose });
+  });
+
+  it('does not use an earlier day when the entry day has no bar yet', async () => {
+    finnhub.getQuote.mockResolvedValue(null);
+    expect(await tradeQualityService.getQuote('AAPL', '2026-01-13T15:00:00Z')).toBeNull();
+    expect(finnhub.getQuote).toHaveBeenCalledWith('AAPL');
   });
 });

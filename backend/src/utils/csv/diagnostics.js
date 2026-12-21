@@ -54,6 +54,7 @@ function buildGenericValidationReason(trade, record, context = {}) {
   if (!(trade?.entryPrice > 0)) missingFields.push('price');
   if (!(Number(trade?.quantity) > 0)) missingFields.push('quantity');
 
+  if (trade?.tradeDate && rawTimeValue && !trade.entryTime) missingFields.push('entry time');
   if (!trade?.tradeDate) {
     if (parseTimeOnly(rawTimeValue)) {
       if (context.importDate) {
@@ -218,6 +219,19 @@ function wrapResultWithDiagnostics(trades, diagnostics, unresolvedCusips = [], u
     diagnostics.skippedReasons.push({
       symbol: trade.symbol,
       reason: `Unknown futures point value for ${trade.symbol}. Supply the contract multiplier or contact support before importing.`
+    });
+    return false;
+  });
+  // trades.contract_size holds whole numbers. Micro Dow options are worth $0.50 a
+  // point, and rounding that would change the P&L.
+  trades = trades.filter(trade => {
+    if ((trade.instrumentType || trade.instrument_type) !== 'option') return true;
+    const contract_size = Number(trade.contractSize ?? trade.contract_size ?? 100);
+    if (Number.isInteger(contract_size)) return true;
+    diagnostics.invalidRows++;
+    diagnostics.skippedReasons.push({
+      symbol: trade.symbol,
+      reason: `${trade.symbol} is worth $${contract_size} per point. Options with a fractional multiplier cannot be imported yet.`
     });
     return false;
   });

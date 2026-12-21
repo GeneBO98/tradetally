@@ -1,7 +1,5 @@
 const StockSplit = require('../models/StockSplit');
-const Trade = require('../models/Trade');
 const finnhub = require('../utils/finnhub');
-const db = require('../config/database');
 const MarketDataActivityService = require('./marketDataActivityService');
 const { FinnhubPriority } = require('../utils/finnhubScheduler');
 
@@ -32,6 +30,7 @@ class StockSplitService {
       
       if (symbolsToCheck.length === 0) {
         console.log('[StockSplitService] No symbols need checking');
+        await this.applySplits();
         return { checked: 0, splitsFound: 0 };
       }
       
@@ -89,8 +88,7 @@ class StockSplitService {
         }
       }
       
-      // Process any unprocessed splits
-      await this.processUnprocessedSplits();
+      await this.applySplits();
       
       console.log(`[StockSplitService] Check complete. Found ${totalSplitsFound} total splits, skipped ${skippedCount}`);
       return { checked: checkedCount, splitsFound: totalSplitsFound, skipped: skippedCount };
@@ -135,94 +133,12 @@ class StockSplitService {
   }
 
   /**
-   * Process all unprocessed splits and adjust trades
+   * Restate open positions, manual lots and cached prices for recorded splits.
    */
-  async processUnprocessedSplits() {
-    const unprocessedSplits = await StockSplit.findUnprocessed();
-    
-    if (unprocessedSplits.length === 0) {
-      console.log('[StockSplitService] No unprocessed splits to handle');
-      return;
-    }
-    
-    console.log(`[StockSplitService] Processing ${unprocessedSplits.length} unprocessed splits`);
-    
-    for (const split of unprocessedSplits) {
-      await this.adjustTradesForSplit(split);
-    }
-  }
-
-  /**
-   * Adjust all affected trades for a specific split
-   */
-  async adjustTradesForSplit(split) {
-    const client = await db.pool.connect();
-    
-    try {
-      await client.query('BEGIN');
-      
-      // Find all open trades for this symbol that were entered before the split date
-      const tradesQuery = `
-        SELECT * FROM trades
-        WHERE symbol = $1
-        AND exit_price IS NULL
-        AND entry_time <= $2
-        AND NOT EXISTS (
-          SELECT 1 FROM trade_split_adjustments
-          WHERE trade_id = trades.id
-          AND split_id = $3
-        )
-      `;
-      
-      const tradesResult = await client.query(tradesQuery, [split.symbol, split.split_date, split.id]);
-      const trades = tradesResult.rows;
-      
-      if (trades.length === 0) {
-        console.log(`[StockSplitService] No trades to adjust for ${split.symbol} split on ${split.split_date}`);
-        await StockSplit.markAsProcessed(split.id);
-        await client.query('COMMIT');
-        return;
-      }
-      
-      console.log(`[StockSplitService] Adjusting ${trades.length} trades for ${split.symbol} split (${split.to_factor}:${split.from_factor})`);
-      
-      for (const trade of trades) {
-        // Store original values before adjustment
-        const originalQuantity = trade.quantity;
-        const originalEntryPrice = trade.entry_price;
-        const originalExitPrice = trade.exit_price;
-        
-        // Adjust the trade
-        const adjustedTrade = await StockSplit.adjustTradeForSplit(trade.id, split.ratio);
-        
-        // Log the adjustment
-        await StockSplit.logSplitAdjustment({
-          tradeId: trade.id,
-          splitId: split.id,
-          originalQuantity: originalQuantity,
-          adjustedQuantity: adjustedTrade.quantity,
-          originalPrice: originalEntryPrice,
-          adjustedPrice: adjustedTrade.entry_price,
-          adjustmentRatio: split.ratio
-        });
-        
-        console.log(`[StockSplitService] Adjusted trade ${trade.id}: Qty ${originalQuantity} -> ${adjustedTrade.quantity}, Price ${originalEntryPrice} -> ${adjustedTrade.entry_price}`);
-      }
-      
-      // Mark split as processed
-      await StockSplit.markAsProcessed(split.id);
-      
-      await client.query('COMMIT');
-      
-      console.log(`[StockSplitService] Successfully processed split for ${split.symbol}`);
-      
-    } catch (error) {
-      await client.query('ROLLBACK');
-      console.error(`[StockSplitService] Error adjusting trades for split:`, error);
-      throw error;
-    } finally {
-      client.release();
-    }
+  async applySplits() {
+    const outcome = await require('./splitPositions').applyAll();
+    await StockSplit.markAllProcessed();
+    return outcome;
   }
 
   /**
@@ -234,6 +150,11 @@ class StockSplitService {
       console.error('[StockSplitService] Initial check failed:', error);
     });
     
+    // Historical reference data is independent of open-position processing.
+    const refreshHistory = () => require('./splitHistory').backfill().then(() => this.applySplits()).catch(error => {
+      console.error('[StockSplitService] History refresh failed:', error.message);
+    });
+
     // Then run daily at 2 AM
     const checkTime = new Date();
     checkTime.setHours(2, 0, 0, 0);
@@ -249,12 +170,14 @@ class StockSplitService {
     
     // Schedule the first check
     this.initialCheckTimeout = setTimeout(() => {
+      refreshHistory();
       this.checkForStockSplits().catch(error => {
         console.error('[StockSplitService] Scheduled check failed:', error);
       });
       
       // Then schedule daily checks
       this.checkInterval = setInterval(() => {
+        refreshHistory();
         this.checkForStockSplits().catch(error => {
           console.error('[StockSplitService] Daily check failed:', error);
         });
@@ -322,8 +245,7 @@ class StockSplitService {
           await this.processSplit(symbol, split);
         }
         
-        // Process the splits immediately
-        await this.processUnprocessedSplits();
+        await this.applySplits();
       }
       
       await StockSplit.updateCheckLog(symbol, splits ? splits.length : 0);

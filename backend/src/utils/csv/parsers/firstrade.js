@@ -1,9 +1,16 @@
 const cache = require('../../cache');
 const cusipQueue = require('../../cusipQueue');
 const db = require('../../../config/database');
+const { isExecutionDuplicateMultiKey } = require('../dedup');
 const { extractAccountFromRecord } = require('../detect');
 const { normalizeExecutionCollections } = require('../grouping');
 const { normalizePositionQuantity, addQuantity, parseQuantity, parseDate, getExecutionTimeBounds, cleanString, parseInstrumentData, parseNumeric } = require('../shared');
+
+const { findExistingPosition, positionLookupKeys, optionPositionKey } = require('../../positionKeys');
+
+function firstradeOptionKey(symbol, { strikePrice, expirationDate, optionType }) {
+  return optionPositionKey(symbol, { strike_price: strikePrice, expiration_date: expirationDate, option_type: optionType });
+}
 
 async function parseFirstradeTransactions(records, existingPositions = {}, userId = null, context = {}) {
   console.log(`\n=== FIRSTRADE TRANSACTION PARSER ===`);
@@ -105,7 +112,7 @@ async function parseFirstradeTransactions(records, existingPositions = {}, userI
       const tradeDate = parseDate(record.TradeDate || record['Trade Date']);
       if (!tradeDate) continue;
 
-      const groupKey = `${optionData.underlyingSymbol || optionData.symbol}_${optionData.expirationDate}_${optionData.optionType}_${optionData.strikePrice}`;
+      const groupKey = firstradeOptionKey(optionData.underlyingSymbol || optionData.symbol, optionData);
       events.push({
         groupKey,
         date: tradeDate,
@@ -228,7 +235,7 @@ async function parseFirstradeTransactions(records, existingPositions = {}, userI
         ? (instrumentData.underlyingSymbol || resolvedSymbol)
         : resolvedSymbol;
       const contractKey = instrumentData.instrumentType === 'option'
-        ? `${groupingSymbol}_${instrumentData.expirationDate}_${instrumentData.optionType}_${instrumentData.strikePrice}`
+        ? firstradeOptionKey(groupingSymbol, instrumentData)
         : groupingSymbol;
       const accountIdentifier = context.selectedAccountId
         ? context.selectedAccountId
@@ -442,16 +449,18 @@ async function parseFirstradeTransactions(records, existingPositions = {}, userI
     const instrumentData = firstTransaction.instrumentData;
     const valueMultiplier = instrumentData.contractSize || (instrumentData.instrumentType === 'option' ? 100 : 1);
 
-    let existingPosition = existingPositions[groupKey] || existingPositions[firstTransaction.symbol];
-    if (!existingPosition && instrumentData.instrumentType === 'option' && instrumentData.underlyingSymbol) {
-      existingPosition = existingPositions[instrumentData.underlyingSymbol];
-    }
+    const existingPosition = findExistingPosition(existingPositions, firstTransaction.symbol, instrumentData);
 
     let currentTrade = existingPosition ? startTrade(firstTransaction, existingPosition) : null;
     const initialQuantity = currentTrade?.totalQuantity ?? 0;
     let currentPosition = currentTrade?.side === 'short' ? -initialQuantity : initialQuantity;
 
+    const lookupKeys = positionLookupKeys(firstTransaction.symbol, instrumentData);
     for (const transaction of groupTransactions) {
+      if (isExecutionDuplicateMultiKey(transaction, lookupKeys, context)) {
+        console.log(`  [SKIP] Firstrade execution already imported: ${transaction.action} ${transaction.quantity} ${transaction.symbol}`);
+        continue;
+      }
       let remainingQty = transaction.quantity;
       let remainingCommission = transaction.commission;
       let remainingFees = transaction.fees;

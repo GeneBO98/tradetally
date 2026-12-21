@@ -135,6 +135,17 @@ describe('OverconfidenceAnalyticsService position sizing', () => {
     expect(riskBasis.peak.basis).toBe('max_loss');
   });
 
+  test('a stop on some positions does not read as a size increase', async () => {
+    const stopped = { amount: 50, basis: 'stop_loss' };
+    const unstopped = { amount: 1000, basis: 'notional' };
+    BehavioralAnalysisPositionService.getCompletedPositions.mockResolvedValue([
+      ...Array.from({ length: 5 }, (_, i) => completedPosition({ id: `base-${i}`, position_size: 1000, position_risk: stopped, pnl: -10 })),
+      ...Array.from({ length: 5 }, (_, i) => completedPosition({ id: `win-${i}`, position_size: 1000, position_risk: unstopped, pnl: 10 }))
+    ]);
+    const result = await OverconfidenceAnalyticsService.analyzeHistoricalTrades('user-1');
+    expect(result.overconfidenceEventsCreated).toBe(0);
+  });
+
   test('flattens grouped trade ids when storing streak trade details', async () => {
     const event = await OverconfidenceAnalyticsService.analyzeWinStreak('user-1', [
       completedPosition({ id: 'group-1', trade_ids: ['leg-1', 'leg-2'], position_size: 1000 }),

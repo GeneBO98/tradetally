@@ -118,6 +118,20 @@ router.get('/strategies', authenticate, requirePro, analyticsController.getStrat
  */
 router.get('/hours', authenticate, requirePro, analyticsController.getHourOfDayStats);
 
+/**
+ * @swagger
+ * /api/analytics/hours/assessment:
+ *   get:
+ *     summary: Statistical assessment of which hours to avoid or focus on
+ *     tags: [Analytics]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: Per-hour bootstrap / FDR-adjusted verdicts (P&L and R)
+ */
+router.get('/hours/assessment', authenticate, requirePro, analyticsController.getHourOfDayAssessment);
+
 router.get('/calendar', authenticate, analyticsController.getCalendarData);
 router.get('/calendar/day', authenticate, analyticsController.getCalendarDayDetail);
 router.get('/export', authenticate, analyticsController.exportData);

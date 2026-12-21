@@ -1,3 +1,5 @@
+import Papa from 'papaparse'
+
 /**
  * CSV preview parsing for the import column-mapping flow.
  * Handles semicolon/tab exports (e.g. NinjaTrader) where decimal commas must not
@@ -17,14 +19,15 @@ const HEADER_KEYWORDS = [
 ]
 
 export function splitCSVLine(line, delimiter) {
-  return line
-    .split(delimiter)
-    .map(cell => cell.trim().replace(/^["']|["']$/g, ''))
+  const fields = line.includes('"')
+    ? Papa.parse(line, { delimiter, preview: 1 }).data[0] || []
+    : line.split(delimiter)
+  return fields.map(cell => cell.trim().replace(/^'|'$/g, ''))
 }
 
 export function countDelimiterSplits(line, delimiter) {
-  if (!line || !delimiter) return 0
-  return line.split(delimiter).length - 1
+  if (!line || !delimiter || !line.includes(delimiter)) return 0
+  return Math.max(0, splitCSVLine(line, delimiter).length - 1)
 }
 
 /**
@@ -64,29 +67,38 @@ function countHeaderKeywordMatches(fields) {
 export function findHeaderLineInfo(lines, options = {}) {
   const maxLines = options.maxLines ?? 15
   const preferredDelimiter = options.delimiter ?? null
-  let fallback = null
+  let best = null
+  let bestScore = -Infinity
 
   for (let i = 0; i < Math.min(maxLines, lines.length); i++) {
-    const line = lines[i].trim()
-    if (!line) continue
+    const line = lines[i]
+    if (!line.trim()) continue
+    const delimiter = preferredDelimiter || detectBestDelimiter(line)
+    const fields = splitCSVLine(line, delimiter)
+    const named = fields.filter(Boolean)
+    if (named.length < 2) continue
 
-    const delimiter = detectBestDelimiter(line, preferredDelimiter)
-    const fields = splitCSVLine(line, delimiter).filter(Boolean)
-    if (fields.length < 2) continue
-
-    const keywordMatches = countHeaderKeywordMatches(fields)
-    const candidate = { line, index: i, delimiter, fields, keywordMatches }
-
-    if (keywordMatches >= 2) {
-      return candidate
-    }
-
-    if (!fallback || fields.length > fallback.fields.length) {
-      fallback = candidate
+    // A statement title can contain "account", "date" and "time".
+    // Prefer actual trade columns and a consistent following row width.
+    const keywordMatches = countHeaderKeywordMatches(named)
+    const tradeFields = named.filter(name =>
+      /\b(symbol|ticker|instrument|contracts?|quantity|qty|lots?|price|shares|filled|side|size|cantidad|precio|símbolo|wertpapier|stück|ausführungskurs)\b/i.test(name)
+    ).length
+    const numeric = named.filter(name => /^[+-]?\d/.test(name)).length
+    const next = lines[i + 1] ? splitCSVLine(lines[i + 1], delimiter) : []
+    // Numeric examples in the next record also support unfamiliar languages.
+    const numericExamples = next.filter(value => /^[+-]?\d/.test(value)).length
+    const rowEvidence = next.length === fields.length ? 2 + Math.min(numericExamples, 2) : 0
+    const metadata = named.some(name => /^(statement|report|generated|as of)\b/i.test(name))
+    const score = tradeFields * 3 + keywordMatches + rowEvidence - numeric * 2 -
+      (metadata ? 4 : 0) + Math.min(named.length, 50) / 100
+    if (score > bestScore) {
+      bestScore = score
+      best = { line, index: i, delimiter, fields, keywordMatches }
     }
   }
 
-  return fallback
+  return best
 }
 
 export function readFileAsText(file) {
@@ -108,7 +120,7 @@ export async function parseCSVFilePreview(file, options = {}) {
 
   try {
     const text = await readFileAsText(file)
-    const lines = text.split(/\r?\n/)
+    const lines = text.split(/\r\n|\r|\n/, (options.maxLines ?? 15) + 1)
     const hasHeaderRow = options.has_header_row !== false
 
     const headerInfo = findHeaderLineInfo(lines, {
@@ -120,36 +132,45 @@ export async function parseCSVFilePreview(file, options = {}) {
       return { headers: [], sampleRows: {}, delimiter: options.delimiter || ',' }
     }
 
-    const delimiter = options.delimiter || headerInfo.delimiter
-    const headers = splitCSVLine(headerInfo.line, delimiter).filter(Boolean)
-
-    if (headers.length < 2) {
-      return { headers: [], sampleRows: {}, delimiter }
-    }
-
-    const samples = {}
-    headers.forEach(header => {
-      samples[header] = []
-    })
-
-    const startIndex = hasHeaderRow ? headerInfo.index + 1 : headerInfo.index
+    const { delimiter, fields, index } = headerInfo
+    // Preserve physical offsets even when an unnamed column is not selectable.
+    // Duplicate labels use the last occurrence, like csv-parse on the server.
+    const offsets = new Map()
+    fields.forEach((field, i) => { if (field) offsets.set(field, i) })
+    const headers = [...offsets.keys()]
+    const sampleRows = Object.fromEntries(headers.map(header => [header, []]))
     const sampleCount = options.sampleCount ?? 2
-    let collected = 0
-
-    for (let i = startIndex; i < lines.length && collected < sampleCount; i++) {
-      const line = lines[i].trim()
-      if (!line) continue
-
-      const cols = splitCSVLine(line, delimiter)
-      headers.forEach((header, idx) => {
-        if (cols[idx] !== undefined) {
-          samples[header].push(cols[idx])
-        }
-      })
-      collected++
+    const parseInfo = {
+      delimiter, skippedLines: index, blankColumns: fields.filter(field => !field).length,
+      duplicateColumns: fields.filter(Boolean).length - headers.length, unevenRows: 0
     }
 
-    return { headers, sampleRows: samples, delimiter }
+    if (sampleCount > 0) {
+      // Parse records together so quoted newlines and doubled quotes survive.
+      const start = index + (hasHeaderRow ? 1 : 0)
+      const lineBreaks = text.matchAll(/\r\n|\r|\n/g)
+      let offset = 0
+      for (let i = 0; i < start; i++) {
+        const match = lineBreaks.next().value
+        offset = match ? match.index + match[0].length : text.length
+      }
+      const { data } = Papa.parse(text.slice(offset), {
+        delimiter, skipEmptyLines: 'greedy', preview: Math.max(12, sampleCount)
+      })
+      const rows = data.filter(row => {
+        if (row.length === fields.length) return true
+        parseInfo.unevenRows++
+        return false
+      })
+      // Keep the first examples and use a later record for the retry.
+      const selected = rows.slice(0, sampleCount)
+      if (sampleCount >= 3 && rows.length > sampleCount) selected[sampleCount - 1] = rows.at(-1)
+      for (const [header, column] of offsets) {
+        sampleRows[header] = selected.map(row => row[column].trim())
+      }
+    }
+
+    return { headers, sampleRows, delimiter, parseInfo }
   } catch {
     return { headers: [], sampleRows: {}, delimiter: options.delimiter || ',' }
   }

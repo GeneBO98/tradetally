@@ -50,3 +50,15 @@ describe('Edge Report wording', () => {
     expect(wrapper.find('[data-edge-small-sample]').text()).toBe('One trade is too few to call this an edge yet.')
   })
 })
+
+describe('Edge Report profit factor', () => {
+  it.each([[999.99, '∞'], [1.2, '1.20']])('shows %s as %s', async (profit_factor, shown) => {
+    const row = report(null)
+    row.report.week.profit_factor = profit_factor
+    get.mockResolvedValue({ data: { reports: [row] } })
+    const wrapper = shallowMount(EdgeReportView)
+    await flushPromises()
+    const label = wrapper.findAll('.text-label').find(node => node.text() === 'Profit Factor')
+    expect(label.element.nextElementSibling.textContent.trim()).toBe(shown)
+  })
+})

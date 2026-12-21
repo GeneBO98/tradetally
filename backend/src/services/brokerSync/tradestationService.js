@@ -6,6 +6,15 @@ function normalizeAction(side) {
   return value.includes('sell') || value.includes('short') ? 'sell' : 'buy';
 }
 
+const TRADESTATION_ASSET_TYPES = {
+  STOCK: 'stock',
+  STOCKOPTION: 'option',
+  INDEXOPTION: 'option',
+  FUTURE: 'future',
+  FOREX: 'forex',
+  CRYPTO: 'crypto'
+};
+
 class TradeStationService extends OAuthBrokerBase {
   constructor() {
     super({
@@ -67,6 +76,10 @@ class TradeStationService extends OAuthBrokerBase {
     return executions;
   }
 
+  storedInstrumentType(row) {
+    return row.instrument_type === 'stock' ? OAuthBrokerBase.instrumentTypeFromSymbol(row.symbol) : row.instrument_type;
+  }
+
   mapExecutionToFill(execution) {
     const order = execution._order || {};
     const symbol = execution.Symbol || execution.symbol || order.Symbol || order.symbol;
@@ -75,6 +88,10 @@ class TradeStationService extends OAuthBrokerBase {
     const time = execution.ExecutionTime || execution.executionTime || order.ClosedDateTime || order.OpenedDateTime || order.TimeStamp || order.timestamp;
 
     if (!symbol || !quantity || !price || !time) return null;
+
+    // Options on futures need the future's multiplier, which orders do not carry.
+    const assetType = String(execution.AssetType || execution.assetType || order.AssetType || '').toUpperCase();
+    if (assetType === 'FUTUREOPTION') return null;
 
     const action = normalizeAction(execution.BuyOrSell || execution.buyOrSell || execution.OrderAction || execution.orderAction || order.OrderAction);
     const orderId = order.OrderID || order.orderId || execution.OrderID || execution.orderId;
@@ -87,7 +104,7 @@ class TradeStationService extends OAuthBrokerBase {
       time,
       commission: Number(execution.Commission || execution.commission || 0),
       fees: Number(execution.Fees || execution.fees || 0),
-      instrumentType: 'stock',
+      instrumentType: TRADESTATION_ASSET_TYPES[assetType] || OAuthBrokerBase.instrumentTypeFromSymbol(symbol),
       accountIdentifier: execution._accountId ? `****${String(execution._accountId).slice(-4)}` : null,
       orderId: orderId ? String(orderId) : null
     };

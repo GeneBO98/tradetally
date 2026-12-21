@@ -38,14 +38,15 @@ describe('csvMapping controller', () => {
   describe('suggestMapping', () => {
     it('returns the AI suggestion for the posted headers', async () => {
       CsvMappingSuggestionService.suggest.mockResolvedValue({ mapping: { symbol_column: 'Instrument' }, matched: 1 });
-      const req = { user: { id: 'user-1' }, body: { headers: ['Instrument', 'Lots'], sampleRows: { Instrument: ['EURUSD'] } } };
+      const req = { user: { id: 'user-1' }, body: { headers: ['Instrument', 'Lots'], sampleRows: { Instrument: ['EURUSD'] }, parseInfo: { blankColumns: 1 } } };
       const res = createResponse();
 
       await csvMappingController.suggestMapping(req, res, jest.fn());
 
       expect(CsvMappingSuggestionService.suggest).toHaveBeenCalledWith('user-1', {
         headers: ['Instrument', 'Lots'],
-        sampleRows: { Instrument: ['EURUSD'] }
+        sampleRows: { Instrument: ['EURUSD'] },
+        parseInfo: { blankColumns: 1 }
       }, { isCancelled: expect.any(Function) });
       expect(res.statusCode).toBe(200);
       expect(res.payload).toEqual({ success: true, data: { mapping: { symbol_column: 'Instrument' }, matched: 1 } });

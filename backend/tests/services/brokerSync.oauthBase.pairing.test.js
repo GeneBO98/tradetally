@@ -47,6 +47,7 @@ function engine(row) {
     side: row.side,
     instrumentType: row.instrument_type,
     contractSize: row.contract_size,
+    pointValue: row.point_value,
     fallbackCommission: row.commission,
     fallbackFees: row.fees,
     executions: row.executions
@@ -79,6 +80,7 @@ function createRow(userId, data) {
     account_identifier: data.accountIdentifier || null,
     instrument_type: instrumentType,
     contract_size: instrumentType === 'option' ? 100 : null,
+    point_value: data.pointValue ?? null,
     trade_date: data.tradeDate,
     entry_time: data.entryTime,
     exit_time: data.exitTime || null,
@@ -169,6 +171,13 @@ beforeEach(() => {
     const row = store.rows.find(r => r.id === id && r.user_id === userId);
     if (!row) throw new Error('not found');
     if (updates.executions) row.executions = updates.executions;
+    if (updates.instrumentType) {
+      Object.assign(row, {
+        instrument_type: updates.instrumentType,
+        contract_size: updates.contractSize ?? null,
+        point_value: updates.pointValue ?? null
+      });
+    }
     const aggregate = applyEngine(row);
     if (aggregate.is_fully_closed) row.exit_time = aggregate.exit_time;
     if (aggregate.trade_date) row.trade_date = aggregate.trade_date;
@@ -864,5 +873,89 @@ describe('cycle identity across syncs', () => {
     expect(row.executions.map(execution => execution.datetime)).toEqual(['2026-10-01T14:00:00.000Z', '2026-10-02T14:00:00.000Z']);
     const unsynced = db.query.mock.calls.find(([sql]) => /broker_trade_id IS NULL AND trade_date/.test(sql));
     expect(unsynced[1].slice(1)).toEqual(['2026-09-30', '2026-10-03']);
+  });
+});
+
+describe('instrument types reported by the broker', () => {
+  const synced = service => ({
+    async run(...batches) {
+      const spies = [
+        jest.spyOn(service, 'ensureValidToken').mockResolvedValue({ accessToken: 'token', needsReauth: false }),
+        jest.spyOn(service, 'fetchExecutions')
+      ];
+      try {
+        for (const batch of batches) {
+          spies[1].mockResolvedValue(batch);
+          await service.syncTrades(connection, { startDate: '2026-02-01' });
+        }
+      } finally {
+        spies.forEach(spy => spy.mockRestore());
+      }
+      return store.rows;
+    }
+  });
+  const alpaca = (id, side, symbol, asset_class, price, day) => ({
+    id, side, symbol, asset_class, filled_qty: '2', filled_avg_price: String(price), filled_at: `2026-02-0${day}T15:00:00Z`
+  });
+  const tradestation = (OrderID, BuyOrSell, Symbol, AssetType, ExecutionPrice, day) => ({
+    Symbol, BuyOrSell, AssetType, ExecutionPrice, Quantity: 2, ExecutionTime: `2026-02-0${day}T15:00:00Z`,
+    _order: { OrderID }, _accountId: '123456'
+  });
+
+  test.each([
+    ['AAPL260320C00200000', 'us_option', 'option', 300],
+    ['AAPL260320C00200000', undefined, 'option', 300],
+    ['BTC/USD', 'crypto', 'crypto', 3],
+    ['BTCUSD', undefined, 'crypto', 3],
+    ['AAPL', 'us_equity', 'stock', 3]
+  ])('Alpaca %s (%s) is saved as %s', async (symbol, asset_class, instrument_type, pnl) => {
+    const rows = await synced(alpacaService).run([
+      alpaca('b', 'buy', symbol, asset_class, 2, 2), alpaca('s', 'sell', symbol, asset_class, 3.5, 3)
+    ]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ instrument_type, closed: true });
+    expect(rows[0].pnl).toBeCloseTo(pnl, 8);
+  });
+
+  test.each([
+    ['AAPL 260320C200', 'STOCKOPTION', 'option', 300],
+    ['MESH26', 'FUTURE', 'future', 15],
+    ['PAH3', 'STOCK', 'stock', 3]
+  ])('TradeStation %s (%s) is saved as %s', async (symbol, asset_type, instrument_type, pnl) => {
+    const rows = await synced(tradestationService).run([
+      tradestation('b', 'Buy', symbol, asset_type, 2, 2), tradestation('s', 'Sell', symbol, asset_type, 3.5, 3)
+    ]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ instrument_type, closed: true });
+    expect(rows[0].pnl).toBeCloseTo(pnl, 8);
+  });
+
+  test('contract details are passed on to the stored trade', () => {
+    const [fill] = tradestationService.toCycleFills([tradestation('b', 'Buy', 'AAPL 260320C200', 'STOCKOPTION', 2, 2)]);
+    expect(tradestationService.cycleToTrade({ symbol: fill.symbol, side: 'long', fills: [fill], openedAt: fill.time, closedAt: null }, 'UTC'))
+      .toMatchObject({ instrumentType: 'option', underlyingSymbol: 'AAPL', strikePrice: 200, expirationDate: '2026-03-20', optionType: 'call' });
+  });
+
+  test('options on futures are left out, because their multiplier is unknown', async () => {
+    const rows = await synced(tradestationService).run([tradestation('b', 'Buy', 'ESH26 C6000', 'FUTUREOPTION', 2, 2)]);
+    expect(rows).toEqual([]);
+  });
+
+  test('an open option an earlier version saved as a stock closes in place and becomes an option', async () => {
+    const symbol = 'AAPL260320C00200000';
+    const buy = alpaca('b', 'buy', symbol, 'us_option', 2, 2);
+    const run = synced(alpacaService).run;
+    await run([buy]);
+    Object.assign(store.rows[0], { instrument_type: 'stock', contract_size: null });
+
+    // Unchanged: nothing is written and nothing is duplicated.
+    await run([buy]);
+    expect(store.rows).toHaveLength(1);
+    expect(Trade.update).not.toHaveBeenCalled();
+
+    await run([buy, alpaca('s', 'sell', symbol, 'us_option', 3.5, 3)]);
+    expect(store.rows).toHaveLength(1);
+    expect(store.rows[0]).toMatchObject({ side: 'long', closed: true, instrument_type: 'option' });
+    expect(store.rows[0].pnl).toBeCloseTo(300, 8);
   });
 });

@@ -1,11 +1,14 @@
 // These tests execute the model's real SQL against session-local tables. The
-// Queries are read-only and search only pg_temp. A write transaction is used
-// solely to create the temporary fixture tables; no persistent data is used.
+// queries are read-only: pg_temp comes first, so the fixture tables shadow the
+// real ones, and public is only there for the trade_amount_usd() function. A
+// write transaction is used solely to create the temporary fixture tables; no
+// persistent data is used.
 jest.mock('../../src/config/database', () => ({ query: jest.fn() }));
 
 const { Client } = require('pg');
 const db = require('../../src/config/database');
 const Account = require('../../src/models/Account');
+const contracts = require('../../../tests/fixtures/trading-calculation-contracts.json');
 
 describe('account cashflow (real PostgreSQL, temporary fixtures)', () => {
   const userId = '00000000-0000-4000-8000-000000000001';
@@ -20,7 +23,7 @@ describe('account cashflow (real PostgreSQL, temporary fixtures)', () => {
     }
     client = new Client({
       connectionString: process.env.TEST_DATABASE_URL,
-      options: '-c default_transaction_read_only=on -c search_path=pg_temp -c timezone=UTC'
+      options: '-c default_transaction_read_only=on -c search_path=pg_temp,public -c timezone=UTC'
     });
     await client.connect();
     // PostgreSQL requires a write transaction even for CREATE TEMP TABLE.
@@ -34,8 +37,13 @@ describe('account cashflow (real PostgreSQL, temporary fixtures)', () => {
       entry_time timestamptz DEFAULT '2026-10-12 18:45:33+00', exit_time timestamptz,
       underlying_asset varchar, point_value numeric DEFAULT 5, contract_size numeric,
       commission numeric DEFAULT 0, entry_commission numeric, exit_commission numeric,
-      fees numeric DEFAULT 0, pnl numeric, is_simulated boolean DEFAULT false
+      fees numeric DEFAULT 0, pnl numeric, is_simulated boolean DEFAULT false,
+      original_currency varchar DEFAULT 'USD', exchange_rate numeric,
+      original_entry_price_currency numeric
     )`);
+    // Shadows the shared rate tables, so conversions use only this fixture.
+    await client.query('CREATE TEMP TABLE manual_fx_rates (quote_code varchar, per_usd numeric)');
+    await client.query("INSERT INTO manual_fx_rates VALUES ('EUR', 0.8)");
     await client.query(`CREATE TEMP TABLE account_transactions (
       id uuid DEFAULT gen_random_uuid(), user_id uuid, account_id uuid,
       transaction_type varchar, amount numeric, transaction_date date,
@@ -195,6 +203,50 @@ describe('account cashflow (real PostgreSQL, temporary fixtures)', () => {
       totalDeposits: 50, totalWithdrawals: 10, totalFees: 6
     });
     expect((await activity('2026-10-12')).trades.map(t => t.grossAmount).sort((a, b) => a - b)).toEqual([100, 200]);
+  });
+
+  describe.each(contracts.cashflow_commission_cases)('$id', ({ trade: costs, expected }) => {
+    test.each([
+      ['stock', 'long'], ['stock', 'short'], ['option', 'long'], ['option', 'short'], ['future', 'long'], ['future', 'short']
+    ])('%s %s charges each side once, in the totals and the daily detail', async (instrumentType, side) => {
+      await trade({ instrument_type: instrumentType, side, entry_price: 10, exit_price: 10,
+        quantity: 10, contract_size: 100, exit_time: '2026-10-13 12:00:00+00', ...costs });
+      const result = await cashflow();
+      expect(result.cashflow.map(row => row.fees)).toEqual([expected.entry_commission, expected.exit_commission]);
+      expect(result.summary.totalFees).toBe(costs.commission);
+      expect(result.summary.currentBalance).toBe(1000 - costs.commission);
+      expect((await activity('2026-10-12')).trades[0].commission).toBe(expected.entry_commission);
+      expect((await activity('2026-10-13')).trades[0].commission).toBe(expected.exit_commission);
+    });
+  });
+
+  test('converts trades to the display currency but leaves balances and transfers as entered', async () => {
+    await trade({ instrument_type: 'stock', side: 'long', entry_price: 10, exit_price: 12,
+      quantity: 10, commission: 2, pnl: 18, exit_time: '2026-10-13 12:00:00+00' });
+    await client.query(`INSERT INTO pg_temp.account_transactions
+      (user_id, account_id, transaction_type, amount, transaction_date)
+      VALUES ($1, $2, 'deposit', 50, '2026-10-12')`, [userId, accountId]);
+
+    const result = await cashflow({ tradeRate: 0.5 });
+    // 1,000 + 50 as entered, plus half of (120 - 1) - (100 + 1).
+    expect(result.summary).toMatchObject({
+      initialBalance: 1000, totalDeposits: 50, totalTradeInflow: 59.5,
+      totalTradeOutflow: 50.5, totalFees: 1, currentBalance: 1059
+    });
+    expect((await Account.getDayActivity(userId, accountId, '2026-10-13', { tradeRate: 0.5 })).trades[0])
+      .toMatchObject({ price: 6, grossAmount: 60, commission: 0.5, pnl: 9, quantity: 10 });
+  });
+
+  test('a trade stored in its own currency is brought to USD before it is added up', async () => {
+    await trade({ instrument_type: 'stock', side: 'long', entry_price: 8, quantity: 10, original_currency: 'EUR' });
+    await trade({ instrument_type: 'stock', side: 'long', entry_price: 8, quantity: 10,
+      original_currency: 'EUR', original_entry_price_currency: 6.4 });
+    await trade({ instrument_type: 'future', side: 'long', entry_price: 100, exit_price: 101, point_value: 8,
+      pnl: 8, quantity: 1, original_currency: 'EUR', exit_time: '2026-10-13 12:00:00+00' });
+    // 80 EUR at 0.8 per USD is 100; the row converted at import is already 80 USD.
+    const result = await cashflow();
+    expect(result.summary.totalTradeOutflow).toBeCloseTo(180);
+    expect(result.summary.totalTradeInflow).toBeCloseTo(10);
   });
 
   test('other users and accounts are excluded from both totals and details', async () => {

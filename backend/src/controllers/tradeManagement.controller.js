@@ -13,7 +13,7 @@ const TradeQueries = require('../services/tradeQueries');
 const AnalyticsCache = require('../services/analyticsCache');
 const logger = require('../utils/logger');
 const TargetHitAnalysisService = require('../services/targetHitAnalysisService');
-const { getFuturesPointValue, extractUnderlyingFromFuturesSymbol } = require('../utils/futuresUtils');
+const { getFuturesPointValue, extractUnderlyingFromFuturesSymbol, resolveFuturesRoot } = require('../utils/futuresUtils');
 const { parseTradeFilters, tradeFilterProfiles } = require('../utils/tradeFilters');
 const { uuidv4 } = require('../utils/uuid');
 const { getBreakevenToleranceConfig, breakevenPredicate, isBreakevenGrossPnl } = require('../utils/breakeven');
@@ -32,7 +32,9 @@ function parseTradeManagementFilters(query = {}) {
 function inferInstrumentType(trade) {
   const rawType = String(trade?.instrument_type || trade?.instrumentType || 'stock').trim().toLowerCase();
   if (rawType === 'future' || rawType === 'futures') return 'future';
-  if (rawType !== 'option' && extractUnderlyingFromFuturesSymbol(trade?.symbol)) return 'future';
+  // Listed tickers can have the same shape as a contract, so a stock is only
+  // read as a future when the product is known.
+  if (rawType === 'stock' ? resolveFuturesRoot(trade?.symbol) : rawType !== 'option' && extractUnderlyingFromFuturesSymbol(trade?.symbol)) return 'future';
   if (rawType === 'option' || rawType === 'crypto' || rawType === 'stock') return rawType;
   return rawType || 'stock';
 }
@@ -2006,12 +2008,10 @@ const tradeManagementController = {
         });
       }
 
-      // Fetch full trade data needed for recalculating management_r
+      // The whole row: Management R needs costs, fills and the contract fields,
+      // and a missing one silently changes the result.
       const result = await db.query(
-        `SELECT id, symbol, entry_price, exit_price, stop_loss, take_profit,
-                take_profit_targets, side, pnl, quantity, instrument_type,
-                contract_size, point_value, risk_level_history
-         FROM trades WHERE id = $1 AND user_id = $2`,
+        'SELECT * FROM trades WHERE id = $1 AND user_id = $2',
         [tradeId, userId]
       );
 
@@ -2020,7 +2020,7 @@ const tradeManagementController = {
         return res.status(404).json({ error: 'Trade not found' });
       }
 
-      const trade = result.rows[0];
+      const trade = parseTradeJsonFields(result.rows[0]);
       logger.debug('[MANUAL-TARGET] Current trade state:', {
         id: trade.id,
         stop_loss: trade.stop_loss,

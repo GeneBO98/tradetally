@@ -22,7 +22,8 @@ async function runBatch(userId, afterId = null) {
              underlying_asset
       FROM trades
       WHERE user_id = $1 AND id > $2::uuid AND r_value IS NULL
-        AND entry_price > 0 AND exit_price > 0 AND stop_loss > 0 AND quantity > 0
+        AND entry_price > 0 AND exit_price IS NOT NULL AND stop_loss > 0 AND quantity > 0
+        AND (exit_price > 0 OR instrument_type = 'option')
         AND side IN ('long', 'short')
       ORDER BY id LIMIT $3 FOR UPDATE
     `, [userId, afterId || FIRST_ID, BATCH_SIZE]);

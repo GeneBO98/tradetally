@@ -363,20 +363,22 @@ function pairedExit(trade, rules, counts) {
   return net;
 }
 
-function exitPnl({ pnl, validMfe }, unitR, { exit_strategy, exit_param }) {
+// Excursions and targets are gross price moves; the result is net, like pnl.
+function exitPnl({ row, pnl, validMfe }, unitR, { exit_strategy, exit_param }) {
+  const costs = Number(row.commission ?? 0) + Number(row.fees ?? 0);
   // A realized gain proves a target was reached, even with missing or
   // understated MFE. Path-dependent stops still require measured MFE.
   const targetExit = exit_strategy === 'fixed_target' || exit_strategy === 'partial_scale';
-  const peak = targetExit ? Math.max(validMfe ?? 0, pnl) : validMfe;
+  const peak = targetExit ? Math.max(validMfe ?? 0, pnl + costs) : validMfe;
   if (peak === null || peak <= 0) return pnl;
   if (exit_strategy === 'trailing_stop') {
-    return peak >= unitR ? Math.max(pnl, peak * (1 - exit_param / 100)) : pnl;
+    return peak >= unitR ? Math.max(pnl, peak * (1 - exit_param / 100) - costs) : pnl;
   }
   const target = exit_param * unitR;
   if (peak < target) return pnl;
-  if (exit_strategy === 'breakeven_stop') return Math.max(0, pnl);
-  if (exit_strategy === 'partial_scale') return 0.5 * target + 0.5 * pnl;
-  return target;
+  if (exit_strategy === 'breakeven_stop') return Math.max(-costs, pnl);
+  if (exit_strategy === 'partial_scale') return 0.5 * (target - costs) + 0.5 * pnl;
+  return target - costs;
 }
 
 // True when a rule that only looks at the trade itself keeps it out.
@@ -406,6 +408,8 @@ function replay(baseline, rules = {}, capFor = null, withCurve = false, includeM
   let lossCapSavings = 0;
   let winnersStoppedOut = 0;
   let winnerStopoutCost = 0;
+  let losersStoppedOut = 0;
+  let loserStopoutCost = 0;
   let exitTradesModified = 0, exitGainsAdded = 0, exitUpsideCapped = 0;
   for (const { date, events } of days) {
     // Keep simulated outcomes until exit. Skipped entries never affect later decisions.
@@ -459,12 +463,18 @@ function replay(baseline, rules = {}, capFor = null, withCurve = false, includeM
           pnl = -tradeCap;
           capped++;
           lossCapSavings += (-trade.pnl - tradeCap);
-        } else if (maeBreach && trade.pnl >= 0) {
+        } else if (maeBreach && trade.pnl > -tradeCap) {
+          // The stop fills when it is touched, so a trade that recovered to a
+          // smaller loss takes the full cap, just as a winner does.
           pnl = -tradeCap;
-          winnersStoppedOut++;
-          winnerStopoutCost += (trade.pnl + tradeCap);
+          if (trade.pnl >= 0) {
+            winnersStoppedOut++;
+            winnerStopoutCost += (trade.pnl + tradeCap);
+          } else {
+            losersStoppedOut++;
+            loserStopoutCost += (trade.pnl + tradeCap);
+          }
         }
-        // Even a loser that closed inside the cap may have breached it first.
         // Summary excursions cannot put a profit exit ahead of that stop.
         if (rules.exit_param && trade.exitEligible && pnl === trade.pnl && !maeBreach) {
           const unitR = tradeCap ?? median;
@@ -491,6 +501,8 @@ function replay(baseline, rules = {}, capFor = null, withCurve = false, includeM
     lossCapSavings: round(lossCapSavings),
     winnersStoppedOut,
     winnerStopoutCost: round(winnerStopoutCost),
+    losersStoppedOut,
+    loserStopoutCost: round(loserStopoutCost),
     exitTradesModified,
     exitGainsAdded: round(exitGainsAdded),
     exitUpsideCapped: round(exitUpsideCapped),
@@ -829,6 +841,8 @@ function buildStopSweep(baseline, actualNet, includeMaeStopouts, mode) {
       loss_cap_savings: res.lossCapSavings,
       winners_stopped_out: res.winnersStoppedOut,
       winner_stopout_cost: res.winnerStopoutCost,
+      losers_stopped_out: res.losersStoppedOut,
+      loser_stopout_cost: res.loserStopoutCost,
       flipped_profitable: actualNet <= 0 && res.net > 0
     };
   });
@@ -1070,12 +1084,14 @@ function simulateTrades(trades, options = {}) {
       loss_cap_savings: simulated.lossCapSavings,
       winners_stopped_out: simulated.winnersStoppedOut,
       winner_stopout_cost: simulated.winnerStopoutCost,
+      losers_stopped_out: simulated.losersStoppedOut,
+      loser_stopout_cost: simulated.loserStopoutCost,
       mae_covered_winners: maeCoveredWinners,
       total_winners: totalWinners,
       exit_trades_modified: simulated.exitTradesModified,
       exit_gains_added: simulated.exitGainsAdded,
       exit_upside_capped: simulated.exitUpsideCapped,
-      trades_affected: actual.trades - simulated.trades + simulated.capped + simulated.winnersStoppedOut + simulated.exitTradesModified + simulated.exits.changed
+      trades_affected: actual.trades - simulated.trades + simulated.capped + simulated.winnersStoppedOut + simulated.losersStoppedOut + simulated.exitTradesModified + simulated.exits.changed
     },
     actual_equity_curve: actual.curve, simulated_equity_curve: simulated.curve,
     individual_rules: {
@@ -1088,7 +1104,9 @@ function simulateTrades(trades, options = {}) {
         losses_capped: stopped.capped,
         loss_cap_savings: stopped.lossCapSavings,
         winners_stopped_out: stopped.winnersStoppedOut,
-        winner_stopout_cost: stopped.winnerStopoutCost
+        winner_stopout_cost: stopped.winnerStopoutCost,
+        losers_stopped_out: stopped.losersStoppedOut,
+        loser_stopout_cost: stopped.loserStopoutCost
       },
       exclude_one_off_tickers: {
         max_count: maxCount, unique_one_off_symbols: [...symbols.values()].filter(n => n <= maxCount).length,

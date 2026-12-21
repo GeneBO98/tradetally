@@ -116,7 +116,7 @@
                 Quantity
               </dt>
               <dd class="mt-1 text-sm font-medium text-gray-900 dark:text-white">
-                {{ formatNumber(trade.quantity, 0) }}
+                {{ formatQuantity(trade.quantity) }}
               </dd>
             </div>
             <div>
@@ -124,7 +124,7 @@
                 Value
               </dt>
               <dd class="mt-1 text-sm font-medium text-gray-900 dark:text-white">
-                {{ formatCurrency(trade.entry_price * trade.quantity) }}
+                {{ formatCurrency(positionValue(trade)) }}
               </dd>
             </div>
           </div>
@@ -220,7 +220,8 @@
 
 <script setup>
 import { pnlClass } from '@/utils/metricTone'
-import { formatDecimal } from '@/utils/formatters'
+import { formatDecimal, formatQuantity } from '@/utils/formatters'
+import { getExcursionScale } from '@/utils/excursionUnits'
 import { ref, onMounted } from 'vue'
 import { format } from 'date-fns'
 import { formatTradeDate } from '@/utils/date'
@@ -251,13 +252,11 @@ const selectedTrade = ref(null)
 const authStore = useAuthStore()
 const { showSuccess, showError, showConfirmation } = useNotification()
 
-function formatNumber(num, decimals = 2) {
-  return new Intl.NumberFormat('en-US', {
-    minimumFractionDigits: decimals,
-    maximumFractionDigits: decimals
-  }).format(num || 0)
+// Options trade in contract_size units and futures in point_value units.
+function positionValue(trade) {
+  const units = getExcursionScale(trade, 'points')
+  return units === null ? null : trade.entry_price * units
 }
-
 
 function formatDate(date) {
   return formatTradeDate(date, 'MMM dd, yyyy')

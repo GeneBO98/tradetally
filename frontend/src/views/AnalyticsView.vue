@@ -565,6 +565,7 @@
                 :stats="filteredHourOfDayStats"
                 :r-value-mode="rValueMode"
                 :calculation-method="calculationMethod"
+                :fetch-assessment="fetchHourAssessment"
               />
               </ProLockedSection>
             </template>
@@ -2263,6 +2264,13 @@ async function fetchHourOfDayStats() {
   } catch (error) {
     console.error('Failed to fetch hour of day stats:', error)
   }
+}
+
+// Statistical Avoid / Focus verdicts per hour. Errors propagate so the card can show them.
+async function fetchHourAssessment() {
+  const params = buildFilterParams()
+  const response = await api.get('/analytics/hours/assessment', { params })
+  return response.data
 }
 
 async function fetchDrawdownData() {

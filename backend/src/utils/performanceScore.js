@@ -112,7 +112,10 @@ function rawFactorValues(summary, dailyPnL) {
   if (decided > 0) {
     const winShare = wins / decided;
     if (avgLoss > 0) {
-      values.expectancy = winShare * (avgWin / avgLoss) - (1 - winShare);
+      // avgWin and avgLoss are medians when the user prefers them. Expectancy
+      // needs the ratio of the means, which the summary carries separately.
+      const payoff = summary.payoff_ratio == null ? avgWin / avgLoss : num(summary.payoff_ratio);
+      values.expectancy = winShare * payoff - (1 - winShare);
     } else if (losses === 0 && wins > 0) {
       // No losing trades: there is no average loss to measure against.
       values.expectancy = Infinity;

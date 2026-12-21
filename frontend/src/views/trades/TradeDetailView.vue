@@ -414,6 +414,9 @@
                 <div v-if="trade.instrument_type === 'option' && trade.expiration_date">
                   <dt class="text-sm font-medium text-gray-500 dark:text-gray-400">Expiration Date</dt>
                   <dd class="mt-1 text-sm text-gray-900 dark:text-white">{{ formatDate(trade.expiration_date) }}</dd>
+                  <dd v-if="expiredUnsettled" class="mt-1 text-xs text-yellow-700 dark:text-yellow-400">
+                    Expired but still open. It finished in the money, or its closing price could not be checked. Edit the trade and enter the settlement price, or 0 if it expired worthless.
+                  </dd>
                 </div>
                 <div v-if="trade.instrument_type === 'option' && trade.contract_size">
                   <dt class="text-sm font-medium text-gray-500 dark:text-gray-400">Contract Size</dt>
@@ -497,14 +500,14 @@
                     {{ trade.instrument_type === 'option' ? 'Contracts' : (!trade.exit_time ? 'Quantity Held' : 'Total Traded') }}
                   </dt>
                   <dd class="mt-1 text-sm text-gray-900 dark:text-white">
-                    <!-- For open positions: show net position (quantity held), for closed: show total traded -->
-                    {{ formatQuantity(!trade.exit_time && executionSummary.finalPosition > 0 ? executionSummary.finalPosition : (executionSummary.totalShareQuantity > 0 ? executionSummary.totalShareQuantity : trade.quantity)) }}
+                    <!-- Open: what is still held. Closed: total traded, except for options, whose label is the contract count -->
+                    {{ formatQuantity(displayedQuantity) }}
                     <span v-if="trade.instrument_type === 'option' && trade.contract_size" class="text-xs text-gray-500 dark:text-gray-400 ml-1">
-                      ({{ formatQuantity((!trade.exit_time && executionSummary.finalPosition > 0 ? executionSummary.finalPosition : trade.quantity) * trade.contract_size) }} shares)
+                      ({{ formatQuantity((heldQuantity || trade.quantity) * trade.contract_size) }} shares)
                     </span>
                     <!-- For open positions with partial sales, show total traded as supplementary info -->
                     <div
-                      v-if="!trade.exit_time && executionSummary.totalShareQuantity > 0 && executionSummary.totalShareQuantity !== executionSummary.finalPosition"
+                      v-if="!trade.exit_time && executionSummary.totalShareQuantity > 0 && executionSummary.totalShareQuantity !== displayedQuantity"
                       class="text-xs text-gray-500 dark:text-gray-400 mt-0.5"
                     >
                       {{ formatQuantity(executionSummary.totalShareQuantity) }} total traded
@@ -1132,7 +1135,7 @@
                     <div>
                       <div class="text-gray-500 dark:text-gray-400 text-xs">Quantity</div>
                       <div class="text-mono-num text-gray-900 dark:text-white">
-                        {{ formatNumber(execution.quantity, 0) }}
+                        {{ formatQuantity(execution.quantity) }}
                       </div>
                     </div>
                     <div v-if="execution.entryPrice !== null && execution.entryPrice !== undefined">
@@ -1231,7 +1234,7 @@
                   <div>
                     <div class="text-gray-500 dark:text-gray-400 text-xs">Shares Held</div>
                     <div class="font-semibold text-mono-num text-gray-900 dark:text-white">
-                      {{ formatNumber(executionSummary.finalPosition, 0) }}
+                      {{ formatQuantity(executionSummary.finalPosition) }}
                     </div>
                   </div>
                 </div>
@@ -1480,7 +1483,7 @@
                     <template v-else>Open</template>
                   </dd>
                 </div>
-                <div v-if="trade.pnl_percent || openUnrealizedPnLPercent !== null">
+                <div v-if="trade.exit_time ? trade.pnl_percent : openUnrealizedPnLPercent !== null">
                   <dt class="text-sm font-medium text-gray-500 dark:text-gray-400">P&L %</dt>
                   <dd class="mt-1 text-lg font-semibold" :class="[
                     pnlClass(trade.exit_time ? trade.pnl_percent : openUnrealizedPnLPercent)
@@ -1749,6 +1752,12 @@ onBeforeUnmount(() => {
   document.removeEventListener('keydown', onMoreActionsKey)
 })
 // Notional at entry: options carry contract_size, futures point_value.
+const expiredUnsettled = computed(() => {
+  const t = trade.value
+  if (t?.instrument_type !== 'option' || !t.expiration_date || t.exit_time) return false
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date())
+  return String(t.expiration_date).slice(0, 10) < today
+})
 const tradeValueMultiplier = computed(() => {
   const t = trade.value
   if (!t) return 1
@@ -2491,6 +2500,14 @@ const openOptionUnrealizedPnLPercent = computed(() => {
 // Unrealized P&L for ANY open position. Stocks/futures use the live quote the
 // backend now attaches (trade.unrealizedPnl / currentPrice); options use the
 // manually-entered premium from the dashboard's Open Positions table.
+// A missing quote arrives as null, and Number(null) is 0: keep it unknown so
+// the page says "Open" instead of a zero gain.
+const quotedNumber = (value) => {
+  if (value === null || value === undefined || value === '') return null
+  const parsed = Number(value)
+  return Number.isFinite(parsed) ? parsed : null
+}
+
 const openCurrentPrice = computed(() => {
   const t = trade.value
   if (!t || t.exit_time) return null
@@ -2503,16 +2520,14 @@ const openUnrealizedPnL = computed(() => {
   const t = trade.value
   if (!t || t.exit_time) return null
   if (t.instrument_type === 'option') return openOptionUnrealizedPnL.value
-  const v = Number(t.unrealizedPnl)
-  return Number.isFinite(v) ? v : null
+  return quotedNumber(t.unrealizedPnl)
 })
 
 const openUnrealizedPnLPercent = computed(() => {
   const t = trade.value
   if (!t || t.exit_time) return null
   if (t.instrument_type === 'option') return openOptionUnrealizedPnLPercent.value
-  const v = Number(t.unrealizedPnlPercent)
-  return Number.isFinite(v) ? v : null
+  return quotedNumber(t.unrealizedPnlPercent)
 })
 
 const executionSummary = computed(() => {
@@ -2524,9 +2539,10 @@ const executionSummary = computed(() => {
     finalPosition: 0
   }
 
-  // Check if this is an options trade and get contract multiplier
-  const isOption = trade.value.instrument_type === 'option'
-  const contractSize = isOption ? (trade.value.contract_size || 100) : 1
+  // Options trade in contract_size units, futures in point_value units.
+  const valueMultiplier = trade.value.instrument_type === 'option'
+    ? (Number(trade.value.contract_size) || 100)
+    : tradeValueMultiplier.value
 
   let totalVolume = 0
   let totalShareQuantity = 0
@@ -2543,8 +2559,7 @@ const executionSummary = computed(() => {
     const fees = parseFloat(execution.fees) || 0
     const action = execution.action || execution.side || 'unknown'  // Use action from execution, fallback to side from trade record
 
-    // For options, include contract multiplier in volume calculation
-    totalVolume += isOption ? (quantity * price * contractSize) : (quantity * price)
+    totalVolume += quantity * price * valueMultiplier
     totalShareQuantity += Math.abs(quantity)  // Sum of all absolute quantities
     totalCommission += commission
     totalFees += fees
@@ -2570,6 +2585,19 @@ const executionSummary = computed(() => {
     totalFees,
     finalPosition
   }
+})
+
+// Units still held in an open trade. A short runs negative, so compare sizes.
+const heldQuantity = computed(() => (
+  trade.value && !trade.value.exit_time
+    ? Math.round(Math.abs(executionSummary.value.finalPosition) * 1e8) / 1e8
+    : 0
+))
+
+const displayedQuantity = computed(() => {
+  if (heldQuantity.value > 0) return heldQuantity.value
+  if (trade.value?.exit_time && trade.value.instrument_type === 'option') return trade.value.quantity
+  return executionSummary.value.totalShareQuantity > 0 ? executionSummary.value.totalShareQuantity : trade.value?.quantity
 })
 
 const detailCommission = computed(() => {

@@ -129,6 +129,9 @@ const brokerParsers = {
         tradeDate = tradeDate || resolvedTradeDate;
         entryTime = `${resolvedTradeDate}T${timeOnlyEntry}`;
       }
+    } else if (/^\s*[\x27\x22\u2018\u2019\u201C\u201D]?\s*\d{1,2}:\d{2}.*[AP]\.?M\b/i.test(entryTimeField.value)) {
+      // An invalid 12-hour clock must not silently become a date-only fill.
+      entryTime = null;
     }
 
     const exitTime = parseGenericDateTime(findGenericColumn(row, [
@@ -698,23 +701,16 @@ const brokerParsers = {
       return parseDateTime(value);
     };
 
-    let entryTime = null;
-    let exitTime = null;
+    const boughtTime = parseTradingViewPerformanceTimestamp(row.boughtTimestamp);
+    const soldTime = parseTradingViewPerformanceTimestamp(row.soldTimestamp);
 
-    if (row.boughtTimestamp) {
-      entryTime = parseTradingViewPerformanceTimestamp(row.boughtTimestamp);
-    }
-    if (row.soldTimestamp) {
-      exitTime = parseTradingViewPerformanceTimestamp(row.soldTimestamp);
-    }
-    const tradeDate = parseDate(row.boughtTimestamp) || (entryTime ? entryTime.split('T')[0] : null);
-
-    // Determine side based on P&L and prices
-    // If sellPrice > buyPrice and PnL > 0, it was a long trade
-    // If sellPrice < buyPrice and PnL > 0, it was a short trade
-    const side = pnl >= 0
-      ? (sellPrice >= buyPrice ? 'long' : 'short')
-      : (sellPrice >= buyPrice ? 'short' : 'long');
+    // P&L is (sell - buy) for both sides, so only the order of the two fills
+    // says which one opened the position.
+    const side = boughtTime && soldTime && new Date(soldTime) < new Date(boughtTime) ? 'short' : 'long';
+    const entryTime = side === 'long' ? boughtTime : soldTime;
+    const exitTime = side === 'long' ? soldTime : boughtTime;
+    const tradeDate = parseDate(side === 'long' ? row.boughtTimestamp : row.soldTimestamp)
+      || (entryTime ? entryTime.split('T')[0] : null);
 
     // Parse instrument data for futures/options
     const instrumentData = parseInstrumentData(symbol);

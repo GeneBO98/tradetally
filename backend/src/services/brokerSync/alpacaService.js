@@ -12,6 +12,16 @@ function getApiBase(environment) {
     : 'https://api.alpaca.markets';
 }
 
+const ALPACA_ASSET_CLASSES = { us_equity: 'stock', us_option: 'option', crypto: 'crypto' };
+
+// Crypto pairs are "BTC/USD", formerly "BTCUSD"; US tickers have at most five letters.
+const CRYPTO_PAIR = /\/|^[A-Z]{3,}USD[CT]?$/;
+
+function alpacaInstrumentType(assetClass, symbol) {
+  return ALPACA_ASSET_CLASSES[String(assetClass || '').toLowerCase()]
+    || (CRYPTO_PAIR.test(String(symbol)) ? 'crypto' : OAuthBrokerBase.instrumentTypeFromSymbol(symbol));
+}
+
 class AlpacaService extends OAuthBrokerBase {
   constructor() {
     super({
@@ -130,6 +140,10 @@ class AlpacaService extends OAuthBrokerBase {
     return { executions, warnings };
   }
 
+  storedInstrumentType(row) {
+    return row.instrument_type === 'stock' ? alpacaInstrumentType(null, row.symbol) : row.instrument_type;
+  }
+
   mapExecutionToFill(execution) {
     // Two shapes: an order (own filled_qty / filled_avg_price / filled_at)
     // or a fill record nested under one (_order). An order's figures are its
@@ -154,7 +168,7 @@ class AlpacaService extends OAuthBrokerBase {
       time,
       commission: 0,
       fees: 0,
-      instrumentType: 'stock',
+      instrumentType: alpacaInstrumentType(execution.asset_class || order.asset_class, symbol),
       accountIdentifier: order.account_id ? `****${String(order.account_id).slice(-4)}` : null,
       orderId: orderId ? String(orderId) : null,
       // A nested fill record's own id identifies the fill.

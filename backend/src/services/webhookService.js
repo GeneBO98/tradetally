@@ -3,6 +3,8 @@ const fetch = require('node-fetch');
 const WebhookSubscription = require('../models/WebhookSubscription');
 const logger = require('../utils/logger');
 const TierService = require('./tierService');
+const { currencySymbolFor } = require('../utils/displayCurrency');
+const { tradeBaseCurrency } = require('../utils/tradeFx');
 const { fetchWithValidatedRedirects, ensureValidatedOutboundUrl, OutboundUrlValidationError } = require('../utils/urlSecurity');
 
 const ALLOWED_EVENT_TYPES = Object.freeze([
@@ -19,11 +21,11 @@ const DEFAULT_EVENT_TYPES = Object.freeze(['trade.created', 'trade.updated', 'tr
 const ALLOWED_PROVIDER_TYPES = Object.freeze(['custom', 'slack', 'discord']);
 const DEFAULT_PROVIDER_TYPE = 'custom';
 
-function formatCurrency(value) {
+function formatCurrency(value, currency = 'USD') {
   if (value === null || value === undefined || value === '') return 'N/A';
   const parsed = Number.parseFloat(value);
   if (!Number.isFinite(parsed)) return `${value}`;
-  return `$${parsed.toFixed(2)}`;
+  return `${parsed < 0 ? '-' : ''}${currencySymbolFor(currency)}${Math.abs(parsed).toFixed(2)}`;
 }
 
 function formatPercent(value) {
@@ -225,6 +227,7 @@ function describeTradeEvent(event) {
   const side = pick(trade, 'side');
   const subject = [symbol, side].filter(Boolean).join(' ');
   const pnl = pick(trade, 'pnl');
+  const currency = tradeBaseCurrency(trade);
 
   return {
     title: `Trade ${action.charAt(0).toUpperCase()}${action.slice(1)}${symbol ? `: ${symbol}` : ''}`,
@@ -233,9 +236,9 @@ function describeTradeEvent(event) {
       { label: 'Symbol', value: symbol },
       { label: 'Side', value: side },
       { label: 'Quantity', value: pick(trade, 'quantity') },
-      { label: 'Entry Price', value: pick(trade, 'entry_price', 'entryPrice') !== null ? formatCurrency(pick(trade, 'entry_price', 'entryPrice')) : null },
-      { label: 'Exit Price', value: pick(trade, 'exit_price', 'exitPrice') !== null ? formatCurrency(pick(trade, 'exit_price', 'exitPrice')) : null },
-      { label: 'P&L', value: pnl !== null ? formatCurrency(pnl) : null },
+      { label: 'Entry Price', value: pick(trade, 'entry_price', 'entryPrice') !== null ? formatCurrency(pick(trade, 'entry_price', 'entryPrice'), currency) : null },
+      { label: 'Exit Price', value: pick(trade, 'exit_price', 'exitPrice') !== null ? formatCurrency(pick(trade, 'exit_price', 'exitPrice'), currency) : null },
+      { label: 'P&L', value: pnl !== null ? formatCurrency(pnl, currency) : null },
       { label: 'Changed Fields', value: data.changedFields },
       { label: 'Bulk Change', value: data.bulk ? 'Yes' : null },
       { label: 'Trade ID', value: data.tradeId }

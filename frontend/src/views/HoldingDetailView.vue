@@ -114,7 +114,7 @@
                         Shares
                     </p>
                     <p class="stat-value text-gray-900 dark:text-white">
-                        {{ formatNumber(holding.shares) }}
+                        {{ formatNumber(holding.totalShares) }}
                     </p>
                 </div>
 
@@ -140,10 +140,10 @@
                         Cost Basis
                     </p>
                     <p class="stat-value text-gray-900 dark:text-white">
-                        {{ formatCurrency(holding.costBasis) }}
+                        {{ formatCurrency(holding.totalCostBasis) }}
                     </p>
                     <p class="text-xs text-gray-400">
-                        @ {{ formatCurrency(holding.averageCost) }}/share
+                        @ {{ formatCurrency(holding.averageCostBasis) }}/share
                     </p>
                 </div>
 
@@ -155,16 +155,16 @@
                     <p
                         :class="[
                             'text-2xl font-bold',
-                            pnlClass(holding.unrealizedPnL),
+                            pnlClass(holding.unrealizedPnl),
                         ]"
                     >
-                        {{ formatCurrency(holding.unrealizedPnL) }}
+                        {{ formatCurrency(holding.unrealizedPnl) }}
                     </p>
                     <p
-                        v-if="holding.unrealizedPnLPercent !== undefined"
-                        :class="[ 'text-xs', holding.unrealizedPnL >= 0 ? 'text-green-700 dark:text-green-400' : 'text-red-600 dark:text-red-400', ]"
+                        v-if="holding.unrealizedPnlPercent != null"
+                        :class="[ 'text-xs', holding.unrealizedPnl >= 0 ? 'text-green-700 dark:text-green-400' : 'text-red-600 dark:text-red-400', ]"
                     >
-                        {{ formatPercent(holding.unrealizedPnLPercent, { digits: 1, showSign: holding.unrealizedPnL >= 0 }) }}
+                        {{ formatPercent(holding.unrealizedPnlPercent, { digits: 1, showSign: holding.unrealizedPnl >= 0 }) }}
                     </p>
                 </div>
             </div>
@@ -296,7 +296,7 @@
                                         "
                                     >
                                         {{ formatCurrency(lot.gainLoss) }}
-                                        <span class="text-xs ml-1"
+                                        <span v-if="lot.gainLossPercent !== null" class="text-xs ml-1"
                                             >({{
                                                 formatPercent(lot.gainLossPercent, { digits: 1 })
                                             }})</span
@@ -372,8 +372,8 @@
                                     >
                                         {{
                                             formatPercent(
-                                                holding.costBasis > 0
-                                                    ? (totalDividends / holding.costBasis) * 100
+                                                holding.totalCostBasis > 0
+                                                    ? (totalDividends / holding.totalCostBasis) * 100
                                                     : 0,
                                                 { digits: 1 }
                                             )
@@ -430,15 +430,15 @@
                                     <td
                                         class="whitespace-nowrap text-sm text-right text-green-700 dark:text-green-400 font-medium px-4 py-3"
                                     >
-                                        {{ formatCurrency(dividend.amount) }}
+                                        {{ formatCurrency(dividend.totalAmount) }}
                                     </td>
                                     <td
                                         class="whitespace-nowrap text-sm text-right text-gray-500 dark:text-gray-400 px-4 py-3"
                                     >
                                         {{
-                                            dividend.perShare
+                                            dividend.dividendPerShare
                                                 ? formatCurrency(
-                                                      dividend.perShare,
+                                                      dividend.dividendPerShare,
                                                   )
                                                 : "-"
                                         }}
@@ -547,7 +547,7 @@
         <RecordDividendModal
             v-if="showRecordDividend"
             :holding-id="holding?.id"
-            :shares="holding?.shares"
+            :shares="holding?.totalShares"
             @close="showRecordDividend = false"
             @created="onDividendRecorded"
         />
@@ -634,7 +634,7 @@ const tabs = computed(() => [
 ]);
 
 const totalDividends = computed(() => {
-    return dividends.value.reduce((sum, d) => sum + (d.amount || 0), 0);
+    return dividends.value.reduce((sum, d) => sum + (d.totalAmount || 0), 0);
 });
 
 onMounted(() => {
@@ -676,13 +676,13 @@ async function loadHolding() {
             investmentsStore.getDividends(id),
         ]);
 
-        // Calculate lot-level P&L
+        // Calculate lot-level P&L. Without a quote the value is unknown, not zero.
+        const currentPrice = holding.value.currentPrice ?? null;
         lots.value = lotsData.map((lot) => {
-            const currentPrice = holding.value.currentPrice || 0;
-            const currentValue = lot.shares * currentPrice;
-            const gainLoss = currentValue - lot.totalCost;
+            const currentValue = currentPrice === null ? null : lot.shares * currentPrice;
+            const gainLoss = currentValue === null ? null : currentValue - lot.totalCost;
             const gainLossPercent =
-                lot.totalCost > 0 ? (gainLoss / lot.totalCost) * 100 : 0;
+                gainLoss !== null && lot.totalCost > 0 ? (gainLoss / lot.totalCost) * 100 : null;
 
             return {
                 ...lot,

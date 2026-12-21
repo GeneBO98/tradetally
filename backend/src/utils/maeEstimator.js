@@ -1,7 +1,9 @@
+const basis = require('./stockPriceBasis');
 const finnhub = require('./finnhub');
 const { resolveFuturesRoot, extractUnderlyingFromFuturesSymbol } = require('./futuresUtils');
 const databento = require('./databento');
 const yahooFinance = require('./yahooFinance');
+const { asNumber, normalizeFills } = require('./tradeFills');
 
 class MAEEstimator {
   /**
@@ -102,12 +104,22 @@ class MAEEstimator {
   }
 
   static calculateExcursionsFromCandles(trade, candles) {
+    if (candles?.splitPosition) return basis.excursions(candles.splitPosition, candles.daily);
     const { entry_price, side } = trade;
     const { quantity, multiplier } = this.resolveQuantity(trade);
     const normalizedCandles = this.normalizeCandles(candles);
 
     let worstPrice = parseFloat(entry_price);
     let bestPrice = parseFloat(entry_price);
+    // The exit is part of the position's range too. Candles can miss it (feed
+    // gaps, extended hours), which made MFE smaller than the profit taken.
+    const exitPrice = asNumber(trade.exit_price);
+    if (exitPrice !== null) {
+      const adverse = side === 'long' ? Math.min : Math.max;
+      const favorable = side === 'long' ? Math.max : Math.min;
+      worstPrice = adverse(worstPrice, exitPrice);
+      bestPrice = favorable(bestPrice, exitPrice);
+    }
 
     for (let i = 0; i < normalizedCandles.c.length; i++) {
       const high = normalizedCandles.h[i];
@@ -215,7 +227,7 @@ class MAEEstimator {
     const relativeDifference = Math.abs(firstPrice - entryPrice) / entryPrice;
     if (relativeDifference > 0.03) {
       throw new Error(
-        `Yahoo continuous contract price differs from ${trade.symbol} entry price by ${(relativeDifference * 100).toFixed(1)}%`
+        `Continuous contract price differs from ${trade.symbol} entry price by ${(relativeDifference * 100).toFixed(1)}%`
       );
     }
   }
@@ -230,13 +242,35 @@ class MAEEstimator {
     const candles = await yahooFinance.fetchCandles(yahooSymbol, startTime, endTime, resolution);
     const fromSeconds = Math.floor(new Date(startTime).getTime() / 1000);
     const toSeconds = Math.floor(new Date(endTime).getTime() / 1000);
-    const filteredCandles = candles.filter(candle => candle.time >= fromSeconds && candle.time <= toSeconds);
+    return this.normalizeCandles(this.futuresCandlesInWindow(trade, candles, fromSeconds, toSeconds,
+      resolution === 'D' ? 86400 : Number(resolution) * 60));
+  }
 
-    if (!filteredCandles.length) {
-      throw new Error(`No Yahoo Finance candles within the trade window for ${trade.symbol}`);
+  // Futures history comes from the continuous front month, which can be a
+  // different delivery month than the one traded and then sits a nearly
+  // constant amount above or below it. The fills say which: each must fall
+  // inside its own bar once that amount is added.
+  static futuresCandlesInWindow(trade, candles, fromSeconds, toSeconds, barSeconds) {
+    let held = candles.filter(candle => candle.time >= fromSeconds && candle.time <= toSeconds);
+    // A hold shorter than one bar sits inside the bar that encloses it.
+    if (!held.length) held = candles.filter(candle => candle.time <= toSeconds && candle.time + barSeconds > fromSeconds);
+    if (!held.length) throw new Error(`No futures candles within the trade window for ${trade.symbol}`);
+    this.validateFuturesContinuousContract(trade, held);
+
+    let lowest = -Infinity;
+    let highest = Infinity;
+    for (const { time, price } of normalizeFills({ quantity: 1, ...trade })) {
+      const bar = candles.find(candle => candle.time <= time && time < candle.time + barSeconds);
+      if (!bar) continue;
+      const slack = price * 0.0002;
+      lowest = Math.max(lowest, price - Number(bar.high) - slack);
+      highest = Math.min(highest, price - Number(bar.low) + slack);
     }
-    this.validateFuturesContinuousContract(trade, filteredCandles);
-    return this.normalizeCandles(filteredCandles);
+    if (lowest === -Infinity) throw new Error(`No futures candle covers a fill of ${trade.symbol}`);
+    if (lowest > highest) throw new Error(`Futures candles do not match the fills of ${trade.symbol}`);
+    if (lowest <= 0 && highest >= 0) return held;
+    const offset = (lowest + highest) / 2;
+    return held.map(bar => ({ ...bar, high: Number(bar.high) + offset, low: Number(bar.low) + offset, close: Number(bar.close) + offset }));
   }
 
   static validateStockPriceSanity(trade, candles) {
@@ -249,15 +283,23 @@ class MAEEstimator {
       const difference = Math.abs(reference - price) / price;
       if (difference > 0.5) {
         throw new Error(
-          `Yahoo stock candle price differs from ${trade.symbol} ${endpoint} price by ${(difference * 100).toFixed(1)}% (possible split)`
+          `Stock candle price differs from ${trade.symbol} ${endpoint} price by ${(difference * 100).toFixed(1)}% (possible split)`
         );
       }
     }
 
     const first = candles[0];
     const last = candles.at(-1);
-    checkPrice('entry', trade.entry_price, Number.isFinite(first.open) && first.open > 0 ? first.open : first.close);
-    checkPrice('exit', trade.exit_price, Number.isFinite(last.close) && last.close > 0 ? last.close : last.open);
+    const opening = Number.isFinite(first.open) && first.open > 0 ? first.open : first.close;
+    const closing = Number.isFinite(last.close) && last.close > 0 ? last.close : last.open;
+    checkPrice('entry', trade.entry_price, opening);
+    checkPrice('exit', trade.exit_price, closing);
+    // A 2:1 adjustment is exactly at the threshold. Allow for price movement
+    // between the fills and their bars, requiring evidence at both ends.
+    const nearHalf = ratio => ratio >= 0.5 && ratio <= 0.6;
+    if (nearHalf(opening / trade.entry_price) && nearHalf(closing / trade.exit_price)) {
+      throw new Error(`Stock prices near half both fills for ${trade.symbol} (possible split)`);
+    }
   }
 
   static async getYahooStockCandles(trade, startTime, endTime) {
@@ -289,11 +331,54 @@ class MAEEstimator {
       spanHoldingPeriod: true
     });
 
+    return this.alignedWindow(trade, candles, startMs, endMs, effectiveResolution, 'Yahoo Finance');
+  }
+
+  static async alignedWindow(trade, data, startMs, endMs, resolution, provider) {
+    const bars = Array.isArray(data) ? data : data.c.map((close, i) => ({
+      time: data.t?.[i], open: data.o?.[i], high: data.h[i], low: data.l[i], close
+    }));
+    const position = await basis.align(trade, bars);
+    const result = this.stockCandlesInWindow(position.trade, position.bars, startMs, endMs,
+      resolution, provider, position);
+    return result;
+  }
+
+  // A daily bar covers the whole session, including prices from before the entry
+  // or after the exit. On those two days only the close (entry day) or the open
+  // (exit day) is known to fall inside the holding period.
+  static trimDailyEdges(bars, startMs, endMs) {
+    const day = value => new Date(value).toISOString().slice(0, 10);
+    const sessionTime = new Intl.DateTimeFormat('en-GB', { timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit' });
+    // Midnight UTC is how a date without a time is stored, so the hour is unknown.
+    const timed = value => new Date(value).toISOString().slice(11, 19) !== '00:00:00';
+    const startsLate = timed(startMs) && sessionTime.format(startMs) > '09:30';
+    const endsEarly = timed(endMs) && sessionTime.format(endMs) < '16:00';
+    return bars.flatMap(bar => {
+      const date = day(bar.time * 1000);
+      const first = startsLate && date === day(startMs);
+      const last = endsEarly && date === day(endMs);
+      if (first && last) return [];
+      const price = first ? bar.close : last ? bar.open ?? bar.close : null;
+      return price == null ? [bar] : [{ ...bar, open: price, high: price, low: price, close: price }];
+    });
+  }
+
+  // Providers can return entire sessions and split-adjusted prices. Validate
+  // against the actual fills before multiplying price differences by shares.
+  static stockCandlesInWindow(trade, data, startMs, endMs, effectiveResolution, provider, position = null) {
+    const candles = Array.isArray(data) ? data : data.c.map((close, i) => ({
+      time: data.t?.[i], open: data.o?.[i], high: data.h[i], low: data.l[i], close
+    }));
+    const barMinutes = Number(effectiveResolution);
     const fromSeconds = Math.floor(startMs / 1000);
     const toSeconds = Math.floor(endMs / 1000);
     let filteredCandles;
 
-    if (effectiveResolution === 'D') {
+    if (candles.every(candle => candle.time == null)) {
+      // Legacy column responses have no timestamps. Still check the scale.
+      filteredCandles = candles;
+    } else if (effectiveResolution === 'D') {
       const startDay = new Date(startMs).toISOString().slice(0, 10);
       const endDay = new Date(endMs).toISOString().slice(0, 10);
       filteredCandles = candles.filter((candle) => {
@@ -320,14 +405,29 @@ class MAEEstimator {
         : candle.time <= exitMs / 1000)
       : filteredCandles;
     if (!heldCandles.length) {
-      throw new Error(`No Yahoo Finance candles within the trade window for ${trade.symbol}`);
+      throw new Error(`No ${provider} candles within the trade window for ${trade.symbol}`);
     }
-    this.validateStockPriceSanity(trade, heldCandles);
-    return this.normalizeCandles(filteredCandles);
+    const fills = position?.fills;
+    const anchors = fills?.length ? { ...trade, entry_price: fills[0].price,
+      exit_price: trade.exit_price && fills.at(-1).price } : trade;
+    this.validateStockPriceSanity(anchors, heldCandles);
+    const last = filteredCandles.at(-1);
+    if (effectiveResolution === 'D' && last === candles.at(-1) && last.close > 0 &&
+        (last.open === last.high || last.open === last.low) && Math.abs(last.open / last.close - 1) > 0.5) {
+      throw new Error(`Suspect final daily opening price for ${trade.symbol}`);
+    }
+    const heldBars = effectiveResolution === 'D' ? this.trimDailyEdges(filteredCandles, startMs, endMs) : filteredCandles;
+    const result = this.normalizeCandles(heldBars);
+    if (position?.crossing) {
+      result.splitPosition = { ...position, bars: heldBars };
+      result.daily = effectiveResolution === 'D';
+    }
+    return result;
   }
 
   static async getCandlesForExcursion(trade, startTime, endTime) {
     const instrumentType = trade.instrument_type || trade.instrumentType || 'stock';
+    if (instrumentType === 'option') throw new Error(`No option price history for ${trade.symbol}`);
 
     if (instrumentType === 'future') {
       const underlying = trade.underlying_asset || trade.underlyingAsset || resolveFuturesRoot(trade.symbol) || extractUnderlyingFromFuturesSymbol(trade.symbol);
@@ -342,9 +442,8 @@ class MAEEstimator {
       if (databento.isConfigured()) {
         try {
           const candles = await databento.getFuturesCandles(underlying, fromDate, toDate, this.getDatabentoInterval(startTime, endTime));
-          const filteredCandles = candles.filter(candle => candle.time >= fromSeconds && candle.time <= toSeconds);
-          const finalCandles = filteredCandles.length > 0 ? filteredCandles : candles;
-          return this.normalizeCandles(finalCandles);
+          return this.normalizeCandles(this.futuresCandlesInWindow(trade, candles, fromSeconds, toSeconds,
+            { minute: 60, hour: 3600, day: 86400 }[this.getDatabentoInterval(startTime, endTime)]));
         } catch (error) {
           console.warn(`[MAE/MFE] Databento unavailable for ${trade.symbol}; trying Yahoo Finance: ${error.message}`);
         }
@@ -357,7 +456,28 @@ class MAEEstimator {
     const from = Math.floor(new Date(startTime).getTime() / 1000);
     const to = Math.floor(new Date(endTime).getTime() / 1000);
     try {
-      const candles = await finnhub.getStockCandles(trade.symbol, resolution, from, to);
+      // Finnhub can put today's open into the last historical daily bar,
+      // even when its close is correct. Request a trailing week so that
+      // weekends and holidays don't leave the exit as the final bar.
+      // stockCandlesInWindow still uses the original unpadded end.
+      const dailyStock = instrumentType === 'stock' && resolution === 'D';
+      if (dailyStock) {
+        try {
+          const hourly = await require('./splitHourlyCandles').hourlyWindow(trade, from, to);
+          if (hourly) return await this.alignedWindow(trade, hourly, from * 1000, to * 1000, '60', 'hourly');
+        } catch {
+          // Finer history can be unavailable or have a different share basis.
+          // The daily and independent fallback paths validate separately.
+        }
+      }
+      const requestEnd = dailyStock ? Math.min(to + 7 * 86400, Math.floor(Date.now() / 1000)) : to;
+      // Daily timestamps are midnight UTC. A mid-session start can otherwise
+      // drop the entry date, including the last pre-split session.
+      const requestStart = dailyStock ? Math.floor(from / 86400) * 86400 : from;
+      const candles = await finnhub.getStockCandles(trade.symbol, resolution, requestStart, requestEnd);
+      if (instrumentType === 'stock' && (Array.isArray(candles) || candles?.c?.length)) {
+        return await this.alignedWindow(trade, candles, from * 1000, to * 1000, resolution, finnhub.displayName || 'primary');
+      }
       const normalized = this.normalizeCandles(candles);
       if (normalized && normalized.c && normalized.c.length > 0) {
         return normalized;
@@ -372,11 +492,17 @@ class MAEEstimator {
     }
   }
 
+  static isOption(trade) {
+    return (trade.instrument_type || trade.instrumentType) === 'option';
+  }
+
   /**
    * Check if trade has required data for MAE/MFE estimation
    */
   static isValidTradeForEstimation(trade) {
     return (
+      // Candles are for the underlying, so they say nothing about a premium.
+      !this.isOption(trade) &&
       trade.symbol &&
       trade.entry_time &&
       trade.exit_time &&
@@ -397,6 +523,7 @@ class MAEEstimator {
 
   static getInvalidReason(trade) {
     if (!trade.symbol) return 'Missing symbol';
+    if (this.isOption(trade)) return 'No option price history';
     if (!trade.entry_time) return 'Missing entry_time';
     if (!trade.exit_time) return 'Missing exit_time';
     if (trade.entry_price === null) return 'Missing entry_price';

@@ -4,8 +4,9 @@
  *
  *  - Stocks, options and crypto become Form 8949 lines (one per lot sold),
  *    split short-term / long-term, with wash sales adjusted.
- *  - Futures are summarised for Form 6781 (section 1256, 60% long-term and
- *    40% short-term whatever the holding period).
+ *  - Section 1256 contracts (futures and broad-based index options) are
+ *    summarised for Form 6781, 60% long-term and 40% short-term whatever the
+ *    holding period. Contracts still open are not marked to market at year end.
  *
  * The figures are an estimate built from the journal. The broker's 1099-B is
  * the record the IRS receives; this report exists to preview the year, to
@@ -18,11 +19,12 @@ const { getUserTimezone } = require('../../utils/timezone');
 const { tradeBaseCurrency } = require('../../utils/tradeFx');
 const { buildTradeLots } = require('./taxLots');
 const { applyWashSales } = require('./washSales');
+const { isSection1256 } = require('./section1256');
 
 // Wash-sale rules cover stock and securities. Crypto is reported on Form 8949
-// but is not currently subject to them.
+// but is not currently subject to them, and section 1256 contracts are exempt.
 const WASH_SALE_TYPES = new Set(['stock', 'option']);
-const SECTION_1256_TYPES = new Set(['future']);
+const washSalesApply = (trade) => WASH_SALE_TYPES.has(trade.instrument_type) && !isSection1256(trade);
 
 const TRADE_COLUMNS = `
   id, symbol, side, quantity, entry_price, exit_price, entry_time, exit_time, trade_date,
@@ -111,15 +113,15 @@ function buildTaxReport(trades, { year, timezone = 'UTC', accounts = null } = {}
   }
 
   // Wash sales look across every account and every year, before any filtering.
-  const washLots = lots.filter((lot) => WASH_SALE_TYPES.has(tradeById.get(lot.tradeId).instrument_type));
-  const washDispositions = dispositions.filter((d) => WASH_SALE_TYPES.has(tradeById.get(d.tradeId).instrument_type));
+  const washLots = lots.filter((lot) => washSalesApply(tradeById.get(lot.tradeId)));
+  const washDispositions = dispositions.filter((d) => washSalesApply(tradeById.get(d.tradeId)));
   applyWashSales(washLots, washDispositions);
 
   const accountFilter = Array.isArray(accounts) && accounts.length > 0 ? new Set(accounts) : null;
   const yearPrefix = `${year}-`;
   const years = new Set();
   const rows = [];
-  // Only the net result: a futures contract's "proceeds" would be its full
+  // Only the net result: a contract's "proceeds" would be its full
   // notional value, which Form 6781 does not ask for and which reads as nonsense.
   const section1256 = { count: 0, gainLoss: 0 };
   const shortTerm = emptyBucket();
@@ -134,7 +136,7 @@ function buildTaxReport(trades, { year, timezone = 'UTC', accounts = null } = {}
     years.add(Number(disposition.closedDate.slice(0, 4)));
     if (!disposition.closedDate.startsWith(yearPrefix)) continue;
 
-    if (SECTION_1256_TYPES.has(trade.instrument_type)) {
+    if (isSection1256(trade)) {
       section1256.count += 1;
       section1256.gainLoss += disposition.proceeds - disposition.basis;
       continue;

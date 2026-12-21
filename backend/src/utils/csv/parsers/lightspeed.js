@@ -2,7 +2,8 @@ const cache = require('../../cache');
 const cusipQueue = require('../../cusipQueue');
 const db = require('../../../config/database');
 const { localToUTC } = require('../../timezone');
-const { isExecutionDuplicate } = require('../dedup');
+const { isExecutionDuplicateMultiKey } = require('../dedup');
+const { findExistingPosition, positionLookupKeys } = require('../../positionKeys');
 const { extractAccountFromRecord } = require('../detect');
 const { normalizePositionQuantity, addQuantity, parseQuantity, parseDate, getExecutionTimeBounds, cleanString, parseInstrumentData, parseNumeric } = require('../shared');
 
@@ -306,7 +307,8 @@ async function parseLightspeedTransactions(records, existingPositions = {}, user
 
     // Track position and round-trip trades
     // Start with existing position if we have one for this symbol
-    const existingPosition = existingPositions[symbol];
+    const lookupKeys = positionLookupKeys(symbol, instrumentData);
+    const existingPosition = findExistingPosition(existingPositions, symbol, instrumentData);
     let currentPosition = normalizePositionQuantity(existingPosition ?
       (existingPosition.side === 'long' ? Number(existingPosition.quantity) : -existingPosition.quantity) : 0);
     let currentTrade = existingPosition ? {
@@ -382,7 +384,7 @@ async function parseLightspeedTransactions(records, existingPositions = {}, user
         };
 
         // First, check if this execution exists in ANY existing trade (complete or open)
-        const existsGlobally = isExecutionDuplicate(newExecution, symbol, context);
+        const existsGlobally = isExecutionDuplicateMultiKey(newExecution, lookupKeys, context);
 
         // Then check if it exists in the current trade being built
         // For fresh imports, we trust each CSV row is a unique execution

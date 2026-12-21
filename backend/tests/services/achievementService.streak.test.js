@@ -40,6 +40,17 @@ describe('AchievementService trading streak', () => {
     expect(AchievementService.longestTradingStreak([])).toBe(0);
   });
 
+  it.each([
+    // Thu, Fri, Mon seen on the Monday, the next day and two days later
+    ['2026-09-21', 3], ['2026-09-22', 3], ['2026-09-23', 0]
+  ])('the current streak on %s is %i', (today, streak) => {
+    expect(AchievementService.currentTradingStreak(['2026-09-17', '2026-09-18', '2026-09-21'], today)).toBe(streak);
+  });
+
+  it('keeps a Friday streak alive on the Sunday after it', () => {
+    expect(AchievementService.currentTradingStreak(['2026-09-17', '2026-09-18'], '2026-09-20')).toBe(2);
+  });
+
   it('awards the achievement once the required days are met', () => {
     expect(AchievementService.evaluateTradingStreak(
       snapshot(['2026-09-17', '2026-09-18', '2026-09-21']), 3

@@ -1,3 +1,4 @@
+const { parseInstrumentData } = require('../../utils/csv/shared');
 const { normalizePositionQuantity, addQuantity, quantitiesMatch } = require('../../utils/tradeQuantity');
 const { realTradeSql } = require('../../utils/sampleDataSql');
 const axios = require('axios');
@@ -44,7 +45,19 @@ function toDateOnly(value) {
   return date.toISOString().split('T')[0];
 }
 
+/** Option and futures columns a contract symbol spells out. */
+function contractFields(instrumentType, symbol) {
+  if (instrumentType !== 'option' && instrumentType !== 'future') return {};
+  const parsed = parseInstrumentData(symbol, { is_future: instrumentType === 'future' });
+  return parsed.instrumentType === instrumentType ? parsed : {};
+}
+
 class OAuthBrokerBase {
+  /** Instrument type for an order whose asset class is missing. */
+  static instrumentTypeFromSymbol(symbol) {
+    return parseInstrumentData(symbol).instrumentType;
+  }
+
   constructor(config) {
     this.config = config;
   }
@@ -376,6 +389,7 @@ class OAuthBrokerBase {
       commission: cycle.fills.reduce((sum, fill) => sum + (fill.commission || 0), 0),
       fees: cycle.fills.reduce((sum, fill) => sum + (fill.fees || 0), 0),
       broker: this.config.brokerType,
+      ...contractFields(first.instrumentType, cycle.symbol),
       instrumentType: first.instrumentType || 'stock',
       accountIdentifier: first.accountIdentifier || null,
       // As the per-lot pairing did: the opening fill's currency and rate
@@ -488,6 +502,14 @@ class OAuthBrokerBase {
     return { fills: merged, legacy };
   }
 
+  /**
+   * Instrument type of a stored row. Services that once saved every fill as a
+   * stock override this, so an old open option still meets its closing fill.
+   */
+  storedInstrumentType(row) {
+    return row.instrument_type;
+  }
+
   storedExecutionToFill(execution, row, isLegacy) {
     if (!execution || typeof execution !== 'object') return null;
     const action = String(execution.action || '').toLowerCase();
@@ -507,7 +529,7 @@ class OAuthBrokerBase {
       time,
       commission: execution.commission,
       fees: execution.fees,
-      instrumentType: row.instrument_type,
+      instrumentType: this.storedInstrumentType(row),
       accountIdentifier: row.account_identifier,
       orderId: orderId != null ? String(orderId) : null,
       currency: execution.currency ?? null,

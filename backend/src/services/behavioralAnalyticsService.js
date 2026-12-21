@@ -2,9 +2,8 @@ const tradeMultiplierSql = require('../utils/tradeMultiplierSql');
 const db = require('../config/database');
 const TierService = require('./tierService');
 
-const { canonicalEventSql } = require('./revengeRule');
+const { REVENGE_CALCULATION_VERSION, canonicalEventSql, distinctRevengePnlSql } = require('./revengeRule');
 
-const REVENGE_CALCULATION_VERSION = '2026-07-risk-v4';
 
 class BehavioralAnalyticsService {
   static addDateRange(column, params, filter = {}) {
@@ -361,7 +360,7 @@ class BehavioralAnalyticsService {
         AVG(total_revenge_trades) as avg_trades_per_event,
         AVG(time_window_minutes) as avg_duration_minutes,
         AVG(position_size_increase_percent) as avg_size_increase,
-        SUM(total_additional_loss) as total_additional_loss,
+        -${distinctRevengePnlSql(`rte.user_id = $1 AND ${canonicalEventSql('rte')} ${dateCondition} ${accountCondition}`)} as total_additional_loss,
         COUNT(CASE WHEN total_additional_loss > 0 THEN 1 END) as loss_events,
         COUNT(CASE WHEN total_additional_loss <= 0 THEN 1 END) as profit_or_neutral_events,
         COUNT(CASE WHEN pattern_broken = true THEN 1 END) as pattern_broken_count,

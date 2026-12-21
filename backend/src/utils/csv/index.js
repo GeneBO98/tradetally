@@ -1,5 +1,6 @@
 const { parse } = require('csv-parse/sync');
 const currencyConverter = require('../currencyConverter');
+const { readRecordCurrency } = require('./tradeCurrency');
 const { brokerParsers } = require('./brokerParsers');
 const { localizeRecords, normalizeWholeLineQuotedCsvRows, detectCurrencyColumn, redactAccountId, detectAccountColumn, extractAccountFromRecord, extractIBKRActivityStatementSection, detectBrokerFormat, findLikelyDelimitedHeaderLine, getCsvHeaderLine, getCsvSampleRows, hasProjectXOrderHistoryHeaders } = require('./detect');
 const { buildGenericValidationReason, wrapResultWithDiagnostics, attachManualReviewDiagnostics, classifyNonTradeFile } = require('./diagnostics');
@@ -24,7 +25,7 @@ const { hasTradingViewHistoryHeaders, parseTradingViewHistory } = require('./par
 const { parseTradovatePerformanceReport, parseTradovateTransactions } = require('./parsers/tradovate');
 const { parseWebullTransactions } = require('./parsers/webull');
 const { normalizeSupportedBrokerRows, hasEditedOptionTransactionHeaders, normalizeEditedOptionTransactionRecord } = require('./parsers/normalizedBrokerRows');
-const { parseQuantity, parseDate, extractDateFromFilename, parseDateTime, parseSide, normalizeRecord, parseInstrumentData, parseNumeric, isValidTrade, cleanString, parseInteger } = require('./shared');
+const { createCostReader, parseQuantity, parseDate, extractDateFromFilename, parseDateTime, parseSide, normalizeRecord, parseInstrumentData, parseNumeric, isValidTrade, cleanString, parseInteger } = require('./shared');
 const { decodeIBKRFlexReport } = require('../ibkrFlexReport');
 const { normalizeCsvBuffer, stripNullCharacters } = require('./encoding');
 
@@ -55,7 +56,7 @@ async function parseIBKRRecords(inputRecords, context = {}, broker = 'ibkr', pro
   diagnostics.headerAnalysis.foundHeaders = records[0] ? Object.keys(records[0]) : [];
 
   const accountColumnName = detectAccountColumn(records);
-  const parserContext = { ...context };
+  const parserContext = { ...context, file_timezone: context.sourceTimezone || context.userTimezone || null };
   if (accountColumnName) {
     parserContext.accountColumnName = accountColumnName;
     parserContext.hasAccountColumn = true;
@@ -214,6 +215,11 @@ async function parseCSVForBroker(fileBuffer, broker = 'generic', context = {}) {
 
     const existingPositions = context.existingPositions || {};
     const userTimezone = context.userTimezone || null;
+    // Timezone the file's clock times are in; duplicate checks compare them with
+    // stored UTC times. Only these reports can name one of their own.
+    context.file_timezone = ['thinkorswim', 'papermoney', 'ibkr', 'ibkr_trade_confirmation', 'captrader'].includes(broker)
+      ? context.sourceTimezone || userTimezone
+      : userTimezone;
     const importDateFromFileName = extractDateFromFilename(context.fileName);
     diagnostics.importDate = context.importDate || importDateFromFileName || null;
     console.log(`\n=== IMPORT CONTEXT ===`);
@@ -767,6 +773,24 @@ async function parseCSVForBroker(fileBuffer, broker = 'generic', context = {}) {
       if (headerInfo?.delimiter) {
         parseOptions.delimiter = headerInfo.delimiter;
         console.log(`[CSV] Auto-detected delimiter: ${JSON.stringify(headerInfo.delimiter)}`);
+      }
+    }
+
+    // Match the preview's header search without saving a file-specific offset.
+    // Only skip metadata when all three required mapped labels occur together.
+    if (context.customMapping && context.customMapping.has_header_row !== false) {
+      const { symbol_column, quantity_column, entry_price_column } = context.customMapping;
+      const required = [symbol_column, quantity_column, entry_price_column];
+      if (required.every(Boolean)) {
+        const preview = csvString.split(/\r\n|\n|\r/, 15);
+        const header = preview.findIndex(line => {
+          if (!required.every(label => line.includes(label))) return false;
+          const [fields] = parse(line, {
+            delimiter: parseOptions.delimiter, trim: true, skip_records_with_error: true
+          });
+          return fields && required.every(label => fields.includes(label));
+        });
+        if (header > 0) parseOptions.from_line = header + 1;
       }
     }
 
@@ -1377,16 +1401,8 @@ async function parseCSVForBroker(fileBuffer, broker = 'generic', context = {}) {
     let parser;
     if (context.customMapping) {
       const mapping = context.customMapping;
-      console.log(`[CUSTOM MAPPING] Using custom mapping: ${mapping.mapping_name}`);
-      console.log(`[CUSTOM MAPPING] Column mappings:`, {
-        symbol: mapping.symbol_column,
-        side: mapping.side_column,
-        quantity: mapping.quantity_column,
-        entryPrice: mapping.entry_price_column,
-        exitPrice: mapping.exit_price_column,
-        date: mapping.entry_date_column
-      });
-
+      const readCommission = createCostReader(records, mapping.commission_column);
+      const readFees = createCostReader(records, mapping.fees_column);
       parser = (row) => {
         const quantity = parseQuantity(row[mapping.quantity_column]);
 
@@ -1408,10 +1424,8 @@ async function parseCSVForBroker(fileBuffer, broker = 'generic', context = {}) {
           exitPrice: mapping.exit_price_column ? parseNumeric(row[mapping.exit_price_column]) : null,
           quantity: Math.abs(quantity), // Use absolute value
           side: side,
-          commission: mapping.commission_column
-            ? parseNumeric(row[mapping.commission_column])
-            : (mapping.fees_column ? parseNumeric(row[mapping.fees_column]) : 0),
-          fees: mapping.fees_column ? parseNumeric(row[mapping.fees_column]) : 0,
+          commission: readCommission(row),
+          fees: readFees(row),
           pnl: mapping.pnl_column ? parseNumeric(row[mapping.pnl_column]) : null,
           notes: mapping.notes_column ? row[mapping.notes_column] : '',
           stopLoss: mapping.stop_loss_column ? parseNumeric(row[mapping.stop_loss_column]) : null,
@@ -1445,20 +1459,10 @@ async function parseCSVForBroker(fileBuffer, broker = 'generic', context = {}) {
           // Pro access) so free-tier users keep their source-currency values
           // instead of getting USD conversion for free.
           if (context.hasCurrencyColumn) {
-            const currencyFieldPatterns = ['currency', 'curr', 'ccy', 'currency_code', 'currencycode'];
-            let currency = null;
+            const currency = readRecordCurrency(record);
 
-            // Find the currency field in the record
-            for (const fieldName of Object.keys(record)) {
-              const lowerFieldName = fieldName.toLowerCase().trim();
-              if (currencyFieldPatterns.some(pattern => lowerFieldName.includes(pattern))) {
-                currency = record[fieldName];
-                break;
-              }
-            }
-
-            // Convert trade if currency is not USD
-            if (currency && currency.toString().toUpperCase().trim() !== 'USD') {
+            // Also stamps USD rows, so the import step knows they are done.
+            if (currency) {
               const tradeDate = trade.tradeDate || trade.date;
               if (!tradeDate) {
                 console.warn(`[CURRENCY] Cannot convert trade without date: ${JSON.stringify(trade)}`);

@@ -245,6 +245,9 @@ function resolvePerExecCosts(executions, fallbackCommission, fallbackFees) {
   });
 }
 
+// Brokers whose reported P&L cannot be rebuilt from price and quantity.
+const BROKER_PNL_SOURCES = new Set(['oanda', 'metatrader5']);
+
 function processGrouped(input, executions, timezone) {
   const { side, instrumentType, contractSize, pointValue, fallbackCommission, fallbackFees } = input;
   const multiplier = multiplierFor(instrumentType, contractSize, pointValue);
@@ -298,12 +301,13 @@ function processGrouped(input, executions, timezone) {
       const calculated_gross = legSide === 'short'
         ? (entryPrice - exitPrice) * qty * multiplier
         : (exitPrice - entryPrice) * qty * multiplier;
-      // OANDA realizes P&L in the account's home currency, independently of
-      // the instrument quote currency. Retain its converted USD amount only
+      // OANDA and MetaTrader realize P&L in the account's home currency,
+      // independently of the instrument quote currency, and MetaTrader does not
+      // export the contract size. Retain the reported amount only
       // while the leg still has the exact economics it was imported with.
       // Editing a price, side or quantity returns to the normal calculation.
       const reported = execution.broker_pnl;
-      const matches_report = reported?.source === 'oanda'
+      const matches_report = BROKER_PNL_SOURCES.has(reported?.source)
         && reported.side === legSide
         && ['entry_price', 'exit_price', 'quantity'].every(field => {
           const value = { entry_price: entryPrice, exit_price: exitPrice, quantity: qty }[field];
@@ -362,6 +366,51 @@ function processGrouped(input, executions, timezone) {
       is_fully_closed: isFullyClosed
     }
   };
+}
+
+/**
+ * Add one fill to a trade stored as entry/exit legs. An entry becomes a new open
+ * leg; an exit closes open legs oldest first, splitting the last one it reaches.
+ */
+function addFillToGroupedLegs(legs, fill, side, is_entry) {
+  const snake = legs.some(leg => leg.entry_price !== undefined);
+  const [entry_price, entry_time, exit_price, exit_time] = snake
+    ? ['entry_price', 'entry_time', 'exit_price', 'exit_time']
+    : ['entryPrice', 'entryTime', 'exitPrice', 'exitTime'];
+  const { quantity, price, datetime, commission, fees } = fill;
+  if (is_entry) {
+    return [...legs, { side, quantity, [entry_price]: price, [entry_time]: datetime, commission, fees }];
+  }
+
+  const is_open = leg => (leg.exitPrice ?? leg.exit_price) == null;
+  const opened_at = leg => parseTimestampMs(leg.entryTime ?? leg.entry_time);
+  const queue = legs.filter(is_open).sort((a, b) => opened_at(a) - opened_at(b));
+  const closed = new Map();
+  let remaining = normalizePositionQuantity(quantity);
+  for (const leg of queue) {
+    if (remaining <= 0) break;
+    const leg_quantity = Math.abs(normalizePositionQuantity(leg.quantity));
+    const take = Math.min(leg_quantity, remaining);
+    remaining = addQuantity(remaining, -take);
+    const part = share => ({
+      commission: (parseNumeric(leg.commission) ?? 0) * share,
+      fees: (parseNumeric(leg.fees) ?? 0) * share
+    });
+    const own = part(take / leg_quantity);
+    const parts = [{
+      ...leg,
+      quantity: take,
+      [exit_price]: price,
+      [exit_time]: datetime,
+      commission: own.commission + commission * (take / quantity),
+      fees: own.fees + fees * (take / quantity)
+    }];
+    if (take < leg_quantity) {
+      parts.push({ ...leg, quantity: addQuantity(leg_quantity, -take), ...part(1 - take / leg_quantity) });
+    }
+    closed.set(leg, parts);
+  }
+  return legs.flatMap(leg => closed.get(leg) || [leg]);
 }
 
 function processFillBased(input, executions, timezone, tradeId) {
@@ -611,6 +660,7 @@ function partitionClosedFills(trade, executions) {
 }
 
 module.exports = {
+  addFillToGroupedLegs,
   partitionClosedFills,
   closingFills,
   remaining_quantity,

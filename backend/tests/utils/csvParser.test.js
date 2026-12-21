@@ -143,7 +143,7 @@ describe('csvParser timezone handling', () => {
     expect(trade.executions[0].synthetic).toBeUndefined();
   });
 
-  test('keeps legacy custom fees mappings as combined commission and fees', async () => {
+  test('counts a combined cost column mapped only as fees once', async () => {
     const csv = [
       'Symbol,Trade Date,Qty,Entry Price,Exit Price,Fees and Commission',
       'AAPL,04/24/2026,10,100,105,1.67'
@@ -162,7 +162,7 @@ describe('csvParser timezone handling', () => {
     });
 
     expect(result.trades).toHaveLength(1);
-    expect(result.trades[0].commission).toBe(1.67);
+    expect(result.trades[0].commission).toBe(0);
     expect(result.trades[0].fees).toBe(1.67);
   });
 
@@ -407,7 +407,7 @@ describe('csvParser timezone handling', () => {
     // European decimals parsed, broker-provided "Profitto" used directly.
     expect(first.symbol).toBe('XAUUSD'); // broker suffix ".x" stripped
     expect(first.side).toBe('long');
-    expect(first.quantity).toBe(0.33);
+    expect(first.quantity).toBe(33); // 0.33 lots of 100 ounces
     expect(first.entryPrice).toBe(4577.86);
     expect(first.exitPrice).toBe(4595.91);
     expect(first.pnl).toBeCloseTo(595.65, 2);

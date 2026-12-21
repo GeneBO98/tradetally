@@ -6,6 +6,16 @@ const { randomUUID } = require('crypto');
 
 const db = require('../../src/config/database');
 // Observe the controller's context while running the real parser.
+// Expiration prices come from market data; TEST closes at 95 and ITM at 120.
+const mockExpiryCandles = jest.fn(async symbol => {
+  if (symbol === 'NOPRICE') throw new Error('No data');
+  return [{ time: Date.parse('2025-01-17T14:30:00Z') / 1000, open: 95, close: symbol === 'ITM' ? 120 : 95 }];
+});
+jest.mock('../../src/utils/yahooFinance', () => {
+  const actual = jest.requireActual('../../src/utils/yahooFinance');
+  actual.getCandlesInWindow = (...args) => mockExpiryCandles(...args);
+  return actual;
+});
 const parseCSV = jest.spyOn(require('../../src/utils/csvParser'), 'parseCSV');
 const { app } = require('../../src/server');
 const { generateToken } = require('../../src/middleware/auth');
@@ -138,6 +148,34 @@ describe('Sample trades (real database)', () => {
       expect(row.executions.at(-1)).toMatchObject({ quantity: 1, exit_date: '2025-01-17' });
       expect(row.executions.reduce((sum, fill) => sum + fill.realized_pnl, 0)).toBeCloseTo(expected.pnl);
     }
+  });
+
+  test.each(['api', 'scheduler', 'broker'])('%s leaves in-the-money and unpriced options open', async source => {
+    await db.query('UPDATE user_settings SET auto_close_expired_options = true WHERE user_id = $1', [user.id]);
+    for (const symbol of ['TEST', 'ITM', 'NOPRICE']) {
+      await db.query(`INSERT INTO trades (user_id, symbol, instrument_type, trade_date, entry_time,
+        expiration_date, strike_price, option_type, underlying_symbol, side, quantity, entry_price, contract_size)
+        VALUES ($1, $2, 'option', '2025-01-02', '2025-01-02T15:00:00Z', '2025-01-17', 100, 'call', $2, 'long', 1, 2, 100)`,
+      [user.id, symbol]);
+    }
+    if (source === 'scheduler') await require('../../src/services/optionsScheduler').closeExpiredOptions();
+    if (source === 'broker') expect(await require('../../src/services/brokerSync').closeExpiredOptions(user.id)).toBe(1);
+    if (source === 'api') {
+      const { body } = await request(app).post('/api/trades/expired-options/auto-close').set(auth).send({}).expect(200);
+      expect(body.closedCount).toBe(1);
+      expect(body.needs_review.map(t => [t.symbol, t.reason]).sort()).toEqual([['ITM', 'in_the_money'], ['NOPRICE', 'unknown']]);
+    }
+    const { rows } = await db.query('SELECT symbol, pnl, exit_time FROM trades WHERE user_id = $1 ORDER BY symbol', [user.id]);
+    expect(rows.map(r => [r.symbol, r.exit_time !== null])).toEqual([['ITM', false], ['NOPRICE', false], ['TEST', true]]);
+    expect(Number(rows[2].pnl)).toBe(-200);
+  });
+
+  test('broker sync honours a user who turned auto-close off', async () => {
+    await db.query('UPDATE user_settings SET auto_close_expired_options = false WHERE user_id = $1', [user.id]);
+    await db.query(`INSERT INTO trades (user_id, symbol, instrument_type, trade_date, entry_time,
+      expiration_date, strike_price, option_type, underlying_symbol, side, quantity, entry_price, contract_size)
+      VALUES ($1, 'TEST', 'option', '2025-01-02', '2025-01-02T15:00:00Z', '2025-01-17', 100, 'call', 'TEST', 'long', 1, 2, 100)`, [user.id]);
+    expect(await require('../../src/services/brokerSync').closeExpiredOptions(user.id)).toBe(0);
   });
 
   test('option expiry and execution repair leave samples untouched', async () => {

@@ -12,7 +12,7 @@ const FUTURES_CONTRACTS = Object.freeze({
   CL: [1000, 0.01], MCL: [100, 0.01], NG: [10000, 0.001],
   MNG: [1000, 0.001], QG: [2500, 0.005], RB: [42000, 0.0001], HO: [42000, 0.0001],
   GC: [100, 0.1], MGC: [10, 0.1], SI: [5000, 0.005], SIL: [1000, 0.01],
-  HG: [12500, 0.0005], MHG: [2500, 0.0005], PL: [50, 0.1], PA: [100, 0.5], PAM: [10, 0.5],
+  HG: [25000, 0.0005], MHG: [2500, 0.0005], PL: [50, 0.1], PA: [100, 0.5], PAM: [10, 0.5],
   '1OZ': [1, 0.25],
   BTC: [5, 5], MBT: [0.1, 5], ETH: [50, 0.5], MET: [0.1, 0.5],
   VX: [1000, 0.05], VXM: [100, 0.05],
@@ -56,9 +56,70 @@ function resolveFuturesRoot(input) {
   return extracted && isKnownFuturesRoot(extracted) ? normalizeRoot(extracted) : null;
 }
 
+// Listed shares whose ticker also reads as a contract (Porsche, Henkel, Sixt).
+// Trading these shares is far likelier than an expired palladium, hog or silver
+// month, and the contract multiplier would inflate the P&L up to 5,000 times.
+const LISTED_TICKERS = new Set(['PAH3', 'HEN3', 'SIX2', 'SIX3']);
+
+// How far a two-digit year may sit from today before the "contract" is really a
+// ticker: UN01 (Uniper) or KLBN11 (Klabin) would have expired long ago.
+const MAX_YEARS_AHEAD = 12;
+const MAX_YEARS_EXPIRED = 10;
+
+// Roots that are not US stock or ETF tickers (checked against the exchange symbol
+// directories, December 2026). ES, CL, ZM, MET, MCD and others are, so an option on those needs a contract
+// month or the broker's own label before it is read as an option on a future.
+const FUTURES_ONLY_ROOTS = new Set([
+  'MES', 'MNQ', 'MYM', 'M2K', 'RTY', 'NNQ', 'N2K', 'MCL', 'MZC', 'MZW', 'MZS', 'MZM', 'MZL',
+  '6E', '6B', '6A', '6C', '6J', '6S', '6N', '6M', 'M6E', 'M6B', 'M6A', 'MJY'
+]);
+
+/**
+ * Dollars per point of an option on a future, or null when the underlying is
+ * not clearly a futures contract ("MNQ", "ESM6"). Pass is_future when the
+ * broker says it is one.
+ */
+function getFuturesOptionMultiplier(underlying, { is_future = false, expiration_date = null } = {}) {
+  const normalized = String(underlying || '').trim().toUpperCase();
+  const root = resolveFuturesRoot(normalized);
+  if (!root) return null;
+  if (is_future || FUTURES_ONLY_ROOTS.has(root)) return getFuturesPointValue(root);
+
+  // An adjusted stock option also ends in a digit: "CLF1" is Cleveland-Cliffs,
+  // not January 2021 crude. The contract an option settles into expires in the
+  // same year or the next.
+  const contract = normalized.match(/[FGHJKMNQUVXZ](\d{1,2})$/);
+  const expiration_year = Number(String(expiration_date || '').slice(0, 4));
+  if (!contract || !expiration_year) return null;
+  const modulus = 10 ** contract[1].length;
+  const matches_expiration = [expiration_year, expiration_year + 1].some(year => year % modulus === Number(contract[1]));
+  return matches_expiration ? getFuturesPointValue(root) : null;
+}
+
+/**
+ * Whether a bare symbol such as "ESZ5" can be a contract rather than a share.
+ * Prefixed and slash symbols name their exchange, so they are always plausible,
+ * and so is every shape other than root + month code + year.
+ */
+function isPlausibleFuturesSymbol(symbol) {
+  const normalized = String(symbol || '').trim().toUpperCase();
+  const contract = normalized.match(/^([A-Z0-9]{1,4})[FGHJKMNQUVXZ](\d{1,2})$/);
+  if (!contract) return true;
+  if (LISTED_TICKERS.has(normalized)) return false;
+  const [, root, year] = contract;
+  if (!/[A-Z]/.test(root)) return false;
+  if (year.length === 1) return true;
+  const this_year = new Date().getFullYear();
+  if (2000 + Number(year) <= this_year + MAX_YEARS_AHEAD) {
+    return isKnownFuturesRoot(root) || 2000 + Number(year) >= this_year - MAX_YEARS_EXPIRED;
+  }
+  // 80-99 are last-century contracts; anything between cannot be listed yet.
+  return isKnownFuturesRoot(root) && Number(year) >= 80;
+}
+
 /** Accept broker contract, exchange-prefixed, continuous and display symbols. */
 function extractUnderlyingFromFuturesSymbol(symbol) {
-  if (!symbol) return null;
+  if (!symbol || !isPlausibleFuturesSymbol(symbol)) return null;
   const normalized = String(symbol).trim().toUpperCase()
     .replace(/^F\.[A-Z]{2,}\./, '').replace(/^[A-Z_]+:/, '').replace(/^\//, '');
   const contract = normalized.match(/^([A-Z0-9]{1,4})([FGHJKMNQUVXZ])(\d{1,4})$/);
@@ -78,8 +139,10 @@ function futuresPointValues() {
 module.exports = {
   futuresPointValues,
   getFuturesPointValue,
+  getFuturesOptionMultiplier,
   getFuturesTickSize,
   extractUnderlyingFromFuturesSymbol,
   isKnownFuturesRoot,
+  isPlausibleFuturesSymbol,
   resolveFuturesRoot
 };

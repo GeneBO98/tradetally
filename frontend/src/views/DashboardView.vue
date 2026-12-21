@@ -2724,9 +2724,11 @@ const totalCurrentValueAccount = computed(() => sumInAccountCurrency(position =>
   position.requires_manual_price ? getOptionPnL(position).currentValue : position.currentValue
 )))
 
-const totalUnrealizedPnLAccount = computed(() => sumInAccountCurrency(position => (
-  position.requires_manual_price ? getOptionPnL(position).unrealizedPnL : position.unrealizedPnL
-)))
+function positionUnrealizedPnL(position) {
+  return position.requires_manual_price ? getOptionPnL(position).unrealizedPnL : position.unrealizedPnL
+}
+
+const totalUnrealizedPnLAccount = computed(() => sumInAccountCurrency(positionUnrealizedPnL))
 
 const totalOpenCostLabel = computed(() => (
   totalOpenCostAccount.value === null
@@ -2749,8 +2751,11 @@ const totalUnrealizedPnLLabel = computed(() => (
 const totalUnrealizedPnLPercent = computed(() => {
   // Both sides are normalised to the account currency, so this ratio is
   // meaningful even for a book held across several currencies.
+  // Positions without a quote add nothing to the P&L, so their cost stays out too.
   const pnl = totalUnrealizedPnLAccount.value
-  const cost = totalOpenCostAccount.value
+  const cost = sumInAccountCurrency(position => (
+    positionUnrealizedPnL(position) == null ? 0 : position.totalCost || 0
+  ))
   if (pnl === null || !cost) return 0
   return (pnl / cost) * 100
 })
@@ -3627,11 +3632,13 @@ async function fetchExpiredOptionsCount() {
       try {
         const closeResponse = await api.post('/trades/expired-options/auto-close', { dryRun: false })
         console.log('[Dashboard] Auto-close response:', closeResponse.data)
+        // Options that finished in the money stay open for the user to complete.
+        if (!closeResponse.data.closedCount) return
 
         // Show success notification
         showSuccessModal(
           'Expired Options Auto-Closed',
-          `Automatically closed ${closeResponse.data.closedCount} expired option${closeResponse.data.closedCount !== 1 ? 's' : ''}. These have been marked as "auto-closed" with full loss calculated.`
+          `Automatically closed ${closeResponse.data.closedCount} expired option${closeResponse.data.closedCount !== 1 ? 's' : ''}. They finished out of the money and were closed at $0.`
         )
 
         // Refresh dashboard data

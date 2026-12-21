@@ -1,3 +1,4 @@
+const { hasOwnQuote } = require('../utils/ownQuote');
 const db = require('../config/database');
 const cache = require('../utils/cache');
 const AnalyticsCache = require('./analyticsCache');
@@ -146,12 +147,10 @@ async function loadOpenPositionMetrics(userId, now = new Date()) {
     };
   }
 
-  // Options are intentionally excluded: price_monitoring can contain the
-  // underlying equity ticker for an option position, which is not a valid
-  // contract quote. Futures remain eligible, but a missing/unsupported cached
-  // quote is skipped below rather than guessed.
+  // Options and futures roots are excluded: price_monitoring is keyed by
+  // ticker, so a match there is the price of a different instrument.
   const quoteSymbols = [...new Set(positions
-    .filter(position => position.instrumentType !== 'option')
+    .filter(hasOwnQuote)
     .map(position => String(position.symbol || '').trim().toUpperCase())
     .filter(Boolean))];
   // Read all rows once. During the session only two-minute rows are live; after

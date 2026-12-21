@@ -15,8 +15,13 @@
 //   - the largest re-entry is more than 20% bigger than the losing position, or
 //   - two or more re-entries, one of them at least 1.3x the losing position, or
 //   - a same-symbol re-entry after a loss above $200.
+// Sizes are compared like with like: money at risk when both positions have it
+// (a stop, a net debit or a defined maximum loss), else notional for both.
 
 const { resolveMultiplier } = require('../utils/excursionMetrics');
+
+// Stored events carry the version they were calculated with.
+const REVENGE_CALCULATION_VERSION = '2026-12-comparable-size-v5';
 
 const REVENGE_RULES = Object.freeze({
   low: Object.freeze({
@@ -52,6 +57,31 @@ const MIN_POSITIONS_FOR_ACCOUNT_ESTIMATE = 5;
 // live detector, which used a different rule; readers skip them.
 function canonicalEventSql(alias = 'rte') {
   return `COALESCE(cardinality(${alias}.revenge_trades), 0) > 0`;
+}
+
+// Net P&L of the distinct revenge positions in the events matching `where`
+// (alias rte). One position can follow two losses, so adding up the events'
+// own totals would count it twice. Rows from before version 5 do not record
+// the position P&L; those fall back to the P&L of the position's first trade.
+function distinctRevengePnlSql(where) {
+  return `(
+    SELECT SUM(distinct_trades.pnl)
+    FROM (
+      SELECT DISTINCT ON (revenge_trade_id)
+        COALESCE(
+          (SELECT (recorded->>'pnl')::numeric
+             FROM jsonb_array_elements(
+               CASE WHEN jsonb_typeof(rte.risk_basis->'revenge') = 'array' THEN rte.risk_basis->'revenge' ELSE '[]'::jsonb END
+             ) recorded
+            WHERE recorded->>'id' = revenge_trade_id::text LIMIT 1),
+          (SELECT revenge_trade.pnl FROM trades revenge_trade WHERE revenge_trade.id = revenge_trade_id)
+        ) AS pnl
+      FROM revenge_trading_events rte
+      CROSS JOIN LATERAL unnest(rte.revenge_trades) AS revenge_trade_id
+      WHERE ${where}
+      ORDER BY revenge_trade_id, rte.analysis_run_at DESC NULLS LAST
+    ) distinct_trades
+  )`;
 }
 
 function normalizeSensitivity(sensitivity) {
@@ -105,16 +135,28 @@ function symbolOf(position) {
   return String(position?.underlying_symbol || position?.symbol || '').toUpperCase();
 }
 
-// Monetary size of a position: its risk when known, else its notional.
-function positionSize(position) {
-  const riskAmount = parseFloat(position?.position_risk?.amount);
-  if (Number.isFinite(riskAmount) && riskAmount > 0) {
-    return riskAmount;
-  }
+const NOTIONAL_BASES = new Set(['notional', 'undefined_risk_notional', 'position_size']);
 
-  const explicitPositionSize = parseFloat(position?.position_size);
-  if (Number.isFinite(explicitPositionSize) && explicitPositionSize > 0) {
-    return explicitPositionSize;
+function positiveNumber(value) {
+  const number = parseFloat(value);
+  return Number.isFinite(number) && number > 0 ? number : 0;
+}
+
+// Money at risk from a stop, a net debit or a defined maximum loss. 0 when the
+// position has none of them and its "risk" is only its notional.
+function riskSize(position) {
+  const risk = position?.position_risk;
+  return !risk || NOTIONAL_BASES.has(risk.basis) ? 0 : positiveNumber(risk.amount);
+}
+
+function notionalSize(position) {
+  const explicit = positiveNumber(position?.position_size);
+  if (explicit) return explicit;
+
+  const risk = position?.position_risk;
+  if (risk) {
+    const recorded = NOTIONAL_BASES.has(risk.basis) ? risk.amount : risk.details?.notional_amount;
+    if (positiveNumber(recorded)) return positiveNumber(recorded);
   }
 
   // Contract-aware notional: options use contract size, futures their point
@@ -124,6 +166,27 @@ function positionSize(position) {
   if (!Number.isFinite(quantity) || !Number.isFinite(entryPrice)) return 0;
   const multiplier = resolveMultiplier(position || {});
   return multiplier == null ? 0 : Math.abs(quantity * entryPrice) * multiplier;
+}
+
+// Monetary size of one position: its risk when known, else its notional. Never
+// compare two of these directly; use comparableSizes().
+function positionSize(position) {
+  return riskSize(position) || notionalSize(position);
+}
+
+// Sizes of several positions on one shared basis: risk when every position has
+// a risk amount, else notional for all of them.
+function comparableSizes(positions) {
+  const risks = positions.map(riskSize);
+  return risks.every(risk => risk > 0) ? risks : positions.map(notionalSize);
+}
+
+// Percent by which `candidate` is larger (positive) or smaller (negative) than
+// `trigger`. 0 when either size is unknown.
+function sizeChangePercent(trigger, candidate) {
+  const [triggerSize, candidateSize] = comparableSizes([trigger, candidate]);
+  if (!(triggerSize > 0) || !(candidateSize > 0)) return 0;
+  return ((candidateSize - triggerSize) / triggerSize) * 100;
 }
 
 function riskBasisForPosition(position) {
@@ -146,13 +209,13 @@ function canUseRiskForCrossSymbolEscalation(triggerRiskBasis, candidateRiskBasis
 }
 
 // Conservative account estimate: the smaller of max position x 10 and
-// average position x 50. Needs five positions.
+// average position x 50, by notional. Needs five positions.
 function estimateAccountSize(positions) {
   if (!Array.isArray(positions) || positions.length < MIN_POSITIONS_FOR_ACCOUNT_ESTIMATE) {
     return null;
   }
 
-  const sizes = positions.map(positionSize).filter(size => size > 0);
+  const sizes = positions.map(notionalSize).filter(size => size > 0);
   if (sizes.length < MIN_POSITIONS_FOR_ACCOUNT_ESTIMATE) return null;
   const maxSize = Math.max(...sizes);
   const avgSize = sizes.reduce((sum, size) => sum + size, 0) / sizes.length;
@@ -169,15 +232,12 @@ function isSignificantLoss(position, accountSize, rule) {
 
 // Whether the re-entries after one loss look like a reaction to it.
 function followUpLooksReactive(trigger, revengeTrades) {
-  const triggerSize = positionSize(trigger);
-  const sizes = revengeTrades.map(trade => trade.position_size);
-  const maxSize = Math.max(...sizes);
-  const sizeIncrease = triggerSize > 0 ? ((maxSize - triggerSize) / triggerSize) * 100 : 0;
+  const changes = revengeTrades.map(trade => trade.size_change_percent ?? sizeChangePercent(trigger, trade.position || trade));
   const triggerLoss = Math.abs(toNumber(trigger.pnl));
 
-  const sizedUp = sizeIncrease > SIZE_INCREASE_PERCENT;
+  const sizedUp = Math.max(...changes) > SIZE_INCREASE_PERCENT;
   const repeatedWithEscalation = revengeTrades.length >= 2 &&
-    sizes.some(size => size > triggerSize * SIZE_ESCALATION_RATIO);
+    changes.some(change => change > (SIZE_ESCALATION_RATIO - 1) * 100);
   const sameSymbolAfterLargeLoss = triggerLoss > SAME_SYMBOL_LOSS_DOLLARS &&
     revengeTrades.some(trade => trade.is_same_symbol === true);
 
@@ -222,7 +282,6 @@ function detectRevengeEvents(positions, { sensitivity = 'medium', industryMap = 
     const triggerSymbol = symbolOf(trigger);
     const triggerIndustry = industryMap.get(triggerSymbol) || null;
     const triggerRiskBasis = riskBasisForPosition(trigger);
-    const triggerSize = positionSize(trigger);
     const windowEndMs = triggerExitMs + maxWindowMs;
     const revengeTrades = [];
     let totalRevengePnl = 0;
@@ -248,7 +307,7 @@ function detectRevengeEvents(positions, { sensitivity = 'medium', industryMap = 
         : minutesAfter <= rule.sameIndustryMinutes && Boolean(crossSymbolQualifier);
       if (!admitted) continue;
 
-      const candidateSize = positionSize(candidate);
+      const changePercent = sizeChangePercent(trigger, candidate);
       const candidateRiskBasis = riskBasisForPosition(candidate);
       const riskEscalationEligible = canUseRiskForCrossSymbolEscalation(triggerRiskBasis, candidateRiskBasis);
       const pnl = parseFloat(candidate.pnl || 0);
@@ -264,10 +323,11 @@ function detectRevengeEvents(positions, { sensitivity = 'medium', industryMap = 
         revenge_industry: candidateIndustry,
         window_minutes: isSameSymbol ? rule.sameSymbolMinutes : rule.sameIndustryMinutes,
         minutes_after_loss: minutesAfter,
-        position_size: candidateSize,
+        position_size: positionSize(candidate),
+        size_change_percent: changePercent,
         position_risk: candidateRiskBasis,
         risk_escalation_eligible: riskEscalationEligible,
-        risk_escalation_detected: riskEscalationEligible && triggerSize > 0 && candidateSize >= triggerSize * SIZE_ESCALATION_RATIO,
+        risk_escalation_detected: riskEscalationEligible && 1 + changePercent / 100 >= SIZE_ESCALATION_RATIO,
         pnl,
         position_key: candidate.position_key,
         position_group_id: candidate.position_group_id,
@@ -280,8 +340,8 @@ function detectRevengeEvents(positions, { sensitivity = 'medium', industryMap = 
       if (earliestMs === null || entryMs < earliestMs) earliestMs = entryMs;
       if (latestMs === null || entryMs > latestMs) latestMs = entryMs;
 
-      const positionIncrease = triggerSize > 0 ? ((candidateSize - triggerSize) / triggerSize) * 100 : 0;
-      maxPositionIncrease = Math.max(maxPositionIncrease, Math.abs(positionIncrease));
+      // Sizing down is not an increase, so it leaves this at 0.
+      maxPositionIncrease = Math.max(maxPositionIncrease, changePercent);
     }
 
     if (revengeTrades.length === 0 || earliestMs === null) continue;
@@ -358,15 +418,19 @@ function checkDraftEntry(priorPositions, draft, options = {}) {
 }
 
 module.exports = {
+  REVENGE_CALCULATION_VERSION,
   REVENGE_RULES,
   SIZE_INCREASE_PERCENT,
   SIZE_ESCALATION_RATIO,
   SAME_SYMBOL_LOSS_DOLLARS,
   canonicalEventSql,
+  distinctRevengePnlSql,
   normalizeSensitivity,
   getRevengeRule,
   describeRevengeRule,
   positionSize,
+  comparableSizes,
+  sizeChangePercent,
   riskBasisForPosition,
   canUseRiskForCrossSymbolEscalation,
   estimateAccountSize,

@@ -53,14 +53,47 @@ class ChartService {
     const trade_currency = trade?.price_currency || trade?.effective_currency || trade?.currency || converted.display_currency;
     converted.price_scale = 1;
     if (trade && trade_currency === converted.candles_currency) {
-      this.alignCandlesToTradePrices(converted, {
+      const record = {
+        symbol: trade.symbol, quantity: trade.quantity, side: trade.side,
+        executions: trade.executions, split_adjusted: trade.split_adjusted,
         instrument_type: trade.instrument_type ?? trade.instrumentType,
         entry_price: trade.native_prices?.entry_price ?? trade.entry_price ?? trade.entryPrice,
         exit_price: trade.native_prices?.exit_price ?? trade.exit_price ?? trade.exitPrice,
         entry_time: trade.entry_time ?? trade.entryTime ?? trade.entryDate,
         exit_time: trade.exit_time ?? trade.exitTime ?? trade.exitDate,
         trade_date: trade.trade_date ?? trade.tradeDate
-      });
+      };
+      let aligned;
+      try {
+        aligned = await require('../utils/stockPriceBasis').align(record, converted.candles);
+      } catch (error) {
+        // Retry a mismatched daily chart at hourly resolution using the
+        // same provider and user context. Convert the raw replacement once.
+        if (chart_data.interval !== 'daily' || !record.exit_time ||
+            !error.message.includes('Split history does not match')) throw error;
+        const hourly = await require('../utils/splitHourlyCandles').hourlyWindow(record,
+          toEpochSeconds(record.entry_time), toEpochSeconds(record.exit_time), req.user?.id);
+        if (!hourly) throw error;
+        return this.convertTradeChartForDisplay(req, {
+          ...chart_data, candles: hourly, type: 'intraday', interval: '1hour', fallback: true,
+          fallback_reason: 'Daily prices could not be reconciled with the split history.'
+        }, candles_source);
+      }
+      if (aligned.fills) {
+        converted.candles = aligned.bars;
+        converted.price_scale = aligned.scale;
+        if (aligned.crossing) {
+          trade.entryPrice = aligned.trade.entry_price;
+          trade.exitPrice = aligned.trade.exit_price;
+          trade.quantity = aligned.trade.quantity;
+          trade.executions = aligned.fills.map(f => ({ ...f, datetime: new Date(f.time * 1000).toISOString() }));
+          if (trade.native_prices) Object.assign(trade.native_prices, {
+            entry_price: trade.entryPrice, exit_price: trade.exitPrice
+          });
+        }
+      } else {
+        this.alignCandlesToTradePrices(converted, record);
+      }
     }
     return converted;
   }

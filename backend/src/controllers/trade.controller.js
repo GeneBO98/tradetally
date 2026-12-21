@@ -14,6 +14,7 @@ const cache = require('../utils/cache');
 const AnalyticsCache = require('../services/analyticsCache');
 const { close_expired_options } = require('../services/expiredOptionService');
 const { computeUnrealized } = require('../services/openPositionPricing');
+const { hasOwnQuote, quoteSymbol } = require('../utils/ownQuote');
 const { remaining_quantity } = require('../services/pnlEngine');
 const splitTrade = require('../services/tradeSplitService');
 const { convertForDisplay } = require('../utils/displayCurrency');
@@ -66,6 +67,8 @@ function normalizeUploadedImport(req, res) {
     throw error;
   }
 }
+const { buildPositionKey } = require('../utils/positionKeys');
+const { convertImportedTrades, markConvertedExecutions } = require('../utils/csv/tradeCurrency');
 const { buildExistingTradeIndex, classifyImportTrade } = require('../utils/importDuplicateDetection');
 const { publishInBackground } = require('../events/domainEvents');
 const { publishEnrichmentCompleted } = require('../events/enrichmentEvents');
@@ -261,6 +264,8 @@ async function autoCalculatePostExitMAEMFE(userId, trade) {
       point_value: trade.point_value ?? trade.pointValue,
       underlying_asset: trade.underlying_asset || trade.underlyingAsset,
       contract_size: trade.contract_size ?? trade.contractSize,
+      executions: trade.executions,
+      split_adjusted: trade.split_adjusted,
       post_exit_window_override_minutes: trade.post_exit_window_override_minutes || trade.postExitWindowOverrideMinutes
     };
 
@@ -337,8 +342,7 @@ const TRADE_LIST_QUOTE_BUDGET_MS = 500;
 
 function isOpenTradeForQuoteHydration(trade) {
   const isOpen = !trade.exit_price && !trade.exit_time;
-  const instrumentType = trade.instrument_type || trade.instrumentType || 'stock';
-  return isOpen && instrumentType !== 'option';
+  return isOpen && hasOwnQuote(trade);
 }
 
 function isFreshPositivePrice(trade) {
@@ -397,8 +401,8 @@ async function hydrateOpenTradePrices(trades, userId) {
 
     // Do not let stale price_monitoring rows drive current unrealized P&L.
     trade.current_price = null;
-    const symbol = trade.underlying_symbol || trade.symbol;
-    if (symbol) symbolsToFetch.add(String(symbol).toUpperCase());
+    const symbol = quoteSymbol(trade);
+    if (symbol) symbolsToFetch.add(symbol);
   }
 
   if (symbolsToFetch.size === 0 || !finnhub.isConfigured()) return;
@@ -418,7 +422,7 @@ async function hydrateOpenTradePrices(trades, userId) {
 
     const persistJobs = [];
     for (const trade of openTrades) {
-      const symbol = String(trade.underlying_symbol || trade.symbol || '').toUpperCase();
+      const symbol = quoteSymbol(trade);
       const quote = quotes?.[symbol];
       const price = Number(quote?.c);
       if (!Number.isFinite(price) || price <= 0) continue;
@@ -1028,8 +1032,8 @@ const tradeController = {
       // Open Positions table does. Non-options only (open option premiums are entered
       // manually); best-effort, so any quote failure just leaves the trade as "Open".
       const isOpenPosition = !trade.exit_price && !trade.exit_time;
-      if (isOpenPosition && trade.instrument_type !== 'option') {
-        const price = await fetchCurrentPriceForSymbol(trade.underlying_symbol || trade.symbol, req.user?.id);
+      if (isOpenPosition && hasOwnQuote(trade)) {
+        const price = await fetchCurrentPriceForSymbol(quoteSymbol(trade), req.user?.id);
         if (price != null) trade.current_price = price;
       }
       enrichOpenTradePnL(trade);
@@ -1984,7 +1988,8 @@ const tradeController = {
           const openPositionsParams = [fileUserId];
           let openPositionsQuery = `
             SELECT id, symbol, side, quantity, entry_price, entry_time, trade_date, commission, broker, executions,
-                   instrument_type, strike_price, expiration_date, option_type, conid, account_identifier
+                   instrument_type, strike_price, expiration_date, option_type, conid, account_identifier,
+                   original_entry_price_currency
             FROM trades
             WHERE ${realTradeSql()} AND user_id = $1
             AND exit_price IS NULL
@@ -1994,6 +1999,9 @@ const tradeController = {
           openPositionsQuery += openPositionsAccountScope.clause;
           openPositionsParams.push(...openPositionsAccountScope.params);
           openPositionsQuery += ` ORDER BY symbol, entry_time`;
+          // New fills are in current share units, so stored ones must be too.
+          await require('../services/splitPositions').applyToTrades({ user_id: fileUserId, fetch: false }).catch(error =>
+            logger.logWarn(`Could not apply recorded splits before import: ${error.message}`));
           const openPositionsResult = await db.query(openPositionsQuery, openPositionsParams);
           logger.logImport(`Found ${openPositionsResult.rows.length} existing open positions${selectedAccountId ? ` for account ${selectedAccountId}` : ''}`);
 
@@ -2002,7 +2010,8 @@ const tradeController = {
           logger.logImport(`Fetching completed trades for duplicate detection...`);
           const completedTradesParams = [fileUserId];
           let completedTradesQuery = `
-            SELECT id, symbol, executions, instrument_type, strike_price, expiration_date, option_type, conid
+            SELECT id, symbol, executions, instrument_type, strike_price, expiration_date, option_type, conid,
+                   original_entry_price_currency
             FROM trades
             WHERE ${realTradeSql()} AND user_id = $1
             AND exit_price IS NOT NULL
@@ -2014,25 +2023,6 @@ const tradeController = {
           completedTradesQuery += ` ORDER BY symbol, entry_time`;
           const completedTradesResult = await db.query(completedTradesQuery, completedTradesParams);
           logger.logImport(`Found ${completedTradesResult.rows.length} completed trades for duplicate checking${selectedAccountId ? ` for account ${selectedAccountId}` : ''}`);
-
-          // Helper function to build composite key for options
-          // For options: symbol_strike_expiration_type (e.g., "DG_7.5_2024-02-16_put")
-          // For stocks: just symbol
-          const buildPositionKey = (row) => {
-            // CFDs share tickers with stocks; key them apart (see ibkrCfdPositionKey).
-            if (row.instrument_type === 'cfd') return `${row.symbol}__cfd`;
-            if (row.instrument_type === 'option' && row.strike_price && row.expiration_date && row.option_type) {
-              // Format expiration date consistently (YYYY-MM-DD)
-              const expDate = row.expiration_date instanceof Date
-                ? row.expiration_date.toISOString().split('T')[0]
-                : String(row.expiration_date).split('T')[0];
-              // Normalize strike price to remove trailing zeros (66.0000 -> 66)
-              // This ensures consistent key format between database DECIMAL and parser calculations
-              const normalizedStrike = parseFloat(row.strike_price);
-              return `${row.symbol}_${normalizedStrike}_${expDate}_${row.option_type}`;
-            }
-            return row.symbol;
-          };
 
           // Convert to context format
           const existingPositions = {};
@@ -2049,6 +2039,7 @@ const tradeController = {
                 parsedExecutions = [];
               }
             }
+            parsedExecutions = markConvertedExecutions(row, parsedExecutions);
 
             // Build composite key for options to keep different contracts separate
             const positionKey = buildPositionKey(row);
@@ -2108,6 +2099,7 @@ const tradeController = {
                 parsedExecutions = [];
               }
             }
+            parsedExecutions = markConvertedExecutions(row, parsedExecutions);
 
             // Use composite key for options
             const executionKey = buildPositionKey(row);
@@ -2362,64 +2354,10 @@ const tradeController = {
           // execution formats, notably TradingView forex order history, encode
           // the P&L currency in the symbol instead (EURJPY -> JPY). That
           // conversion is required for correct P&L and is not a tier feature.
-          const hasRequiredTradeCurrency = trades.some(trade =>
-            trade.currencyConversionRequired &&
-            (trade.originalCurrency || trade.original_currency)
-          );
-          if ((context.hasCurrencyColumn && context.currencyRecords) || hasRequiredTradeCurrency) {
-            logger.logImport('[CURRENCY] Applying currency conversion to parsed trades');
-
-            // Build a map of currency values from the original CSV records
-            const currencyMap = new Map();
-            const currencyFieldPatterns = ['currency', 'curr', 'ccy', 'currency_code', 'currencycode'];
-
-            (context.currencyRecords || []).forEach((record, index) => {
-              for (const fieldName of Object.keys(record)) {
-                const lowerFieldName = fieldName.toLowerCase().trim();
-
-                if (currencyFieldPatterns.some(pattern => lowerFieldName.includes(pattern))) {
-                  const value = record[fieldName];
-                  if (value && value.toString().trim() !== '') {
-                    const currencyValue = value.toString().toUpperCase().trim();
-                    currencyMap.set(index, currencyValue);
-                    break;
-                  }
-                }
-              }
-            });
-
-            // Convert each trade
-            const convertedTrades = [];
-            for (let i = 0; i < trades.length; i++) {
-              const trade = trades[i];
-              const inferredCurrency = trade.currencyConversionRequired
-                ? (trade.originalCurrency || trade.original_currency)
-                : null;
-              const currency = inferredCurrency || currencyMap.get(i) || 'USD';
-
-              if (currency && currency !== 'USD') {
-                try {
-                  // Forex P&L becomes real on the exit, so cross-currency P&L
-                  // uses that day's rate. Explicit CSV currencies retain the
-                  // established trade-date behavior.
-                  const conversionDate = inferredCurrency
-                    ? (trade.exitTime?.split('T')[0] || trade.tradeDate || trade.entryTime?.split('T')[0])
-                    : (trade.tradeDate || trade.entryTime?.split('T')[0]);
-                  const convertedTrade = await currencyConverter.convertTradeToUSD(trade, currency, conversionDate);
-                  convertedTrades.push(convertedTrade);
-                  logger.logImport(`[CURRENCY] Converted trade ${i + 1}: ${currency} to USD (rate: ${convertedTrade.exchangeRate})`);
-                } catch (error) {
-                  logger.logImport(`[CURRENCY] Failed to convert trade ${i + 1}: ${error.message}`);
-                  // Keep original trade if conversion fails
-                  convertedTrades.push(trade);
-                }
-              } else {
-                convertedTrades.push(trade);
-              }
-            }
-
-            trades = convertedTrades;
-            logger.logImport(`[CURRENCY] Completed currency conversion for ${trades.length} trades`);
+          const currencyWarnings = [];
+          trades = await convertImportedTrades(trades, context, { logger, warnings: currencyWarnings });
+          if (currencyWarnings.length > 0 && parseDiagnostics) {
+            parseDiagnostics.warnings = [...(parseDiagnostics.warnings || []), ...new Set(currencyWarnings)];
           }
 
           // Apply named account fee profiles first, with the legacy broker fee
@@ -2535,7 +2473,8 @@ const tradeController = {
           const existingTradesParams = [req.user.id];
           let existingTradesQuery = `
             SELECT id, symbol, entry_time, entry_price, exit_price, pnl, quantity, side, executions,
-                   instrument_type, conid, account_identifier
+                   instrument_type, strike_price, expiration_date, option_type, underlying_symbol,
+                   conid, account_identifier, broker
             FROM trades
             WHERE ${realTradeSql()} AND user_id = $1
           `;
@@ -2636,7 +2575,7 @@ const tradeController = {
                   existingTradeId, isUpdate, executionData, totalFees, totalFeesForSymbol,
                   totalCommission, realizedPnl,
                   pnl, pnlPercent, profitLoss, newExecutionsAdded,
-                  groupedTrades, originalNotes, existingExecutions,
+                  groupedTrades, originalNotes, existingExecutions, currency,
                   ...cleanTradeData
                 } = tradeData;
 
@@ -3074,7 +3013,7 @@ const tradeController = {
       }
 
       // Get unique stock/futures symbols for Finnhub quotes (options use Alpaca instead)
-      const stockPositions = Object.values(positionMap).filter(p => p.instrumentType !== 'option');
+      const stockPositions = Object.values(positionMap).filter(hasOwnQuote);
       const symbols = [...new Set(stockPositions.map(p => p.symbol))];
       console.log('Symbols to get quotes for:', symbols);
 
@@ -3242,7 +3181,7 @@ const tradeController = {
 
         await Promise.all(
           Object.entries(positionMap).map(async ([posKey, position]) => {
-            if (!unquoted.has(position.symbol)) return;
+            if (!hasOwnQuote(position) || !unquoted.has(position.symbol)) return;
             const quote = rawQuotes.get(position.symbol);
             if (!quote) return;
 
@@ -3301,7 +3240,8 @@ const tradeController = {
           };
         }
 
-        const quote = convertedQuotesByPosition[posKey] || quotes[position.symbol];
+        // A stock and a future can share a ticker; only one of them owns the quote.
+        const quote = hasOwnQuote(position) ? convertedQuotesByPosition[posKey] || quotes[position.symbol] : null;
 
         if (quote) {
           const currentPrice = quote.c; // Current price
@@ -4410,6 +4350,7 @@ const tradeController = {
         entryTime: trade.entry_time,
         exitTime: trade.exit_time,
         tradeDate: trade.trade_date,
+        split_adjusted: trade.split_adjusted,
         entryDateField: trade.entry_date,
         exitDateField: trade.exit_date,
         createdAt: trade.created_at,
@@ -5387,14 +5328,15 @@ const tradeController = {
         });
       }
 
-      const options = await close_expired_options('api', req.user.id, dryRun);
+      const { closed: options, needs_review } = await close_expired_options('api', req.user.id, dryRun);
 
       if (options.length === 0) {
         return res.json({
           success: true,
           message: 'No expired options found to close',
           closedCount: 0,
-          dryRun
+          dryRun,
+          needs_review
         });
       }
 
@@ -5406,6 +5348,7 @@ const tradeController = {
           message: `Would close ${options.length} expired option(s)`,
           closedCount: 0,
           dryRun: true,
+          needs_review,
           options: options.map(opt => ({
             id: opt.id,
             symbol: opt.symbol,
@@ -5421,7 +5364,8 @@ const tradeController = {
         success: true,
         message: `Successfully auto-closed ${options.length} expired option(s)`,
         closedCount: options.length,
-        closedTrades: options
+        closedTrades: options,
+        needs_review
       });
 
     } catch (error) {

@@ -47,19 +47,21 @@ class HoldingsService {
         MAX(entry_time) as last_entry,
         STRING_AGG(DISTINCT broker, ', ') as brokers,
         -- Carry instrument info through for value calculations
+        has_own_quote,
         MAX(instrument_type) as instrument_type,
         MAX(contract_size) as contract_size,
         MAX(cost_multiplier) FILTER (WHERE instrument_type IN ('future', 'futures')
           OR (COALESCE(instrument_type, 'stock') = 'stock' AND cost_multiplier <> 1)) as point_value
       FROM trade_executions
       WHERE net_position > 0
-      GROUP BY symbol
+      GROUP BY symbol, has_own_quote
     `;
     const openTradesResult = await db.query(openTradesQuery, [userId]);
 
     // Convert open trades to holding format
     const openTradeHoldings = openTradesResult.rows.map(row => ({
-      id: `trade-${row.symbol}`, // Synthetic ID for open trades
+      id: row.has_own_quote === false ? `trade-${row.symbol}-contracts` : `trade-${row.symbol}`, // Synthetic ID for open trades
+      hasOwnQuote: row.has_own_quote !== false,
       userId: userId,
       symbol: row.symbol,
       totalShares: parseFloat(row.net_shares_held) || 0,  // Net position (shares actually held)
@@ -92,7 +94,7 @@ class HoldingsService {
       const dividendsBySymbol = await DividendService.getUserDividendsBySymbol(userId);
       for (const holding of openTradeHoldings) {
         const dividendData = dividendsBySymbol[holding.symbol];
-        if (dividendData) {
+        if (dividendData && holding.hasOwnQuote) {
           holding.totalDividendsReceived = dividendData.totalAmount;
           holding.lastDividendDate = dividendData.lastDividendDate;
           // Calculate dividend yield on cost if we have cost basis
@@ -116,8 +118,9 @@ class HoldingsService {
 
     // Add open trade holdings only if not already in investment holdings
     for (const holding of openTradeHoldings) {
-      if (!holdingsMap.has(holding.symbol)) {
-        holdingsMap.set(holding.symbol, holding);
+      const key = holding.hasOwnQuote ? holding.symbol : holding.id;
+      if (!holdingsMap.has(key)) {
+        holdingsMap.set(key, holding);
       }
     }
 
@@ -531,7 +534,8 @@ class HoldingsService {
     if (holdings.length === 0) return holdings;
 
     // Collect unique symbols
-    const uniqueSymbols = [...new Set(holdings.map(h => h.symbol))];
+    const quoted = holdings.filter(h => h.hasOwnQuote !== false);
+    const uniqueSymbols = [...new Set(quoted.map(h => h.symbol))];
 
     // Check price_monitoring cache first (2-minute staleness threshold)
     const cacheResult = await db.query(
@@ -550,7 +554,7 @@ class HoldingsService {
     // Apply cached prices to holdings
     const uncachedHoldings = [];
     const persistenceJobs = [];
-    for (const holding of holdings) {
+    for (const holding of quoted) {
       const cached = cachedPrices[holding.symbol];
       if (cached) {
         this._applyPriceToHolding(holding, cached);
@@ -565,7 +569,7 @@ class HoldingsService {
       }
     }
 
-    console.log(`[HOLDINGS] Price cache: ${holdings.length - uncachedHoldings.length} cached, ${uncachedHoldings.length} uncached`);
+    console.log(`[HOLDINGS] Price cache: ${quoted.length - uncachedHoldings.length} cached, ${uncachedHoldings.length} uncached`);
 
     // Only call Finnhub for uncached holdings
     if (uncachedHoldings.length > 0) {

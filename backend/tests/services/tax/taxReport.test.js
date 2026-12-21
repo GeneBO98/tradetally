@@ -202,6 +202,39 @@ describe('wash sales', () => {
     expect(summary.netGainLoss).toBe(-600);
   });
 
+  it('has no replacement when every recent lot is sold in the same closing fill', () => {
+    const trades = [trade({
+      executions: [
+        fill('buy', 100, 50, '2025-03-03T15:00:00Z'),
+        fill('buy', 100, 48, '2025-03-05T15:00:00Z'),
+        fill('sell', 200, 40, '2025-03-10T15:00:00Z')
+      ]
+    })];
+
+    const { rows, summary } = report(trades, 2025);
+
+    expect(rows.map((row) => [row.adjustmentAmount, row.gainLoss])).toEqual([[0, -1000], [0, -800]]);
+    expect(summary.washSales).toEqual({ count: 0, disallowed: 0 });
+  });
+
+  it('counts only the units of a recent lot still held after a partial closing fill', () => {
+    const trades = [trade({
+      executions: [
+        fill('buy', 100, 50, '2025-03-03T15:00:00Z'),
+        fill('buy', 100, 48, '2025-03-05T15:00:00Z'),
+        fill('sell', 160, 40, '2025-03-10T15:00:00Z'),
+        fill('sell', 40, 45, '2025-06-02T15:00:00Z')
+      ]
+    })];
+
+    const { rows, summary } = report(trades, 2025);
+
+    // 40 units of the second lot are still held, so 40 of the 100 lost are washed.
+    expect(rows[0]).toMatchObject({ adjustmentAmount: 400, gainLoss: -600 });
+    // The rest is deferred, and comes back when those 40 are sold.
+    expect(summary.netGainLoss).toBe(160 * 40 + 40 * 45 - 100 * 50 - 100 * 48);
+  });
+
   it('counts a purchase exactly 30 days later but not 31', () => {
     expect(report(lossThenRebuy('2025-04-09'), 2025).rows[0].adjustmentCode).toBe('W');
     expect(report(lossThenRebuy('2025-04-10'), 2025).rows[0].adjustmentCode).toBe('');
@@ -312,6 +345,43 @@ describe('buildTaxReport', () => {
     expect(result.rows).toEqual([]);
     expect(result.summary.section1256).toEqual({ count: 1, gainLoss: 1000, longTermPortion: 600, shortTermPortion: 400 });
     expect(result.summary.netGainLoss).toBe(1000);
+  });
+
+  describe('broad-based index options (section 1256)', () => {
+    const indexOption = (overrides) => trade({
+      instrument_type: 'option', contract_size: 100, strike_price: 5000, expiration_date: '2025-03-21', option_type: 'call',
+      executions: [fill('buy', 1, 20, '2025-03-03T15:00:00Z'), fill('sell', 1, 30, '2025-03-04T15:00:00Z')],
+      ...overrides
+    });
+
+    it.each([
+      ['SPX', 'SPXW250321C05000000'],
+      ['$SPX', 'SPX'],
+      [null, '.SPXW250321C5000'],
+      [null, 'NDXP  250321C18000000'],
+      ['XSP', 'XSP'], ['RUT', 'RUTW'], ['MRUT', 'MRUT'], ['VIX', 'VIXW'], ['DJX', 'DJX'], ['OEX', 'OEX'], ['XEO', 'XEO']
+    ])('reports underlying %s / symbol %s on Form 6781', (underlying_symbol, symbol) => {
+      const result = report([indexOption({ underlying_symbol, symbol })], 2025);
+
+      expect(result.rows).toEqual([]);
+      expect(result.summary.section1256).toEqual({ count: 1, gainLoss: 1000, longTermPortion: 600, shortTermPortion: 400 });
+    });
+
+    it.each(['SPY', 'QQQ', 'IWM', 'DIA', 'SPXL', 'VXX', 'AAPL'])('keeps %s options on Form 8949', (underlying_symbol) => {
+      const result = report([indexOption({ underlying_symbol, symbol: `${underlying_symbol}250321C00500000` })], 2025);
+
+      expect(result.rows).toHaveLength(1);
+      expect(result.summary.section1256.count).toBe(0);
+    });
+
+    it('does not apply wash sales to them', () => {
+      const losing = { underlying_symbol: 'SPX', symbol: 'SPX', executions: [fill('buy', 1, 30, '2025-03-03T15:00:00Z'), fill('sell', 1, 20, '2025-03-04T15:00:00Z')] };
+      const rebuy = { underlying_symbol: 'SPX', symbol: 'SPX', executions: [fill('buy', 1, 20, '2025-03-05T15:00:00Z'), fill('sell', 1, 21, '2025-03-06T15:00:00Z')] };
+      const result = report([indexOption(losing), indexOption(rebuy)], 2025);
+
+      expect(result.summary.washSales.count).toBe(0);
+      expect(result.summary.section1256.gainLoss).toBe(-900);
+    });
   });
 
   it('describes option contracts and marks short sales as short-term', () => {
