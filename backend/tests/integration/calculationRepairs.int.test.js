@@ -160,6 +160,17 @@ test('955 turns reversed TradingView longs into shorts without changing P&L', as
   expect((await read(wrongTotal)).side).toBe('long');
 });
 
+test('956 records the quote currency of TradingView pairs that were priced as dollars', async () => {
+  const pair = { broker: 'tradingview', quantity: 1000, entry_price: 150, exit_price: 151, pnl: 1000 };
+  const yen = await insert({ ...pair, symbol: 'FX:USDJPY' });
+  const dollar = await insert({ ...pair, symbol: 'FX:EURUSD' });
+  const reported = await insert({ ...pair, symbol: 'FX:USDJPY', pnl: 6.6 });
+  const other = await insert({ ...pair, symbol: 'FX:USDJPY', broker: 'generic' });
+  await twice(956);
+  expect(await read(yen)).toMatchObject({ instrument_type: 'forex', original_currency: 'JPY', pnl: 1000 });
+  for (const id of [dollar, reported, other]) expect((await read(id)).instrument_type).toBe('stock');
+});
+
 test('the queued job recalculates only the trades it names', async () => {
   const named = await insert({ pnl: 10 });
   const other = await insert({ pnl: 10 });
