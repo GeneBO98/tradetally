@@ -90,3 +90,49 @@ test('Sierra Chart profile costs survive the same P&L recalculation used for per
   expect(stored.aggregate.pnl).toBeCloseTo(6.36);
   expect(stored.aggregate.commission).toBeCloseTo(3.64);
 });
+
+describe('costs per filled contract', () => {
+  const { computeTradePnl } = require('../../src/services/pnlEngine');
+  const fill = (action, quantity, price, minute, costs = {}) => ({
+    action, quantity, price, datetime: `2026-09-17T14:0${minute}:00Z`, commission: 0, fees: 0, ...costs
+  });
+  const apply = (trade, instrument = 'MES', settings = { commission_per_contract: 1, exchange_fee_per_contract: 0.25 }) => applyBrokerFeeSettingsToTrades({
+    broker: 'tradovate',
+    trades: [{ side: 'long', commission: 0, fees: 0, ...trade }],
+    feeRows: [{ broker: 'tradovate', instrument, ...settings }]
+  })[0];
+  const costs = trade => {
+    const { aggregate } = computeTradePnl({
+      side: trade.side, instrumentType: 'future', pointValue: 5, executions: trade.executions,
+      fallbackCommission: trade.commission, fallbackFees: trade.fees
+    });
+    return [aggregate.commission, aggregate.fees].map(value => Number(value.toFixed(8)));
+  };
+
+  test('a partly closed position pays for its exits too', () => {
+    const trade = apply({
+      symbol: 'MESU6', quantity: 5, entryPrice: 100,
+      executions: [fill('buy', 5, 100, 0), fill('sell', 2, 101, 1)]
+    });
+    expect([trade.commission, trade.fees]).toEqual([7, 1.75]);
+    expect(costs(trade)).toEqual([7, 1.75]);
+  });
+
+  test('fills added to a stored position are charged once, and only the new ones', () => {
+    const trade = apply({
+      symbol: 'MESU6', quantity: 5, entryPrice: 100, exitPrice: 101, isExistingPosition: true, existingTradeId: 't1',
+      commission: 5, fees: 1.25,
+      executions: [fill('buy', 5, 100, 0, { commission: 5, fees: 1.25 }), fill('sell', 5, 101, 1)]
+    });
+    expect([trade.commission, trade.fees]).toEqual([10, 2.5]);
+    expect(costs(trade)).toEqual([10, 2.5]);
+  });
+
+  test.each([['6EZ6', '6E'], ['MESZ26', 'MES'], ['M2KZ6', 'M2K'], ['ENQZ6', 'NQ']])('%s uses the %s rate', (symbol, instrument) => {
+    expect(apply({ symbol, quantity: 1, entryPrice: 1, exitPrice: 2 }, instrument).commission).toBe(2);
+  });
+
+  test('an exit at zero is still an exit', () => {
+    expect(apply({ symbol: 'SPX', quantity: 1, entryPrice: 1, exitPrice: 0 }, 'SPX').commission).toBe(2);
+  });
+});

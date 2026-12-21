@@ -1,5 +1,5 @@
 const { getFuturesPointValue, extractUnderlyingFromFuturesSymbol } = require('../../futuresUtils');
-const { isExecutionDuplicate } = require('../dedup');
+const { isExecutionDuplicateMultiKey } = require('../dedup');
 const { extractAccountFromRecord } = require('../detect');
 const { normalizePositionQuantity, addQuantity, parseQuantity, parseDate, parseDateTime, getExecutionTimeBounds, cleanString, parseNumeric } = require('../shared');
 
@@ -325,7 +325,9 @@ async function parseTradingViewTransactions(records, existingPositions = {}, con
 
     // Track position and round-trip trades
     // Start with existing position if we have one for this symbol
-    const existingPosition = existingPositions[symbol];
+    // Futures are saved without the exchange prefix, so look up both names.
+    const lookupKeys = [...new Set([symbol, tradeSymbol])];
+    const existingPosition = lookupKeys.map(key => existingPositions[key]).find(Boolean);
     if (!existingPosition && symbolTransactions[0]?.action === 'sell' && diagnostics) {
       diagnostics.warnings.push(
         `TradingView order history for ${symbol} starts with a Sell while no prior open position was found. This may be a true short trade, or the CSV may be missing earlier opening buys.`
@@ -391,7 +393,7 @@ async function parseTradingViewTransactions(records, existingPositions = {}, con
         };
 
         // First, check if this execution exists in ANY existing trade (complete or open)
-        const existsGlobally = isExecutionDuplicate(newExecution, symbol, context);
+        const existsGlobally = isExecutionDuplicateMultiKey(newExecution, lookupKeys, context);
 
         // Then check if it exists in the current trade being built
         // For fresh imports, we trust each CSV row is a unique execution

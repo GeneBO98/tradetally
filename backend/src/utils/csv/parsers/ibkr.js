@@ -1,7 +1,7 @@
 const { getFuturesPointValue, extractUnderlyingFromFuturesSymbol } = require('../../futuresUtils');
 const { isExecutionDuplicateMultiKey, executionIdentityMatches } = require('../dedup');
 const { extractAccountFromRecord } = require('../detect');
-const { normalizePositionQuantity, addQuantity, parseDate, parseDateTime, getExecutionTimeBounds, cleanString, parseInstrumentData, parseNumeric } = require('../shared');
+const { normalizePositionQuantity, addQuantity, parseDate, parseDateTime, getExecutionTimeBounds, cleanString, parseInstrumentData, parseNumeric, markAsListedSecurity } = require('../shared');
 
 function normalizeIBKRFieldName(value) {
   return String(value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -43,6 +43,8 @@ function parseIBKRAction(explicitAction, quantity) {
 
 
 const IBKR_CFD_ASSET_CLASSES = new Set(['CFD', 'CFDS']);
+const IBKR_STOCK_ASSET_CLASSES = new Set(['STK', 'STOCK', 'STOCKS']);
+const IBKR_FUTURES_ASSET_CLASSES = new Set(['FUT', 'FUTURE', 'FUTURES']);
 
 // Must match buildPositionKey in trade.controller.js and ibkrService.js.
 function ibkrCfdPositionKey(symbol) {
@@ -66,7 +68,8 @@ function parseIBKRTradeConfirmationInstrumentData(record, fallbackSymbol = '') {
   const putCall = cleanString(read('Put/Call', 'PutCall'));
   const assetClass = cleanString(read('AssetClass', 'Asset Class', 'AssetCategory', 'Asset Category')).toUpperCase();
   const multiplier = parseNumeric(read('Multiplier'), NaN);
-  const parsedSymbolData = parseInstrumentData(symbol);
+  const isFuture = IBKR_FUTURES_ASSET_CLASSES.has(assetClass);
+  const parsedSymbolData = parseInstrumentData(symbol, { is_future: isFuture });
 
   // IBKR forex (asset class CASH) arrives as "EUR.USD": quantity in the base
   // currency, price and P&L in the quote currency.
@@ -90,6 +93,11 @@ function parseIBKRTradeConfirmationInstrumentData(record, fallbackSymbol = '') {
     return { instrumentType: 'cfd', contractSize: Number.isFinite(multiplier) && multiplier > 0 ? multiplier : 1 };
   }
 
+  // IBKR names the asset class, so a ticker such as PAH3 is never a contract.
+  if (IBKR_STOCK_ASSET_CLASSES.has(assetClass)) {
+    return { instrumentType: 'stock' };
+  }
+
   if (underlyingSymbol && Number.isFinite(strike) && expiry && putCall) {
     const expirationDate = `${expiry.substring(0, 4)}-${expiry.substring(4, 6)}-${expiry.substring(6, 8)}`;
 
@@ -103,7 +111,7 @@ function parseIBKRTradeConfirmationInstrumentData(record, fallbackSymbol = '') {
     };
   }
 
-  if (assetClass === 'FUT' || parsedSymbolData.instrumentType === 'future') {
+  if (isFuture || parsedSymbolData.instrumentType === 'future') {
     const underlyingAsset =
       underlyingSymbol ||
       parsedSymbolData.underlyingAsset ||
@@ -192,6 +200,7 @@ async function parseIBKRTransactions(records, existingPositions = {}, tradeGroup
 
   const transactions = [];
   const completedTrades = [];
+  const stockSymbols = new Set(); // rows IBKR itself labels as shares
   const diagnostics = context.diagnostics;
   const noteSkippedRow = (row, reason, expected = false) => {
     if (!diagnostics) return;
@@ -313,7 +322,8 @@ async function parseIBKRTransactions(records, existingPositions = {}, tradeGroup
 
       // For options, IBKR Activity Statement already reports quantity in contracts
       let processedQuantity = absQuantity;
-      const instrumentData = isOptionAssetClass || IBKR_CFD_ASSET_CLASSES.has(assetClass) || assetClass === 'CASH'
+      const instrumentData = isOptionAssetClass || IBKR_CFD_ASSET_CLASSES.has(assetClass) ||
+        IBKR_STOCK_ASSET_CLASSES.has(assetClass) || assetClass === 'CASH'
         ? parseIBKRTradeConfirmationInstrumentData(record, symbol)
         : parseInstrumentData(symbol);
       if (instrumentData.instrumentType === 'unknown_forex') {
@@ -358,6 +368,8 @@ async function parseIBKRTransactions(records, existingPositions = {}, tradeGroup
       const executionId = cleanString(read('IBExecID', 'IB Exec ID', 'ExecID', 'ExecutionID', 'Execution ID', 'execution_id'));
       const tradeId = cleanString(read('TradeID', 'Trade ID', 'trade_id'));
       const currency = cleanString(read('Currency', 'CurrencyPrimary', 'Currency Primary') || 'USD') || 'USD';
+
+      if (IBKR_STOCK_ASSET_CLASSES.has(assetClass)) stockSymbols.add(symbol);
 
       transactions.push({
         symbol,
@@ -1081,6 +1093,10 @@ async function parseIBKRTransactions(records, existingPositions = {}, tradeGroup
 
       completedTrades.push(currentTrade);
     }
+  }
+
+  for (const trade of completedTrades) {
+    if (trade.instrumentType === 'stock' && stockSymbols.has(trade.symbol)) markAsListedSecurity(trade);
   }
 
   console.log(`Created ${completedTrades.length} IBKR trades (including open positions) from ${transactions.length} transactions`);

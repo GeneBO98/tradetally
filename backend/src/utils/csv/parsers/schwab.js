@@ -1,7 +1,25 @@
-const { isExecutionDuplicate } = require('../dedup');
+const { createDateOnlyFillMatcher } = require('../dedup');
+const { isNewestFirst } = require('../rowOrder');
+const { findExistingPosition, positionLookupKeys } = require('../../positionKeys');
 const { extractAccountFromRecord } = require('../detect');
 const { normalizePositionQuantity, addQuantity, parseQuantity, parseDate, parseDateTime, getExecutionTimeBounds, cleanString, parseInstrumentData } = require('../shared');
 
+
+// Schwab spells the contract out in Symbol. Options are saved under their
+// underlying, the same way Schwab sync saves them.
+function schwabInstrumentFields(symbol, instrumentData) {
+  return instrumentData.instrumentType === 'option'
+    ? { ...instrumentData, symbol: instrumentData.underlyingSymbol }
+    : { symbol };
+}
+
+// Whether an action opened or closed a position, for exports without times.
+function schwabPositionEffect(action, dayActions) {
+  if (/to open|short/.test(action)) return 'open';
+  if (/to close|cover/.test(action)) return 'close';
+  if (action.includes('sell')) return 'close';
+  return dayActions.some(other => other.includes('sell short')) ? 'close' : 'open';
+}
 
 async function parseSchwabTrades(records, existingPositions = {}, context = {}) {
   console.log(`Processing ${records.length} Schwab trade records`);
@@ -69,8 +87,9 @@ async function parseSchwabTrades(records, existingPositions = {}, context = {}) 
           ? extractAccountFromRecord(record, context.accountColumnName)
           : (context.schwabAccountNumber || null);
 
+      const cleanSymbol = cleanString(symbol);
       const trade = {
-        symbol: cleanString(symbol),
+        ...schwabInstrumentFields(cleanSymbol, parseInstrumentData(cleanSymbol)),
         tradeDate: parseDate(openedDate),
         entryTime: parseDateTime(openedDate + ' 09:30'),
         exitTime: parseDateTime(closedDate + ' 16:00'),
@@ -178,6 +197,7 @@ async function parseSchwabTransactions(records, existingPositions = {}, context 
         date: parsedDate,
         datetime: parsedDateTime,
         action: transactionType,
+        source_action: action,
         quantity,
         price,
         amount,
@@ -194,7 +214,21 @@ async function parseSchwabTransactions(records, existingPositions = {}, context 
     }
   }
 
-  // Assign unique times to transactions on the same date+symbol to preserve CSV order
+  // Schwab lists the newest transaction first. Put rows in trading order before
+  // the made-up seconds below freeze it.
+  const actionsByDay = {};
+  for (const txn of transactions) {
+    (actionsByDay[`${txn.symbol}_${txn.date}`] ||= []).push(txn.source_action);
+  }
+  if (isNewestFirst(transactions.map(txn => ({
+    date: txn.date,
+    key: txn.symbol,
+    effect: schwabPositionEffect(txn.source_action, actionsByDay[`${txn.symbol}_${txn.date}`])
+  })))) {
+    transactions.reverse();
+  }
+
+  // Assign unique times to transactions on the same date+symbol to preserve that order
   // This prevents issues with duplicate detection when multiple round trips occur on the same day
   const transactionsByDateSymbol = {};
   for (const txn of transactions) {
@@ -268,11 +302,13 @@ async function parseSchwabTransactions(records, existingPositions = {}, context 
     console.log(`Instrument type: ${instrumentData.instrumentType}, value multiplier: ${valueMultiplier}`);
 
     // Start with existing position if we have one for this symbol
-    const existingPosition = existingPositions[symbol];
+    const instrumentFields = schwabInstrumentFields(symbol, instrumentData);
+    const isStoredFill = createDateOnlyFillMatcher(positionLookupKeys(symbol, instrumentData), context);
+    const existingPosition = findExistingPosition(existingPositions, symbol, instrumentData);
     let currentPosition = normalizePositionQuantity(existingPosition ?
       (existingPosition.side === 'long' ? Number(existingPosition.quantity) : -existingPosition.quantity) : 0);
     let currentTrade = existingPosition ? {
-      symbol: symbol,
+      ...instrumentFields,
       entryTime: existingPosition.entryTime,
       tradeDate: existingPosition.tradeDate,
       side: existingPosition.side,
@@ -304,7 +340,7 @@ async function parseSchwabTransactions(records, existingPositions = {}, context 
       // Start new trade if going from flat to position
       if (currentPosition === 0) {
         currentTrade = {
-          symbol: symbol,
+          ...instrumentFields,
           entryTime: transaction.datetime,
           tradeDate: transaction.date,
           side: transaction.action === 'buy' ? 'long' : 'short',
@@ -332,7 +368,7 @@ async function parseSchwabTransactions(records, existingPositions = {}, context 
         };
 
         // First, check if this execution exists in ANY existing trade (complete or open)
-        const existsGlobally = isExecutionDuplicate(newExecution, symbol, context);
+        const existsGlobally = isStoredFill(newExecution);
 
         // Then check if it exists in the current trade being built
         // For fresh imports, we trust each CSV row is a unique execution

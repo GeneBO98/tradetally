@@ -701,23 +701,16 @@ const brokerParsers = {
       return parseDateTime(value);
     };
 
-    let entryTime = null;
-    let exitTime = null;
+    const boughtTime = parseTradingViewPerformanceTimestamp(row.boughtTimestamp);
+    const soldTime = parseTradingViewPerformanceTimestamp(row.soldTimestamp);
 
-    if (row.boughtTimestamp) {
-      entryTime = parseTradingViewPerformanceTimestamp(row.boughtTimestamp);
-    }
-    if (row.soldTimestamp) {
-      exitTime = parseTradingViewPerformanceTimestamp(row.soldTimestamp);
-    }
-    const tradeDate = parseDate(row.boughtTimestamp) || (entryTime ? entryTime.split('T')[0] : null);
-
-    // Determine side based on P&L and prices
-    // If sellPrice > buyPrice and PnL > 0, it was a long trade
-    // If sellPrice < buyPrice and PnL > 0, it was a short trade
-    const side = pnl >= 0
-      ? (sellPrice >= buyPrice ? 'long' : 'short')
-      : (sellPrice >= buyPrice ? 'short' : 'long');
+    // P&L is (sell - buy) for both sides, so only the order of the two fills
+    // says which one opened the position.
+    const side = boughtTime && soldTime && new Date(soldTime) < new Date(boughtTime) ? 'short' : 'long';
+    const entryTime = side === 'long' ? boughtTime : soldTime;
+    const exitTime = side === 'long' ? soldTime : boughtTime;
+    const tradeDate = parseDate(side === 'long' ? row.boughtTimestamp : row.soldTimestamp)
+      || (entryTime ? entryTime.split('T')[0] : null);
 
     // Parse instrument data for futures/options
     const instrumentData = parseInstrumentData(symbol);

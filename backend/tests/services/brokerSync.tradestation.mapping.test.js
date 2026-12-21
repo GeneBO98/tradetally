@@ -403,10 +403,7 @@ describe('TradeStation mapExecutionsToTrades (fills -> trades)', () => {
     expect(trades.every(t => t.exitPrice === null)).toBe(true);
   });
 
-  test('CURRENT BEHAVIOR: option-style symbols map as stock with no option metadata or 100x multiplier', () => {
-    // TradeStation's mapping layer has no option handling: mapExecutionToFill
-    // hardcodes instrumentType 'stock'. This pins that behavior; if option
-    // support is added, update this test with the new expectations.
+  test('option symbols are typed as options and valued per 100-share contract', () => {
     const trades = tradestationService.mapExecutionsToTrades([
       tsExecution(
         { Symbol: 'SPY 260618C500', BuyOrSell: 'Buy', Quantity: 2, ExecutionPrice: 3.5, ExecutionTime: '2026-06-01T14:35:00Z' },
@@ -421,15 +418,12 @@ describe('TradeStation mapExecutionsToTrades (fills -> trades)', () => {
     expect(trades).toHaveLength(1);
     expect(trades[0]).toMatchObject({
       symbol: 'SPY 260618C500', // full contract symbol passes through untouched
-      instrumentType: 'stock',
+      instrumentType: 'option',
       quantity: 2,
       entryPrice: 3.5,
       exitPrice: 4.25,
-      pnl: 1.5 // share multiplier (1x), NOT the 100x contract multiplier
+      pnl: 150
     });
-    expect(trades[0].optionType).toBeUndefined();
-    expect(trades[0].strikePrice).toBeUndefined();
-    expect(trades[0].expirationDate).toBeUndefined();
   });
 });
 

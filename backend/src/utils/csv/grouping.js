@@ -1,5 +1,5 @@
 const { localToUTC } = require('../timezone');
-const { normalizePositionQuantity, addQuantity, getExecutionTimeBounds, parseInstrumentData } = require('./shared');
+const { normalizePositionQuantity, addQuantity, getExecutionTimeBounds, parseInstrumentData, markAsListedSecurity } = require('./shared');
 const { computeTradePnl } = require('../../services/pnlEngine');
 const { createImportWarning, attachImportWarning, IMPORT_WARNING_VERDICTS } = require('./importWarnings');
 
@@ -17,7 +17,7 @@ function applyTradeGrouping(trades, settings) {
   console.log(`\n=== APPLYING TRADE GROUPING ===`);
   console.log(`Grouping ${trades.length} trades with ${settings.timeGapMinutes} minute time gap`);
 
-  // Group by grouping key - for options, include strike/expiry/type to keep different contracts separate
+  // Group by account, then by instrument - for options, include strike/expiry/type to keep different contracts separate
   const tradesByGroupKey = {};
   trades.forEach(trade => {
     let groupKey;
@@ -29,6 +29,12 @@ function applyTradeGrouping(trades, settings) {
       // For stocks and other instruments: group by symbol only
       groupKey = trade.symbol;
     }
+    // Fills in two accounts or currencies never belong to one trade.
+    groupKey = JSON.stringify([
+      trade.accountIdentifier || trade.account_identifier || null,
+      trade.originalCurrency || trade.currency || null,
+      groupKey
+    ]);
     if (!tradesByGroupKey[groupKey]) {
       tradesByGroupKey[groupKey] = [];
     }
@@ -36,6 +42,10 @@ function applyTradeGrouping(trades, settings) {
   });
 
   const groupedTrades = [];
+  const finishGroup = (group, members) => {
+    if (members[0].securityIdentifiedByBroker) markAsListedSecurity(group);
+    groupedTrades.push(group);
+  };
 
   // Process each group separately
   for (const [groupKey, symbolTrades] of Object.entries(tradesByGroupKey)) {
@@ -205,7 +215,7 @@ function applyTradeGrouping(trades, settings) {
           // Time gap exceeded or different side, save current group and start new one
           const reason = trade.side !== currentGroup.side ? 'different side' : `gap exceeded (${timeSinceLastEntry.toFixed(1)}min)`;
           console.log(`  [GROUPING] ${reason}, starting new group`);
-          groupedTrades.push(currentGroup);
+          finishGroup(currentGroup, symbolTrades);
           // Handle both 'pnl' and 'profitLoss' field names
           const newGroupPnl = trade.pnl !== undefined ? trade.pnl : (trade.profitLoss || 0);
           currentGroup = {
@@ -233,7 +243,7 @@ function applyTradeGrouping(trades, settings) {
 
     // Add final group for this symbol
     if (currentGroup) {
-      groupedTrades.push(currentGroup);
+      finishGroup(currentGroup, symbolTrades);
     }
   }
 
@@ -427,10 +437,10 @@ function normalizeParsedTradeInstrumentData(trade) {
   // Only promote a stock to futures when we have the fields the DB requires
   // (contract_month, contract_year, underlying_asset). Promoting without them
   // would violate the check_futures_fields constraint and fail the import.
-  // Rows the generic parser identified by ISIN are listed securities, even
+  // Rows the broker or an ISIN identified are listed securities, even
   // when the ticker looks like a contract (Trading 212's "HNX3").
   const canPromoteToFuture = parsed.instrumentType === 'future' &&
-    !trade.securityIdentifiedByIsin &&
+    !trade.securityIdentifiedByBroker &&
     parsed.underlyingAsset && parsed.contractMonth != null && parsed.contractYear != null;
   const canPromote = parsed.instrumentType === 'option' || canPromoteToFuture;
 
@@ -512,6 +522,20 @@ function pricePartialExits(trade) {
   }
 }
 
+function executionCost(execution) {
+  return (Number(execution.fees) || 0) + (Number(execution.commission) || 0);
+}
+
+// One side of a fill that closed a position and opened the opposite one. Each
+// side pays for its own contracts only.
+function takeExecutionShare(execution, quantity) {
+  const total = Math.abs(normalizePositionQuantity(execution.quantity));
+  const share = total > 0 ? quantity / total : 0;
+  const part = { ...execution, quantity, fees: (Number(execution.fees) || 0) * share };
+  if (hasValue(execution.commission)) part.commission = (Number(execution.commission) || 0) * share;
+  return part;
+}
+
 function finalizeRepairedTrade(trade, valueMultiplier) {
   if (!trade) return null;
 
@@ -527,9 +551,9 @@ function finalizeRepairedTrade(trade, valueMultiplier) {
   let exitCommission = 0;
   trade.executions.forEach((exec) => {
     if ((trade.side === 'long' && exec.action === 'buy') || (trade.side === 'short' && exec.action === 'sell')) {
-      entryCommission += Number(exec.fees || exec.commission || 0);
+      entryCommission += executionCost(exec);
     } else {
-      exitCommission += Number(exec.fees || exec.commission || 0);
+      exitCommission += executionCost(exec);
     }
   });
   trade.entryCommission = entryCommission;
@@ -596,20 +620,17 @@ function rebuildTradeFromExecutions(trade) {
   let current = null;
   let currentPosition = 0;
 
-  const startTrade = (execution, signedQty, feePortion, explicitQuantity = null) => {
-    const quantity = explicitQuantity ?? Math.abs(signedQty);
+  const startTrade = (execution, signedQty) => {
+    const quantity = Math.abs(signedQty);
+    const opening = takeExecutionShare(execution, quantity);
     current = {
       ...metadata,
       side: signedQty > 0 ? 'long' : 'short',
       tradeDate: trade.tradeDate || trade.trade_date || (execution.datetime || execution.entryTime || '').split('T')[0],
       entryTime: execution.datetime || execution.entryTime || execution.entry_time || null,
-      executions: [{
-        ...execution,
-        quantity,
-        fees: feePortion
-      }],
+      executions: [opening],
       totalQuantity: quantity,
-      totalFees: feePortion,
+      totalFees: executionCost(opening),
       entryValue: quantity * Number(execution.price ?? execution.entryPrice ?? 0) * valueMultiplier,
       exitValue: 0,
       currentPosition: signedQty > 0 ? quantity : -quantity
@@ -622,17 +643,17 @@ function rebuildTradeFromExecutions(trade) {
     if (!signedQty) continue;
 
     const execPrice = Number(execution.price ?? execution.entryPrice ?? execution.exitPrice ?? 0);
-    const execFees = Number(execution.fees ?? execution.commission ?? 0);
 
     if (!current || currentPosition === 0) {
-      startTrade(execution, signedQty, execFees);
+      startTrade(execution, signedQty);
       continue;
     }
 
     const sameDirection = (currentPosition > 0 && signedQty > 0) || (currentPosition < 0 && signedQty < 0);
     if (sameDirection) {
-      current.executions.push({ ...execution, fees: execFees });
-      current.totalFees += execFees;
+      const added = takeExecutionShare(execution, Math.abs(signedQty));
+      current.executions.push(added);
+      current.totalFees += executionCost(added);
       current.totalQuantity = addQuantity(current.totalQuantity, Math.abs(signedQty));
       current.entryValue += Math.abs(signedQty) * execPrice * valueMultiplier;
       currentPosition = addQuantity(currentPosition, signedQty);
@@ -642,17 +663,11 @@ function rebuildTradeFromExecutions(trade) {
 
     const closeQty = Math.min(Math.abs(currentPosition), Math.abs(signedQty));
     const reversalQty = addQuantity(Math.abs(signedQty), -closeQty);
-    const closeFee = Math.abs(signedQty) > 0 ? execFees * (closeQty / Math.abs(signedQty)) : 0;
-    const openFee = execFees - closeFee;
     const closeAction = current.side === 'long' ? 'sell' : 'buy';
 
-    current.executions.push({
-      ...execution,
-      action: closeAction,
-      quantity: closeQty,
-      fees: closeFee
-    });
-    current.totalFees += closeFee;
+    const closing = { ...takeExecutionShare(execution, closeQty), action: closeAction };
+    current.executions.push(closing);
+    current.totalFees += executionCost(closing);
     current.exitValue += closeQty * execPrice * valueMultiplier;
     currentPosition = addQuantity(currentPosition, signedQty > 0 ? closeQty : -closeQty);
     current.currentPosition = currentPosition;
@@ -663,8 +678,7 @@ function rebuildTradeFromExecutions(trade) {
     }
 
     if (reversalQty > 0) {
-      const reversalSignedQty = signedQty > 0 ? reversalQty : -reversalQty;
-      startTrade(execution, reversalSignedQty, openFee, reversalQty);
+      startTrade(execution, signedQty > 0 ? reversalQty : -reversalQty);
     }
   }
 

@@ -5,7 +5,7 @@ const AchievementService = require('../services/achievementService');
 const { getUserLocalDate, getUserTimezone, getDateInTimezone } = require('../utils/timezone');
 const { getFuturesPointValue, getFuturesTickSize, extractUnderlyingFromFuturesSymbol, resolveFuturesRoot } = require('../utils/futuresUtils');
 const { applyExecutionEdits } = require('../services/executionEdits');
-const { computeTradePnl, closingFills } = require('../services/pnlEngine');
+const { computeTradePnl, addFillToGroupedLegs, remaining_quantity, hasGroupedShape, closingFills } = require('../services/pnlEngine');
 const logger = require('../utils/logger');
 const { toSnakeCase } = require('../utils/caseConvert');
 
@@ -83,7 +83,9 @@ function optionFieldsError(missing) {
 function normalizeInstrumentType(instrumentType, symbol = null) {
   const normalized = String(instrumentType || '').trim().toLowerCase();
   if (normalized === 'future' || normalized === 'futures') return 'future';
-  if (normalized !== 'option' && extractUnderlyingFromFuturesSymbol(symbol)) return 'future';
+  // A trade saved as a stock is only read as a future when the product is known;
+  // listed tickers can have the same shape as a contract.
+  if (normalized === 'stock' ? resolveFuturesRoot(symbol) : normalized !== 'option' && extractUnderlyingFromFuturesSymbol(symbol)) return 'future';
   if (normalized === 'option' || normalized === 'crypto' || normalized === 'stock') return normalized;
   return normalized || 'stock';
 }
@@ -908,36 +910,22 @@ class Trade {
     const isEntryFill = (trade.side === 'long' && action === 'buy') ||
                         (trade.side === 'short' && action === 'sell');
 
-    // Validate: can't add exit fill if no entry fills exist
+    // Fills come in several shapes (buy/sell fills, entry/exit legs, grouped
+    // round trips); the engine reads the open size from any of them.
     if (!isEntryFill) {
-      const entryFills = executions.filter(e => {
-        const eAction = e.action;
-        return (trade.side === 'long' && eAction === 'buy') ||
-               (trade.side === 'short' && eAction === 'sell');
-      });
-      if (entryFills.length === 0) {
+      const openQuantity = remaining_quantity({ side: trade.side, executions, quantity: 0 });
+      if (executions.length === 0) {
         const error = new Error('Cannot add exit fill before any entry fills exist');
         error.status = 400;
         throw error;
       }
-
-      // Validate: exit quantity cannot exceed entry quantity
-      const totalEntryQty = entryFills.reduce((sum, e) => addQuantity(sum, e.quantity), 0);
-      const existingExitFills = executions.filter(e => {
-        const eAction = e.action;
-        return (trade.side === 'long' && eAction === 'sell') ||
-               (trade.side === 'short' && eAction === 'buy');
-      });
-      const totalExitQty = existingExitFills.reduce((sum, e) => addQuantity(sum, e.quantity), 0);
-
-      if (addQuantity(totalExitQty, quantity) > totalEntryQty) {
-        const error = new Error(`Exit quantity (${totalExitQty + Number(quantity)}) would exceed entry quantity (${totalEntryQty})`);
+      if (normalizePositionQuantity(quantity) > openQuantity) {
+        const error = new Error(`Exit quantity (${Number(quantity)}) would exceed the open quantity (${openQuantity})`);
         error.status = 400;
         throw error;
       }
     }
 
-    // Append the new fill
     const newFill = {
       action,
       quantity: parseFloat(quantity),
@@ -946,7 +934,13 @@ class Trade {
       commission: parseFloat(commission) || 0,
       fees: parseFloat(fees) || 0
     };
-    executions.push(newFill);
+    // A plain fill beside grouped legs would make the engine read every leg as
+    // an open entry, so add it in the shape the trade already uses.
+    if (hasGroupedShape(executions)) {
+      executions = addFillToGroupedLegs(executions, newFill, trade.side, isEntryFill);
+    } else {
+      executions.push(newFill);
+    }
 
     const fillTimezone = await getUserTimezone(userId);
     const engineResult = computeTradePnl({
