@@ -489,7 +489,7 @@ const expandedMonthTrades = computed(() => {
   return monthDays.map(date => {
     const data = getCalendarDataForDate(date)
     return {
-      date: date.toISOString().split('T')[0],
+      date: format(date, 'yyyy-MM-dd'),
       trades: data.trades,
       pnl: data.pnl,
       gross_pnl: data.gross_pnl
