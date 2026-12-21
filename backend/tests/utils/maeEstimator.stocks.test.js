@@ -230,6 +230,12 @@ describe('primary stock excursion price scale', () => {
     await expect(MAEEstimator.calculateFromCandleData(trade)).rejects.toThrow(/final daily opening/);
   });
 
+  test('rejects two-to-one adjustments just inside the individual endpoint tolerance', async () => {
+    finnhub.getStockCandles.mockResolvedValue([bar('2021-12-23', 38.565), bar('2022-01-05', 20.685)]);
+    await expect(MAEEstimator.calculateFromCandleData({ ...trade, entry_price: 69.155887, exit_price: 41.15 }))
+      .rejects.toThrow(/possible split/);
+  });
+
   test('rejects mismatched exit prices in column-format data', async () => {
     finnhub.getStockCandles.mockResolvedValue({ o: [6, 600], h: [7, 610], l: [5, 590], c: [6, 600] });
     await expect(MAEEstimator.calculateFromCandleData(trade)).rejects.toThrow(/exit price/);

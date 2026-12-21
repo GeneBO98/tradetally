@@ -256,8 +256,16 @@ class MAEEstimator {
 
     const first = candles[0];
     const last = candles.at(-1);
-    checkPrice('entry', trade.entry_price, Number.isFinite(first.open) && first.open > 0 ? first.open : first.close);
-    checkPrice('exit', trade.exit_price, Number.isFinite(last.close) && last.close > 0 ? last.close : last.open);
+    const opening = Number.isFinite(first.open) && first.open > 0 ? first.open : first.close;
+    const closing = Number.isFinite(last.close) && last.close > 0 ? last.close : last.open;
+    checkPrice('entry', trade.entry_price, opening);
+    checkPrice('exit', trade.exit_price, closing);
+    // A 2:1 adjustment is exactly at the threshold. Allow for price movement
+    // between the fills and their bars, requiring evidence at both ends.
+    const nearHalf = ratio => ratio >= 0.5 && ratio <= 0.6;
+    if (nearHalf(opening / trade.entry_price) && nearHalf(closing / trade.exit_price)) {
+      throw new Error(`Stock prices near half both fills for ${trade.symbol} (possible split)`);
+    }
   }
 
   static async getYahooStockCandles(trade, startTime, endTime) {
