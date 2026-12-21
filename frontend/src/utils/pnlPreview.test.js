@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import contracts from '../../../tests/fixtures/trading-calculation-contracts.json'
 import { previewPnl } from './pnlPreview'
 
 const fill = (action, quantity, price, datetime, commission = 0, fees = 0) => ({ action, quantity, price, datetime, commission, fees })
@@ -58,4 +59,14 @@ describe('previewPnl', () => {
     expect(previewPnl({ side: 'long', entryPrice: '10', exitPrice: '', quantity: 1 })).toBeNull()
     expect(previewPnl({ side: '', entryPrice: '10', exitPrice: '11', quantity: 1 })).toBeNull()
   })
+})
+
+// The preview has to show what the server will save for the same fills. Trades
+// whose P&L the broker reported are left out: that figure does not come from
+// the prices in the form.
+const priced = contracts.pnl_engine_cases.filter(({ input }) => !input.executions.some(execution => execution.broker_pnl))
+
+it.each(priced)('$id preview matches the saved P&L', ({ input, expected }) => {
+  const multiplier = { option: input.contractSize, future: input.pointValue }[input.instrumentType] || 1
+  expect(previewPnl({ side: input.side, executions: input.executions, multiplier })).toBeCloseTo(expected.aggregate.pnl, 2)
 })

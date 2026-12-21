@@ -8,6 +8,7 @@ jest.mock('../../src/config/database', () => ({ query: jest.fn() }));
 const { Client } = require('pg');
 const db = require('../../src/config/database');
 const Account = require('../../src/models/Account');
+const contracts = require('../../../tests/fixtures/trading-calculation-contracts.json');
 
 describe('account cashflow (real PostgreSQL, temporary fixtures)', () => {
   const userId = '00000000-0000-4000-8000-000000000001';
@@ -204,32 +205,19 @@ describe('account cashflow (real PostgreSQL, temporary fixtures)', () => {
     expect((await activity('2026-10-12')).trades.map(t => t.grossAmount).sort((a, b) => a - b)).toEqual([100, 200]);
   });
 
-  test.each([
-    ['stock', 'long'], ['stock', 'short'], ['option', 'long'], ['option', 'short']
-  ])('%s %s with only an exit commission is not charged half the total at entry as well', async (instrumentType, side) => {
-    await trade({ instrument_type: instrumentType, side, entry_price: 10, exit_price: 10,
-      quantity: 10, contract_size: 100, commission: 6, exit_commission: 6,
-      exit_time: '2026-10-13 12:00:00+00' });
-    const result = await cashflow();
-    expect(result.cashflow.map(row => row.fees)).toEqual([0, 6]);
-    expect(result.summary.totalFees).toBe(6);
-    expect(result.summary.currentBalance).toBe(994);
-    expect((await activity('2026-10-12')).trades[0].commission).toBe(0);
-    expect((await activity('2026-10-13')).trades[0].commission).toBe(6);
-  });
-
-  test('the entry side gets the rest of the commission when only the exit side is itemized', async () => {
-    await trade({ instrument_type: 'stock', side: 'long', entry_price: 10, exit_price: 10,
-      quantity: 10, commission: 6, exit_commission: 4, exit_time: '2026-10-13 12:00:00+00' });
-    expect((await cashflow()).cashflow.map(row => row.fees)).toEqual([2, 4]);
-  });
-
-  test('daily detail shows the share of a round-trip commission that the totals charge', async () => {
-    await trade({ instrument_type: 'stock', side: 'long', entry_price: 10, exit_price: 10,
-      quantity: 10, commission: 6, exit_time: '2026-10-13 12:00:00+00' });
-    expect((await cashflow()).cashflow.map(row => row.fees)).toEqual([3, 3]);
-    expect((await activity('2026-10-12')).trades[0].commission).toBe(3);
-    expect((await activity('2026-10-13')).trades[0].commission).toBe(3);
+  describe.each(contracts.cashflow_commission_cases)('$id', ({ trade: costs, expected }) => {
+    test.each([
+      ['stock', 'long'], ['stock', 'short'], ['option', 'long'], ['option', 'short'], ['future', 'long'], ['future', 'short']
+    ])('%s %s charges each side once, in the totals and the daily detail', async (instrumentType, side) => {
+      await trade({ instrument_type: instrumentType, side, entry_price: 10, exit_price: 10,
+        quantity: 10, contract_size: 100, exit_time: '2026-10-13 12:00:00+00', ...costs });
+      const result = await cashflow();
+      expect(result.cashflow.map(row => row.fees)).toEqual([expected.entry_commission, expected.exit_commission]);
+      expect(result.summary.totalFees).toBe(costs.commission);
+      expect(result.summary.currentBalance).toBe(1000 - costs.commission);
+      expect((await activity('2026-10-12')).trades[0].commission).toBe(expected.entry_commission);
+      expect((await activity('2026-10-13')).trades[0].commission).toBe(expected.exit_commission);
+    });
   });
 
   test('converts trades to the display currency but leaves balances and transfers as entered', async () => {
