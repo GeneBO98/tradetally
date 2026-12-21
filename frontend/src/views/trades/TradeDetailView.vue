@@ -414,7 +414,7 @@
                 <div v-if="trade.instrument_type === 'option' && trade.expiration_date">
                   <dt class="text-sm font-medium text-gray-500 dark:text-gray-400">Expiration Date</dt>
                   <dd class="mt-1 text-sm text-gray-900 dark:text-white">{{ formatDate(trade.expiration_date) }}</dd>
-                  <dd v-if="expiredUnsettled" class="mt-1 text-xs text-amber-700 dark:text-amber-400">
+                  <dd v-if="expiredUnsettled" class="mt-1 text-xs text-yellow-700 dark:text-yellow-400">
                     Expired but still open. It finished in the money, or its closing price could not be checked. Edit the trade and enter the settlement price, or 0 if it expired worthless.
                   </dd>
                 </div>
