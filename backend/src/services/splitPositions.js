@@ -320,8 +320,10 @@ async function applyToLots({ fetch = true } = {}) {
 }
 
 async function applyAll(options = {}) {
-  // Reference prices must be on one scale before they are used as evidence.
-  await repairCachedPrices();
+  // Cached rows older than a split are never used as evidence, so a failure
+  // here must not hold up the positions.
+  await repairCachedPrices().catch(error =>
+    console.error(`[SPLITS] Could not restate cached prices: ${error.message}`));
   const outcome = await applyToTrades(options);
   outcome.lots = await applyToLots(options);
   return outcome;
