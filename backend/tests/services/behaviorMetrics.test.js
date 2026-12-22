@@ -1,27 +1,10 @@
 jest.mock('../../src/config/database', () => ({ query: jest.fn() }));
 jest.mock('../../src/utils/finnhub', () => ({}));
-const Profile = require('../../src/services/tradingPersonalityService');
 const Detector = require('../../src/services/revengeTradeDetector');
 const RevengeRule = require('../../src/services/revengeRule');
 const Positions = require('../../src/services/behavioralAnalysisPositionService');
 const { open_futures_multipliers } = require('../../../tests/fixtures/trading-calculation-contracts.json');
 
-test('behavior ratios include boundary holds and breakeven trades', () => {
-  const trades = [10, 60, 240, 1440].map((hold_time_minutes, i) => ({
-    entry_time: '2025-05-01', hold_time_minutes, pnl: [1, 0, 10, -5][i], position_size: i < 2 ? 100 : 300
-  }));
-  expect(Profile.calculateBehaviorMetrics(trades)).toMatchObject({ avgHoldTime: 150, avgTradesPerDay: 4,
-    shortTradeRatio: 0.25, mediumTradeRatio: 0.5, longTradeRatio: 0.25, scalpingRatio: 0.25,
-    winRate: 0.5, positionConsistency: 0.5, momentumScore: 0.25, meanReversionScore: 0.4 });
-  expect(Profile.calculateBehaviorMetrics([{ entry_time: '2025-01-01', quantity: 0, entry_price: 10 }]).positionConsistency).toBe(0);
-});
-test('drift handles zero baselines without NaN and keeps the original weights', () => {
-  const baseline = { avg_hold_time_minutes: 0, avg_trade_frequency_per_day: 0 };
-  expect(Profile.calculateDriftScore(baseline, baseline)).toBe(0);
-  expect(Profile.calculateDriftScore({ ...baseline, avg_hold_time_minutes: 5 }, baseline)).toBe(0.3);
-  expect(Profile.calculateDriftScore({ avg_hold_time_minutes: 15, avg_trade_frequency_per_day: 6 },
-    { avg_hold_time_minutes: 10, avg_trade_frequency_per_day: 3 })).toBeCloseTo(0.35);
-});
 test.each(open_futures_multipliers)('contract sizing for $symbol with value $point_value', row => {
   const trade = { ...row, instrument_type: 'future', quantity: 2, entry_price: 100, stop_loss: 99, side: 'long' };
   // Unknown futures roots get no size rather than a 1x guess.
@@ -40,26 +23,6 @@ test('the Add Trade draft and stored option trades are sized by contract', () =>
 
 const V2 = require('../../src/services/behavioralAnalyticsServiceV2');
 afterEach(() => jest.restoreAllMocks());
-
-test.each([
-  ['scalper', [10, 15, -10], 0.8], ['momentum', [120, 100], 0.7],
-  ['mean_reversion', [1, 2, 0], 0.8], ['swing', [130, -20], 0.7],
-  ['option_strategy', [10, -20], 0.8]
-])('profile alignment for %s', (type, values, expected) => {
-  const trades = values.map(pnl => ({ pnl, position_grouped: true }));
-  expect(Profile.calculatePerformanceAlignment(trades, { type })).toBeCloseTo(expected);
-  expect(Profile.determinePrimaryPersonality({ [type]: 60, other: 40 })).toMatchObject({ type, confidence: 0.7 });
-});
-
-test('historical indicator windows stop at entry and use epoch seconds', async () => {
-  const entry = new Date('2026-01-08T15:00:00Z');
-  const time = entry.getTime() / 1000;
-  jest.spyOn(Profile, 'getSupportResistanceSafe').mockResolvedValue(null);
-  const indicator = jest.spyOn(Profile, 'getTechnicalIndicatorSafe').mockResolvedValue({ rsi: [75] });
-  const signals = await Profile.analyzeTechnicalPatterns([{ symbol: 'ABC', side: 'long', entry_time: entry }]);
-  expect(indicator).toHaveBeenCalledWith('ABC', '5', time - 3600, time, 'rsi', { timeperiod: 14 });
-  expect(signals.indicatorSignals).toEqual(['momentum_buy_overbought']);
-});
 
 test('V2 sizing and loss checks delegate to the shared revenge rule', async () => {
   const trades = Array.from({ length: 6 }, (_, id) => ({ id, quantity: 1, entry_price: id === 5 ? 200 : 100 }));

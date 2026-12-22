@@ -1621,7 +1621,7 @@ class AIChatContext {
     const lines = [currency.promptNote(), ''];
 
     // The shared trader dossier (declared + observed profile, tendencies,
-    // personality, Edge Report, playbooks, risk limits, watchlists, holdings)
+    // Edge Report, playbooks, risk limits, watchlists, holdings)
     // replaces the old settings-only profile block. The plain profile is the
     // fallback for callers that built context without a dossier.
     const dossierText = context.dossier ? AITraderContext.format(context.dossier, { currency }) : '';

@@ -302,43 +302,6 @@ test('leaderboard scores reflect only the requested period and realized trades',
   expect(all.metadata).toMatchObject({ avg_position_size: 84000.17, within_risk_trades: 6 });
 });
 
-test('drift and peer percentiles use distinct users and replace the same daily snapshot', async () => {
-  const profiles = require('../../src/services/tradingPersonalityService');
-  const peers = [];
-  const add = (id, days, score, frequency) => db.query(`
-    INSERT INTO trading_personality_profiles (user_id, primary_personality, personality_confidence,
-      avg_hold_time_minutes, avg_trade_frequency_per_day, position_sizing_consistency,
-      personality_performance_score, total_trades_analyzed, analysis_start_date, analysis_end_date)
-    VALUES ($1, 'swing', 0.8, $4 * 10, $4, $5, $3, 20, current_date - 40, current_date - $2::int)`,
-  [id, days, score, frequency, id === user.id ? 0.25 : 0.9]);
-  try {
-    await add(user.id, 7, 0.4, 0);
-    await add(user.id, 0, 0.55, 4);
-    const drift = await profiles.analyzeBehavioralDrift(user.id);
-    expect(drift.driftMetrics).toMatchObject({ holdTimeDrift: 100, frequencyDrift: 100 });
-    expect(JSON.stringify(drift.recommendations)).not.toMatch(/NaN|Infinity/);
-    for (const score of [0.2, 0.3, 0.5, 0.7, 0.9]) {
-      const peer = await createTestUser();
-      peers.push(peer.id);
-      await add(peer.id, 7, 0.1, 9);
-      await add(peer.id, 0, score, 1);
-    }
-    for (let i = 0; i < 2; i++) {
-      const comparison = await profiles.getPeerComparison(user.id, 'swing');
-      expect(comparison).toMatchObject({ peerGroupSize: 5, userPercentile: 60,
-        performanceComparison: { peers: '0.520', median: '0.500', top25: '0.700' } });
-      expect(comparison.recommendations.map(r => r.type)).toEqual(expect.arrayContaining(['hold_time', 'frequency', 'consistency']));
-      expect(comparison.recommendations.find(r => r.type === 'consistency').message).toContain('(0.25)');
-      expect(comparison.behaviorComparison.consistency).toEqual({ user: '0.25', peers: '0.90', optimal: '0.90' });
-    }
-    const { rows } = await db.query('SELECT * FROM personality_peer_comparison WHERE user_id = $1', [user.id]);
-    expect(rows).toEqual([expect.objectContaining({ return_percentile: 60, peer_data_quality: '0.10',
-      user_sharpe_ratio: null, peer_avg_win_rate: null })]);
-  } finally {
-    await db.query('DELETE FROM users WHERE id = ANY($1::uuid[])', [peers]);
-  }
-});
-
 test.each([false, true])('recommendation metrics use total profits and losses and preserve median settings (%s)', async grouped => {
   await seedReports();
   await db.query("UPDATE user_settings SET statistics_calculation='median', analytics_position_grouping=$2 WHERE user_id=$1", [user.id, grouped]);
@@ -665,18 +628,6 @@ test('dashboard news outcomes, weekly aggregates and setup counts reconcile to t
   expect(await Trade.getStrategyList(user.id)).toContainEqual({ name: 'swing', count: 4 });
 });
 
-test('pattern confidence averages all severities for an account', async () => {
-  await seedReports();
-  await db.query(`INSERT INTO behavioral_patterns(user_id,pattern_type,detected_at,severity,confidence_score,trigger_trade_id)
-    SELECT user_id,'loss_aversion',entry_time,CASE WHEN pnl>0 THEN 'high' ELSE 'low' END,
-      CASE WHEN pnl>0 THEN 0.9 ELSE 0.5 END,id FROM trades WHERE user_id=$1`, [user.id]);
-  const behavior = require('../../src/services/behavioralAnalyticsService');
-  const { patterns: [pattern] } = await behavior.getBehavioralOverview(user.id, { accounts: ['A'] });
-  expect(Number(pattern.total_occurrences)).toBe(4);
-  expect(Number(pattern.avg_confidence)).toBeCloseTo(0.7);
-  expect(Number(pattern.high_severity_count)).toBe(2);
-});
-
 test('size after wins reaches the AI context live, and rows saved by the old detector count nowhere', async () => {
   // Fifteen rounds of three wins and then a loss at three times the size, one an hour.
   const start = Date.now() - 80 * 60 * 60 * 1000;
@@ -694,8 +645,6 @@ test('size after wins reaches the AI context live, and rows saved by the old det
     expect(behavior.after_wins).toMatchObject({ direction: 'higher', size_ratio: 3, result: { direction: 'lower' } });
     const story = await require('../../src/services/behaviorStoryService').getStory(user.id);
     expect(story.after_wins).toMatchObject({ trade_count: behavior.after_wins.trade_count, net_pnl: behavior.after_wins.net_pnl_usd });
-    const overview = await require('../../src/services/behavioralAnalyticsService').getBehavioralOverview(user.id, {});
-    expect(overview.patterns).toEqual([]);
   } finally {
     access.mockRestore();
   }
@@ -808,9 +757,7 @@ test('behavior sample size thresholds count only completed trades in the selecte
   await insert({ quantity: 1, entry_price: 10, account: 'B', pnl: 2 });
   await insert({ quantity: 1, entry_price: 10 });
   const loss = require('../../src/services/lossAversionAnalyticsService');
-  const profile = require('../../src/services/tradingPersonalityService');
   expect(await loss.analyzeLossAversion(user.id, null, null, ['A'])).toMatchObject({ currentTrades: 4, tradesNeeded: 6 });
-  expect(await profile.analyzePersonality(user.id, '2025-01-01', '2025-01-31', ['A'])).toMatchObject({ currentTrades: 4, tradesNeeded: 16 });
 });
 
 test('peer rebalancing respects spare capacity and preserves unrelated memberships', async () => {
@@ -837,4 +784,48 @@ test('peer rebalancing respects spare capacity and preserves unrelated membershi
     await db.query('DELETE FROM peer_groups WHERE id = ANY($1::uuid[])', [groups]);
     await db.query('DELETE FROM users WHERE id = ANY($1::uuid[])', [others]);
   }
+});
+
+test('overview hold time counts equal the trade list behind each link', async () => {
+  const Story = require('../../src/services/behaviorStoryService');
+  const controller = require('../../src/controllers/trade.controller');
+  // Asks both endpoints the Trades page uses, which must agree.
+  const listed = async holdTime => {
+    const read = async method => {
+      const res = { json: jest.fn() };
+      await controller[method]({ user, query: { accounts: 'A', status: 'closed', holdTime }, headers: { host: 'localhost' } }, res, err => { throw err; });
+      return res.json.mock.calls[0][0];
+    };
+    const list = await read('getUserTrades');
+    expect((await read('getTradesCount')).total).toBe(list.total);
+    expect(list.trades).toHaveLength(list.total);
+    return list.total;
+  };
+  const minutes = [0, 14, 15, 16, 239, 240, 1439, 1440, 10079, 10080, 90000];
+  await db.query(`INSERT INTO trades (user_id, symbol, side, trade_date, entry_time, exit_time, quantity,
+      entry_price, exit_price, pnl, account_identifier, instrument_type)
+    SELECT $1, 'T' || n, 'long', (entry)::date, entry, entry + held * interval '1 minute', 10, 100, 101, 10, 'A', 'stock'
+    FROM (SELECT n, held, timestamptz '2025-01-06 15:00Z' + n * interval '1 day' AS entry
+          FROM unnest($2::int[]) WITH ORDINALITY AS t(held, n)) s`, [user.id, minutes]);
+  // A trade still open must not show up behind a link that counts closed ones.
+  await insert({ symbol: 'OPEN', quantity: 1, entry_price: 10, executions: [{ action: 'buy', quantity: 1, price: 10, datetime: '2025-01-06T15:00:00Z' }] });
+
+  const overview = await Story.getOverview(user.id, { accounts: ['A'] });
+  expect(overview.trade_count).toBe(minutes.length);
+  for (const band of overview.style.hold_bands) {
+    expect([band.hold_time, await listed(band.hold_time)]).toEqual([band.hold_time, band.trade_count]);
+  }
+  // A closed trade with no result is listed but cannot be counted, and says so.
+  expect(overview).toMatchObject({ no_result_count: 0, multi_leg_count: 0 });
+  await db.query(`INSERT INTO trades (user_id, symbol, side, trade_date, entry_time, exit_time, quantity, entry_price, exit_price, account_identifier, instrument_type)
+    VALUES ($1, 'NORESULT', 'long', '2025-03-03', '2025-03-03 15:00Z', '2025-03-03 15:05Z', 10, 100, 101, 'B', 'stock')`, [user.id]);
+  await db.query("UPDATE trades SET pnl = NULL WHERE user_id = $1 AND symbol = 'NORESULT'", [user.id]);
+  expect(await Story.getOverview(user.id, { accounts: ['B'] })).toMatchObject({ trade_count: 0, no_result_count: 1 });
+
+  // The finer ranges in the filter panel cover every trade exactly once too.
+  const { HOLD_TIME_SECONDS, HOLD_BANDS } = require('../../src/utils/holdTimeRanges');
+  const fine = Object.keys(HOLD_TIME_SECONDS).filter(key => !HOLD_BANDS.includes(key) || ['4-24 hours', '1-7 days'].includes(key));
+  let total = 0;
+  for (const holdTime of fine) total += await listed(holdTime);
+  expect(total).toBe(minutes.length);
 });

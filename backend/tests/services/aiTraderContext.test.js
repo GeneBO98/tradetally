@@ -46,12 +46,6 @@ const fullDossier = () => ({
     after_wins: null,
     active_streak: { type: 'loss', length: 4, total_pnl_usd: -900, last_trade_date: '2026-10-28' }
   },
-  personality: {
-    primary: 'momentum', confidence: 72, avg_hold_minutes: 35, trades_per_day: 2.5,
-    observed_risk_tolerance: 'aggressive', sizing_consistency: 61, stop_discipline: 80,
-    strategy_adherence: 70, trades_analyzed: 120, as_of: '2026-10-01',
-    drift: { date: '2026-10-25', from: 'momentum', to: 'scalper', severity: 'high', hold_time_pct: -40, frequency_pct: 65, performance_impact: -2.5 }
-  },
   edge: {
     period_start: '2026-10-19', period_end: '2026-10-25',
     week: { total_trades: 12, total_pnl: 340, win_rate: 58.3, profit_factor: 1.6 },
@@ -87,8 +81,6 @@ describe('AITraderContext.format', () => {
     expect(text).toContain('a flag does not show intent or emotion');
     expect(text).toContain('Revenge trading detector: 3 revenge trades after 3 losses (too few to call a habit), typically after a loss around $480.00');
     expect(text).toContain('Current streak: 4 losses in a row');
-    expect(text).toContain('TRADING PERSONALITY');
-    expect(text).toContain('Drift (2026-10-25): high severity, shifted from momentum to scalper');
     expect(text).toContain('LATEST EDGE REPORT (week 2026-10-19 to 2026-10-25)');
     expect(text).toContain('Leak: Afternoon trades lost $300 on 5 trades.');
     expect(text).toContain('Action item they were given: Stop trading after 1pm this week.');
@@ -145,7 +137,7 @@ describe('AITraderContext.build', () => {
   });
 
   test('loads sections independently, tolerating failures, and caches the result', async () => {
-    // Order of loaders: profile, observed, behavior(3 queries), personality(2), edge, playbooks(2), risk, watchlist, holdings
+    // Order of loaders: profile, observed, behavior(3 queries), edge, playbooks(2), risk, watchlist, holdings
     db.query.mockImplementation(async (sql) => {
       if (/FROM user_settings/.test(sql)) {
         return { rows: [{ trading_strategies: ['Breakouts'], trading_styles: [], risk_tolerance: 'moderate', experience_level: 'advanced', average_position_size: 'medium', primary_markets: [], trading_goals: ['Consistency'], preferred_sectors: [], about_trading: ' lots   of  spaces ', ai_memory_notes: ['keep size flat', 42, ''], default_stop_loss_type: null }] };
@@ -153,8 +145,6 @@ describe('AITraderContext.build', () => {
       if (/WITH recent AS/.test(sql)) throw new Error('observed query broke');
       if (/FROM behavioral_patterns/.test(sql)) return { rows: [] };
       if (/FROM revenge_trading_events/.test(sql)) return { rows: [{ events: 0 }] };
-      if (/FROM trading_personality_profiles/.test(sql)) return { rows: [] };
-      if (/FROM personality_drift_tracking/.test(sql)) return { rows: [] };
       if (/FROM edge_reports/.test(sql)) return { rows: [{ period_start: '2026-10-19', period_end: '2026-10-25', report: JSON.stringify({ week: { total_trades: 3 }, edge: null, leak: null, action_item: 'Rest' }) }] };
       if (/FROM playbooks p/.test(sql)) return { rows: [] };
       if (/FROM trade_playbook_reviews/.test(sql)) return { rows: [{ reviews: 0 }] };

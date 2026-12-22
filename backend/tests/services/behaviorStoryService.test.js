@@ -1,6 +1,6 @@
 jest.mock('../../src/config/database', () => ({ query: jest.fn() }));
 
-const { buildEpisodes, winLoss, holdTimes, sizeAfterWins } = require('../../src/services/behaviorStoryService');
+const { buildEpisodes, winLoss, holdTimes, sizeAfterWins, bigLosses, tradingStyle } = require('../../src/services/behaviorStoryService');
 
 const at = minutes => new Date(Date.UTC(2026, 0, 5, 15, minutes)).toISOString();
 const position = (id, enter, exit, pnl, extra = {}) => ({
@@ -78,5 +78,68 @@ describe('size after wins', () => {
     const open = [0, 1, 2].map(i => position(`o${i}`, i, 500, 10));
     const rest = Array.from({ length: 10 }, (_, i) => position(`r${i}`, 10 + i, 600, 10));
     expect(sizeAfterWins([...open, ...rest]).trade_count).toBe(0);
+  });
+});
+
+describe('big losses', () => {
+  const rule = { minLossDollars: 400, triggerLossPercent: 5 };
+  const after = (trade, minutes) => ({ id: trade.id, position: trade, minutes_after_loss: minutes });
+  const detection = events => ({ events, accountSize: null, sensitivity: 'medium', description: { full: 'The rule.', rule } });
+  const a = position('a', 0, 5, -500);
+  const b = position('b', 8, 10, -600);
+  const c = position('c', 12, 14, 50);
+  const d = position('d', 20, 21, -700);
+  const all = [a, b, c, d, position('small', 30, 31, -20)];
+
+  test('counts each re-entry once and only the losses that were followed', () => {
+    const events = [
+      { trigger: a, revengeTrades: [after(b, 3), after(c, 7)] },
+      { trigger: b, revengeTrades: [after(c, 2)] }
+    ];
+    expect(bigLosses(all, detection(events), 'UTC')).toEqual({
+      count: 3, followed: 2, trade_count: 2, lost_count: 1, follow_up_pnl: -550,
+      first_reentry_minutes: 2.5, day_count: 1, last_date: '2026-01-05', sensitivity: 'medium', rule: 'The rule.'
+    });
+  });
+
+  test('judges size in the traded currency but reports converted money', () => {
+    const yen = [{ ...a, native_pnl: -500, pnl: -3 }, { ...b, native_pnl: -20, pnl: -600 }];
+    const result = bigLosses(yen, detection([{ trigger: yen[0], revengeTrades: [after(yen[1], 3)] }]), 'UTC');
+    expect(result).toMatchObject({ count: 1, followed: 1, follow_up_pnl: -600 });
+  });
+
+  test('a loss outside the filters is not counted, but its re-entry is', () => {
+    const events = [{ trigger: a, revengeTrades: [after(b, 3)] }];
+    expect(bigLosses([b], detection(events), 'UTC')).toMatchObject({ count: 1, followed: 0, trade_count: 1, first_reentry_minutes: null });
+    expect(bigLosses([a], detection(events), 'UTC')).toMatchObject({ count: 1, followed: 0, trade_count: 0, last_date: null });
+  });
+
+  test('days follow the trader\'s timezone', () => {
+    const late = { ...b, entry_time: '2026-01-06T03:00:00Z' };
+    expect(bigLosses([a, late], detection([{ trigger: a, revengeTrades: [after(late, 3)] }]), 'America/New_York').last_date).toBe('2026-01-05');
+  });
+});
+
+describe('trading style', () => {
+  test('each trade falls in one hold time range, starting at its lower bound', () => {
+    const style = tradingStyle([14.99, 15, 239, 240, 1439, 1440, 10079, 10080].map((hold_time_minutes, i) =>
+      position(String(i), 0, 1, i % 2 ? 10 : -10, { hold_time_minutes })), 'UTC');
+    expect(style.hold_bands.map(band => [band.hold_time, band.trade_count])).toEqual([
+      ['< 15 min', 1], ['15 min-4 hours', 2], ['4-24 hours', 2], ['1-7 days', 2], ['1+ weeks', 1]
+    ]);
+    expect(style.hold_bands[1]).toMatchObject({ wins: 1, losses: 1, net_pnl: 0, win_rate: 0.5 });
+  });
+
+  test('counts days traded and ignores positions with no usable size', () => {
+    const trades = [100, 200, 300, 400, 500, 0].map((position_size, i) => position(String(i), 0, 1, 10, {
+      position_size, entry_time: `2026-01-0${i < 4 ? 5 : 6}T15:00:00Z`
+    }));
+    expect(tradingStyle(trades, 'UTC')).toMatchObject({
+      active_days: 2, trades_per_active_day: 3, median_hold_minutes: 1, usual_size: 300, low_size: 200, high_size: 400
+    });
+  });
+
+  test('has nothing to say without trades', () => {
+    expect(tradingStyle([], 'UTC')).toMatchObject({ active_days: 0, trades_per_active_day: null, median_hold_minutes: null, usual_size: null });
   });
 });

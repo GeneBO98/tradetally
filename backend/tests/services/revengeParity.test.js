@@ -4,7 +4,9 @@
 // What-If simulator all go through revengeRule.js.
 jest.mock('../../src/config/database', () => ({ query: jest.fn() }));
 jest.mock('../../src/services/tierService', () => ({ hasFeatureAccess: jest.fn(async () => true) }));
-jest.mock('../../src/services/behavioralAnalysisPositionService', () => ({ getCompletedPositions: jest.fn() }));
+jest.mock('../../src/services/behavioralAnalysisPositionService', () => ({
+  getCompletedPositions: jest.fn(), getCompletedPositionsByTradeIds: jest.fn()
+}));
 jest.mock('../../src/utils/symbolCategories', () => ({ categorizeNewSymbols: jest.fn(() => Promise.resolve()) }));
 jest.mock('../../src/services/tradeQueries', () => ({
   _buildWhereClause: jest.fn(async () => ({ whereClause: 'WHERE t.user_id = $1', values: ['user-1'], needsSectorOuterJoin: false })),
@@ -16,9 +18,6 @@ jest.mock('../../src/utils/timezone', () => ({
   getDateInTimezone: jest.fn(() => '2026-06-01')
 }));
 jest.mock('../../src/utils/displayCurrency', () => ({ convertForDisplay: (_, body) => body }));
-jest.mock('../../src/services/behavioralAnalyticsService', () => ({
-  getBehavioralOverview: jest.fn(async () => ({ patterns: [] }))
-}));
 
 const db = require('../../src/config/database');
 const cache = require('../../src/utils/cache');
@@ -39,6 +38,7 @@ function trade(id, symbol, entry, exit, pnl, size = 1000) {
     trade_date: '2026-06-01',
     entry_time: at(entry),
     exit_time: at(exit),
+    hold_time_minutes: exit - entry,
     pnl,
     position_size: size,
     position_risk: { amount: size, basis: 'notional', confidence: 'medium', is_approximate: false }
@@ -69,7 +69,7 @@ function routeQueries(sensitivity = 'medium') {
     if (text.includes('AS recent_count')) {
       return { rows: [{ recent_count: 12, r30_count: 0, recent_trade_pnls: [], daily_rows: [] }] };
     }
-    if (text.includes('SELECT t.id FROM trades t')) return { rows: POSITIONS.map(p => ({ id: p.id })) };
+    if (text.includes('SELECT t.id')) return { rows: POSITIONS.map(p => ({ id: p.id, pnl: p.pnl })) };
     if (text.includes('FROM trades t')) {
       return { rows: POSITIONS.map(({ trade_ids, position_size, position_risk, underlying_symbol, ...row }) => row) };
     }
@@ -82,6 +82,7 @@ describe('one revenge rule across surfaces', () => {
     jest.clearAllMocks();
     cache.flush();
     BehavioralAnalysisPositionService.getCompletedPositions.mockResolvedValue(POSITIONS);
+    BehavioralAnalysisPositionService.getCompletedPositionsByTradeIds.mockResolvedValue(POSITIONS);
     routeQueries();
   });
 
@@ -96,8 +97,8 @@ describe('one revenge rule across surfaces', () => {
     // Behavioral overview tile
     cache.flush();
     const json = jest.fn();
-    await behavioralController.getOverview({ user: { id: 'user-1' }, query: {} }, { json }, jest.fn());
-    const tile = json.mock.calls[0][0].data.revenge_trades;
+    await behavioralController.getOverview({ user: { id: 'user-1' }, query: {} }, { json }, error => { throw error; });
+    const tile = json.mock.calls[0][0].data.big_losses;
 
     // Dashboard Risk Signals
     cache.flush();
@@ -115,7 +116,7 @@ describe('one revenge rule across surfaces', () => {
     const simulation = await WhatIfSimulatorService.computeSimulation('user-1', {});
     const scenario = simulation.scenarios.find(s => s.key === 'revenge');
 
-    expect(tile.count).toBe(stored.size);
+    expect(tile.trade_count).toBe(stored.size);
     expect(signal.value).toBe(stored.size);
     expect(wrapUp.revengeTrades).toBe(stored.size);
     expect(scenario.tradeCount).toBe(stored.size);
@@ -124,9 +125,9 @@ describe('one revenge rule across surfaces', () => {
 
     // Every surface states the same rule
     expect(signal.label).toBe('Revenge trades');
-    expect(signal.unit).toBe(tile.rule);
-    expect(wrapUp.revengeRule).toBe(tile.rule);
-    expect(scenario.detail).toBe(tile.rule);
+    expect(wrapUp.revengeRule).toBe(signal.unit);
+    expect(scenario.detail).toBe(signal.unit);
+    expect(tile.rule).toContain(signal.unit);
   });
 
   test('a higher sensitivity changes every surface together', async () => {

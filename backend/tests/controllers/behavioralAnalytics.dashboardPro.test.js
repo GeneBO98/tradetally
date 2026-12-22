@@ -3,7 +3,7 @@ jest.mock('../../src/services/tradeQueries', () => ({
   _buildWhereClause: jest.fn(async () => ({ whereClause: 'WHERE t.user_id = $1 AND t.tags && $2', values: ['user-1', ['breakout']] }))
 }));
 ['behavioralAnalyticsService', 'behavioralAnalyticsServiceV2',
-  'lossAversionAnalyticsService', 'tradingPersonalityService', 'revengeTradeDetector', 'tierService',
+  'lossAversionAnalyticsService', 'revengeTradeDetector', 'tierService',
   'tickDataService'].forEach(name => jest.mock(`../../src/services/${name}`, () => ({})));
 
 const db = require('../../src/config/database');
