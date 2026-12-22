@@ -2,7 +2,7 @@ jest.mock('../../src/config/database', () => ({ query: jest.fn(async () => ({ ro
 jest.mock('../../src/services/tradeQueries', () => ({
   _buildWhereClause: jest.fn(async () => ({ whereClause: 'WHERE t.user_id = $1 AND t.tags && $2', values: ['user-1', ['breakout']] }))
 }));
-['behavioralAnalyticsService', 'behavioralAnalyticsServiceV2', 'overconfidenceAnalyticsService',
+['behavioralAnalyticsService', 'behavioralAnalyticsServiceV2',
   'lossAversionAnalyticsService', 'tradingPersonalityService', 'revengeTradeDetector', 'tierService',
   'tickDataService'].forEach(name => jest.mock(`../../src/services/${name}`, () => ({})));
 
@@ -28,7 +28,7 @@ describe('Risk Signals Pro counts follow the dashboard filters', () => {
     expect(sql).toContain('bp.trigger_trade_id::text IN (SELECT t.id::text FROM trades t WHERE t.user_id = $1 AND t.tags && $2');
     expect(sql).toContain('ELSE FALSE');
     expect(params).toEqual(['user-1', ['breakout'],
-      ['same_symbol_revenge', 'emotional_reactive_trading', 'revenge_trading']]);
+      ['same_symbol_revenge', 'emotional_reactive_trading', 'revenge_trading', 'overconfidence_bias']]);
     expectEveryParamUsed(sql, params);
   });
 

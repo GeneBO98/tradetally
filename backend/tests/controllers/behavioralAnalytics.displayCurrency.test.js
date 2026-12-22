@@ -2,7 +2,6 @@ jest.mock('../../src/config/database', () => ({ query: jest.fn() }));
 jest.mock('../../src/models/User', () => ({ getSettings: jest.fn() }));
 jest.mock('../../src/utils/currencyConverter', () => ({ getDailyCrossRate: jest.fn() }));
 jest.mock('../../src/services/lossAversionAnalyticsService', () => ({ getLatestMetrics: jest.fn(), getTopMissedTrades: jest.fn() }));
-jest.mock('../../src/services/overconfidenceAnalyticsService', () => ({ getOverconfidenceAnalysis: jest.fn() }));
 jest.mock('../../src/services/behaviorStoryService', () => ({ getStory: jest.fn() }));
 jest.mock('../../src/services/tierService', () => ({ hasFeatureAccess: jest.fn().mockResolvedValue(true) }));
 // The AI summary has its own suite; here it only has to receive the right findings.

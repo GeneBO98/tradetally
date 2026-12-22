@@ -165,7 +165,7 @@ class NotificationPreferencesController {
         },
         notify_trade_reminders: {
           label: 'Trade Reminders',
-          description: 'Receive behavioral analytics alerts for patterns like revenge trading and overconfidence warnings',
+          description: 'Receive behavioral analytics alerts for patterns like revenge trading',
           category: 'Trading'
         }
       };

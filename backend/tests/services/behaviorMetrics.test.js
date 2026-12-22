@@ -38,13 +38,6 @@ test('the Add Trade draft and stored option trades are sized by contract', () =>
   expect(RevengeRule.estimateAccountSize([...positions, { position_size: 100 }])).toBe(2000);
 });
 
-test.each([['long', 97], ['short', 103]])('stop slippage for %s futures uses point value', async (side, exit_price) => {
-  const service = require('../../src/services/overconfidenceAnalyticsService');
-  expect(await service.analyzeStopLossAdherence({
-    instrument_type: 'future', symbol: 'ESZ26', side, quantity: 2, entry_price: 100, exit_price
-  }, 2)).toMatchObject({ additionalLoss: 100, heldPastStopLoss: true });
-});
-
 const V2 = require('../../src/services/behavioralAnalyticsServiceV2');
 afterEach(() => jest.restoreAllMocks());
 
@@ -74,34 +67,4 @@ test('V2 sizing and loss checks delegate to the shared revenge rule', async () =
   expect(await V2.isSignificantLoss('u', { pnl: -60 }, trades, 'medium')).toBe(true);
   expect(await V2.isSignificantLoss('u', { pnl: 60 }, trades, 'medium')).toBe(false);
   expect(V2.calculateMonetaryPositionSize({ instrument_type: 'option', quantity: 2, entry_price: 4 })).toBe(800);
-});
-
-test('streaks respect zero baselines, entry size and profit per dollar', async () => {
-  const service = require('../../src/services/overconfidenceAnalyticsService');
-  const streak = [100, 100, 100, 200].map((position_size, id) => ({ id, position_size, pnl: 10 }));
-  expect(await service.analyzeWinStreak('u', streak, null, 25)).toMatchObject({
-    positionSizeIncreasePercent: 100, baselinePositionSize: 100, totalStreakProfit: 40
-  });
-  expect(await service.analyzeWinStreak('u', [{}, {}, {}], 0, 25)).toBeNull();
-  jest.spyOn(require('../../src/services/tierService'), 'hasFeatureAccess').mockResolvedValue(true);
-  jest.spyOn(service, 'getUserSettings').mockResolvedValue({ detection_enabled: true });
-  jest.spyOn(service, 'getCurrentStreak').mockResolvedValue(null);
-  const summary = { streak_type: 'win', current_length: 4, baseline_position_size: '100', max_position_size: '200', total_pnl: '40' };
-  jest.spyOn(service, 'updateCurrentStreak').mockResolvedValueOnce(summary).mockResolvedValueOnce({ ...summary, baseline_position_size: '0' });
-  expect(await service.detectOverconfidenceInRealTime('u', {})).toMatchObject({ positionIncrease: 100, profitMargin: 0.05 });
-  expect(await service.detectOverconfidenceInRealTime('u', {})).toBeNull();
-});
-
-test('outcome timing carries a fractional hour and preserves the recorded position', async () => {
-  const db = require('../../src/config/database');
-  const service = require('../../src/services/overconfidenceAnalyticsService');
-  const loss = require('../../src/services/lossAversionAnalyticsService');
-  const trade = { symbol: 'ABC', side: 'long', entry_price: 100, exit_price: 99, quantity: 1,
-    entry_time: '2026-02-01T13:00Z', exit_time: '2026-02-01T14:15Z', pnl: -1 };
-  db.query.mockResolvedValueOnce({ rows: [trade] });
-  jest.spyOn(require('../../src/models/User'), 'getSettings').mockResolvedValue({});
-  const entry = jest.spyOn(loss, 'analyzeBetterEntryPrice').mockResolvedValue(null);
-  jest.spyOn(loss, 'analyzePriceMovementAfterExit').mockResolvedValue(null);
-  expect((await service.analyzeOutcomeTrade('u', 't')).tradeDetails.holdTimeMinutes).toBe(75);
-  expect(entry).toHaveBeenCalledWith(trade, 75);
 });

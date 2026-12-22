@@ -4,7 +4,6 @@ jest.mock('../../src/config/database', () => ({
 
 jest.mock('../../src/services/behavioralAnalyticsService', () => ({}));
 jest.mock('../../src/services/behavioralAnalyticsServiceV2', () => ({}));
-jest.mock('../../src/services/overconfidenceAnalyticsService', () => ({}));
 jest.mock('../../src/services/lossAversionAnalyticsService', () => ({}));
 jest.mock('../../src/services/tradingPersonalityService', () => ({}));
 jest.mock('../../src/services/revengeTradeDetector', () => ({}));
@@ -48,16 +47,6 @@ describe('behavioralAnalyticsController.calculateOverallRisk', () => {
       cooling_period_gap: 10
     });
   });
-});
-
-test('overconfidence contributes to risk and insights without any revenge events', () => {
-  const result = behavioralAnalyticsController.generateInsights({
-    patterns: [{ pattern_type: 'overconfidence_bias', total_occurrences: '7',
-      high_severity_count: '4', medium_severity_count: '2' }]
-  }, { statistics: { total_events: '0' } });
-  expect(result.overallRisk.score).toBe(20);
-  expect(result.overallRisk.components.event_frequency).toBe(0);
-  expect(result.insights).toContainEqual(expect.objectContaining({ title: 'Overconfidence', severity: 'high' }));
 });
 
 jest.mock('../../src/services/tradeQueries', () => ({ _buildWhereClause: jest.fn() }));

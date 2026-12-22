@@ -3925,7 +3925,7 @@ const analyticsController = {
   // body on any parsing/AI failure so the dashboard never goes blank.
   /**
    * Deterministic dashboard insights derived from the trader dossier:
-   * behavioral tendencies (revenge trading, overconfidence, drift), the
+   * behavioral tendencies (revenge trading, size after wins, drift), the
    * active streak, and discipline gaps (missing stops, weak setup grades,
    * low playbook adherence). Pure given a dossier, so it is unit-testable
    * via buildDossierInsights().
@@ -3945,6 +3945,8 @@ const analyticsController = {
     const observed = dossier.observed;
     const playbooks = dossier.playbooks;
     const personality = dossier.personality;
+    const afterWins = behavior?.after_wins?.direction === 'higher' ? behavior.after_wins : null;
+    const afterWinsFacts = afterWins && `trades you opened right after ${afterWins.streak_length} or more wins in a row were about ${afterWins.size_ratio.toFixed(1)} times your usual size, compared with ${afterWins.other_size_ratio.toFixed(1)} times for your other trades${afterWins.result.direction === 'lower' ? ', and they did worse on average' : ''}.${afterWins.strength === 'weak' ? ' This is an early sign, not a proven habit.' : ''}`;
 
     // Active losing streak: the most time-sensitive thing to say.
     const streak = behavior?.active_streak;
@@ -3959,13 +3961,13 @@ const analyticsController = {
         action_label: 'Review recent trades',
         action_url: '/trades'
       });
-    } else if (streak && streak.type === 'win' && streak.length >= 4 && behavior?.overconfidence?.events >= FEW_EPISODES) {
+    } else if (streak && streak.type === 'win' && afterWins && streak.length >= afterWins.streak_length) {
       insights.push({
         type: 'streak',
         key: `streak:win:${streak.length}`,
         priority: 42,
         headline: `${streak.length} wins in a row, watch your size`,
-        body: `You are ${streak.length} for ${streak.length}${streak.total_pnl_usd !== null ? ` (+${money(streak.total_pnl_usd)})` : ''}. After ${behavior.overconfidence.events} earlier win streaks, your size went up about ${Math.round(behavior.overconfidence.avg_size_increase_pct || 0)}%${behavior.overconfidence.ended_in_loss ? ` and ${behavior.overconfidence.ended_in_loss} of ${behavior.overconfidence.events} ended in a loss` : ''}. Check the next entry against your normal size.`,
+        body: `Your last ${streak.length} trades, not counting breakeven trades, were wins${streak.total_pnl_usd !== null ? ` (+${money(streak.total_pnl_usd)})` : ''}. In the last ${afterWins.window_days} days, ${afterWinsFacts} Check the next entry against your normal size.`,
         source: 'computed',
         action_label: 'See behavioral analytics',
         action_url: '/metrics/behavioral'
@@ -3987,14 +3989,13 @@ const analyticsController = {
         action_label: 'See revenge analysis',
         action_url: '/metrics/behavioral'
       });
-    } else if (behavior?.overconfidence?.events >= FEW_EPISODES && !(streak && streak.type === 'win')) {
-      const o = behavior.overconfidence;
+    } else if (afterWins && !(streak && streak.type === 'win')) {
       insights.push({
         type: 'behavior',
-        key: 'behavior:overconfidence',
+        key: 'behavior:after_wins',
         priority: 40,
-        headline: `Size went up after ${o.events} win streaks`,
-        body: `TradeTally's overconfidence detector flagged ${o.events} in the last ${behavior.window_days} days: after about ${Math.round(o.avg_streak_length || 0)} wins you raised size ${Math.round(o.avg_size_increase_pct || 0)}%${o.ended_in_loss ? `, and ${o.ended_in_loss} ended in a loss` : ''}. Setting the day's position size before the first trade is one way to test whether it matters.`,
+        headline: afterWins.strength === 'weak' ? 'Your size may go up after wins' : 'Your size goes up after wins',
+        body: `In the last ${afterWins.window_days} days, ${afterWinsFacts} Setting the day's position size before the first trade is one way to test whether it matters.`,
         source: 'computed',
         action_label: 'See behavioral analytics',
         action_url: '/metrics/behavioral'

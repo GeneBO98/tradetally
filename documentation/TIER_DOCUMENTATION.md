@@ -60,7 +60,7 @@ TradeTally uses a simple two-tier system: **Free** and **Pro ($8/month)**
 
 #### Behavioral Analytics Suite
 - **Revenge trading detection**
-- **Overconfidence analytics** (win streak position sizing analysis)
+- **Size after wins** (whether trade size and results change after a winning streak)
 - **Loss aversion** (holding losers too long)
 - **Trading personality typing**
 - **Behavioral alerts** (real-time)

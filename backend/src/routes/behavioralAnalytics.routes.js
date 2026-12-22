@@ -69,15 +69,6 @@ router.post('/revenge-trades/:revengeTradeId/analyze-tick-data', behavioralAnaly
 // Get tick data for a specific symbol and time
 router.get('/tick-data/:symbol/:datetime', behavioralAnalyticsController.getTickData);
 
-// Overconfidence analytics routes
-router.get('/overconfidence', behavioralAnalyticsController.getOverconfidenceAnalysis);
-router.post('/overconfidence/analyze-historical', behavioralAnalyticsController.analyzeOverconfidenceHistoricalTrades);
-router.post('/overconfidence/regenerate-ai', behavioralAnalyticsController.regenerateOverconfidenceAIRecommendations);
-router.get('/overconfidence/settings', behavioralAnalyticsController.getOverconfidenceSettings);
-router.put('/overconfidence/settings', behavioralAnalyticsController.updateOverconfidenceSettings);
-router.post('/overconfidence/detect-realtime', behavioralAnalyticsController.detectOverconfidenceInRealTime);
-router.get('/overconfidence/:eventId/trades', behavioralAnalyticsController.getOverconfidenceEventTrades);
-
 // Loss aversion analytics routes
 router.get('/loss-aversion', behavioralAnalyticsController.getLossAversionAnalysis);
 router.get('/loss-aversion/trends', behavioralAnalyticsController.getLossAversionTrends);

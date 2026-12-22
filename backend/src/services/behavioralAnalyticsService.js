@@ -1,3 +1,4 @@
+const { RETIRED_PATTERN_TYPE } = require('../utils/retiredPatterns');
 const tradeMultiplierSql = require('../utils/tradeMultiplierSql');
 const db = require('../config/database');
 const TierService = require('./tierService');
@@ -82,7 +83,7 @@ class BehavioralAnalyticsService {
         MAX(detected_at) as last_occurrence
       FROM behavioral_patterns bp
       LEFT JOIN trades trigger_trade ON trigger_trade.id = bp.trigger_trade_id
-      WHERE bp.user_id = $1 ${dateCondition} ${patternAccountCondition}
+      WHERE bp.user_id = $1 AND bp.pattern_type <> '${RETIRED_PATTERN_TYPE}' ${dateCondition} ${patternAccountCondition}
       GROUP BY bp.pattern_type
       ORDER BY total_occurrences DESC
     `;
