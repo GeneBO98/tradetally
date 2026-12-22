@@ -24,6 +24,9 @@ router.post('/discipline-simulator/summary', behavioralAnalyticsController.creat
 // Get behavioral analytics overview
 router.get('/overview', behavioralAnalyticsController.getOverview);
 
+// Plain-language summary of trading habits for the Patterns tab
+router.get('/story', behavioralAnalyticsController.getStory);
+
 // Get revenge trading analysis
 router.get('/revenge-trading', behavioralAnalyticsController.getRevengeTradeAnalysis);
 

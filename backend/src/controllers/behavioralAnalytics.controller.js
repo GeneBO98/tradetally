@@ -10,6 +10,7 @@ const { parseTradeFilters, tradeFilterProfiles } = require('../utils/tradeFilter
 const DisciplineSimulatorService = require('../services/disciplineSimulatorService');
 const SimulatorPatternSummaryService = require('../services/simulatorPatternSummaryService');
 const { supportedFindings } = require('../services/simulatorFindings');
+const BehaviorStoryService = require('../services/behaviorStoryService');
 const SessionTimelineService = require('../services/sessionTimelineService');
 const db = require('../config/database');
 const ensureString = require('../utils/ensureString');
@@ -40,7 +41,8 @@ const BEHAVIORAL_MONEY_KEYS = new Set([
   'streakPnl', 'subsequentTradeResult', 'totalImpact', 'additionalLoss', 'excessCost',
   'totalProfit', 'totalStreakProfit', 'totalStreakProfits', 'totalLossesAfterStreaks',
   'triggerLoss', 'triggerLossAmount', 'revengeLossAmount', 'revengeTradeResult',
-  'revengePnL', 'totalRevengePnL', 'net_debit', 'net_credit'
+  'revengePnL', 'totalRevengePnL', 'net_debit', 'net_credit',
+  'net_pnl', 'other_net_pnl', 'avg_win', 'avg_loss', 'first_loss_pnl', 'follow_up_pnl'
 ]);
 
 // Missed-profit amounts are keyed by the price sample they were computed from
@@ -184,6 +186,16 @@ const behavioralAnalyticsController = {
         success: true,
         data: { ...overview, revenge_trades: revengeTrades }
       });
+    } catch (error) {
+      return handleAnalyticsError(error, res, next);
+    }
+  },
+
+  // Everything the Patterns tab says about a user's trades, measured live
+  async getStory(req, res, next) {
+    try {
+      const story = await BehaviorStoryService.getStory(req.user.id, parseDateFilter(req.query));
+      await sendInDisplayCurrency(req, res, { success: true, data: story });
     } catch (error) {
       return handleAnalyticsError(error, res, next);
     }

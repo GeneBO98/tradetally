@@ -89,7 +89,7 @@
         <div v-if="hasAccess && !initialLoading" class="mt-4 space-y-6">
             <DisciplineSimulator v-if="activeBehavioralTab === 'simulator'" :filters="filters" />
 
-            <div v-if="activeBehavioralTab === 'overview' || activeBehavioralTab === 'patterns'">
+            <div v-if="activeBehavioralTab === 'overview'">
                 <button
                     @click="analyzeHistoricalTrades"
                     :disabled="loadingHistorical"
@@ -160,23 +160,13 @@
                 </div>
             </div>
 
-            <div v-if="activeBehavioralTab === 'overview' && overview" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+            <div v-if="activeBehavioralTab === 'overview' && overview" class="grid grid-cols-1 md:grid-cols-3 gap-6">
                 <div v-for="metric in overviewMetrics" :key="metric.label" class="card">
                     <div class="card-body">
                         <p class="text-sm text-gray-600 dark:text-gray-400">{{ metric.label }}</p>
                         <p class="mt-2 text-2xl font-semibold tabular-nums">{{ metric.value }}</p>
                         <p v-if="metric.hint" class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ metric.hint }}</p>
                     </div>
-                </div>
-            </div>
-
-            <div v-if="activeBehavioralTab === 'patterns' && overview?.revenge_trades" class="card" data-testid="revenge-rule-card">
-                <div class="card-body">
-                    <h3 class="heading-card">Revenge trades · {{ overview.revenge_trades.count }}</h3>
-                    <p class="mt-2 text-sm text-gray-600 dark:text-gray-400">
-                        {{ overview.revenge_trades.rule_full }}
-                        Sensitivity: {{ overview.revenge_trades.sensitivity }}. Change it in Settings.
-                    </p>
                 </div>
             </div>
 
@@ -431,27 +421,11 @@
                 </div>
             </div>
 
-            <!-- Revenge Trading Analysis -->
-            <SessionActivityTimeline
+            <BehaviorPatterns
                 v-if="activeBehavioralTab === 'patterns'"
-                :timeline="sessionTimeline"
-                :loading="sessionTimelineLoading"
-                :error="sessionTimelineError"
-                @date-change="loadSessionTimeline"
-                @retry="loadSessionTimeline(sessionTimelineDate)"
-                @open-trade="openTrade"
-            />
-
-            <BehavioralRevengeTrading
-                v-if="activeBehavioralTab === 'patterns'"
-                :revenge-analysis="revengeAnalysis"
-                :pagination="pagination"
-                :loading-historical="loadingHistorical"
-                @rerun="reRunAnalysis"
-                @open-trade="openTrade"
-                @prev-page="prevPage"
-                @next-page="nextPage"
-                @go-to-page="goToPage"
+                :filters="behaviorScope"
+                @open-settings="router.replace({ query: { ...route.query, tab: 'settings' } })"
+                @open-simulator="router.replace({ query: { ...route.query, tab: 'simulator' } })"
             />
 
             <!-- Behavioral Insights -->
@@ -650,739 +624,6 @@
                 </div>
             </div>
 
-            <!-- Info Banner Explaining the Difference -->
-            <div v-if="activeBehavioralTab === 'settings'" class="callout-info mb-6">
-                <div class="flex">
-                    <div class="flex-shrink-0">
-                        <svg
-                            class="h-5 w-5 text-primary-400"
-                            fill="none"
-                            viewBox="0 0 24 24"
-                            stroke="currentColor"
-                        >
-                            <path
-                                stroke-linecap="round"
-                                stroke-linejoin="round"
-                                stroke-width="2"
-                                d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"
-                            />
-                        </svg>
-                    </div>
-                    <div class="ml-3">
-                        <h3
-                            class="heading-sub text-primary-800 dark:text-primary-300"
-                        >
-                            Understanding the Analytics
-                        </h3>
-                        <div
-                            class="mt-2 text-sm text-primary-700 dark:text-primary-200"
-                        >
-                            <p class="mb-2">
-                                • <strong>Loss Aversion Analysis</strong>:
-                                Reveals your behavioral patterns - do you hold
-                                losers longer than winners?
-                            </p>
-                            <p>
-                                •
-                                <strong>Missed Profit Opportunities</strong>:
-                                Shows specific trades where you exited early and
-                                left money on the table.
-                            </p>
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            <!-- Loss Aversion Analysis -->
-            <BehavioralLossAversion
-                v-if="activeBehavioralTab === 'patterns'"
-                :loss-aversion-data="lossAversionData"
-                :loading-loss-aversion="loadingLossAversion"
-                @analyze="analyzeLossAversion"
-                @scroll-to-missed="scrollToTopMissedTrades"
-                @view-trades="viewLossAversionTrades"
-            />
-
-            <!-- Top Missed Trades Analysis -->
-            <div v-if="activeBehavioralTab === 'patterns'" class="card" ref="topMissedTradesSection">
-                <div class="card-body">
-                    <div class="flex items-center justify-between mb-6">
-                        <div>
-                            <h3 class="heading-card">
-                                Top Missed Profit Opportunities
-                            </h3>
-                            <p
-                                class="text-sm text-gray-500 dark:text-gray-400 mt-1"
-                            >
-                                Specific trades where you left money on the
-                                table by exiting too early
-                            </p>
-                        </div>
-                        <div class="flex space-x-2">
-                            <button
-                                @click="loadTopMissedTrades(true)"
-                                :disabled="loadingTopMissedTrades"
-                                class="btn btn-primary btn-sm"
-                            >
-                                <span v-if="loadingTopMissedTrades" class="spinner spinner-xs spinner-current mr-2 -ml-1"></span>
-                                {{
-                                    loadingTopMissedTrades
-                                        ? "Analyzing..."
-                                        : "Find Early Exit Trades"
-                                }}
-                            </button>
-                        </div>
-                    </div>
-
-                    <div
-                        v-if="
-                            topMissedTrades && topMissedTrades.topMissedTrades
-                        "
-                        class="relative"
-                    >
-                        <!-- Loading Overlay -->
-                        <div
-                            v-if="loadingTopMissedTrades"
-                            class="absolute inset-0 bg-white/80 dark:bg-gray-900/80 rounded-lg flex items-center justify-center z-10"
-                        >
-                            <div
-                                class="flex items-center space-x-2 text-gray-600 dark:text-gray-400"
-                            >
-                                <span class="spinner spinner-xs spinner-current mr-2"></span>
-                                <span class="text-sm font-medium"
-                                    >Updating analysis...</span
-                                >
-                            </div>
-                        </div>
-
-                        <!-- Summary Stats -->
-                        <div
-                            class="rounded-lg border border-gray-200 bg-gray-50 p-4 mb-6 dark:border-gray-700 dark:bg-gray-900/40"
-                        >
-                            <div
-                                class="grid grid-cols-1 md:grid-cols-4 gap-4 text-center"
-                            >
-                                <div>
-                                    <p
-                                        class="text-label"
-                                    >
-                                        Trades Analyzed
-                                    </p>
-                                    <p
-                                        class="stat-value text-gray-900 dark:text-white text-mono-num"
-                                    >
-                                        {{ topMissedTrades.totalAnalyzed }}
-                                    </p>
-                                </div>
-                                <div>
-                                    <p
-                                        class="text-label"
-                                    >
-                                        Trades Exited Too Early
-                                    </p>
-                                    <p
-                                        class="stat-value text-gray-900 dark:text-white text-mono-num"
-                                    >
-                                        {{
-                                            topMissedTrades.totalEligibleTrades
-                                        }}
-                                    </p>
-                                </div>
-                                <div>
-                                    <p
-                                        class="text-label"
-                                    >
-                                        Total Missed Profit
-                                    </p>
-                                    <p
-                                        class="stat-value text-gray-900 dark:text-white text-mono-num"
-                                    >
-                                        {{ money(topMissedTrades.totalMissedProfit) }}
-                                    </p>
-                                </div>
-                                <div>
-                                    <p
-                                        class="text-label"
-                                    >
-                                        Avg Missed %
-                                    </p>
-                                    <p
-                                        class="stat-value text-gray-900 dark:text-white text-mono-num"
-                                    >
-                                        {{
-                                            formatPercent(topMissedTrades.avgMissedOpportunityPercent)
-                                        }}
-                                    </p>
-                                </div>
-                            </div>
-
-                            <div
-                                v-if="
-                                    topMissedTrades.tradesWithRealPriceData > 0
-                                "
-                                class="mt-3 text-center"
-                            >
-                                <div
-                                    class="inline-flex items-center px-3 py-1 rounded-full text-sm bg-green-100 text-green-800 dark:bg-green-900/20 dark:text-green-300"
-                                >
-                                    <svg
-                                        class="w-4 h-4 mr-1"
-                                        fill="currentColor"
-                                        viewBox="0 0 20 20"
-                                    >
-                                        <path
-                                            fill-rule="evenodd"
-                                            d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z"
-                                            clip-rule="evenodd"
-                                        ></path>
-                                    </svg>
-                                    {{
-                                        topMissedTrades.tradesWithRealPriceData
-                                    }}
-                                    trades with real price data analysis
-                                </div>
-                            </div>
-                        </div>
-
-                        <!-- Top Missed Trades List -->
-                        <div
-                            v-if="topMissedTrades.topMissedTrades.length > 0"
-                            class="space-y-4"
-                        >
-                            <h4
-                                class="heading-card mb-4 flex items-center"
-                            >
-                                <MdiIcon
-                                    :icon="mdiTarget"
-                                    :size="20"
-                                    class="mr-2"
-                                />
-                                Specific Trades Where You Exited Too Early
-                                (Sorted by % Profit Missed)
-                            </h4>
-
-                            <div
-                                v-for="(
-                                    trade, index
-                                ) in topMissedTrades.topMissedTrades.slice(
-                                    0,
-                                    10,
-                                )"
-                                :key="trade.tradeId"
-                                class="card p-4 relative"
-                                :class="{ 'ring-2 ring-red-200 dark:ring-red-800': index === 0, 'ring-1 ring-yellow-200 dark:ring-yellow-800': index === 1, 'ring-1 ring-yellow-200 dark:ring-yellow-800': index === 2, }"
-                            >
-                                <!-- Rank Badge -->
-                                <div
-                                    class="absolute -top-2 -left-2 w-8 h-8 rounded-full flex items-center justify-center text-white text-sm font-bold"
-                                    :class="{ 'bg-red-500': index === 0, 'bg-yellow-500': index === 1, 'bg-yellow-500': index === 2, 'bg-gray-500': index > 2, }"
-                                >
-                                    {{ index + 1 }}
-                                </div>
-
-                                <div
-                                    class="flex justify-between items-start mb-4"
-                                >
-                                    <div>
-                                        <h5
-                                            class="font-medium text-gray-900 dark:text-white text-lg"
-                                        >
-                                            {{ trade.symbol }}
-                                        </h5>
-                                        <p
-                                            class="text-sm text-gray-500 dark:text-gray-400"
-                                        >
-                                            {{
-                                                new Date(
-                                                    trade.exitTime,
-                                                ).toLocaleDateString()
-                                            }}
-                                            •
-                                            {{ trade.side.toUpperCase() }} •
-                                            {{ formatQuantity(trade.quantity) }} shares
-                                        </p>
-                                        <div
-                                            v-if="trade.hasRealPriceData"
-                                            class="inline-flex items-center mt-1 px-2 py-1 rounded text-xs bg-green-100 text-green-800 dark:bg-green-900/20 dark:text-green-300"
-                                        >
-                                            <svg
-                                                class="w-3 h-3 mr-1"
-                                                fill="currentColor"
-                                                viewBox="0 0 20 20"
-                                            >
-                                                <path
-                                                    fill-rule="evenodd"
-                                                    d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z"
-                                                    clip-rule="evenodd"
-                                                ></path>
-                                            </svg>
-                                            Real price data
-                                        </div>
-                                    </div>
-                                    <div class="text-right">
-                                        <p
-                                            class="text-lg font-bold text-red-600 dark:text-red-400"
-                                        >
-                                            +{{
-                                                trade.missedOpportunityPercent
-                                            }}%
-                                        </p>
-                                        <p
-                                            class="text-sm text-gray-600 dark:text-gray-400"
-                                        >
-                                            missed opportunity
-                                        </p>
-                                        <p
-                                            class="text-sm font-medium text-green-700 dark:text-green-400"
-                                        >
-                                            +{{ money(( trade.potentialAdditionalProfit ?.optimal || 0 )) }}
-                                        </p>
-                                    </div>
-                                </div>
-
-                                <!-- Trade Details Grid -->
-                                <div
-                                    class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-4"
-                                >
-                                    <div>
-                                        <p
-                                            class="text-xs text-gray-500 dark:text-gray-400"
-                                        >
-                                            Entry Price
-                                        </p>
-                                        <p class="font-medium">
-                                            {{ price((trade.entryPrice || 0)) }}
-                                        </p>
-                                    </div>
-                                    <div>
-                                        <p
-                                            class="text-xs text-gray-500 dark:text-gray-400"
-                                        >
-                                            Exit Price
-                                        </p>
-                                        <p class="font-medium">
-                                            {{ price((trade.exitPrice || 0)) }}
-                                        </p>
-                                    </div>
-                                    <div>
-                                        <p
-                                            class="text-xs text-gray-500 dark:text-gray-400"
-                                        >
-                                            Actual Profit
-                                        </p>
-                                        <p
-                                            class="font-medium text-green-700 dark:text-green-400"
-                                        >
-                                            {{ money(( trade.actualProfit || 0 )) }}
-                                        </p>
-                                    </div>
-                                    <div>
-                                        <p
-                                            class="text-xs text-gray-500 dark:text-gray-400"
-                                        >
-                                            Hold Time
-                                        </p>
-                                        <p class="font-medium">
-                                            {{
-                                                formatMinutes(
-                                                    trade.holdTimeMinutes,
-                                                )
-                                            }}
-                                        </p>
-                                    </div>
-                                </div>
-
-                                <!-- Peak Price and Potential -->
-                                <div
-                                    class="callout-danger mb-4"
-                                >
-                                    <div
-                                        class="grid grid-cols-1 md:grid-cols-2 gap-4"
-                                    >
-                                        <div>
-                                            <p
-                                                class="text-sm font-medium text-red-800 dark:text-red-300"
-                                            >
-                                                {{
-                                                    trade.side === "long"
-                                                        ? "Peak Price Reached"
-                                                        : "Lowest Price Reached"
-                                                }}
-                                            </p>
-                                            <p
-                                                class="text-lg font-bold text-red-900 dark:text-red-200"
-                                            >
-                                                {{ price(trade.side === "long" ? ( trade.priceMovement ?.maxPriceWithin24Hours || 0 ) : ( trade.priceMovement ?.minPriceWithin24Hours || 0 )) }}
-                                            </p>
-                                            <p
-                                                class="text-xs text-red-700 dark:text-red-400"
-                                            >
-                                                {{
-                                                    formatPercent(
-                                                        (trade.side === "long"
-                                                            ? ((trade
-                                                                  .priceMovement
-                                                                  ?.maxPriceWithin24Hours ||
-                                                                  0) -
-                                                                  trade.exitPrice) /
-                                                              trade.exitPrice
-                                                            : (trade.exitPrice -
-                                                                  (trade
-                                                                      .priceMovement
-                                                                      ?.minPriceWithin24Hours ||
-                                                                      0)) /
-                                                              trade.exitPrice) *
-                                                        100
-                                                    )
-                                                }}
-                                                {{
-                                                    trade.side === "long"
-                                                        ? "higher"
-                                                        : "lower"
-                                                }}
-                                                than exit
-                                            </p>
-                                        </div>
-                                        <div>
-                                            <p
-                                                class="text-sm font-medium text-red-800 dark:text-red-300"
-                                            >
-                                                Could Have Made
-                                            </p>
-                                            <p
-                                                class="text-lg font-bold text-red-900 dark:text-red-200"
-                                            >
-                                                {{ money(( (trade.actualProfit || 0) + (trade.potentialAdditionalProfit ?.optimal || 0) )) }}
-                                            </p>
-                                            <p
-                                                class="text-xs text-red-700 dark:text-red-400"
-                                            >
-                                                vs {{ money(( trade.actualProfit || 0 )) }}
-                                                actual profit
-                                            </p>
-                                        </div>
-                                    </div>
-                                </div>
-
-                                <!-- Better Entry Price Analysis (if available) -->
-                                <div
-                                    v-if="
-                                        trade.entryAnalysis &&
-                                        trade.entryAnalysis.improvementPercent >
-                                            0
-                                    "
-                                    class="bg-primary-50 dark:bg-primary-900/20 rounded-lg p-3 mb-4"
-                                >
-                                    <div
-                                        class="flex items-start space-x-2 mb-2"
-                                    >
-                                        <svg
-                                            class="w-5 h-5 text-primary-700 dark:text-primary-400 mt-0.5 flex-shrink-0"
-                                            fill="none"
-                                            viewBox="0 0 24 24"
-                                            stroke="currentColor"
-                                        >
-                                            <path
-                                                stroke-linecap="round"
-                                                stroke-linejoin="round"
-                                                stroke-width="2"
-                                                d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6"
-                                            />
-                                        </svg>
-                                        <div class="flex-1">
-                                            <p
-                                                class="text-sm font-medium text-primary-800 dark:text-primary-300 mb-1"
-                                            >
-                                                Better Entry Opportunity
-                                            </p>
-                                            <div
-                                                class="grid grid-cols-1 md:grid-cols-3 gap-3 text-sm"
-                                            >
-                                                <div>
-                                                    <p
-                                                        class="text-xs text-primary-700 dark:text-primary-400"
-                                                    >
-                                                        Optimal Entry Price
-                                                    </p>
-                                                    <p
-                                                        class="font-bold text-primary-900 dark:text-primary-200"
-                                                    >
-                                                        {{ price(trade.entryAnalysis.bestEntryPrice) }}
-                                                    </p>
-                                                    <p
-                                                        class="text-xs text-primary-700 dark:text-primary-500"
-                                                    >
-                                                        {{
-                                                            trade.entryAnalysis
-                                                                .minutesBeforeEntry
-                                                        }}
-                                                        min earlier
-                                                    </p>
-                                                </div>
-                                                <div>
-                                                    <p
-                                                        class="text-xs text-primary-700 dark:text-primary-400"
-                                                    >
-                                                        Entry Improvement
-                                                    </p>
-                                                    <p
-                                                        class="font-bold text-primary-900 dark:text-primary-200"
-                                                    >
-                                                        {{
-                                                            formatPercent(trade.entryAnalysis.improvementPercent)
-                                                        }}
-                                                    </p>
-                                                    <p
-                                                        class="text-xs text-primary-700 dark:text-primary-500"
-                                                    >
-                                                        {{ price(trade.entryAnalysis.improvementDollar) }}
-                                                        per share
-                                                    </p>
-                                                </div>
-                                                <div
-                                                    v-if="
-                                                        trade.entryAnalysis
-                                                            .improvedPnL
-                                                    "
-                                                >
-                                                    <p
-                                                        class="text-xs text-primary-700 dark:text-primary-400"
-                                                    >
-                                                        P&L with Better Entry
-                                                    </p>
-                                                    <p
-                                                        class="font-bold text-primary-900 dark:text-primary-200"
-                                                    >
-                                                        {{ money(trade.entryAnalysis.improvedPnL.withBetterEntry) }}
-                                                    </p>
-                                                    <p
-                                                        class="text-xs text-green-700 dark:text-green-500"
-                                                    >
-                                                        +{{ money(trade.entryAnalysis.improvedPnL.improvement) }}
-                                                    </p>
-                                                </div>
-                                            </div>
-                                            <p
-                                                class="text-xs text-primary-700 dark:text-primary-400 mt-2 italic"
-                                            >
-                                                {{
-                                                    trade.entryAnalysis
-                                                        .recommendation
-                                                }}
-                                            </p>
-                                        </div>
-                                    </div>
-                                </div>
-
-                                <!-- Exit Quality Score (if available) -->
-                                <div
-                                    v-if="trade.exitQualityScore !== null"
-                                    class="flex items-center space-x-2 mb-3"
-                                >
-                                    <span
-                                        class="text-sm text-gray-600 dark:text-gray-400"
-                                        >Exit Quality Score:</span
-                                    >
-                                    <div
-                                        class="flex-1 bg-gray-200 dark:bg-gray-700 rounded-full h-2"
-                                    >
-                                        <div
-                                            class="h-2 rounded-full"
-                                            :class="{ 'bg-red-500': trade.exitQualityScore < 0.3, 'bg-yellow-500': trade.exitQualityScore >= 0.3 && trade.exitQualityScore < 0.7, 'bg-green-500': trade.exitQualityScore >= 0.7, }"
-                                            :style="{
-                                                width: `${trade.exitQualityScore * 100}%`,
-                                            }"
-                                        ></div>
-                                    </div>
-                                    <span
-                                        class="text-sm font-medium text-gray-700 dark:text-gray-300"
-                                    >
-                                        {{
-                                            formatPercent(
-                                                trade.exitQualityScore * 100
-                                            )
-                                        }}
-                                    </span>
-                                </div>
-
-                                <!-- Recommendation -->
-                                <div
-                                    class="callout-info"
-                                >
-                                    <div class="flex items-start space-x-2">
-                                        <svg
-                                            class="w-5 h-5 text-primary-700 dark:text-primary-400 mt-0.5 flex-shrink-0"
-                                            fill="none"
-                                            viewBox="0 0 24 24"
-                                            stroke="currentColor"
-                                        >
-                                            <path
-                                                stroke-linecap="round"
-                                                stroke-linejoin="round"
-                                                stroke-width="2"
-                                                d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"
-                                            />
-                                        </svg>
-                                        <div>
-                                            <p
-                                                class="text-sm font-medium text-primary-800 dark:text-primary-300 mb-1"
-                                            >
-                                                Learning Opportunity
-                                            </p>
-                                            <p
-                                                class="text-sm text-primary-700 dark:text-primary-400"
-                                            >
-                                                {{ trade.recommendation }}
-                                            </p>
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-
-                            <!-- Load More Button -->
-                            <div
-                                v-if="
-                                    topMissedTrades.topMissedTrades.length > 10
-                                "
-                                class="text-center pt-4"
-                            >
-                                <button
-                                    @click="
-                                        showAllMissedTrades =
-                                            !showAllMissedTrades
-                                    "
-                                    class="px-4 py-2 text-sm font-medium text-primary-700 dark:text-primary-400 hover:text-primary-800 dark:hover:text-primary-200"
-                                >
-                                    {{
-                                        showAllMissedTrades
-                                            ? "Show Less"
-                                            : `Show All ${topMissedTrades.topMissedTrades.length} Missed Opportunities`
-                                    }}
-                                </button>
-                            </div>
-
-                            <!-- All trades section when expanded -->
-                            <div
-                                v-if="
-                                    showAllMissedTrades &&
-                                    topMissedTrades.topMissedTrades.length > 10
-                                "
-                                class="space-y-3 pt-4 border-t border-gray-200 dark:border-gray-700"
-                            >
-                                <div
-                                    v-for="(
-                                        trade, index
-                                    ) in topMissedTrades.topMissedTrades.slice(
-                                        10,
-                                    )"
-                                    :key="`full-${trade.tradeId}`"
-                                    class="bg-gray-50 dark:bg-gray-800/50 border border-gray-200 dark:border-gray-700 rounded-lg p-3"
-                                >
-                                    <div
-                                        class="flex justify-between items-center"
-                                    >
-                                        <div>
-                                            <span
-                                                class="text-sm font-medium text-gray-700 dark:text-gray-300"
-                                            >
-                                                #{{ index + 11 }}
-                                                {{ trade.symbol }}
-                                            </span>
-                                            <span
-                                                class="text-xs text-gray-500 dark:text-gray-400 ml-2"
-                                            >
-                                                {{
-                                                    new Date(
-                                                        trade.exitTime,
-                                                    ).toLocaleDateString()
-                                                }}
-                                            </span>
-                                        </div>
-                                        <div class="text-right">
-                                            <span
-                                                class="text-sm font-bold text-red-600 dark:text-red-400"
-                                            >
-                                                +{{
-                                                    trade.missedOpportunityPercent
-                                                }}%
-                                            </span>
-                                            <span
-                                                class="text-xs text-gray-500 dark:text-gray-400 ml-2"
-                                            >
-                                                (+{{ money(( trade.potentialAdditionalProfit ?.optimal || 0 )) }})
-                                            </span>
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-
-                        <!-- No Data State -->
-                        <div
-                            v-else
-                            class="text-center py-8 text-gray-500 dark:text-gray-400"
-                        >
-                            <div
-                                class="mx-auto flex items-center justify-center h-12 w-12 rounded-full bg-gray-100 dark:bg-gray-800"
-                            >
-                                <svg
-                                    class="h-6 w-6 text-gray-400"
-                                    fill="none"
-                                    viewBox="0 0 24 24"
-                                    stroke="currentColor"
-                                >
-                                    <path
-                                        stroke-linecap="round"
-                                        stroke-linejoin="round"
-                                        stroke-width="2"
-                                        d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"
-                                    />
-                                </svg>
-                            </div>
-                            <h3
-                                class="heading-sub mt-2"
-                            >
-                                {{
-                                    topMissedTrades.message ||
-                                    "No missed opportunities found"
-                                }}
-                            </h3>
-                            <p
-                                class="mt-1 text-sm text-gray-500 dark:text-gray-400"
-                            >
-                                {{
-                                    topMissedTrades.totalAnalyzed > 0
-                                        ? `Analyzed ${topMissedTrades.totalAnalyzed} trades - all had reasonable exit timing!`
-                                        : "You need completed winning trades to analyze missed opportunities."
-                                }}
-                            </p>
-                        </div>
-                    </div>
-
-                    <div
-                        v-else
-                        class="text-center py-8 text-gray-500 dark:text-gray-400"
-                    >
-                        <p>No missed opportunities analysis available yet.</p>
-                        <p class="text-sm mt-2">
-                            Click "Find Early Exit Trades" to see specific
-                            trades where you left profits on the table.
-                        </p>
-                    </div>
-                </div>
-            </div>
-
-            <!-- Overconfidence Analysis -->
-            <BehavioralOverconfidence
-                v-if="activeBehavioralTab === 'patterns'"
-                :overconfidence-data="overconfidenceData"
-                :loading-overconfidence="loadingOverconfidence"
-                :expanded-overconfidence-events="expandedOverconfidenceEvents"
-                @analyze="analyzeOverconfidence"
-                @toggle-event="toggleOverconfidenceEventExpansion"
-                @open-trade="openTrade"
-            />
-
             <!-- Settings -->
             <div v-if="activeBehavioralTab === 'settings'" class="card">
                 <div class="card-body">
@@ -1488,7 +729,7 @@
 import { ChevronLeftIcon } from '@heroicons/vue/24/outline'
 import { formatDateRange } from '@/utils/filterSummary'
 import { resolveMonthlyFilterParams } from '@/utils/datePresets'
-import { ref, onMounted, computed, nextTick, watch } from "vue";
+import { ref, onMounted, computed, watch } from "vue";
 import { useRouter, useRoute } from "vue-router";
 import api from "@/services/api";
 import { useAnalytics } from "@/composables/useAnalytics";
@@ -1503,23 +744,16 @@ import TradeFilters from "@/components/trades/TradeFilters.vue";
 import FilterButton from "@/components/common/FilterButton.vue";
 import StickyFilterBar from "@/components/common/StickyFilterBar.vue";
 import BaseSelect from "@/components/common/BaseSelect.vue";
-import BehavioralRevengeTrading from "@/components/behavioral/BehavioralRevengeTrading.vue";
+import BehaviorPatterns from "@/components/behavioral/BehaviorPatterns.vue";
 import DisciplineSimulator from "@/components/behavioral/DisciplineSimulator.vue";
-import SessionActivityTimeline from "@/components/behavioral/SessionActivityTimeline.vue";
 import BehavioralPersonality from "@/components/behavioral/BehavioralPersonality.vue";
-import BehavioralLossAversion from "@/components/behavioral/BehavioralLossAversion.vue";
-import BehavioralOverconfidence from "@/components/behavioral/BehavioralOverconfidence.vue";
-import { formatDate, formatMinutes } from "@/utils/behavioralFormatters";
-import { mdiTarget, mdiLightbulb } from "@mdi/js";
+import { formatDate } from "@/utils/behavioralFormatters";
+import { mdiLightbulb } from "@mdi/js";
 import { useCurrencyFormatter } from '@/composables/useCurrencyFormatter'
-import { formatDecimal, formatPercent, formatQuantity } from '@/utils/formatters'
 
-const { formatCurrency: _fmtCurrency, formatSignedCurrency: _fmtSigned } = useCurrencyFormatter()
-// Money follows the user's display currency (the API converts it). Quote
-// prices stay in the instrument's currency, as they do in trade views.
+const { formatCurrency: _fmtCurrency } = useCurrencyFormatter()
+// Money follows the user's display currency (the API converts it).
 const money = (v, o = {}) => _fmtCurrency(Number(v) || 0, o)
-const price = (v, o = {}) => _fmtCurrency(Number(v) || 0, { currency: 'USD', ...o })
-const moneySigned = (v, o = {}) => _fmtSigned(Number(v) || 0, o)
 
 const { showSuccess, showError } = useNotification();
 const { track } = useAnalytics();
@@ -1548,10 +782,7 @@ const loading = ref(true);
 const initialLoading = ref(true); // Track initial load separately to preserve scroll position and prevent TradeFilters remount
 const initialLoadComplete = ref(false); // Prevents duplicate load from TradeFilters emit on mount
 const loadingHistorical = ref(false);
-const loadingLossAversion = ref(false);
-const loadingOverconfidence = ref(false);
 const loadingPersonality = ref(false);
-const loadingTopMissedTrades = ref(false);
 const hasAccess = ref(false);
 // Wait for access resolution on direct links as well as in-page tab switches.
 watch(
@@ -1562,19 +793,9 @@ watch(
 );
 const overview = ref(null);
 const revengeAnalysis = ref(null);
-const sessionTimeline = ref(null);
-const sessionTimelineLoading = ref(false);
-const sessionTimelineError = ref("");
-const sessionTimelineDate = ref("");
-let sessionTimelineRequestId = 0;
 const insights = ref(null);
 const activeAlerts = ref([]);
-const lossAversionData = ref(null);
-const overconfidenceData = ref(null);
 const personalityData = ref(null);
-const topMissedTrades = ref(null);
-const showAllMissedTrades = ref(false);
-const topMissedTradesSection = ref(null);
 const settings = ref({
     revengeTrading: { enabled: true, sensitivity: "medium" },
     coolingPeriod: { minutes: 30 },
@@ -1621,7 +842,6 @@ const overviewMetrics = computed(() => {
         { label: "Behavioral signals", value: total("total_occurrences") },
         { label: "High severity", value: total("high_severity_count") },
         { label: "Revenge trades", value: overview.value?.revenge_trades?.count ?? "—", hint: overview.value?.revenge_trades?.rule || "" },
-        { label: "Overconfidence signals", value: Number(patterns.find(row => row.pattern_type === "overconfidence_bias")?.total_occurrences || 0) },
     ];
 });
 
@@ -1649,11 +869,6 @@ const riskComponentRows = computed(() => {
         { key: "pattern_severity", label: "Severity", value: components.pattern_severity ?? 0 },
     ];
 });
-
-// Track which overconfidence events are expanded (toggled from the
-// BehavioralOverconfidence child; the async trade-detail fetch lives here
-// because it populates parent-owned overconfidenceData)
-const expandedOverconfidenceEvents = ref(new Set());
 
 // Check if user has access to behavioral analytics
 const checkAccess = async () => {
@@ -1687,38 +902,6 @@ const buildBehavioralQueryParams = () => {
     return queryParams;
 };
 
-const buildSessionTimelineQueryParams = (sessionDate = "") => {
-    const resolved_filters = resolveMonthlyFilterParams(filters.value);
-    const queryParams = new URLSearchParams();
-    if (sessionDate) queryParams.append("session_date", sessionDate);
-    if (resolved_filters.startDate) queryParams.append("start_date", resolved_filters.startDate);
-    if (resolved_filters.endDate) queryParams.append("end_date", resolved_filters.endDate);
-    const accounts = getAccountFilterParam();
-    if (accounts) queryParams.append("accounts", accounts);
-    return queryParams;
-};
-
-const loadSessionTimeline = async (sessionDate = "") => {
-    if (!hasAccess.value) return;
-    const requestId = ++sessionTimelineRequestId;
-    sessionTimelineLoading.value = true;
-    sessionTimelineError.value = "";
-    if (sessionDate !== undefined) sessionTimelineDate.value = sessionDate || "";
-    const requestedDate = sessionDate || sessionTimelineDate.value;
-    try {
-        const response = await api.get(`/behavioral-analytics/session-timeline?${buildSessionTimelineQueryParams(requestedDate)}`);
-        if (requestId !== sessionTimelineRequestId) return;
-        sessionTimeline.value = response.data.data;
-        sessionTimelineDate.value = response.data.data.session_date || "";
-    } catch (error) {
-        if (requestId !== sessionTimelineRequestId) return;
-        if (error.response?.status === 403) hasAccess.value = false;
-        sessionTimelineError.value = error.response?.data?.error || "Failed to load session activity";
-    } finally {
-        if (requestId === sessionTimelineRequestId) sessionTimelineLoading.value = false;
-    }
-};
-
 // Load behavioral analytics data
 const loadData = async () => {
     if (!hasAccess.value) return;
@@ -1750,8 +933,6 @@ const loadData = async () => {
         activeAlerts.value = alertsRes.data.data;
         settings.value = { ...settings.value, ...settingsRes.data.data };
 
-        await loadSessionTimeline(sessionTimelineDate.value);
-
         // Update pagination info
         if (revengeRes.data.data.pagination) {
             pagination.value = revengeRes.data.data.pagination;
@@ -1772,29 +953,23 @@ const loadData = async () => {
 const applyFilters = async () => {
     // Reset pagination when applying filters
     pagination.value.page = 1;
-    sessionTimelineDate.value = "";
     // Save filters to localStorage
     saveFilters();
 
     // Load main data and existing analysis data with new filters
     await loadData();
 
-    // Reload all existing analysis data with new date filters
-    await Promise.all([
-        loadExistingLossAversionData(),
-        loadExistingOverconfidenceData(),
-        loadExistingPersonalityData(),
-    ]);
-
-    // Auto-load top missed trades if loss aversion data exists
-    if (lossAversionData.value?.analysis) {
-        await loadTopMissedTrades();
-    }
+    await loadExistingPersonalityData();
 };
 
 // Handle filter changes from TradeFilters component
 const filterOverlayOpen = ref(false);
 const filterCardRef = ref(null);
+// The Patterns tab loads its own data for this period and these accounts.
+const behaviorScope = computed(() => {
+    const { startDate, endDate } = resolveMonthlyFilterParams(filters.value);
+    return { startDate: startDate || "", endDate: endDate || "", accounts: getAccountFilterParam() };
+});
 const dateRangeLabel = computed(() => {
     const { startDate, endDate } = resolveMonthlyFilterParams(filters.value);
     return formatDateRange(startDate, endDate) || "All time";
@@ -1961,140 +1136,6 @@ const onSensitivityChange = async () => {
     }
 };
 
-// Pagination functions
-const goToPage = async (page) => {
-    if (page < 1 || page > pagination.value.totalPages) return;
-    pagination.value.page = page;
-    await loadData();
-};
-
-const nextPage = async () => {
-    if (pagination.value.hasNextPage) {
-        await goToPage(pagination.value.page + 1);
-    }
-};
-
-const prevPage = async () => {
-    if (pagination.value.hasPreviousPage) {
-        await goToPage(pagination.value.page - 1);
-    }
-};
-
-// Re-run analysis with new thresholds
-const reRunAnalysis = async () => {
-    try {
-        loadingHistorical.value = true;
-
-        const queryParams = buildBehavioralQueryParams();
-        const response = await api.post(
-            `/behavioral-analytics/re-run-historical?${queryParams}`,
-        );
-
-        showSuccess(
-            "Analysis Complete",
-            `Re-analyzed historical trades with new thresholds. Found ${response.data.data.revengeEventsCreated || 0} revenge trading events.`,
-        );
-
-        // Reset pagination and reload data
-        pagination.value.page = 1;
-        await loadData();
-    } catch (error) {
-        console.error("Error re-running analysis:", error);
-        showError("Error", "Failed to re-run analysis");
-    } finally {
-        loadingHistorical.value = false;
-    }
-};
-
-// Open trade detail page
-const openTrade = (tradeId) => {
-    if (tradeId) {
-        // Navigate directly to the trade detail page in same window
-        router.push(`/trades/${tradeId}`);
-    }
-};
-
-// Navigate to trades page filtered by loss aversion trades
-const viewLossAversionTrades = () => {
-    if (lossAversionData.value?.analysis?.priceHistoryAnalysis?.exampleTrades) {
-        const tradeIds =
-            lossAversionData.value.analysis.priceHistoryAnalysis.exampleTrades.map(
-                (trade) => trade.id,
-            );
-        if (tradeIds.length > 0) {
-            // Navigate to trades page with filtered trade IDs
-            router.push({
-                path: "/trades",
-                query: {
-                    filter: "loss_aversion",
-                    tradeIds: tradeIds.join(","),
-                    title: "Loss Aversion Trades",
-                },
-            });
-        }
-    }
-};
-
-// Scroll to top missed trades section
-const scrollToTopMissedTrades = async () => {
-    // Load top missed trades if not already loaded
-    if (!topMissedTrades.value || !topMissedTrades.value.topMissedTrades) {
-        await loadTopMissedTrades();
-    }
-
-    // Scroll to the top missed trades section
-    await nextTick();
-    if (topMissedTradesSection.value) {
-        topMissedTradesSection.value.scrollIntoView({
-            behavior: "smooth",
-            block: "start",
-        });
-        // Briefly highlight the section
-        topMissedTradesSection.value.classList.add(
-            "ring-2",
-            "ring-yellow-400",
-            "ring-opacity-50",
-        );
-        setTimeout(() => {
-            topMissedTradesSection.value.classList.remove(
-                "ring-2",
-                "ring-yellow-400",
-                "ring-opacity-50",
-            );
-        }, 2000);
-    }
-};
-
-// Toggle expanded state for overconfidence events
-const toggleOverconfidenceEventExpansion = async (eventId) => {
-    if (expandedOverconfidenceEvents.value.has(eventId)) {
-        expandedOverconfidenceEvents.value.delete(eventId);
-    } else {
-        expandedOverconfidenceEvents.value.add(eventId);
-
-        // Load trade details if not already loaded
-        const event = overconfidenceData.value?.analysis?.events?.find(
-            (e) => e.id === eventId,
-        );
-        if (
-            event &&
-            (!event.streakTradeDetails || event.streakTradeDetails.length === 0)
-        ) {
-            try {
-                const response = await api.get(
-                    `/behavioral-analytics/overconfidence/${eventId}/trades`,
-                );
-                if (response.data.success) {
-                    event.streakTradeDetails = response.data.data;
-                }
-            } catch (error) {
-                console.error("Error loading trade details:", error);
-                showError("Error", "Failed to load trade details");
-            }
-        }
-    }
-};
-
 // Go back to previous page
 const goBack = () => {
     // Use Vue Router's go method to go back one step in history
@@ -2103,212 +1144,6 @@ const goBack = () => {
     } else {
         // If no history, go to metrics page since this is a sub-page of metrics
         router.push("/metrics");
-    }
-};
-
-// Analyze loss aversion patterns
-const analyzeLossAversion = async () => {
-    try {
-        loadingLossAversion.value = true;
-
-        // Clear any existing cache before running fresh analysis
-        clearLossAversionCache();
-
-        const queryParams = buildBehavioralQueryParams();
-
-        const response = await api.get(
-            `/behavioral-analytics/loss-aversion?${queryParams}`,
-        );
-
-        if (response.data.data) {
-            lossAversionData.value = response.data.data;
-
-            // Cache the complete analysis results with fresh timestamp
-            cacheLossAversionData(response.data.data);
-
-            if (response.data.data.error) {
-                showError("Analysis Error", response.data.data.message);
-            } else {
-                showSuccess(
-                    "Analysis Complete",
-                    "Loss aversion patterns analyzed successfully",
-                );
-
-                // Auto-load top missed trades after successful analysis
-                await loadTopMissedTrades();
-            }
-        }
-    } catch (error) {
-        console.error("Error analyzing loss aversion:", error);
-
-        // Check if it's a 400 error with specific requirements message
-        if (error.response?.status === 400 && error.response?.data?.message) {
-            showError("Requirements Not Met", error.response.data.message);
-        } else {
-            showError("Error", "Failed to analyze loss aversion patterns");
-        }
-    } finally {
-        loadingLossAversion.value = false;
-    }
-};
-
-// Analyze overconfidence patterns
-const analyzeOverconfidence = async () => {
-    try {
-        loadingOverconfidence.value = true;
-
-        // Clear frontend cache when user deliberately clicks "Analyze History"
-        // This ensures fresh AI recommendations are generated
-        const cacheKey = `overconfidence_analysis_${authStore.user?.id}_${filters.value.startDate || "all"}_${filters.value.endDate || "all"}`;
-        localStorage.removeItem(cacheKey);
-        console.log(
-            "[OVERCONFIDENCE] Cleared frontend cache - will generate fresh AI recommendations",
-        );
-
-        // Build query params for date filters
-        const queryParams = buildBehavioralQueryParams();
-
-        const response = await api.post(
-            `/behavioral-analytics/overconfidence/analyze-historical?${queryParams}`,
-        );
-
-        if (response.data.success) {
-            // Get the analysis from the response - need to fetch the full analysis after historical processing
-            const analysisResponse = await api.get(
-                `/behavioral-analytics/overconfidence?${queryParams}`,
-            );
-            if (analysisResponse.data.success && analysisResponse.data.data) {
-                overconfidenceData.value = analysisResponse.data.data;
-
-                console.log(
-                    "[OVERCONFIDENCE] Analysis response:",
-                    analysisResponse.data.data,
-                );
-                console.log(
-                    "[OVERCONFIDENCE] Events found:",
-                    analysisResponse.data.data.analysis?.events?.length || 0,
-                );
-                console.log(
-                    "[OVERCONFIDENCE] Statistics:",
-                    analysisResponse.data.data.analysis?.statistics,
-                );
-
-                // Cache the overconfidence data
-                const cacheData = {
-                    data: analysisResponse.data.data,
-                    timestamp: Date.now(),
-                    filters: { ...filters.value },
-                };
-                localStorage.setItem(cacheKey, JSON.stringify(cacheData));
-
-                if (analysisResponse.data.data.error) {
-                    showError(
-                        "Analysis Error",
-                        analysisResponse.data.data.message,
-                    );
-                } else {
-                    const eventsCount =
-                        analysisResponse.data.data.analysis?.events?.length ||
-                        analysisResponse.data.data.analysis?.statistics
-                            ?.totalEvents ||
-                        0;
-                    showSuccess(
-                        "Analysis Complete",
-                        response.data.message ||
-                            `Found ${eventsCount} overconfidence events`,
-                    );
-                }
-            }
-        }
-    } catch (error) {
-        console.error("Error analyzing overconfidence:", error);
-
-        // Check if it's a 400 error with specific requirements message
-        if (error.response?.status === 400 && error.response?.data?.message) {
-            showError("Requirements Not Met", error.response.data.message);
-        } else {
-            showError("Error", "Failed to analyze overconfidence patterns");
-        }
-    } finally {
-        loadingOverconfidence.value = false;
-    }
-};
-
-// Load top missed trades by percentage of missed opportunity
-const loadTopMissedTrades = async (forceRefresh = false) => {
-    try {
-        loadingTopMissedTrades.value = true;
-        showAllMissedTrades.value = false; // Reset expanded state
-
-        console.log(
-            `Loading top missed trades... (forceRefresh: ${forceRefresh})`,
-        );
-
-        // Check cache only if NOT force refreshing and load immediately to show existing data
-        const cacheKey = `top_missed_trades_${authStore.user?.id}_${filters.value.startDate || "all"}_${filters.value.endDate || "all"}`;
-        if (!forceRefresh) {
-            const cachedData = localStorage.getItem(cacheKey);
-            if (cachedData) {
-                try {
-                    const parsed = JSON.parse(cachedData);
-                    const cacheAge = Date.now() - parsed.timestamp;
-                    const maxAge = 7 * 24 * 60 * 60 * 1000; // 7 days
-
-                    if (cacheAge < maxAge && parsed.data) {
-                        topMissedTrades.value = parsed.data;
-                        console.log(
-                            "Loaded top missed trades from cache (will update in background)",
-                        );
-                    }
-                } catch (e) {
-                    console.warn("Invalid cached top missed trades data");
-                }
-            }
-        } else {
-            console.log("Force refresh - clearing frontend cache");
-            localStorage.removeItem(cacheKey);
-        }
-
-        const queryParams = buildBehavioralQueryParams();
-        queryParams.append("limit", "50");
-        if (forceRefresh) queryParams.append("forceRefresh", "true");
-
-        const response = await api.get(
-            `/behavioral-analytics/loss-aversion/top-missed-trades?${queryParams}`,
-        );
-
-        if (response.data.data) {
-            topMissedTrades.value = response.data.data;
-
-            // Cache the top missed trades data
-            const cacheData = {
-                data: response.data.data,
-                timestamp: Date.now(),
-                filters: { ...filters.value },
-            };
-            localStorage.setItem(cacheKey, JSON.stringify(cacheData));
-
-            // Background loads on page open stay quiet; only a refresh the user asked for confirms.
-            if (forceRefresh) {
-                const found = response.data.data.topMissedTrades?.length;
-                showSuccess(
-                    "Analysis Complete",
-                    found
-                        ? `Found ${found} trades with significant missed opportunities`
-                        : response.data.data.message ||
-                              "No significant missed opportunities found",
-                );
-            }
-        }
-    } catch (error) {
-        console.error("Failed to load top missed trades:", error);
-        if (error.response?.status === 403) {
-            showError("Pro Tier Required", error.response.data.message);
-        } else {
-            showError("Error", "Failed to load top missed trades analysis");
-        }
-    } finally {
-        loadingTopMissedTrades.value = false;
     }
 };
 
@@ -2447,20 +1282,6 @@ const viewTradesByStrategy = (strategy) => {
     });
 };
 
-// Generate loss aversion message based on hold time ratio
-const generateLossAversionMessage = (holdTimeRatio, estimatedMonthlyCost) => {
-    const cost = Number(estimatedMonthlyCost) || 0;
-    if (holdTimeRatio > 3) {
-        return `You exit winners ${formatDecimal(holdTimeRatio, { digits: 1 })}x faster than losers - this is costing you ${new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(Math.abs(cost))}/month`;
-    } else if (holdTimeRatio > 2) {
-        return `You hold losers ${formatDecimal(holdTimeRatio, { digits: 1 })}x longer than winners - consider using tighter stops to save ${new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(Math.abs(cost))}/month`;
-    } else if (holdTimeRatio > 1.5) {
-        return `Slight loss aversion detected - you could save ${new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(Math.abs(cost))}/month with better exit timing`;
-    } else {
-        return `Good exit discipline - your hold time ratio of ${formatDecimal(holdTimeRatio, { digits: 1 })}x is within healthy range`;
-    }
-};
-
 watch(selectedAccount, async () => {
     filters.value.accounts = selectedAccount.value || "";
     pagination.value.page = 1;
@@ -2484,29 +1305,7 @@ onMounted(async () => {
     if (hasAccess.value) {
         await loadData();
 
-        // Load existing analysis data to maintain state when returning to page
-        await Promise.all([
-            loadExistingLossAversionData(),
-            loadExistingOverconfidenceData(),
-            loadExistingPersonalityData(),
-        ]);
-
-        // Always load cached data immediately on page load
-        console.log("[PROCESS] Loading cached data on page mount...");
-        await Promise.all([
-            loadCachedTopMissedTrades(),
-            loadCachedOverconfidenceData(),
-        ]);
-
-        // Log current state
-        console.log("[STATS] Current state after cache loading:");
-        console.log("topMissedTrades:", topMissedTrades.value);
-        console.log("overconfidenceData:", overconfidenceData.value);
-
-        // Auto-load fresh top missed trades if loss aversion data exists
-        if (lossAversionData.value?.analysis) {
-            await loadTopMissedTrades();
-        }
+        await loadExistingPersonalityData();
 
         // Mark initial load as complete - future handleFilter calls will reload data
         initialLoadComplete.value = true;
@@ -2516,263 +1315,6 @@ onMounted(async () => {
         initialLoadComplete.value = true;
     }
 });
-
-// Load cached top missed trades immediately on page load
-const loadCachedTopMissedTrades = () => {
-    try {
-        // Try multiple cache key variations to find data
-        const userId = authStore.user?.id;
-        const cacheKeys = [
-            `top_missed_trades_${userId}_${filters.value.startDate || "all"}_${filters.value.endDate || "all"}`,
-            `top_missed_trades_${userId}_all_all`, // Fallback to "all dates" version
-            `top_missed_trades_${userId}`, // Even simpler fallback
-        ];
-
-        for (const cacheKey of cacheKeys) {
-            const cachedData = localStorage.getItem(cacheKey);
-            if (cachedData) {
-                try {
-                    const parsed = JSON.parse(cachedData);
-                    const cacheAge = Date.now() - parsed.timestamp;
-                    const maxAge = 7 * 24 * 60 * 60 * 1000; // 7 days
-
-                    if (cacheAge < maxAge && parsed.data) {
-                        topMissedTrades.value = parsed.data;
-                        console.log(
-                            `[SUCCESS] Loaded top missed trades from cache on page load (key: ${cacheKey})`,
-                        );
-                        console.log("Cache data:", parsed.data);
-                        return true;
-                    }
-                } catch (parseError) {
-                    console.warn(
-                        `Failed to parse cached data for key ${cacheKey}:`,
-                        parseError,
-                    );
-                }
-            }
-        }
-    } catch (e) {
-        console.warn("Failed to load cached top missed trades:", e);
-    }
-    return false;
-};
-
-// Load cached overconfidence data immediately on page load
-const loadCachedOverconfidenceData = () => {
-    try {
-        // Try multiple cache key variations to find data
-        const userId = authStore.user?.id;
-        const cacheKeys = [
-            `overconfidence_analysis_${userId}_${filters.value.startDate || "all"}_${filters.value.endDate || "all"}`,
-            `overconfidence_analysis_${userId}_all_all`, // Fallback to "all dates" version
-            `overconfidence_analysis_${userId}`, // Even simpler fallback
-        ];
-
-        for (const cacheKey of cacheKeys) {
-            const cachedData = localStorage.getItem(cacheKey);
-            if (cachedData) {
-                try {
-                    const parsed = JSON.parse(cachedData);
-                    const cacheAge = Date.now() - parsed.timestamp;
-                    const maxAge = 7 * 24 * 60 * 60 * 1000; // 7 days
-
-                    if (cacheAge < maxAge && parsed.data) {
-                        overconfidenceData.value = parsed.data;
-                        console.log(
-                            `[SUCCESS] Loaded overconfidence analysis from cache on page load (key: ${cacheKey})`,
-                        );
-                        console.log("Cache data:", parsed.data);
-                        return true;
-                    }
-                } catch (parseError) {
-                    console.warn(
-                        `Failed to parse cached data for key ${cacheKey}:`,
-                        parseError,
-                    );
-                }
-            }
-        }
-    } catch (e) {
-        console.warn("Failed to load cached overconfidence data:", e);
-    }
-    return false;
-};
-
-// Clear loss aversion cache
-const clearLossAversionCache = () => {
-    try {
-        // Clear all loss aversion cache entries for current user
-        const userId = route.params.userId || "current";
-        const keys = Object.keys(localStorage);
-        keys.forEach((key) => {
-            if (key.startsWith(`loss_aversion_${userId}_`)) {
-                localStorage.removeItem(key);
-                console.log("Cleared cache:", key);
-            }
-        });
-    } catch (error) {
-        console.warn("Failed to clear loss aversion cache:", error);
-    }
-};
-
-// Cache loss aversion data in localStorage
-const cacheLossAversionData = (data) => {
-    try {
-        const cacheKey = `loss_aversion_${route.params.userId || "current"}_${filters.value.startDate || "all"}_${filters.value.endDate || "all"}`;
-        const cacheData = {
-            data: data,
-            timestamp: Date.now(),
-            userId: route.params.userId || "current",
-        };
-        localStorage.setItem(cacheKey, JSON.stringify(cacheData));
-        console.log("Cached loss aversion data:", cacheKey);
-    } catch (error) {
-        console.warn("Failed to cache loss aversion data:", error);
-    }
-};
-
-// Load cached loss aversion data
-const loadCachedLossAversionData = () => {
-    try {
-        const cacheKey = `loss_aversion_${route.params.userId || "current"}_${filters.value.startDate || "all"}_${filters.value.endDate || "all"}`;
-        const cached = localStorage.getItem(cacheKey);
-
-        if (cached) {
-            const cacheData = JSON.parse(cached);
-            const age = Date.now() - cacheData.timestamp;
-            const maxAge = 30 * 60 * 1000; // 30 minutes
-
-            if (age < maxAge) {
-                console.log("Loaded cached loss aversion data:", cacheKey);
-                return cacheData.data;
-            } else {
-                // Remove expired cache
-                localStorage.removeItem(cacheKey);
-            }
-        }
-    } catch (error) {
-        console.warn("Failed to load cached loss aversion data:", error);
-    }
-    return null;
-};
-
-// Load existing loss aversion analysis data
-const loadExistingLossAversionData = async () => {
-    // Always try API first to get the latest data from database
-    try {
-        const lossAversionRes = await api.get(
-            "/behavioral-analytics/loss-aversion/complete",
-        );
-        if (lossAversionRes.data.data) {
-            // Use the complete analysis data which includes stored trade patterns
-            lossAversionData.value = lossAversionRes.data.data;
-            // Cache the API response
-            cacheLossAversionData(lossAversionRes.data.data);
-            return;
-        }
-    } catch (error) {
-        console.log(
-            "Failed to load complete loss aversion data, trying cache...",
-        );
-    }
-
-    // Try cache as fallback
-    const cachedData = loadCachedLossAversionData();
-    if (cachedData) {
-        lossAversionData.value = cachedData;
-        return;
-    }
-
-    // Fallback to basic metrics if both API and cache fail
-    try {
-        const fallbackRes = await api.get(
-            "/behavioral-analytics/loss-aversion/latest",
-        );
-        if (fallbackRes.data.data) {
-            const metrics = fallbackRes.data.data;
-            lossAversionData.value = {
-                analysis: {
-                    message: generateLossAversionMessage(
-                        metrics.hold_time_ratio,
-                        metrics.estimated_monthly_cost,
-                    ),
-                    avgWinnerHoldTime:
-                        Number(metrics.avg_winner_hold_time_minutes) || 0,
-                    avgLoserHoldTime:
-                        Number(metrics.avg_loser_hold_time_minutes) || 0,
-                    holdTimeRatio: Number(metrics.hold_time_ratio) || 0,
-                    totalTrades:
-                        Number(metrics.total_winning_trades || 0) +
-                        Number(metrics.total_losing_trades || 0),
-                    winners: Number(metrics.total_winning_trades) || 0,
-                    losers: Number(metrics.total_losing_trades) || 0,
-                    financialImpact: {
-                        estimatedMonthlyCost:
-                            Number(metrics.estimated_monthly_cost) || 0,
-                        missedProfitPotential:
-                            Number(metrics.missed_profit_potential) || 0,
-                        unnecessaryLossExtension:
-                            Number(metrics.unnecessary_loss_extension) || 0,
-                        avgPlannedRiskReward:
-                            Number(metrics.avg_planned_risk_reward) || 2.0,
-                        avgActualRiskReward:
-                            Number(metrics.avg_actual_risk_reward) || 1.0,
-                    },
-                    priceHistoryAnalysis: {
-                        totalMissedProfit: 0,
-                        avgMissedProfitPercent: 0,
-                        exampleTrades: [],
-                    },
-                },
-            };
-        }
-    } catch (fallbackError) {
-        console.error(
-            "Failed to load basic loss aversion metrics:",
-            fallbackError,
-        );
-    }
-};
-
-// Load existing overconfidence analysis data
-const loadExistingOverconfidenceData = async () => {
-    try {
-        const response = await api.get("/behavioral-analytics/overconfidence");
-        if (response.data.success && response.data.data) {
-            overconfidenceData.value = response.data.data;
-
-            // Cache overconfidence data locally for persistence
-            const cacheKey = `overconfidence_analysis_${authStore.user?.id}`;
-            const cacheData = {
-                data: response.data.data,
-                timestamp: Date.now(),
-                filters: filters.value,
-            };
-            localStorage.setItem(cacheKey, JSON.stringify(cacheData));
-        } else {
-            // Try to load from cache if API has no data
-            const cacheKey = `overconfidence_analysis_${authStore.user?.id}`;
-            const cachedData = localStorage.getItem(cacheKey);
-            if (cachedData) {
-                try {
-                    const parsed = JSON.parse(cachedData);
-                    const cacheAge = Date.now() - parsed.timestamp;
-                    const maxAge = 7 * 24 * 60 * 60 * 1000; // 7 days
-
-                    if (cacheAge < maxAge && parsed.data) {
-                        overconfidenceData.value = parsed.data;
-                        console.log("Loaded overconfidence data from cache");
-                    }
-                } catch (e) {
-                    console.warn("Invalid cached overconfidence data");
-                }
-            }
-        }
-    } catch (error) {
-        console.error("Failed to load existing overconfidence data:", error);
-    }
-};
 
 // Load existing personality analysis data
 const loadExistingPersonalityData = async () => {
