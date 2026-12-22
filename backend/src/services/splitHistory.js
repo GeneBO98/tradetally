@@ -32,13 +32,16 @@ async function persist(db, { symbol, start, finish, splits }) {
   return events;
 }
 
-async function lookup(symbol, start, finish, feed) {
+async function lookup(symbol, start, finish, feed, complete) {
   const db = require('../config/database');
   const { rows: [saved] } = await db.query(`SELECT covered_from::text AS start,
     covered_through::text AS finish, events FROM stock_split_history WHERE symbol=$1`, [symbol]);
   if (saved && saved.start <= start && saved.finish >= finish) return saved.events;
+  // The daily refresh keeps every symbol within a week.
+  const current = complete && saved && saved.start <= start && saved.finish >= day(Date.now() - 7 * 86400000);
   if (saved && saved.start < start) start = saved.start;
-  if (feed.apiKey && feed.getStockSplits) {
+  let retry = false;
+  if (!current && feed.apiKey && feed.getStockSplits) {
     try {
       const splits = await feed.getStockSplits(symbol, start, finish,
         { strict: true, source: 'historical_splits', maxQueueWaitMs: 10000 });
@@ -49,8 +52,11 @@ async function lookup(symbol, start, finish, feed) {
       return await persist(db, { symbol, start, finish, splits });
     } catch (error) {
       console.warn('[SPLITS] History refresh deferred for', symbol, error.code || 'invalid response');
+      // A plan without split data will not answer later either.
+      retry = !/API error: (400|401|403|404)\b/.test(error.message);
     }
   }
+  if (complete && !current) throw Object.assign(Error(`Split history of ${symbol} is incomplete`), { retry });
   const { rows } = await db.query(`SELECT split_date::text AS date, to_factor/from_factor AS ratio
     FROM stock_splits WHERE symbol=$1 AND split_date BETWEEN $2 AND $3 AND from_factor>0 AND to_factor>0`,
   [symbol, start, finish]);
@@ -59,19 +65,26 @@ async function lookup(symbol, start, finish, feed) {
   return [...fallback.values()].sort((a,b) => a.date.localeCompare(b.date));
 }
 
-async function history(trade, firstBar) {
+/**
+ * Splits since the trade was entered. With `complete` an answer that may miss
+ * some is an error, and `retry` on it says whether a later call may succeed.
+ */
+async function history(trade, firstBar, { complete = false } = {}) {
   if (!trade?.symbol || (trade.instrument_type || trade.instrumentType || 'stock') !== 'stock') return [];
   const feed = require('../utils/finnhub');
-  if (typeof feed.getStockSplits !== 'function') return [];
+  if (typeof feed.getStockSplits !== 'function') {
+    if (complete) throw Object.assign(Error('No source of stock splits'), { retry: false });
+    return [];
+  }
   const entry = new Date(trade.entry_time || trade.trade_date).getTime();
   if (!Number.isFinite(entry)) return [];
   const start = day(Math.max(0, Math.min(entry, firstBar * 1000 || entry)));
   const finish = day(Date.now());
   if (start >= finish) return [];
   const symbol = trade.symbol.trim().toUpperCase();
-  const key = [symbol, start, finish].join('/');
+  const key = [symbol, start, finish, complete].join('/');
   if (!pending.has(key)) {
-    pending.set(key, lookup(symbol, start, finish, feed).finally(() => pending.delete(key)));
+    pending.set(key, lookup(symbol, start, finish, feed, complete).finally(() => pending.delete(key)));
   }
   return pending.get(key);
 }
@@ -83,10 +96,10 @@ async function backfill() {
   if (!feed.apiKey) return;
   const db = require('../config/database');
   const { rows } = await db.query(`WITH held AS (
-      SELECT upper(trim(symbol)) AS symbol,
+      SELECT upper(trim(CASE WHEN instrument_type='option' THEN underlying_symbol ELSE symbol END)) AS symbol,
         greatest(min(entry_time)::date,date '1970-01-01') AS start
-      FROM trades WHERE coalesce(instrument_type,'stock')='stock'
-        AND trim(symbol)<>'' AND entry_time < current_date GROUP BY 1
+      FROM trades WHERE coalesce(instrument_type,'stock') IN ('stock','option')
+        AND trim(CASE WHEN instrument_type='option' THEN underlying_symbol ELSE symbol END)<>'' AND entry_time < current_date GROUP BY 1
     )
     SELECT symbol,start::text FROM held LEFT JOIN stock_split_history h USING(symbol)
     WHERE h.symbol IS NULL OR h.covered_from > start OR h.covered_through < current_date - 7

@@ -369,6 +369,9 @@ class JobQueue {
         case 'tradingview_side_repair':
           result = await require('../services/tradingViewSideRepair').repair(data.userId);
           break;
+        case 'position_repair':
+          result = await this.processPositionRepair(data.userId);
+          break;
         case 'r_value_backfill':
           result = await this.processRValueBackfill(data);
           break;
@@ -817,6 +820,17 @@ class JobQueue {
       }
     }
     return this.addJob('mae_recalc', { userId, batchSize, maxTrades, importId, includePostExit }, 4, userId);
+  }
+
+  // Each step stands alone: a failure in one must not keep the owner from
+  // hearing about what is left. The job still fails, so it is retried.
+  async processPositionRepair(user_id) {
+    let failure;
+    const repaired = await require('../services/positionRepair').repair(user_id).catch(error => { failure = error; });
+    const { open } = await require('../services/splitPositions').applyToTrades({ user_id });
+    const { flagged, waiting } = await require('../services/tradeReview').review(user_id, { unresolved: open.filter(item => !item.failed) });
+    if (failure) throw failure;
+    return { ...repaired, flagged, waiting: waiting + open.filter(item => item.failed).length };
   }
 
   async processMAERecalc(data) {

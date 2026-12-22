@@ -104,6 +104,8 @@ const FIELD_BUILDERS = {
     return q.brokers;
   },
   importId: (q, o) => (o.normalizeStrings ? q.importId || undefined : q.importId),
+  // Trades that carry a note asking the owner to check them.
+  needs_review: (q) => q.needs_review === 'true' || undefined,
   accounts: (q) => splitList(q.accounts),
   holdTime: (q, o) => (o.normalizeStrings ? q.holdTime || undefined : q.holdTime),
   minPartials: (q) => q.minPartials,
@@ -120,7 +122,7 @@ const ALL_FIELDS = [
   'daysOfWeek', 'market_sessions', 'instrumentTypes', 'optionTypes', 'qualityGrades',
   'side', 'minPrice', 'maxPrice', 'minQuantity', 'maxQuantity', 'status',
   'minPnl', 'maxPnl', 'pnlType', 'broker', 'brokers', 'importId', 'accounts',
-  'holdTime', 'minPartials', 'maxPartials', 'playbook_review'
+  'holdTime', 'minPartials', 'maxPartials', 'playbook_review', 'needs_review'
 ];
 
 /**
@@ -165,7 +167,7 @@ const tradeFilterProfiles = {
       'daysOfWeek', 'market_sessions', 'instrumentTypes', 'optionTypes', 'qualityGrades',
       'side', 'minPrice', 'maxPrice', 'minQuantity', 'maxQuantity', 'status',
       'minPnl', 'maxPnl', 'pnlType', 'broker', 'brokers', 'importId', 'accounts',
-      'playbook_review'
+      'playbook_review', 'needs_review'
     ],
     coerceNumbers: true
   },
@@ -178,7 +180,7 @@ const tradeFilterProfiles = {
       'instrumentTypes', 'optionTypes', 'qualityGrades', 'side',
       'minPrice', 'maxPrice', 'minQuantity', 'maxQuantity', 'status',
       'minPnl', 'maxPnl', 'pnlType', 'broker', 'brokers', 'importId',
-      'playbook_review'
+      'playbook_review', 'needs_review'
     ],
     coerceNumbers: true,
     splitBrokers: true
@@ -190,7 +192,7 @@ const tradeFilterProfiles = {
       'strategies', 'setups', 'sectors', 'hasNews', 'daysOfWeek', 'market_sessions',
       'instrumentTypes', 'optionTypes', 'qualityGrades', 'side',
       'minPrice', 'maxPrice', 'minQuantity', 'maxQuantity', 'status',
-      'minPnl', 'maxPnl', 'pnlType', 'broker', 'brokers', 'playbook_review'
+      'minPnl', 'maxPnl', 'pnlType', 'broker', 'brokers', 'playbook_review', 'needs_review'
     ],
     coerceNumbers: true,
     splitBrokers: true
@@ -215,7 +217,7 @@ const tradeFilterProfiles = {
       'minPrice', 'maxPrice', 'minQuantity', 'maxQuantity', 'status',
       'minPnl', 'maxPnl', 'pnlType', 'broker', 'brokers', 'importId', 'accounts',
       'hasNews', 'holdTime', 'daysOfWeek', 'market_sessions',
-      'instrumentTypes', 'optionTypes', 'qualityGrades', 'playbook_review'
+      'instrumentTypes', 'optionTypes', 'qualityGrades', 'playbook_review', 'needs_review'
     ],
     normalizeBroker: true
   },

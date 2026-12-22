@@ -1,3 +1,4 @@
+jest.mock('../../src/config/database', () => ({ query: jest.fn().mockResolvedValue({ rows: [] }) }));
 jest.mock('../../src/models/StockSplit', () => ({
   create: jest.fn(),
   getSymbolsToCheck: jest.fn(),

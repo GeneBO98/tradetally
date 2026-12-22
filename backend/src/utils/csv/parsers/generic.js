@@ -4,6 +4,7 @@ const { findExistingPosition, positionLookupKeys } = require('../../positionKeys
 const { readRecordCurrency } = require('../tradeCurrency');
 const { extractAccountFromRecord } = require('../detect');
 const { buildGenericValidationReason } = require('../diagnostics');
+const { rescaleFill } = require('../../splitFills');
 const { createCostReader, markAsListedSecurity, normalizePositionQuantity, addQuantity, parseQuantity, parseDate, parseDateTime, getExecutionTimeBounds, parseSide, parseInstrumentData, parseNumeric } = require('../shared');
 
 
@@ -85,6 +86,26 @@ function parseCustomMappingDateTime(record, mapping, context) {
 }
 
 
+const splitRow = record => /^stock split (close|open)$/i.exec(String(record?.Action || record?.action || '').trim())?.[1].toLowerCase();
+
+// Trading 212 lists a split as two rows at one time: "Stock split close" takes
+// out the old shares and "Stock split open" brings in the new ones. Neither is a
+// trade. Together they give the ratio for the rows before them.
+function applySplitRows(transactions, splits) {
+  const same = (a, b) => a.symbol === b.symbol && a.accountIdentifier === b.accountIdentifier;
+  for (const closed of splits.filter(row => row.split === 'close')) {
+    const opened = splits.find(row => row.split === 'open' && same(row, closed) && row.datetime === closed.datetime);
+    if (!opened || !(closed.quantity > 0) || !(opened.quantity > 0)) continue;
+    const event = { date: String(closed.datetime).slice(0, 10), ratio: opened.quantity / closed.quantity };
+    for (const row of transactions) {
+      if (!same(row, closed) || new Date(row.datetime) >= new Date(closed.datetime)) continue;
+      const { price, quantity, split } = rescaleFill({ price: row.price, quantity: row.quantity, split: row.split,
+        datetime: row.datetime }, event);
+      Object.assign(row, { price, quantity: normalizePositionQuantity(quantity), split });
+    }
+  }
+}
+
 /**
  * Parse generic CSV transactions with position tracking
  * This function properly matches opening and closing trades across imports
@@ -99,6 +120,7 @@ async function parseGenericTransactions(records, existingPositions = {}, customM
   }
 
   const transactions = [];
+  const splits = [];
   const completedTrades = [];
   const lastTradeEndTime = {}; // Track last trade end time for each symbol
   const diagnostics = context.diagnostics;
@@ -215,6 +237,7 @@ async function parseGenericTransactions(records, existingPositions = {}, customM
           record.Type || record.type ||
           record.trade_type || record['trade_type'] ||
           record.Side || record.side ||
+          record.TransactionType || record['Transaction Type'] ||
           ''
         ).toLowerCase();
 
@@ -242,7 +265,14 @@ async function parseGenericTransactions(records, existingPositions = {}, customM
         throw new Error(`Unknown futures point value for ${trade.symbol}. Supply the contract multiplier or contact support before importing.`);
       }
 
-      transactions.push({
+      const split = splitRow(record);
+      if (split && diagnostics) {
+        diagnostics.skippedRows++;
+        diagnostics.expected_skipped_rows = (diagnostics.expected_skipped_rows || 0) + 1;
+        diagnostics.skippedReasons.push({ row: rowIndex, reason: 'Stock split, applied to the rows before it' });
+      }
+      (split ? splits : transactions).push({
+        ...(split && { split }),
         symbol: trade.symbol.toUpperCase(),
         datetime: trade.entryTime,
         tradeDate: trade.tradeDate,
@@ -266,6 +296,8 @@ async function parseGenericTransactions(records, existingPositions = {}, customM
       }
     }
   }
+
+  applySplitRows(transactions, splits);
 
   // Sort transactions by datetime
   transactions.sort((a, b) => new Date(a.datetime) - new Date(b.datetime));
@@ -373,7 +405,8 @@ async function parseGenericTransactions(records, existingPositions = {}, customM
           datetime: transaction.datetime,
           commission: transaction.commission,
           fees: transaction.fees,
-          orderId: transaction.orderId
+          orderId: transaction.orderId,
+          ...(transaction.split && { split: transaction.split })
         };
 
         // First, check if this execution exists in ANY existing trade (complete or open)

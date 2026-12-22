@@ -30,6 +30,17 @@ export function getTradeImportWarnings(trade) {
   return []
 }
 
+// Notes added by a later check of stored trades, not by the importer.
+const TRADE_REVIEW_CODES = ['split_unclear', 'expired_in_the_money', 'import_misread']
+
+export function needsTradeReview(warnings) {
+  return warnings.some((warning) => TRADE_REVIEW_CODES.includes(warning.code))
+}
+
+export function importWarningsHeading(warnings) {
+  return needsTradeReview(warnings) ? 'Check this trade' : 'Flagged during import'
+}
+
 export function verdictLabel(verdict) {
   return IMPORT_WARNING_VERDICTS[verdict]?.label || IMPORT_WARNING_VERDICTS.review.label
 }

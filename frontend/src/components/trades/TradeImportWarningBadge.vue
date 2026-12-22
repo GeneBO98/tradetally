@@ -6,7 +6,7 @@
     :aria-label="title"
   >
     <ExclamationTriangleIcon class="h-3 w-3" aria-hidden="true" />
-    <span>Import</span>
+    <span>{{ needsTradeReview(warnings) ? 'Check' : 'Import' }}</span>
   </span>
 </template>
 
@@ -14,7 +14,7 @@
 import { computed } from 'vue'
 import { ExclamationTriangleIcon } from '@heroicons/vue/24/outline'
 import { tradeBadgeClass } from '@/utils/tradeBadges'
-import { getTradeImportWarnings, importWarningsTitle } from '@/utils/importWarnings'
+import { getTradeImportWarnings, importWarningsTitle, needsTradeReview } from '@/utils/importWarnings'
 
 const props = defineProps({
   trade: {

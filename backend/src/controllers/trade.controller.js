@@ -1103,7 +1103,8 @@ const tradeController = {
       if (normalizedBody.strategy !== undefined || normalizedBody.setup !== undefined) {
         console.log(`[TRADE CONTROLLER] Updating trade ${req.params.id} with strategy="${normalizedBody.strategy || 'null'}", setup="${normalizedBody.setup || 'null'}"`);
       }
-      const trade = await Trade.update(req.params.id, req.user.id, normalizedBody);
+      const trade = await require('../services/tradeReview').settleOnEdit(req.params.id, req.user.id,
+        () => Trade.update(req.params.id, req.user.id, normalizedBody));
       
       if (!trade) {
         return res.status(404).json({ error: 'Trade not found' });
@@ -1972,7 +1973,11 @@ const tradeController = {
           if (stage !== 'completed') await notifyFailure('timeout');
         }, 10 * 60 * 1000); // 10 minutes
         
+        let unlockImports;
         try {
+          unlockImports = await require('../utils/importLock').lockImports(fileUserId);
+          // Time spent waiting for another import does not count.
+          importTimeout.refresh?.();
           logger.logImport(`Starting import for user ${fileUserId}, broker: ${broker}, file: ${fileName}`);
 
           // Resolve selected account identifier early so we can scope duplicate detection per account
@@ -2735,6 +2740,7 @@ const tradeController = {
           }
 
           if (imported > 0) {
+            await require('../services/positionRepair').afterImport(fileUserId);
             await OptionStrategyGroupingService.rebuildUserGroupsSafe(fileUserId, 'CSV import');
           }
 
@@ -2851,6 +2857,8 @@ const tradeController = {
             fileName,
             error: error.message
           }, { source: 'app.import', userId: fileUserId });
+        } finally {
+          await unlockImports?.();
         }
       });
 

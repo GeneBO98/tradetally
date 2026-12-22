@@ -1,3 +1,4 @@
+jest.mock('../../src/utils/importLock', () => ({ lockImports: jest.fn().mockResolvedValue(jest.fn()) }));
 jest.mock('../../src/config/database', () => ({ query: jest.fn().mockResolvedValue({ rows: [] }) }));
 jest.mock('../../src/utils/imageProcessor', () => ({}));
 jest.mock('../../src/utils/logger', () => ({ logImport: jest.fn(), logWarn: jest.fn(), logError: jest.fn() }));

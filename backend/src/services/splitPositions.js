@@ -2,7 +2,7 @@ const db = require('../config/database');
 const { realTradeSql } = require('../utils/sampleDataSql');
 const { computeTradePnl } = require('./pnlEngine');
 const { parseExecutions } = require('../utils/tradeFills');
-const { fillDate, rescaleFill, scaleTargets, spans, isBefore, hasEvent } = require('../utils/splitFills');
+const { fillDate, rescaleFill, rawFill, scaleTargets, spans, isBefore, hasEvent } = require('../utils/splitFills');
 const { getUserTimezone } = require('../utils/timezone');
 
 // Splits from the open-position check and from the historical reference table.
@@ -21,7 +21,6 @@ const EVENTS_SQL = `
 
 // Below about 1.8:1 an ordinary price move can look like the split itself.
 const DECISIVE = Math.log(1.8);
-const TOLERANCE = Math.log(1.25);
 const close = (a, b) => Math.abs(Number(a) - Number(b)) <= Math.max(1e-4, Math.abs(Number(b)) * 1e-4);
 const nearer = (value, a, b) => Math.abs(Math.log(value / a)) < Math.abs(Math.log(value / b));
 
@@ -61,50 +60,99 @@ async function repairCachedPrices() {
 // Symbols without a usable reference price are retried weekly, not daily.
 const unavailable = new Map();
 
-// Split-adjusted close on a past date, used to tell raw broker prices from
-// prices the broker has already restated. Rows saved before the latest split
-// are not evidence.
-async function adjustedClose(symbol, date, since, fetch) {
+const range = bar => {
+  const prices = [bar.low, bar.high, bar.close].map(Number).filter(price => price > 0);
+  return prices.length ? { low: Math.min(...prices), high: Math.max(...prices) } : null;
+};
+
+// The clients put the status or the reason in the message. Anything else is
+// treated as a failure.
+const notCovered = error => [400, 403, 404, 422].includes(error.response?.status) ||
+  /API error: (400|403|404|422)\b|^No (candle data|data found|Yahoo Finance)|^Data doesn't exist/.test(error.message);
+
+// Split-adjusted low and high on a past date, used to tell raw broker prices
+// from prices the broker has already restated. Rows saved before the latest
+// split are not evidence.
+async function* adjustedRanges(symbol, date, since, fetch, evidence) {
   const start = new Date(Date.parse(date) - 5 * 86400000).toISOString().slice(0, 10);
-  const { rows: [cached] } = await db.query(`SELECT close FROM historical_prices WHERE symbol = $1
+  const { rows: [cached] } = await db.query(`SELECT low, high, close FROM historical_prices WHERE symbol = $1
     AND price_date BETWEEN $2 AND $3 AND close > 0 AND data_source IS DISTINCT FROM 'alphavantage'
     AND updated_at::date > $4::date ORDER BY price_date DESC LIMIT 1`, [symbol, start, date, since]);
-  if (cached) return Number(cached.close);
-  if (!fetch || unavailable.get(symbol) > Date.now()) return null;
+  if (cached) yield range(cached);
+  if (!fetch) { evidence.failed = true; return; }
+  if (unavailable.get(symbol) > Date.now()) return;
+  const from = Date.parse(start) / 1000;
+  const to = Date.parse(date) / 1000 + 86399;
   const feed = require('../utils/finnhub');
-  if (!feed.isConfigured()) return null;
-  try {
-    const candles = await feed.getStockCandles(symbol, 'D', Date.parse(start) / 1000, Date.parse(date) / 1000 + 86399,
-      { background: true, source: 'split_positions' });
-    const bars = Array.isArray(candles) ? candles : (candles?.c || []).map((close, i) => ({ close, time: candles.t[i] }));
-    const price = Number(bars.filter(bar => bar.time * 1000 < Date.parse(date) + 86400000).at(-1)?.close);
-    if (price > 0) return price;
-  } catch (error) {
-    console.warn(`[SPLITS] No reference price for ${symbol}: ${error.message}`);
+  const yahoo = require('../utils/yahooFinance');
+  // The second source covers symbols and years the first one lacks.
+  const sources = {
+    finnhub: async () => {
+      if (!feed.isConfigured()) return [];
+      const candles = await feed.getStockCandles(symbol, 'D', from, to, { background: true, source: 'split_positions' });
+      return Array.isArray(candles) ? candles
+        : (candles?.c || []).map((price, i) => ({ close: price, low: candles.l?.[i], high: candles.h?.[i], time: candles.t[i] }));
+    },
+    yahoo: async () => yahoo.isEnabled() ? yahoo.getCandlesInWindow(symbol, from, to, 'D') : []
+  };
+  for (const [name, load] of Object.entries(sources)) {
+    try {
+      const bar = (await load()).filter(item => item.time * 1000 < Date.parse(date) + 86400000 && item.close > 0).at(-1);
+      if (bar) yield range(bar);
+    } catch (error) {
+      // Not listed or not covered is an answer. A rate limit or an outage is not.
+      if (!notCovered(error)) evidence.failed = true;
+      console.warn(`[SPLITS] No ${name} reference price for ${symbol}: ${error.message}`);
+    }
   }
-  unavailable.set(symbol, Date.now() + 7 * 86400000);
-  return null;
+  if (!evidence.failed) unavailable.set(symbol, Date.now() + 7 * 86400000);
 }
 
 const product = events => events.reduce((ratio, event) => ratio * event.ratio, 1);
 
+// Price feeds list spinoffs beside splits (AT&T at 1.324 in 2022). They change
+// the price and not the share count. A split is a ratio of small whole numbers,
+// apart from these stock dividends, which did add shares.
+const STOCK_DIVIDENDS = new Set(['MOVE|2026-04-07']);
+function changesShares({ symbol, date, ratio }) {
+  if (STOCK_DIVIDENDS.has(`${symbol}|${date}`)) return true;
+  const value = ratio < 1 ? 1 / ratio : ratio;
+  if (value >= 1.8) return true;
+  for (let from = 1; from <= 20; from++) {
+    if (Math.abs(Math.round(value * from) / from / value - 1) < 5e-4) return true;
+  }
+  return false;
+}
+
+// Distance in log terms from a price to a range, zero when it is inside.
+const distance = (price, { low, high }, ratio) => Math.max(0, Math.log(low * ratio / price), Math.log(price / (high * ratio)));
+
 /**
  * Which splits the recorded price predates. A row saved before a split is raw
- * for that split. Otherwise the broker may already have restated it, so compare
- * with the adjusted close. Null means the evidence is not good enough.
+ * for that split. Otherwise the broker may already have restated it, so see
+ * which reading puts the price in that day's trading range. Trades before the
+ * open can fall outside it, by an amount that must stay small next to the
+ * split. Null means the evidence is not good enough.
  */
-async function rawEvents({ symbol, price, date, saved, events, fetch }) {
+async function rawEvents({ symbol, price, date, saved, events, fetch, evidence = {} }) {
   const later = events.filter(event => event.date > date);
   const certain = later.filter(event => saved && saved < event.date);
   const doubtful = later.filter(event => !certain.includes(event));
   if (!doubtful.length) return certain;
-  const size = Math.log(product(doubtful));
-  if (Math.abs(size) < DECISIVE || !(price > 0)) return null;
-  const reference = await adjustedClose(symbol, date, later.at(-1).date, fetch);
-  if (!(reference > 0)) return null;
-  const move = Math.log(price / reference / product(certain));
-  if (Math.abs(move - size) < TOLERANCE) return later;
-  return Math.abs(move) < TOLERANCE ? certain : null;
+  const size = Math.abs(Math.log(product(doubtful)));
+  if (size < DECISIVE || !(price > 0)) return null;
+  // Off by more than double needs the other reading to be far worse still.
+  const fits = (gap, other) => gap <= size / 4 && other > Math.max(size / 4, gap * (gap > Math.LN2 ? 5 : 3));
+  for await (const reference of adjustedRanges(symbol, date, later.at(-1).date, fetch, evidence)) {
+    if (!reference) continue;
+    const raw = distance(price, reference, product(later));
+    const restated = distance(price, reference, product(certain));
+    if (fits(raw, restated)) return later;
+    if (fits(restated, raw)) return certain;
+    // More than double off either way is not a share price of this symbol.
+    if (restated <= raw || raw > Math.LN2) evidence.against = true;
+  }
+  return null;
 }
 
 const total = (fills, side) => fills.reduce((sum, fill) => {
@@ -114,8 +162,30 @@ const total = (fills, side) => fills.reduce((sum, fill) => {
   return entry != null || opens.test(label) ? sum + Math.abs(Number(fill.quantity) || 0) : sum;
 }, 0);
 
+/**
+ * An account's history comes from one export or feed, which either restates old
+ * trades for later splits or does not. When the account's other positions
+ * proved to be as traded, take the same reading for one that no price source
+ * covers, or whose price is off but nearer to that reading.
+ */
+async function reportsRaw(trade) {
+  if (!trade.broker) return false;
+  const { rows: [seen] } = await db.query(`
+    SELECT COUNT(DISTINCT t.id) FILTER (WHERE a.fill_basis = 'restated')::int AS trades,
+      COUNT(DISTINCT s.symbol) FILTER (WHERE a.fill_basis = 'restated')::int AS symbols,
+      COUNT(DISTINCT t.id) FILTER (WHERE a.fill_basis = 'broker')::int AS restated_by_broker
+    FROM trade_split_adjustments a JOIN stock_splits s ON s.id = a.split_id JOIN trades t ON t.id = a.trade_id
+    WHERE t.user_id = $1 AND t.broker = $4
+      AND t.broker_connection_id IS NOT DISTINCT FROM $2 AND ($2::uuid IS NOT NULL OR t.import_id IS NOT DISTINCT FROM $3)
+      AND t.created_at::date > s.split_date AND ABS(LN(s.ratio)) > LN(1.8)`,
+  [trade.user_id, trade.broker_connection_id, trade.import_id, trade.broker]);
+  return seen.trades >= 5 && seen.symbols >= 3 && seen.restated_by_broker * 10 <= seen.trades;
+}
+
 /** The splits whose effect is missing from this position's fills. */
-async function missingSplits(trade, events, fetch) {
+async function missingSplits(trade, all, fetch, evidence) {
+  const events = all.filter(changesShares);
+  if (!events.length) return [];
   const fills = parseExecutions(trade.executions);
   const first = fills.find(fill => fillDate(fill.datetime ?? fill.entryTime ?? fill.entry_time));
   const date = fillDate(first ? first.datetime ?? first.entryTime ?? first.entry_time : trade.entry_time);
@@ -128,7 +198,7 @@ async function missingSplits(trade, events, fetch) {
     const after = before * product(logged);
     if (close(total(fills, trade.side), after) && !close(before, after)) return [];
   }
-  return rawEvents({ symbol: events[0].symbol, price, date, saved: fillDate(trade.created_at), events, fetch });
+  return rawEvents({ symbol: events[0].symbol, price, date, saved: fillDate(trade.created_at), events, fetch, evidence });
 }
 
 // Levels may have been set before or after the split: move the ones that sit
@@ -198,7 +268,7 @@ async function adjustTrade(client, trade, events, missing) {
         executions: result.annotatedExecutions,
         exit_price: closed ? aggregate.exit_price : null, exit_time: closed ? aggregate.exit_time : null });
     }
-    const levels = scaleLevels(trade, product(events), next.entry_price, restate.length > 0);
+    const levels = scaleLevels(trade, product(events.filter(changesShares)), next.entry_price, restate.length > 0);
     const adjusted = restate.length > 0 || fills.some(fill => fill?.split);
     const rate = Number(trade.exchange_rate) || 1;
     const Trade = require('../models/Trade');
@@ -233,6 +303,41 @@ async function adjustTrade(client, trade, events, missing) {
   }
 }
 
+/** Give back the share counts of open positions that a spinoff had changed. */
+async function undoDistributions(user_id) {
+  const { rows } = await db.query(`
+    SELECT a.trade_id, jsonb_agg(jsonb_build_object('symbol', UPPER(TRIM(s.symbol)), 'date', s.split_date::text,
+      'ratio', s.to_factor / s.from_factor, 'logged', TRUE)) AS events
+    FROM trade_split_adjustments a JOIN stock_splits s ON s.id = a.split_id AND s.from_factor > 0 AND s.to_factor > 0
+    JOIN trades t ON t.id = a.trade_id
+    WHERE a.fill_basis = 'restated' AND t.exit_price IS NULL AND t.exit_time IS NULL AND ($1::uuid IS NULL OR t.user_id = $1)
+    GROUP BY a.trade_id`, [user_id]);
+  for (const row of rows) {
+    const events = row.events.map(event => ({ ...event, ratio: Number(event.ratio) })).filter(event => !changesShares(event));
+    if (!events.length) continue;
+    const wrong = event => events.some(item => item.date === event.date);
+    try {
+      const owner = await db.withTransaction(async client => {
+        const { rows: [trade] } = await client.query('SELECT * FROM trades WHERE id = $1 FOR UPDATE', [row.trade_id]);
+        const ratio = 1 / product(events);
+        // Levels moved with the fills, so they move back by the same ratio.
+        const back = value => value == null ? value : Number(value) / ratio;
+        const levels = { stop_loss: back(trade.stop_loss), take_profit: back(trade.take_profit),
+          take_profit_targets: scaleTargets(trade.take_profit_targets, ratio) };
+        const executions = parseExecutions(trade.executions).map(fill => fill?.split?.events?.some(wrong)
+          ? fill.split.events.filter(event => !wrong(event)).reduce(rescaleFill, rawFill(fill)) : fill);
+        await adjustTrade(client, { ...trade, ...levels, executions,
+          quantity: Number(trade.quantity) * ratio, entry_price: Number(trade.entry_price) / ratio }, events, []);
+        return trade.user_id;
+      });
+      await require('./analyticsCache').invalidate(owner);
+      console.log(`[SPLITS] Reversed a spinoff applied as a split on trade ${row.trade_id}`);
+    } catch (error) {
+      console.error(`[SPLITS] Could not reverse a spinoff on trade ${row.trade_id}: ${error.message}`);
+    }
+  }
+}
+
 /**
  * Apply recorded splits to open stock positions, once per position and split.
  * Covers positions imported after the split was first seen, and repairs those
@@ -241,6 +346,7 @@ async function adjustTrade(client, trade, events, missing) {
  * the daily job.
  */
 async function applyToTrades({ user_id = null, fetch = true } = {}) {
+  await undoDistributions(user_id);
   const { rows } = await db.query(`
     WITH events AS (${EVENTS_SQL})
     SELECT t.id, jsonb_agg(jsonb_build_object('symbol', e.symbol, 'date', e.split_date::text, 'ratio', e.ratio,
@@ -255,16 +361,30 @@ async function applyToTrades({ user_id = null, fetch = true } = {}) {
     GROUP BY t.id`, [user_id]);
 
   const users = new Set();
-  const outcome = { adjusted: 0, unresolved: 0 };
-  for (const { id, events: found } of rows) {
+  const outcome = { adjusted: 0, unresolved: 0, open: [] };
+  // `failed` means a later run may settle it, so the owner is not asked.
+  const leave = (id, events, reason = {}) => { outcome.unresolved++; outcome.open.push({ id, events, ...reason }); };
+  // Rows that prices leave open go round again once the rest of their account
+  // is settled.
+  const queue = rows.map(row => ({ ...row }));
+  // A symbol with one price far off the market here may have others.
+  const offMarket = new Set();
+  for (const item of queue) {
+    const { id, events: found, again } = item;
     let client;
     try {
       const { rows: [trade] } = await db.query('SELECT *, xmin::text AS version FROM trades WHERE id = $1', [id]);
       const entered = trade && fillDate(trade.entry_time);
       const events = found.map(event => ({ ...event, ratio: Number(event.ratio) })).filter(event => entered < event.date);
       if (!events.length) continue;
-      const missing = await missingSplits(trade, events, fetch);
-      if (!missing) { outcome.unresolved++; continue; }
+      const evidence = {};
+      let missing = again ? null : await missingSplits(trade, events, fetch, evidence);
+      const held = `${trade.user_id}|${events[0].symbol}`;
+      if (evidence.against) offMarket.add(held);
+      if (!missing && !again && !evidence.failed && !evidence.against) { queue.push({ ...item, again: true }); continue; }
+      if (!missing && again && !offMarket.has(held) && await reportsRaw(trade)) missing = events.filter(changesShares);
+      // The account's history is not complete while others still wait for a price.
+      if (!missing) { leave(id, events, { failed: evidence.failed || (again && outcome.open.some(other => other.failed)) }); continue; }
 
       client = await db.pool.connect();
       await client.query('BEGIN');
@@ -278,7 +398,8 @@ async function applyToTrades({ user_id = null, fetch = true } = {}) {
       outcome.adjusted++;
     } catch (error) {
       if (client) await client.query('ROLLBACK');
-      outcome.unresolved++;
+      // Numeric overflow: after the splits less than a storable share is left.
+      leave(id, found, error.code === '22003' ? { too_small: true } : { failed: true });
       console.error(`[SPLITS] Could not adjust trade ${id}: ${error.message}`);
     } finally {
       client?.release();
@@ -304,9 +425,10 @@ async function applyToLots({ fetch = true } = {}) {
   const HoldingsService = require('./holdingsService');
   let adjusted = 0;
   for (const lot of rows) {
-    const events = lot.events.map(event => ({ ...event, ratio: Number(event.ratio) }));
-    const missing = await rawEvents({ symbol: lot.symbol.trim().toUpperCase(), price: Number(lot.cost_per_share), date: lot.purchase_date,
-      saved: fillDate(lot.created_at), events, fetch });
+    const symbol = lot.symbol.trim().toUpperCase();
+    const events = lot.events.map(event => ({ ...event, symbol, ratio: Number(event.ratio) }));
+    const missing = await rawEvents({ symbol, price: Number(lot.cost_per_share), date: lot.purchase_date,
+      saved: fillDate(lot.created_at), events: events.filter(changesShares), fetch });
     if (!missing) continue;
     const ratio = product(missing);
     const { rowCount } = await db.query(`UPDATE investment_lots SET shares = shares * $2::numeric, cost_per_share = cost_per_share / $2::numeric,
@@ -329,4 +451,4 @@ async function applyAll(options = {}) {
   return outcome;
 }
 
-module.exports = { applyAll, applyToTrades, applyToLots, repairCachedPrices };
+module.exports = { notCovered, applyAll, applyToTrades, applyToLots, repairCachedPrices };

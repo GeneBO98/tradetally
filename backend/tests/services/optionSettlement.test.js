@@ -75,3 +75,19 @@ test('the configured provider is preferred, with Yahoo behind it', async () => {
   expect(mockCandles).not.toHaveBeenCalled();
   expect(await expirationOutcome(option)).toBe('in_the_money');
 });
+
+test('an incomplete split history never decides an expiration', async () => {
+  mockCandles.mockResolvedValue([bar('2026-01-16', 5, 5)]);
+  const incomplete = retry => async (trade, first, options) => {
+    if (options?.complete) throw Object.assign(new Error('incomplete'), { retry });
+    return [];
+  };
+  // The feed was busy: look again later, whatever the price says.
+  mockHistory.mockImplementation(incomplete(true));
+  expect(await expirationOutcome(option)).toBe('unknown');
+  // No source of splits: $5 against $100 may be a missed 20:1, $90 is not.
+  mockHistory.mockImplementation(incomplete(false));
+  expect(await expirationOutcome(option)).toBe('unknown');
+  mockCandles.mockResolvedValue([bar('2026-01-16', 90, 90)]);
+  expect(await expirationOutcome(option)).toBe('worthless');
+});

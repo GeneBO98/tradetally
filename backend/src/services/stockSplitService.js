@@ -1,3 +1,4 @@
+const db = require('../config/database');
 const StockSplit = require('../models/StockSplit');
 const finnhub = require('../utils/finnhub');
 const MarketDataActivityService = require('./marketDataActivityService');
@@ -138,6 +139,10 @@ class StockSplitService {
   async applySplits() {
     const outcome = await require('./splitPositions').applyAll();
     await StockSplit.markAllProcessed();
+    // Repairs that hit an error or an unavailable price source get another try.
+    await db.query(`UPDATE job_queue SET status = 'pending', retry_count = retry_count + 1
+      WHERE type = 'position_repair' AND retry_count < 5 AND completed_at < NOW() - INTERVAL '1 hour'
+        AND (status = 'failed' OR (status = 'completed' AND (result->>'waiting')::int > 0))`);
     return outcome;
   }
 

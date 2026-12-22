@@ -214,6 +214,10 @@ class TradeQueries {
       paramCount++;
     }
 
+    if (filters.needs_review) {
+      whereClause += ' AND t.import_warnings IS NOT NULL';
+    }
+
     if (filters.importId) {
       whereClause += ` AND t.import_id = $${paramCount}`;
       values.push(filters.importId);
