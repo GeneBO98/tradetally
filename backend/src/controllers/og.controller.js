@@ -5,7 +5,7 @@ const { renderTradeCardPng } = require('../services/shareCardImageService');
 
 const FALLBACK_IMAGE = '/social-preview-v3.png';
 const SITE_TITLE = 'TradeTally - Trading Journal with Behavioral Analytics';
-const SITE_DESCRIPTION = 'Free trading journal that detects revenge trading, overconfidence, and behavioral patterns. Auto-sync Schwab and IBKR. Open source and self-hostable.';
+const SITE_DESCRIPTION = 'Free trading journal that detects revenge trading, bigger bets after wins, and other behavioral patterns. Auto-sync Schwab and IBKR. Open source and self-hostable.';
 const GENERIC_OG_CACHE = 'public, max-age=300, s-maxage=1800, stale-while-revalidate=86400';
 const PUBLIC_TRADE_OG_CACHE = 'public, max-age=120, s-maxage=600, stale-while-revalidate=3600';
 

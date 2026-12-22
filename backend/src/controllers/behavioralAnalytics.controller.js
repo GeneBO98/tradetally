@@ -1,6 +1,5 @@
 const BehavioralAnalyticsService = require('../services/behavioralAnalyticsService');
 const BehavioralAnalyticsServiceV2 = require('../services/behavioralAnalyticsServiceV2');
-const OverconfidenceAnalyticsService = require('../services/overconfidenceAnalyticsService');
 const LossAversionAnalyticsService = require('../services/lossAversionAnalyticsService');
 const TradingPersonalityService = require('../services/tradingPersonalityService');
 const RevengeTradeDetector = require('../services/revengeTradeDetector');
@@ -10,6 +9,7 @@ const { parseTradeFilters, tradeFilterProfiles } = require('../utils/tradeFilter
 const DisciplineSimulatorService = require('../services/disciplineSimulatorService');
 const SimulatorPatternSummaryService = require('../services/simulatorPatternSummaryService');
 const { supportedFindings } = require('../services/simulatorFindings');
+const BehaviorStoryService = require('../services/behaviorStoryService');
 const SessionTimelineService = require('../services/sessionTimelineService');
 const db = require('../config/database');
 const ensureString = require('../utils/ensureString');
@@ -40,7 +40,8 @@ const BEHAVIORAL_MONEY_KEYS = new Set([
   'streakPnl', 'subsequentTradeResult', 'totalImpact', 'additionalLoss', 'excessCost',
   'totalProfit', 'totalStreakProfit', 'totalStreakProfits', 'totalLossesAfterStreaks',
   'triggerLoss', 'triggerLossAmount', 'revengeLossAmount', 'revengeTradeResult',
-  'revengePnL', 'totalRevengePnL', 'net_debit', 'net_credit'
+  'revengePnL', 'totalRevengePnL', 'net_debit', 'net_credit',
+  'net_pnl', 'other_net_pnl', 'avg_win', 'avg_loss', 'first_loss_pnl', 'follow_up_pnl'
 ]);
 
 // Missed-profit amounts are keyed by the price sample they were computed from
@@ -135,6 +136,7 @@ function parseDateFilter(query) {
   return dateFilter;
 }
 
+const { RETIRED_PATTERN_TYPE } = require('../utils/retiredPatterns');
 const REVENGE_PATTERN_TYPES = ['same_symbol_revenge', 'emotional_reactive_trading', 'revenge_trading'];
 const DATE_ONLY_FILTER_KEYS = new Set(['startDate', 'endDate', 'symbolExact']);
 
@@ -184,6 +186,16 @@ const behavioralAnalyticsController = {
         success: true,
         data: { ...overview, revenge_trades: revengeTrades }
       });
+    } catch (error) {
+      return handleAnalyticsError(error, res, next);
+    }
+  },
+
+  // Everything the Patterns tab says about a user's trades, measured live
+  async getStory(req, res, next) {
+    try {
+      const story = await BehaviorStoryService.getStory(req.user.id, parseDateFilter(req.query));
+      await sendInDisplayCurrency(req, res, { success: true, data: story });
     } catch (error) {
       return handleAnalyticsError(error, res, next);
     }
@@ -657,7 +669,7 @@ const behavioralAnalyticsController = {
 
   async getFilteredPatternSummary(userId, filters = {}) {
     const scope = await behavioralAnalyticsController.buildPatternScope(userId, filters, 'bp.detected_at');
-    const params = [...scope.params, REVENGE_PATTERN_TYPES];
+    const params = [...scope.params, [...REVENGE_PATTERN_TYPES, RETIRED_PATTERN_TYPE]];
     const result = await db.query(`
       SELECT
         bp.pattern_type,
@@ -1077,18 +1089,6 @@ const behavioralAnalyticsController = {
       }
     }
     
-    for (const pattern of overview.patterns || []) {
-      if (pattern.pattern_type === 'overconfidence_bias' && Number(pattern.total_occurrences) > 0) {
-        insights.push({
-          type: 'pattern',
-          title: 'Overconfidence',
-          message: `TradeTally's overconfidence detector flagged ${pattern.total_occurrences} size increases after win streaks, ${Number(pattern.high_severity_count) || 0} of them rated high severity.`,
-          recommendation: 'Review position sizes and entry decisions after winning streaks.',
-          severity: Number(pattern.high_severity_count) > 0 ? 'high' : 'medium'
-        });
-      }
-    }
-
     return {
       insights,
       overallRisk: behavioralAnalyticsController.calculateOverallRisk(overview, revengeAnalysis),
@@ -1387,283 +1387,6 @@ const behavioralAnalyticsController = {
     } catch (error) {
       console.error('Error re-running historical analysis:', error);
       return handleAnalyticsError(error, res, next);
-    }
-  },
-
-  // Get trade details for a specific overconfidence event
-  async getOverconfidenceEventTrades(req, res, next) {
-    try {
-      const userId = req.user.id;
-      const { eventId } = req.params;
-      
-      // Get the overconfidence event details
-      const eventQuery = `
-        SELECT streak_trades
-        FROM overconfidence_events
-        WHERE id = $1 AND user_id = $2
-      `;
-      
-      const eventResult = await db.query(eventQuery, [eventId, userId]);
-      if (eventResult.rows.length === 0) {
-        return res.status(404).json({
-          error: 'Event not found',
-          message: 'Overconfidence event not found'
-        });
-      }
-      
-      const streakTrades = eventResult.rows[0].streak_trades;
-      if (!streakTrades || streakTrades.length === 0) {
-        return await sendInDisplayCurrency(req, res, {
-          success: true,
-          data: []
-        });
-      }
-      
-      // Get trade details
-      const tradesQuery = `
-        SELECT 
-          id, symbol, entry_time, exit_time, entry_price, exit_price, 
-          quantity, side, pnl, commission, fees,
-          (quantity * entry_price) as position_size
-        FROM trades 
-        WHERE id = ANY($1)
-        ORDER BY entry_time ASC
-      `;
-      
-      const tradesResult = await db.query(tradesQuery, [streakTrades]);
-      
-      await sendInDisplayCurrency(req, res, {
-        success: true,
-        data: tradesResult.rows
-      });
-    } catch (error) {
-      console.error('Error getting overconfidence event trades:', error);
-      next(error);
-    }
-  },
-
-  // Get overconfidence analysis for a user
-  async getOverconfidenceAnalysis(req, res, next) {
-    try {
-      const userId = req.user.id;
-      const { startDate, endDate, page, limit } = req.query;
-
-      console.log(`[OVERCONFIDENCE] GET analysis request - userId: ${userId}, startDate: ${startDate}, endDate: ${endDate}, page: ${page}, limit: ${limit}`);
-
-      const dateFilter = parseDateFilter(req.query);
-
-      const paginationOptions = {
-        page: parseInt(page) || 1,
-        limit: parseInt(limit) || 20
-      };
-
-      console.log(`[OVERCONFIDENCE] Calling service.getOverconfidenceAnalysis with dateFilter:`, dateFilter);
-      const analysis = await OverconfidenceAnalyticsService.getOverconfidenceAnalysis(userId, dateFilter, paginationOptions);
-      console.log(`[OVERCONFIDENCE] Service returned analysis with ${analysis.events?.length || 0} events`);
-
-      // Simply return existing data - don't auto-run analysis
-      // Analysis should only be run when explicitly requested via the analyze-historical endpoint
-      console.log(`[OVERCONFIDENCE] Returning analysis with ${analysis.events?.length || 0} events`);
-      await sendInDisplayCurrency(req, res, {
-        success: true,
-        data: {
-          analysis: analysis
-        }
-      });
-    } catch (error) {
-      console.error(`[OVERCONFIDENCE] Error in getOverconfidenceAnalysis:`, error);
-      console.error(`[OVERCONFIDENCE] Error stack:`, error.stack);
-      if (error.message.includes('requires Pro tier')) {
-        return res.status(403).json({
-          error: 'Pro tier required',
-          message: error.message,
-          upgradeRequired: true
-        });
-      }
-      res.status(500).json({
-        error: 'Failed to fetch overconfidence analysis',
-        message: error.message,
-        stack: process.env.NODE_ENV === 'development' ? error.stack : undefined
-      });
-    }
-  },
-
-  // Analyze historical trades for overconfidence patterns
-  async analyzeOverconfidenceHistoricalTrades(req, res, next) {
-    try {
-      const userId = req.user.id;
-      const { startDate, endDate } = req.query;
-
-      console.log(`[OVERCONFIDENCE] Analyzing trades for user ${userId}, date range: ${startDate || 'all'} to ${endDate || 'now'}`);
-
-      // Check if user has access to overconfidence analytics
-      const hasAccess = await TierService.hasFeatureAccess(userId, 'overconfidence_analytics');
-      if (!hasAccess) {
-        return res.status(403).json({
-          error: 'Pro tier required',
-          message: 'Overconfidence analysis requires Pro tier access',
-          upgradeRequired: true
-        });
-      }
-
-      const dateFilter = parseDateFilter(req.query);
-
-      const analysis = await OverconfidenceAnalyticsService.analyzeHistoricalTrades(userId, dateFilter);
-
-      await sendInDisplayCurrency(req, res, {
-        success: true,
-        data: analysis,
-        message: `Overconfidence analysis complete. Analyzed ${analysis.tradesAnalyzed} trades and detected ${analysis.overconfidenceEventsCreated} overconfidence events.`
-      });
-    } catch (error) {
-      console.error('[OVERCONFIDENCE] Error analyzing historical trades:', error);
-      console.error('[OVERCONFIDENCE] Error stack:', error.stack);
-      if (error.message.includes('requires Pro tier')) {
-        return res.status(403).json({
-          error: 'Pro tier required',
-          message: error.message,
-          upgradeRequired: true
-        });
-      }
-      res.status(500).json({
-        error: 'Analysis failed',
-        message: error.message,
-        stack: process.env.NODE_ENV === 'development' ? error.stack : undefined
-      });
-    }
-  },
-
-  // Regenerate AI recommendations for existing overconfidence events
-  async regenerateOverconfidenceAIRecommendations(req, res, next) {
-    try {
-      const userId = req.user.id;
-
-      console.log(`[OVERCONFIDENCE] Regenerating AI recommendations for user ${userId}`);
-
-      // Check if user has access to overconfidence analytics
-      const hasAccess = await TierService.hasFeatureAccess(userId, 'overconfidence_analytics');
-      if (!hasAccess) {
-        return res.status(403).json({
-          error: 'Pro tier required',
-          message: 'Overconfidence analysis requires Pro tier access',
-          upgradeRequired: true
-        });
-      }
-
-      // Clear AI recommendations from all events
-      const clearQuery = `
-        UPDATE overconfidence_events
-        SET ai_recommendations = NULL
-        WHERE user_id = $1
-        RETURNING id
-      `;
-      const clearResult = await db.query(clearQuery, [userId]);
-
-      console.log(`[OVERCONFIDENCE] Cleared AI recommendations from ${clearResult.rows.length} events`);
-
-      // Clear the analytics cache so recommendations will be regenerated on next fetch
-      const AnalyticsCache = require('../services/analyticsCache');
-      await AnalyticsCache.delete(userId); // Delete all cache for this user
-
-      await sendInDisplayCurrency(req, res, {
-        success: true,
-        message: `Cleared AI recommendations from ${clearResult.rows.length} events. Recommendations will be regenerated with your current AI provider when you view the analysis.`,
-        eventsCleared: clearResult.rows.length
-      });
-    } catch (error) {
-      console.error('[OVERCONFIDENCE] Error regenerating AI recommendations:', error);
-      res.status(500).json({
-        error: 'Failed to regenerate recommendations',
-        message: error.message,
-        stack: process.env.NODE_ENV === 'development' ? error.stack : undefined
-      });
-    }
-  },
-
-  // Get overconfidence settings for a user
-  async getOverconfidenceSettings(req, res, next) {
-    try {
-      const userId = req.user.id;
-      const settings = await OverconfidenceAnalyticsService.getUserSettings(userId);
-      
-      // Return default settings if none exist (adjusted for day trading)
-      const defaultSettings = {
-        detectionEnabled: true,
-        minStreakLength: 4, // Higher for day trading context
-        positionIncreaseThreshold: 40.0, // Higher threshold for day trading
-        sensitivity: 'medium',
-        alertPreferences: { email: false, push: true, toast: true }
-      };
-      
-      res.json({
-        success: true,
-        data: settings || defaultSettings
-      });
-    } catch (error) {
-      next(error);
-    }
-  },
-
-  // Update overconfidence settings for a user
-  async updateOverconfidenceSettings(req, res, next) {
-    try {
-      const userId = req.user.id;
-      const settings = req.body;
-
-      // Validate settings
-      if (!behavioralAnalyticsController.validateOverconfidenceSettings(settings)) {
-        return res.status(400).json({
-          error: 'Invalid settings format',
-          message: 'Please provide valid overconfidence settings'
-        });
-      }
-
-      const updatedSettings = await OverconfidenceAnalyticsService.updateOverconfidenceSettings(userId, settings);
-      
-      res.json({
-        success: true,
-        data: updatedSettings,
-        message: 'Overconfidence settings updated successfully'
-      });
-    } catch (error) {
-      next(error);
-    }
-  },
-
-  // Validate overconfidence settings format
-  validateOverconfidenceSettings(settings) {
-    if (!settings || typeof settings !== 'object') return false;
-    
-    return (
-      (settings.detectionEnabled === undefined || typeof settings.detectionEnabled === 'boolean') &&
-      (settings.minStreakLength === undefined || (typeof settings.minStreakLength === 'number' && settings.minStreakLength >= 1 && settings.minStreakLength <= 20)) &&
-      (settings.positionIncreaseThreshold === undefined || (typeof settings.positionIncreaseThreshold === 'number' && settings.positionIncreaseThreshold >= 0 && settings.positionIncreaseThreshold <= 500)) &&
-      (settings.sensitivity === undefined || ['low', 'medium', 'high'].includes(settings.sensitivity)) &&
-      (settings.alertPreferences === undefined || typeof settings.alertPreferences === 'object')
-    );
-  },
-
-  // Real-time overconfidence detection for new trades
-  async detectOverconfidenceInRealTime(req, res, next) {
-    try {
-      const userId = req.user.id;
-      const { trade } = req.body;
-
-      if (!trade) {
-        return res.status(400).json({
-          error: 'Missing trade data',
-          message: 'Trade information is required for overconfidence analysis'
-        });
-      }
-
-      const alert = await OverconfidenceAnalyticsService.detectOverconfidenceInRealTime(userId, trade);
-      
-      await sendInDisplayCurrency(req, res, {
-        success: true,
-        data: alert
-      });
-    } catch (error) {
-      next(error);
     }
   },
 

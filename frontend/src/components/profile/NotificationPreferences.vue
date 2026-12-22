@@ -110,7 +110,7 @@
                   >Pro</router-link>
                 </label>
                 <p class="text-xs text-gray-500 dark:text-gray-400 mt-1.5 leading-relaxed">
-                  Receive behavioral analytics alerts for patterns like revenge trading and overconfidence warnings
+                  Receive behavioral analytics alerts for patterns like revenge trading
                 </p>
               </div>
               <label

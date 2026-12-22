@@ -6,7 +6,6 @@ jest.mock('../../src/services/tierService', () => ({
 
 const db = require('../../src/config/database');
 const usage = require('../../src/services/apiUsageService');
-const overconfidence = require('../../src/services/overconfidenceAnalyticsService');
 const scheduler = require('../../src/services/gamificationScheduler');
 const peers = require('../../src/services/peerGroupService');
 
@@ -42,12 +41,6 @@ test('quota display uses the UTC date key and avoids arithmetic on restricted en
   expect(endpoints.indicator).toEqual({ access: 'Pro Only', upgradeRequired: true });
   expect(empty.resetAt.toISOString()).toBe('2027-01-01T00:00:00.000Z');
   expect(endpoints.candle.resetAt).toEqual(empty.resetAt);
-});
-
-test.each([[9, true], [10, false], [11, false]])('AI request count %i uses a one minute window', async (count, allowed) => {
-  db.query.mockResolvedValueOnce({ rows: [{ request_count: String(count) }] });
-  expect(await overconfidence.checkAIRateLimit('gemini')).toBe(allowed);
-  expect(db.query.mock.calls[0][1]).toEqual(['gemini', new Date('2026-12-31T23:58:00Z')]);
 });
 
 test('peer scheduler only assigns eligible accounts once each', async () => {

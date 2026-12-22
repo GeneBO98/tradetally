@@ -1,6 +1,7 @@
 const db = require('../config/database');
 const events = require('./inAppEvents');
 const TierService = require('./tierService');
+const { openSql } = require('./tradeReview');
 
 // Read committed outcomes, including work done by other processes. A durable
 // claim in inAppEvents makes overlapping scans and multiple workers safe.
@@ -126,6 +127,7 @@ async function syncHealth() {
 async function closeResolved() {
   const { rows } = await db.query(`
     SELECT e.* FROM in_app_events e WHERE resolved_at IS NULL AND (
+      (kind='trade_review' AND NOT EXISTS (SELECT 1 FROM trades t WHERE t.user_id=e.user_id AND ${openSql('t')})) OR
       (kind='journal_prompt' AND EXISTS (SELECT 1 FROM diary_entries d
         WHERE d.user_id=e.user_id AND d.entry_date::text=e.event_key AND d.entry_type='diary'))
       OR (kind='symbols_pending' AND NOT EXISTS (
@@ -135,12 +137,20 @@ async function closeResolved() {
   for (const row of rows) await events.resolve(row.user_id, row.kind, row.event_key);
 }
 
+// The inbox shows the last 30 days. Someone who has been away longer has not
+// seen the request to check their trades, so keep an unread one current.
+async function renewUnread() {
+  await db.query(`UPDATE notifications n SET created_at=now() FROM in_app_events e
+    WHERE e.notification_id=n.id AND e.kind='trade_review' AND e.resolved_at IS NULL
+      AND NOT n.read AND n.created_at < now()-interval '25 days'`);
+}
+
 let running = false;
 async function run() {
   if (running) return;
   running = true;
   try {
-    for (const task of [syncHealth, closeResolved, ...Object.keys(queries).map(kind => () => scan(kind))]) {
+    for (const task of [syncHealth, closeResolved, renewUnread, ...Object.keys(queries).map(kind => () => scan(kind))]) {
       try { await task(); } catch (err) { console.warn('[IN-APP] Scan failed:', err.message); }
     }
   } finally { running = false; }
@@ -151,4 +161,4 @@ function start() {
   setInterval(run, 5 * 60 * 1000).unref();
 }
 
-module.exports = { start, run, scan, syncHealth, closeResolved, queries };
+module.exports = { start, run, scan, syncHealth, closeResolved, renewUnread, queries };

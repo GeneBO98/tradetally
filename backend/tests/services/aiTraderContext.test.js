@@ -5,9 +5,13 @@ jest.mock('../../src/config/database', () => ({
 jest.mock('../../src/services/tradeQueries', () => ({
   getStreaks: jest.fn()
 }));
+jest.mock('../../src/services/behaviorStoryService', () => ({ getAfterWins: jest.fn() }));
+jest.mock('../../src/services/tierService', () => ({ hasFeatureAccess: jest.fn() }));
 
 const db = require('../../src/config/database');
 const TradeQueries = require('../../src/services/tradeQueries');
+const BehaviorStoryService = require('../../src/services/behaviorStoryService');
+const TierService = require('../../src/services/tierService');
 const AITraderContext = require('../../src/services/aiTraderContext');
 const AICurrency = require('../../src/services/aiCurrency');
 
@@ -39,7 +43,7 @@ const fullDossier = () => ({
     window_days: 90,
     patterns: [{ type: 'same_symbol_revenge', occurrences: 3, high_severity: 1, last_detected: '2026-10-20' }],
     revenge: { events: 3, avg_trigger_loss_usd: -480, total_additional_loss_usd: -620, avg_size_increase_pct: 55, avg_window_minutes: 40, last_event: '2026-10-20' },
-    overconfidence: null,
+    after_wins: null,
     active_streak: { type: 'loss', length: 4, total_pnl_usd: -900, last_trade_date: '2026-10-28' }
   },
   personality: {
@@ -141,7 +145,7 @@ describe('AITraderContext.build', () => {
   });
 
   test('loads sections independently, tolerating failures, and caches the result', async () => {
-    // Order of loaders: profile, observed, behavior(4 queries), personality(2), edge, playbooks(2), risk, watchlist, holdings
+    // Order of loaders: profile, observed, behavior(3 queries), personality(2), edge, playbooks(2), risk, watchlist, holdings
     db.query.mockImplementation(async (sql) => {
       if (/FROM user_settings/.test(sql)) {
         return { rows: [{ trading_strategies: ['Breakouts'], trading_styles: [], risk_tolerance: 'moderate', experience_level: 'advanced', average_position_size: 'medium', primary_markets: [], trading_goals: ['Consistency'], preferred_sectors: [], about_trading: ' lots   of  spaces ', ai_memory_notes: ['keep size flat', 42, ''], default_stop_loss_type: null }] };
@@ -149,7 +153,6 @@ describe('AITraderContext.build', () => {
       if (/WITH recent AS/.test(sql)) throw new Error('observed query broke');
       if (/FROM behavioral_patterns/.test(sql)) return { rows: [] };
       if (/FROM revenge_trading_events/.test(sql)) return { rows: [{ events: 0 }] };
-      if (/FROM overconfidence_events/.test(sql)) return { rows: [{ events: 0 }] };
       if (/FROM trading_personality_profiles/.test(sql)) return { rows: [] };
       if (/FROM personality_drift_tracking/.test(sql)) return { rows: [] };
       if (/FROM edge_reports/.test(sql)) return { rows: [{ period_start: '2026-10-19', period_end: '2026-10-25', report: JSON.stringify({ week: { total_trades: 3 }, edge: null, leak: null, action_item: 'Rest' }) }] };
@@ -223,5 +226,63 @@ describe('AITraderContext.loadBehavior streak', () => {
     TradeQueries.getStreaks.mockRejectedValue(new Error('db down'));
     expect(await AITraderContext.loadBehavior('user-1')).toBeNull();
     warn.mockRestore();
+  });
+});
+
+describe('AITraderContext size after wins', () => {
+  const none = { strength: 'none', direction: 'same' };
+  const facts = (overrides = {}) => ({
+    streak_length: 3, trade_count: 40, other_count: 200, size_ratio: 1.4, other_size_ratio: 1,
+    net_pnl: -500, other_net_pnl: 900, strength: 'strong', direction: 'higher', result: none, ...overrides
+  });
+  const line = behavior => {
+    const lines = [];
+    AITraderContext.formatBehavior(behavior, lines, usd());
+    return lines.find(text => text.includes('wins in a row')) || '';
+  };
+
+  beforeEach(() => {
+    db.query.mockReset();
+    db.query.mockImplementation(async sql => (/FROM behavioral_patterns/.test(sql) ? { rows: [] } : { rows: [{ events: 0 }] }));
+    TradeQueries.getStreaks.mockResolvedValue({ byTrade: { current: { type: null, length: 0 } } });
+    TierService.hasFeatureAccess.mockResolvedValue(true);
+    BehaviorStoryService.getAfterWins.mockReset().mockResolvedValue(facts());
+  });
+
+  test('states the measured size and leaves out money that proves nothing', async () => {
+    const behavior = await AITraderContext.loadBehavior('user-1');
+    expect(behavior.after_wins).toMatchObject({ window_days: 365, size_ratio: 1.4, net_pnl_usd: -500 });
+    expect(line(behavior)).toContain('larger, median 1.40x their recent usual size against 1.00x on other trades; results were not clearly different');
+    expect(line(behavior)).not.toContain('500');
+  });
+
+  test('reports a proven result with its total, and marks weak evidence', async () => {
+    BehaviorStoryService.getAfterWins.mockResolvedValue(facts({ ...none, result: { strength: 'weak', direction: 'lower' } }));
+    const text = line(await AITraderContext.loadBehavior('user-1'));
+    expect(text).toContain('position size was not clearly different; average result per trade was worse (tentative), net ');
+    expect(text).toContain('500');
+  });
+
+  test('stays silent without evidence, for free users, and when the check fails', async () => {
+    BehaviorStoryService.getAfterWins.mockResolvedValue(facts(none));
+    expect(await AITraderContext.loadBehavior('user-1')).toBeNull();
+
+    TierService.hasFeatureAccess.mockResolvedValue(false);
+    BehaviorStoryService.getAfterWins.mockClear();
+    expect(await AITraderContext.loadBehavior('user-1')).toBeNull();
+    expect(BehaviorStoryService.getAfterWins).not.toHaveBeenCalled();
+
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    TierService.hasFeatureAccess.mockResolvedValue(true);
+    BehaviorStoryService.getAfterWins.mockRejectedValue(new Error('db down'));
+    expect(await AITraderContext.loadBehavior('user-1')).toBeNull();
+    warn.mockRestore();
+  });
+
+  test('never reads results saved by the old detector', async () => {
+    await AITraderContext.loadBehavior('user-1');
+    const sql = db.query.mock.calls.map(([text]) => text).join('\n');
+    expect(sql).not.toContain('overconfidence_events');
+    expect(sql).toContain("pattern_type <> 'overconfidence_bias'");
   });
 });

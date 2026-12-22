@@ -152,6 +152,7 @@ class BrokerSyncService {
       let result;
       if (connection.brokerType === 'ibkr' && report_type === 'trade_confirmation') {
         result = await ibkrService.syncConfirmations(connection, { startDate, endDate, syncLogId: syncLog.id });
+        await require('../positionRepair').afterImport(connection.userId);
         await BrokerConnection.updateConfirmationSync(connectionId, { success: true, report_available: result.report_available !== false });
         const pending = await db.query(`SELECT COUNT(*)::int AS count FROM trades WHERE user_id = $1 AND ibkr_reconciliation_status = 'pending'`, [connection.userId]);
         result.pending_reconciliation_count = pending.rows[0]?.count || 0;
@@ -248,6 +249,8 @@ class BrokerSyncService {
         const pending = await db.query("SELECT COUNT(*)::int AS count FROM trades WHERE user_id = $1 AND ibkr_reconciliation_status = 'pending'", [connection.userId]);
         result.pending_reconciliation_count = pending.rows[0]?.count || 0;
       }
+      // A close that arrives after its option was expired belongs to that option.
+      await require('../positionRepair').afterImport(connection.userId);
       // Auto-close expired options after importing broker data
       const expiredClosed = await this.closeExpiredOptions(connection.userId);
       result.expiredClosed = expiredClosed;

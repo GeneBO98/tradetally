@@ -30,6 +30,12 @@ async function dailyBars(symbol, from, to) {
   return symbol === 'DJX' ? bars.map(bar => ({ ...bar, open: bar.open / 100, close: bar.close / 100 })) : bars;
 }
 
+// Index options pay the difference in cash instead of delivering shares.
+const settlesInCash = symbol => {
+  const root = String(symbol || '').trim().toUpperCase().split(/[\s_]/)[0];
+  return INDEXES.has(INDEX_ROOTS[root] || root);
+};
+
 // Prices of the underlying that decide exercise, in the units it traded in on
 // expiration day. Null when that cannot be established.
 async function settlementPrices(trade) {
@@ -44,8 +50,8 @@ async function settlementPrices(trade) {
 
   const bars = await dailyBars(symbol, at - 5 * DAY, at + 2 * DAY);
   // Expirations dated on a Saturday or holiday settle on the last session.
-  const held = bars.filter(bar => day(bar.time * 1000) <= expiry).sort((a, b) => a.time - b.time);
-  const bar = held.at(-1);
+  const sessions = bars.filter(bar => day(bar.time * 1000) <= expiry).sort((a, b) => a.time - b.time);
+  const bar = sessions.at(-1);
   if (!(bar?.close > 0)) return null;
   const distance = Number(trade.strike_price) / bar.close;
   if (!standard && !(distance > 1 / 3 && distance < 3)) return null;
@@ -53,7 +59,15 @@ async function settlementPrices(trade) {
   let scale = 1;
   if (!INDEXES.has(symbol)) {
     const { history } = require('./splitHistory');
-    for (const split of await history({ symbol, entry_time: trade.entry_time })) {
+    const held = { symbol, entry_time: trade.entry_time };
+    const splits = await history(held, undefined, { complete: true }).catch(error => {
+      if (error.retry) throw error;
+      // Without a source of splits, a price far from the strike may be in
+      // different units.
+      return distance > 1 / 3 && distance < 3 ? history(held) : null;
+    });
+    if (!splits) return null;
+    for (const split of splits) {
       // The strike is as traded at entry, so a split during the hold leaves it
       // in units the later price cannot be compared with.
       if (split.date > day(trade.entry_time) && split.date <= expiry) return null;
@@ -80,4 +94,4 @@ async function expirationOutcome(trade) {
   return prices.some(price => type === 'call' ? price > strike : price < strike) ? 'in_the_money' : 'worthless';
 }
 
-module.exports = { expirationOutcome, settlementPrices };
+module.exports = { expirationOutcome, settlementPrices, settlesInCash };

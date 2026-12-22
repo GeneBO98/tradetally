@@ -54,6 +54,7 @@ export const useTradesStore = defineStore('trades', () => {
     broker: '',
     brokers: [],
     importId: '',
+    needs_review: '',
     accounts: [],
     includeArchived: false,
     daysOfWeek: [],
@@ -664,6 +665,7 @@ export const useTradesStore = defineStore('trades', () => {
         broker: '',
         brokers: [],
         importId: '',
+        needs_review: '',
         accounts: globalAccount || '', // Preserve global account filter (string format)
         includeArchived: false,
         daysOfWeek: [],
@@ -688,6 +690,7 @@ export const useTradesStore = defineStore('trades', () => {
         broker: '',
         brokers: [],
         importId: '',
+        needs_review: '',
         accounts: '',
         includeArchived: false,
         daysOfWeek: [],
@@ -725,6 +728,7 @@ export const useTradesStore = defineStore('trades', () => {
       broker: '',
       brokers: [],
       importId: '',
+      needs_review: '',
       accounts: globalAccount || '', // Preserve global account filter (string format)
       includeArchived: false,
       daysOfWeek: [],

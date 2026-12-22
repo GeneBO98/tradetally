@@ -2,6 +2,7 @@ const db = require('../config/database');
 const { canonicalEventSql, distinctRevengePnlSql } = require('./revengeRule');
 const { profitFactorText } = require('../utils/profitFactor');
 const { fxUsd } = require('../utils/tradeFx');
+const { RETIRED_PATTERN_TYPE } = require('../utils/retiredPatterns');
 const AICurrency = require('./aiCurrency');
 
 /**
@@ -24,6 +25,8 @@ const FEW_EPISODES = 5;
 class AITraderContext {
   static CACHE_TTL_MS = 2 * 60 * 1000;
   static BEHAVIOR_WINDOW_DAYS = 90;
+  // Trades that follow a winning streak are uncommon, so 90 days rarely holds enough to judge.
+  static AFTER_WINS_WINDOW_DAYS = 365;
   static OBSERVED_WINDOW_DAYS = 180;
   static MAX_WATCHLIST_SYMBOLS = 40;
   static MAX_HOLDINGS = 15;
@@ -211,16 +214,31 @@ class AITraderContext {
     };
   }
 
+  /**
+   * How the trader sizes and does right after a run of wins, or null when the
+   * difference is no larger than chance. Pro only, like the page that shows it.
+   */
+  static async loadAfterWins(userId) {
+    const TierService = require('./tierService');
+    if (!await TierService.hasFeatureAccess(userId, 'overconfidence_analytics')) return null;
+    const windowDays = this.AFTER_WINS_WINDOW_DAYS;
+    const startDate = new Date(Date.now() - windowDays * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    const { net_pnl, other_net_pnl, ...facts } = await require('./behaviorStoryService').getAfterWins(userId, { startDate });
+    if (facts.strength === 'none' && facts.result.strength === 'none') return null;
+    return { window_days: windowDays, ...facts, net_pnl_usd: net_pnl, other_net_pnl_usd: other_net_pnl };
+  }
+
   /** Behavioral tendencies detected in the last BEHAVIOR_WINDOW_DAYS. */
   static async loadBehavior(userId) {
     const windowDays = this.BEHAVIOR_WINDOW_DAYS;
-    const [patterns, revenge, overconfidence, streaks] = await Promise.all([
+    const [patterns, revenge, afterWins, streaks] = await Promise.all([
       db.query(
         `SELECT pattern_type, COUNT(*)::int AS occurrences,
                 COUNT(*) FILTER (WHERE severity = 'high')::int AS high_severity,
                 MAX(detected_at) AS last_detected
          FROM behavioral_patterns
          WHERE user_id = $1 AND detected_at >= NOW() - ($2 * INTERVAL '1 day')
+           AND pattern_type <> '${RETIRED_PATTERN_TYPE}'
          GROUP BY pattern_type ORDER BY occurrences DESC LIMIT 8`,
         [userId, windowDays]
       ),
@@ -239,19 +257,12 @@ class AITraderContext {
            AND ${canonicalEventSql('rte')}`,
         [userId, windowDays]
       ),
-      db.query(
-        `SELECT COUNT(*)::int AS events,
-                AVG(win_streak_length) AS avg_streak_length,
-                AVG(position_size_increase_percent) AS avg_size_increase_pct,
-                COUNT(*) FILTER (WHERE outcome_after_streak = 'loss')::int AS ended_in_loss,
-                MAX(win_streak_end_date) AS last_event
-         FROM overconfidence_events
-         WHERE user_id = $1 AND COALESCE(win_streak_end_date, created_at) >= NOW() - ($2 * INTERVAL '1 day')`,
-        [userId, windowDays]
-      ),
+      this.loadAfterWins(userId).catch(error => {
+        console.warn('[AI-CONTEXT] Could not check trade size after wins:', error.message);
+        return null;
+      }),
       // Current win/loss run from the canonical calculation, so "N losses in
-      // a row" matches the dashboard (win_loss_streaks is the overconfidence
-      // detector's own bookkeeping and can disagree).
+      // a row" matches the dashboard.
       require('./tradeQueries').getStreaks(userId, {}).catch(error => {
         console.warn('[AI-CONTEXT] Could not load streaks:', error.message);
         return null;
@@ -259,10 +270,9 @@ class AITraderContext {
     ]);
 
     const revengeRow = revenge.rows[0] || {};
-    const overRow = overconfidence.rows[0] || {};
     const run = streaks?.byTrade?.current;
     const streak = run && run.type && run.length > 0 ? run : null;
-    const hasData = patterns.rows.length > 0 || revengeRow.events > 0 || overRow.events > 0 || streak;
+    const hasData = patterns.rows.length > 0 || revengeRow.events > 0 || afterWins || streak;
     if (!hasData) return null;
 
     return {
@@ -283,13 +293,7 @@ class AITraderContext {
         avg_window_minutes: this.toNumber(revengeRow.avg_window_minutes),
         last_event: this.isoDate(revengeRow.last_event)
       } : null,
-      overconfidence: overRow.events > 0 ? {
-        events: overRow.events,
-        avg_streak_length: this.toNumber(overRow.avg_streak_length),
-        avg_size_increase_pct: this.toNumber(overRow.avg_size_increase_pct),
-        ended_in_loss: overRow.ended_in_loss,
-        last_event: this.isoDate(overRow.last_event)
-      } : null,
+      after_wins: afterWins,
       active_streak: streak ? {
         type: streak.type,
         length: streak.length,
@@ -626,18 +630,18 @@ class AITraderContext {
       ].filter(Boolean).join(', ');
       lines.push(`- Revenge trading detector: ${parts}`);
     }
-    if (behavior.overconfidence) {
-      const o = behavior.overconfidence;
-      const parts = [
-        `${o.events} flagged size increase${o.events === 1 ? '' : 's'} after a win streak${o.events < FEW_EPISODES ? ' (too few to call a habit)' : ''}`,
-        o.avg_streak_length !== null ? `after win streaks of about ${Math.round(o.avg_streak_length)}` : null,
-        o.avg_size_increase_pct !== null ? `size up about ${Math.round(o.avg_size_increase_pct)}%` : null,
-        o.ended_in_loss ? `${o.ended_in_loss} ended in a loss` : null,
-        o.last_event ? `last on ${o.last_event}` : null
-      ].filter(Boolean).join(', ');
-      lines.push(`- Overconfidence detector: ${parts}`);
+    if (behavior.after_wins) {
+      const a = behavior.after_wins;
+      const tentative = finding => (finding.strength === 'weak' ? ' (tentative)' : '');
+      const size = a.strength === 'none'
+        ? 'position size was not clearly different'
+        : `position size was ${a.direction === 'higher' ? 'larger' : 'smaller'}${tentative(a)}, median ${a.size_ratio.toFixed(2)}x their recent usual size against ${a.other_size_ratio.toFixed(2)}x on other trades`;
+      const result = a.result.strength === 'none'
+        ? 'results were not clearly different'
+        : `average result per trade was ${a.result.direction === 'higher' ? 'better' : 'worse'}${tentative(a.result)}, net ${money(a.net_pnl_usd)} in total`;
+      lines.push(`- Trades opened right after ${a.streak_length} or more wins in a row (last ${a.window_days} days, ${a.trade_count} trades compared with ${a.other_count} others): ${size}; ${result}`);
     }
-    const otherPatterns = behavior.patterns.filter(p => !/revenge|overconfiden/i.test(p.type));
+    const otherPatterns = behavior.patterns.filter(p => !/revenge/i.test(p.type));
     otherPatterns.forEach(p => {
       lines.push(`- ${p.type.replace(/_/g, ' ')}: ${p.occurrences} occurrence${p.occurrences === 1 ? '' : 's'}${p.high_severity ? ` (${p.high_severity} high severity)` : ''}${p.last_detected ? `, last ${p.last_detected}` : ''}`);
     });
@@ -815,7 +819,7 @@ class AITraderContext {
       '- Anchor on their stated goals and anything they asked you to remember; relate advice back to those.',
       '- Risk before returns: compare position size and open risk against their own limits, default stop, and typical size before discussing upside.',
       '- Process over outcome: judge trades by plan adherence, setup grade, and R, not by whether they made money.',
-      `- When a flagged pattern (revenge trading or overconfidence detector, drift) is relevant, cite its count and what was measured, and suggest one guardrail to test. Describe it as timing and sizing, not as a state of mind, and call fewer than ${FEW_EPISODES} episodes tentative.`,
+      `- When a flagged pattern (revenge trading, size after wins, drift) is relevant, cite its count and what was measured, and suggest one guardrail to test. Describe it as timing and sizing, not as a state of mind, and call fewer than ${FEW_EPISODES} episodes tentative.`,
       '- Where the declared profile and observed behavior disagree, point out the gap plainly.',
       '- Do not invent data that is not in the dossier or the sections below.'
     ].join('\n');

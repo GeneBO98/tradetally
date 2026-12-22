@@ -165,6 +165,7 @@ export function describeTradeFilters(filters = {}, { accountLabel = '', includeD
   push('pnl', rangeLabel('P&L', f.minPnl, f.maxPnl, true))
 
   if (!isEmpty(f.importId)) push('importId', 'From one import')
+  if (!isEmpty(f.needs_review)) push('needs_review', 'Needs a check')
   if (f.includeArchived === true || f.includeArchived === 'true') push('includeArchived', 'Incl. archived')
 
   return chips

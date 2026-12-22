@@ -67,12 +67,6 @@ test('peer statistics use position direction and per-contract exposure', async (
 });
 
 const Wrapped = require('../../src/services/yearWrappedService');
-const Overconfidence = require('../../src/services/overconfidenceAnalyticsService');
-
-test('empty trading context has no division by zero', async () => {
-  const stats = await Overconfidence.getUserTradingContext(user.id);
-  expect(stats.win_rate).toBe(0);
-});
 
 test('annual metrics reconcile with monthly totals, ordering realized drawdown by close', async () => {
   // Two losses opened before the winner, but the winner closed between them.
@@ -119,7 +113,7 @@ test('retirement account counts omit flat histories and recognize both typed and
   ]);
 });
 
-test('account estimate and trading context use the same futures exposure', async () => {
+test('account estimate uses the full futures exposure', async () => {
   const RevengeDetection = require('../../src/services/revengeDetectionService');
   const RevengeRule = require('../../src/services/revengeRule');
   for (let i = 0; i < 5; i++) {
@@ -127,9 +121,6 @@ test('account estimate and trading context use the same futures exposure', async
   }
   const { positions } = await RevengeDetection.loadInputs(user.id, { sensitivity: 'medium' });
   expect(RevengeRule.estimateAccountSize(positions)).toBe(2500000);
-  const context = await Overconfidence.getUserTradingContext(user.id);
-  expect(Number(context.avg_position_size)).toBe(250000);
-  expect(Number(context.win_rate)).toBe(1);
 });
 
 test('Finnhub milliseconds retain distinct subsecond prices after PostgreSQL caching', async () => {
@@ -684,6 +675,30 @@ test('pattern confidence averages all severities for an account', async () => {
   expect(Number(pattern.total_occurrences)).toBe(4);
   expect(Number(pattern.avg_confidence)).toBeCloseTo(0.7);
   expect(Number(pattern.high_severity_count)).toBe(2);
+});
+
+test('size after wins reaches the AI context live, and rows saved by the old detector count nowhere', async () => {
+  // Fifteen rounds of three wins and then a loss at three times the size, one an hour.
+  const start = Date.now() - 80 * 60 * 60 * 1000;
+  await db.query(`INSERT INTO trades (user_id, symbol, side, trade_date, entry_time, exit_time, quantity, entry_price, exit_price, pnl)
+    SELECT $1, 'S' || i, 'long', at::date, at, at + interval '30 minutes', CASE WHEN i % 4 = 3 THEN 30 ELSE 10 END, 100, 101,
+      CASE WHEN i % 4 = 3 THEN -50 ELSE 20 END + i % 3
+    FROM generate_series(0, 59) i, LATERAL (SELECT $2::timestamptz + i * interval '1 hour' AS at) x`, [user.id, new Date(start)]);
+  await db.query(`INSERT INTO behavioral_patterns (user_id, pattern_type, detected_at, severity, confidence_score)
+    VALUES ($1, 'overconfidence_bias', now(), 'high', 0.9)`, [user.id]);
+
+  const access = jest.spyOn(require('../../src/services/tierService'), 'hasFeatureAccess').mockResolvedValue(true);
+  try {
+    const behavior = await require('../../src/services/aiTraderContext').loadBehavior(user.id);
+    expect(behavior.patterns).toEqual([]);
+    expect(behavior.after_wins).toMatchObject({ direction: 'higher', size_ratio: 3, result: { direction: 'lower' } });
+    const story = await require('../../src/services/behaviorStoryService').getStory(user.id);
+    expect(story.after_wins).toMatchObject({ trade_count: behavior.after_wins.trade_count, net_pnl: behavior.after_wins.net_pnl_usd });
+    const overview = await require('../../src/services/behavioralAnalyticsService').getBehavioralOverview(user.id, {});
+    expect(overview.patterns).toEqual([]);
+  } finally {
+    access.mockRestore();
+  }
 });
 
 test('trade classification gets elapsed minutes on entry and edit and preserves zero confidence', async () => {

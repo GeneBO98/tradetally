@@ -297,7 +297,7 @@
         <div class="flex items-start gap-3">
           <ExclamationTriangleIcon class="mt-0.5 h-5 w-5 flex-shrink-0 text-yellow-600 dark:text-yellow-400" />
           <div class="min-w-0 flex-1">
-            <p class="text-sm font-semibold text-yellow-900 dark:text-yellow-100">Flagged during import</p>
+            <p class="text-sm font-semibold text-yellow-900 dark:text-yellow-100">{{ importWarningsHeading(importWarnings) }}</p>
             <ul class="mt-2 space-y-3">
               <li v-for="(warning, index) in importWarnings" :key="`${warning.code}-${index}`">
                 <div class="flex flex-wrap items-center gap-2">
@@ -1629,7 +1629,7 @@ import { useUserTimezone } from '@/composables/useUserTimezone'
 import { format, formatDistanceToNow, formatDistance } from 'date-fns'
 import { ChartPieIcon, DocumentIcon, ChatBubbleLeftIcon, SparklesIcon, ShareIcon, TrashIcon, PlayIcon, EllipsisHorizontalIcon, ExclamationTriangleIcon } from '@heroicons/vue/24/outline'
 import ConfidenceMeter from '@/components/common/ConfidenceMeter.vue'
-import { getTradeImportWarnings, verdictLabel, verdictTone } from '@/utils/importWarnings'
+import { getTradeImportWarnings, importWarningsHeading, verdictLabel, verdictTone } from '@/utils/importWarnings'
 import { useCurrencyFormatter } from '@/composables/useCurrencyFormatter'
 import { useTradePriceFormatter } from '@/composables/useTradePriceFormatter'
 import api from '@/services/api'

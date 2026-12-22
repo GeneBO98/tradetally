@@ -4,10 +4,9 @@
             <div class="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
                 <div>
                     <div class="flex items-center gap-2">
-                        <h2 id="session-timeline-title" class="heading-card">Session activity timeline</h2>
-                        <span class="badge-primary">Review</span>
+                        <h2 id="session-timeline-title" class="heading-card">One day, trade by trade</h2>
                     </div>
-                    <p class="mt-1 max-w-2xl text-sm text-gray-600 dark:text-gray-400">See when entries clustered around losses and compare that activity with your own recent sessions.</p>
+                    <p class="mt-1 max-w-2xl text-sm text-gray-600 dark:text-gray-400">When you opened trades, and what you did after a loss.</p>
                 </div>
                 <div v-if="timeline && timeline.session_date" class="flex items-center gap-2 text-sm">
                     <button type="button" class="btn-secondary btn-sm" :disabled="!previousDate" aria-label="Previous active session" @click="$emit('date-change', previousDate)">Previous</button>
@@ -45,20 +44,10 @@
             <div v-else-if="error" class="callout-danger mt-6"><div class="flex items-center justify-between gap-3"><span>{{ error }}</span><button type="button" class="btn-link" @click="$emit('retry')">Retry</button></div></div>
             <div v-else-if="!timeline || !timeline.session_date" class="mt-6 rounded-lg border border-dashed border-gray-300 p-8 text-center text-sm text-gray-500 dark:border-gray-600 dark:text-gray-400">No session activity is available for the selected date range.</div>
             <template v-else>
-                <div class="mt-5 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-gray-500 dark:text-gray-400">
-                    <span>{{ formatDate(timeline.session_date) }} · {{ timeline.timezone }}</span><span>{{ timeline.trades.length }} entries</span>
-                </div>
-                <div class="mt-4 rounded-lg border border-primary-100 bg-primary-50/70 px-4 py-3 dark:border-primary-900/50 dark:bg-primary-900/20">
-                    <p class="text-sm font-medium text-gray-900 dark:text-white">{{ sessionSummary.title }}</p>
-                    <p class="mt-1 text-sm text-gray-700 dark:text-gray-300">{{ sessionSummary.detail }}</p>
-                </div>
-                <div class="mt-3 h-80 w-full"><canvas ref="chartCanvas" :aria-label="`Trade entries for ${timeline.session_date}`" role="img"></canvas></div>
-                <p class="mt-2 text-xs leading-5 text-gray-500 dark:text-gray-400"><span class="font-medium text-gray-700 dark:text-gray-300">How to read:</span> Each bar is the number of entries in that 15-minute block. Read left to right; red dots mark losses, orange bars show entries within 30 minutes afterward, and the gray band shows your usual range for that clock time.</p>
-                <div class="mt-4 rounded-lg border border-gray-200 bg-gray-50/70 p-3 text-sm dark:border-gray-700 dark:bg-gray-800/60">
-                    <template v-if="timeline.baseline.available"><p class="font-medium text-gray-800 dark:text-gray-100">Typical range: middle 50% of your {{ timeline.baseline.active_days }} prior active sessions.</p><p class="mt-1 text-gray-600 dark:text-gray-400">The line and band are calculated per 15-minute block from the previous 20 active days within 90 days. They describe your history, not a recommended limit.</p></template>
-                    <template v-else><p class="font-medium text-gray-800 dark:text-gray-100">Personal comparison is still warming up.</p><p class="mt-1 text-gray-600 dark:text-gray-400">We found {{ timeline.baseline.active_days }} prior active sessions; at least {{ timeline.baseline.minimum_days }} are needed before showing a typical range.</p></template>
-                </div>
-                <div v-if="timeline.losses.length" class="mt-5"><h3 class="heading-sub">Loss markers and follow-up activity</h3><div class="mt-2 overflow-x-auto rounded-lg border border-gray-200 dark:border-gray-700"><table class="min-w-full divide-y divide-gray-200 text-left text-sm dark:divide-gray-700"><thead class="table-head text-xs uppercase"><tr><th class="px-3 py-2 table-th">Time</th><th class="px-3 py-2 table-th">Trade</th><th class="px-3 py-2 table-th">Result</th><th class="px-3 py-2 table-th">Review context</th></tr></thead><tbody class="divide-y divide-gray-200 dark:divide-gray-700"><tr v-for="loss in timeline.losses" :key="loss.id"><td class="whitespace-nowrap px-3 py-2 text-gray-700 dark:text-gray-200">{{ loss.visible ? loss.local_time : 'Prior session' }}</td><td class="px-3 py-2"><button type="button" class="btn-link" @click="$emit('open-trade', loss.id)">{{ loss.symbol || 'Trade'}}</button></td><td class="whitespace-nowrap px-3 py-2 text-red-600 dark:text-red-300">{{ formatPnl(loss.pnl) }}</td><td class="px-3 py-2 text-gray-600 dark:text-gray-400">{{ followUpText(loss) }}</td></tr></tbody></table></div></div> <details class="mt-5 rounded-lg border border-gray-200 dark:border-gray-700"><summary class="cursor-pointer px-3 py-2 text-sm font-medium text-gray-700 dark:text-gray-200">Show entries in this session</summary><div class="overflow-x-auto border-t border-gray-200 dark:border-gray-700"><table class="min-w-full divide-y divide-gray-200 text-left text-sm dark:divide-gray-700"><thead class="table-head text-xs uppercase"><tr><th class="px-3 py-2 table-th">Time</th><th class="px-3 py-2 table-th">Trade</th><th class="px-3 py-2 table-th">Context</th></tr></thead><tbody class="divide-y divide-gray-200 dark:divide-gray-700"><tr v-for="trade in timeline.trades" :key="trade.id"><td class="whitespace-nowrap px-3 py-2 text-gray-700 dark:text-gray-200">{{ trade.local_time }}</td><td class="px-3 py-2"><button type="button" class="btn-link" @click="$emit('open-trade', trade.id)">{{ trade.symbol || 'Trade' }}</button></td><td class="px-3 py-2 text-gray-600 dark:text-gray-400">{{ trade.post_loss ? 'Within 30 minutes after a loss' : 'Entry' }}</td></tr></tbody></table></div></details>
+                <p class="mt-4 text-sm font-medium text-gray-900 dark:text-white">{{ sessionSummary }}</p>
+                <div class="mt-3 h-56 w-full"><canvas ref="chartCanvas" :aria-label="`Trade entries for ${timeline.session_date}`" role="img"></canvas></div>
+                <p class="mt-2 text-xs text-gray-600 dark:text-gray-400">Each bar is the number of trades you opened in 15 minutes. A red dot is a loss. Orange bars are trades opened within {{ timeline.post_loss_window_minutes }} minutes of one.<template v-if="timeline.baseline.available"> The gray band is your usual pace at that time of day, from your last {{ timeline.baseline.active_days }} trading days.</template></p>
+                <div v-if="timeline.losses.length" class="mt-5"><h3 class="heading-sub">What you did after each loss</h3><div class="mt-2 overflow-x-auto rounded-lg border border-gray-200 dark:border-gray-700"><table class="min-w-full divide-y divide-gray-200 text-left text-sm dark:divide-gray-700"><thead class="table-head text-xs uppercase"><tr><th class="px-3 py-2 table-th">Time</th><th class="px-3 py-2 table-th">Trade</th><th class="px-3 py-2 table-th">Result</th><th class="px-3 py-2 table-th">What came next</th></tr></thead><tbody class="divide-y divide-gray-200 dark:divide-gray-700"><tr v-for="loss in timeline.losses" :key="loss.id"><td class="whitespace-nowrap px-3 py-2 text-gray-700 dark:text-gray-200">{{ loss.visible ? loss.local_time : 'Prior session' }}</td><td class="px-3 py-2"><button type="button" class="btn-link" @click="$emit('open-trade', loss.id)">{{ loss.symbol || 'Trade'}}</button></td><td class="whitespace-nowrap px-3 py-2 text-red-600 dark:text-red-300">{{ formatPnl(loss.pnl) }}</td><td class="px-3 py-2 text-gray-600 dark:text-gray-400">{{ followUpText(loss) }}</td></tr></tbody></table></div></div> <details class="mt-5 rounded-lg border border-gray-200 dark:border-gray-700"><summary class="cursor-pointer px-3 py-2 text-sm font-medium text-gray-700 dark:text-gray-200">Show every trade</summary><div class="overflow-x-auto border-t border-gray-200 dark:border-gray-700"><table class="min-w-full divide-y divide-gray-200 text-left text-sm dark:divide-gray-700"><thead class="table-head text-xs uppercase"><tr><th class="px-3 py-2 table-th">Time</th><th class="px-3 py-2 table-th">Trade</th><th class="px-3 py-2 table-th">Note</th></tr></thead><tbody class="divide-y divide-gray-200 dark:divide-gray-700"><tr v-for="trade in timeline.trades" :key="trade.id"><td class="whitespace-nowrap px-3 py-2 text-gray-700 dark:text-gray-200">{{ trade.local_time }}</td><td class="px-3 py-2"><button type="button" class="btn-link" @click="$emit('open-trade', trade.id)">{{ trade.symbol || 'Trade' }}</button></td><td class="px-3 py-2 text-gray-600 dark:text-gray-400">{{ trade.post_loss ? 'Soon after a loss' : '' }}</td></tr></tbody></table></div></details>
             </template>
         </div>
     </section>
@@ -90,21 +79,20 @@ const calendarMonthLabel = computed(() => {
 const canMoveToPreviousMonth = computed(() => displayMonth.value > minMonth.value);
 const canMoveToNextMonth = computed(() => displayMonth.value < maxMonth.value);
 const sessionSummary = computed(() => {
-    const timeline = props.timeline;
-    if (!timeline?.session_date) return { title: '', detail: '' };
-    const entries = timeline.trades?.length || 0;
-    const afterLoss = timeline.trades?.filter((trade) => trade.post_loss).length || 0;
-    const lossCount = timeline.losses?.length || 0;
-    const aboveTypical = timeline.blocks?.filter((block) => block.above_typical).length || 0;
-    const entryLabel = `${entries} entr${entries === 1 ? 'y' : 'ies'}`;
-    const lossLabel = `${afterLoss} entr${afterLoss === 1 ? 'y' : 'ies'} within ${timeline.post_loss_window_minutes} minutes after a loss`;
-    if (!timeline.baseline?.available) {
-        return { title: `You made ${entryLabel} on this session.`, detail: `${lossLabel}. Your personal comparison needs ${timeline.baseline?.minimum_days || 10} prior active sessions, so this view is descriptive for now.` };
-    }
-    if (aboveTypical > 0) {
-        return { title: `You made ${entryLabel}; ${lossLabel}.`, detail: `${aboveTypical} time block${aboveTypical === 1 ? ' was' : 's were'} busier than your typical range for that clock time. That describes activity, not intent.` };
-    }
-    return { title: `You made ${entryLabel}; ${lossLabel}.`, detail: 'No 15-minute block exceeded your typical range for that clock time. The chart is a review of what happened, not a trading limit.' };
+    const { trades = [], blocks = [], post_loss_window_minutes: minutes } = props.timeline || {};
+    const afterLoss = trades.filter((trade) => trade.post_loss).length;
+    const busier = blocks.some((block) => block.above_typical);
+    const opened = `You opened ${trades.length} trade${trades.length === 1 ? '' : 's'}`;
+    const follow = afterLoss ? `, ${afterLoss} of them within ${minutes} minutes of a loss` : '';
+    return `${opened}${follow}.${busier ? ' Part of the day was busier than usual for you.' : ''}`;
+});
+// The hours around the day's activity. Most people trade a few hours, and a
+// midnight-to-midnight axis squeezes those into a sliver.
+const visibleBlocks = computed(() => {
+    const blocks = props.timeline?.blocks || [];
+    const lossBlocks = new Set((props.timeline?.losses || []).filter((loss) => loss.visible).map((loss) => loss.block_index));
+    const active = blocks.map((block, index) => (block.trade_count || block.p75 || lossBlocks.has(block.index) ? index : -1)).filter((index) => index >= 0);
+    return active.length ? blocks.slice(Math.max(0, active[0] - 4), active.at(-1) + 5) : blocks;
 });
 const calendarDays = computed(() => {
     if (!displayMonth.value) return [];
@@ -123,7 +111,7 @@ function formatDate(value) { return new Date(`${value}T12:00:00`).toLocaleDateSt
 // P&L arrives converted to the user's display currency.
 const { formatSignedCurrency } = useCurrencyFormatter();
 function formatPnl(value) { return formatSignedCurrency(Number(value)); }
-function followUpText(loss) { const count = (props.timeline?.trades || []).filter((trade) => trade.post_loss_ids?.includes(loss.id)).length; return count ? `${count} entr${count === 1 ? 'y' : 'ies'} within 30 minutes` : loss.visible ? 'No entries in the review window' : 'Window reaches into this session'; }
+function followUpText(loss) { const count = (props.timeline?.trades || []).filter((trade) => trade.post_loss_ids?.includes(loss.id)).length; const minutes = props.timeline?.post_loss_window_minutes; return count ? `Opened ${count} trade${count === 1 ? '' : 's'} within ${minutes} minutes` : `No new trade for ${minutes} minutes`; }
 function moveMonth(amount) {
     const date = new Date(`${displayMonth.value}-01T12:00:00`);
     date.setMonth(date.getMonth() + amount);
@@ -138,18 +126,21 @@ function destroyChart() { if (chart) { chart.destroy(); chart = null; } }
 function renderChart() {
     destroyChart();
     if (!chartCanvas.value || !props.timeline?.blocks?.length) return;
-    const blocks = props.timeline.blocks;
+    const blocks = visibleBlocks.value;
+    const comparable = props.timeline.baseline?.available;
     const lossMarkers = blocks.map((block) => {
         const hasLoss = (props.timeline.losses || []).some((loss) => loss.visible && loss.block_index === block.index);
         return hasLoss ? Math.max(block.trade_count, 1) + 0.4 : null;
     });
     chart = new Chart(chartCanvas.value.getContext('2d'), { type: 'bar', data: { labels: blocks.map((block) => block.label), datasets: [
-        { type: 'bar', label: 'Entries', data: blocks.map((block) => block.trade_count), backgroundColor: blocks.map((block) => block.post_loss_count ? 'rgba(245, 158, 11, 0.85)' : block.above_typical ? 'rgba(12, 74, 110, 0.92)' : 'rgba(14, 116, 144, 0.72)'), borderRadius: 3, borderSkipped: false, order: 3 },
-        { type: 'line', label: 'Typical median', data: blocks.map((block) => block.median), borderColor: '#64748b', borderWidth: 2, borderDash: [5, 4], pointRadius: 0, spanGaps: true, order: 1 },
-        { type: 'line', label: 'Typical range', data: blocks.map((block) => block.p75), borderColor: 'rgba(100, 116, 139, 0.25)', backgroundColor: 'rgba(100, 116, 139, 0.12)', borderWidth: 1, pointRadius: 0, fill: '+1', spanGaps: true, order: 2 },
-        { type: 'line', label: 'Typical lower range', data: blocks.map((block) => block.p25), borderColor: 'rgba(100, 116, 139, 0.25)', borderWidth: 1, pointRadius: 0, spanGaps: true, order: 2 },
+        { type: 'bar', label: 'Trades opened', data: blocks.map((block) => block.trade_count), backgroundColor: blocks.map((block) => block.post_loss_count ? 'rgba(245, 158, 11, 0.85)' : block.above_typical ? 'rgba(12, 74, 110, 0.92)' : 'rgba(14, 116, 144, 0.72)'), borderRadius: 3, borderSkipped: false, order: 3 },
+        ...(comparable ? [
+        { type: 'line', label: 'Your usual pace', data: blocks.map((block) => block.median), borderColor: '#64748b', borderWidth: 2, borderDash: [5, 4], pointRadius: 0, spanGaps: true, order: 1 },
+        { type: 'line', label: 'Your usual range', data: blocks.map((block) => block.p75), borderColor: 'rgba(100, 116, 139, 0.25)', backgroundColor: 'rgba(100, 116, 139, 0.12)', borderWidth: 1, pointRadius: 0, fill: '+1', spanGaps: true, order: 2 },
+        { type: 'line', label: 'Usual lower range', data: blocks.map((block) => block.p25), borderColor: 'rgba(100, 116, 139, 0.25)', borderWidth: 1, pointRadius: 0, spanGaps: true, order: 2 }
+        ] : []),
         { type: 'line', label: 'Loss', data: lossMarkers, borderColor: '#dc2626', backgroundColor: '#dc2626', pointBackgroundColor: '#dc2626', pointBorderColor: '#fff', pointBorderWidth: 2, pointRadius: 5, showLine: false, spanGaps: true, order: 0 }
-    ] }, options: { responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false }, plugins: { legend: { position: 'bottom', labels: { usePointStyle: true, boxWidth: 8, filter: (item) => item.text !== 'Typical lower range' } }, tooltip: { callbacks: { footer: (items) => { const block = blocks[items[0].dataIndex]; const notes = []; if (block.post_loss_count) notes.push(`${block.post_loss_count} after-loss entr${block.post_loss_count === 1 ? 'y' : 'ies'}`); if (block.above_typical) notes.push('Above your typical range'); return notes.join(' · '); } } } }, scales: { x: { grid: { display: false }, ticks: { maxTicksLimit: 8, autoSkip: true, maxRotation: 0 } }, y: { beginAtZero: true, ticks: { precision: 0 }, title: { display: true, text: 'Entries in 15 minutes' } } } } });
+    ] }, options: { responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false }, plugins: { legend: { position: 'bottom', labels: { usePointStyle: true, boxWidth: 8, filter: (item) => item.text !== 'Usual lower range' } }, tooltip: { callbacks: { footer: (items) => { const block = blocks[items[0].dataIndex]; const notes = []; if (block.post_loss_count) notes.push(`${block.post_loss_count} opened soon after a loss`); if (block.above_typical) notes.push('Busier than usual'); return notes.join(' · '); } } } }, scales: { x: { grid: { display: false }, ticks: { maxTicksLimit: 8, autoSkip: true, maxRotation: 0 } }, y: { beginAtZero: true, ticks: { precision: 0 }, title: { display: true, text: 'Trades opened' } } } } });
 }
 const emit = defineEmits(['date-change', 'open-trade', 'retry']);
 watch(() => props.timeline?.session_date, (value) => { if (value) displayMonth.value = value.slice(0, 7); }, { immediate: true });

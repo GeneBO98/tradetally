@@ -2,7 +2,7 @@ jest.mock('../../src/config/database', () => ({ query: jest.fn() }));
 jest.mock('../../src/models/User', () => ({ getSettings: jest.fn() }));
 jest.mock('../../src/utils/currencyConverter', () => ({ getDailyCrossRate: jest.fn() }));
 jest.mock('../../src/services/lossAversionAnalyticsService', () => ({ getLatestMetrics: jest.fn(), getTopMissedTrades: jest.fn() }));
-jest.mock('../../src/services/overconfidenceAnalyticsService', () => ({ getOverconfidenceAnalysis: jest.fn() }));
+jest.mock('../../src/services/behaviorStoryService', () => ({ getStory: jest.fn() }));
 jest.mock('../../src/services/tierService', () => ({ hasFeatureAccess: jest.fn().mockResolvedValue(true) }));
 // The AI summary has its own suite; here it only has to receive the right findings.
 jest.mock('../../src/services/simulatorPatternSummaryService', () => ({ status: jest.fn(), generate: jest.fn() }));
@@ -69,6 +69,24 @@ describe('behavioral analytics responses follow the display currency', () => {
         }]
       }
     }
+  });
+
+  test('converts every amount in the Patterns story and nothing else', async () => {
+    User.getSettings.mockResolvedValue({ display_currency: 'EUR' });
+    require('../../src/services/behaviorStoryService').getStory.mockResolvedValue({
+      trade_count: 20,
+      win_loss: { wins: 12, net_pnl: 100, avg_win: 40, avg_loss: 20, win_rate: 0.6 },
+      after_wins: { trade_count: 6, size_ratio: 1.2, net_pnl: -10, other_net_pnl: 110 },
+      chase: { follow_up_pnl: -50, pause_minutes: 120, episodes: [{ first_loss_pnl: -500, follow_up_pnl: -50, minutes: 9, trades: [{ pnl: -500 }] }] }
+    });
+    const res = makeRes();
+    await controller.getStory({ user: { id: 'user-1' }, query: {} }, res, jest.fn());
+    expect(res.json.mock.calls[0][0].data).toEqual({
+      trade_count: 20,
+      win_loss: { wins: 12, net_pnl: 50, avg_win: 20, avg_loss: 10, win_rate: 0.6 },
+      after_wins: { trade_count: 6, size_ratio: 1.2, net_pnl: -5, other_net_pnl: 55 },
+      chase: { follow_up_pnl: -25, pause_minutes: 120, episodes: [{ first_loss_pnl: -250, follow_up_pnl: -25, minutes: 9, trades: [{ pnl: -250 }] }] }
+    });
   });
 
   test('converts money, keeps quote prices, percentages and quantities', async () => {

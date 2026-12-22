@@ -16,4 +16,12 @@ describe('in-app destinations', () => {
     expect(destination({ type: 'feature_available', metadata: { area: 'broker_sync' } })).toBe('/broker-sync')
     expect(destination({ type: 'feature_available', metadata: { area: 'https://other.example' } })).toBe('/import')
   })
+
+  it('opens the trades that need a check', () => {
+    const open = metadata => destination({ type: 'trade_review', metadata })
+    expect(open({ count: 3 })).toEqual({ path: '/trades', query: { needs_review: 'true' } })
+    expect(open({ count: 1, trade_id: 'abc' })).toBe('/trades/abc')
+    expect(open({ count: 9, area: 'imports' })).toBe('/import')
+    expect(open({ count: 1, trade_id: 'abc', resolved: true })).toBe('/trades')
+  })
 })
