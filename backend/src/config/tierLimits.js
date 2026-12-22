@@ -140,7 +140,6 @@ const TIER_LIMITS = {
       revengeTrading: true,
       overconfidence: true,
       lossAversion: true,
-      personalityTyping: true,
       behavioralAlerts: true,
       healthAnalytics: true,
       heartRate: true,

@@ -51,9 +51,6 @@ router.post('/analyze-trade', behavioralAnalyticsController.analyzeTrade);
 // Check if user should be blocked from trading
 router.get('/trade-block-status', behavioralAnalyticsController.getTradeBlockStatus);
 
-// Get behavioral insights and recommendations
-router.get('/insights', behavioralAnalyticsController.getInsights);
-
 // Analyze historical trades for behavioral patterns
 router.post('/analyze-historical', behavioralAnalyticsController.analyzeHistoricalTrades);
 
@@ -75,10 +72,5 @@ router.get('/loss-aversion/trends', behavioralAnalyticsController.getLossAversio
 router.get('/loss-aversion/latest', behavioralAnalyticsController.getLatestLossAversionMetrics);
 router.get('/loss-aversion/complete', behavioralAnalyticsController.getCompleteLossAversionAnalysis);
 router.get('/loss-aversion/top-missed-trades', behavioralAnalyticsController.getTopMissedTrades);
-
-// Trading personality profiling routes
-router.get('/personality', behavioralAnalyticsController.getPersonalityAnalysis);
-router.get('/personality/latest', behavioralAnalyticsController.getLatestPersonalityProfile);
-router.get('/personality/drift', behavioralAnalyticsController.getPersonalityDrift);
 
 module.exports = router;

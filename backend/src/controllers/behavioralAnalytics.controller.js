@@ -1,7 +1,6 @@
 const BehavioralAnalyticsService = require('../services/behavioralAnalyticsService');
 const BehavioralAnalyticsServiceV2 = require('../services/behavioralAnalyticsServiceV2');
 const LossAversionAnalyticsService = require('../services/lossAversionAnalyticsService');
-const TradingPersonalityService = require('../services/tradingPersonalityService');
 const RevengeTradeDetector = require('../services/revengeTradeDetector');
 const TierService = require('../services/tierService');
 const TickDataService = require('../services/tickDataService');
@@ -41,7 +40,8 @@ const BEHAVIORAL_MONEY_KEYS = new Set([
   'totalProfit', 'totalStreakProfit', 'totalStreakProfits', 'totalLossesAfterStreaks',
   'triggerLoss', 'triggerLossAmount', 'revengeLossAmount', 'revengeTradeResult',
   'revengePnL', 'totalRevengePnL', 'net_debit', 'net_credit',
-  'net_pnl', 'other_net_pnl', 'avg_win', 'avg_loss', 'first_loss_pnl', 'follow_up_pnl'
+  'net_pnl', 'other_net_pnl', 'avg_win', 'avg_loss', 'first_loss_pnl', 'follow_up_pnl',
+  'usual_size', 'low_size', 'high_size'
 ]);
 
 // Missed-profit amounts are keyed by the price sample they were computed from
@@ -160,32 +160,11 @@ async function countRevengeTrades(userId, whereClause, values, extraSql = '') {
 
 const behavioralAnalyticsController = {
   
-  // Get behavioral analytics overview
+  // The Overview tab: big losses, what followed them, and how the user trades
   async getOverview(req, res, next) {
     try {
-      const userId = req.user.id;
-      const dateFilter = parseDateFilter(req.query);
-
-      const overview = await BehavioralAnalyticsService.getBehavioralOverview(userId, dateFilter);
-      let revengeTrades = null;
-      try {
-        const TradeQueries = require('../services/tradeQueries');
-        const { whereClause, values } = await TradeQueries._buildWhereClause(userId, dateFilter);
-        const revenge = await countRevengeTrades(userId, whereClause, values);
-        revengeTrades = {
-          count: revenge.count,
-          sensitivity: revenge.sensitivity,
-          rule: revenge.description.short,
-          rule_full: revenge.description.full
-        };
-      } catch (error) {
-        console.warn('[BEHAVIORAL] Revenge trade count unavailable:', error.message);
-      }
-
-      await sendInDisplayCurrency(req, res, {
-        success: true,
-        data: { ...overview, revenge_trades: revengeTrades }
-      });
+      const overview = await BehaviorStoryService.getOverview(req.user.id, parseDateFilter(req.query));
+      await sendInDisplayCurrency(req, res, { success: true, data: overview });
     } catch (error) {
       return handleAnalyticsError(error, res, next);
     }
@@ -467,28 +446,6 @@ const behavioralAnalyticsController = {
       });
     } catch (error) {
       next(error);
-    }
-  },
-
-  // Get behavioral insights and recommendations
-  async getInsights(req, res, next) {
-    try {
-      const userId = req.user.id;
-      const dateFilter = parseDateFilter(req.query);
-
-      // Get recent patterns and statistics
-      const overview = await BehavioralAnalyticsService.getBehavioralOverview(userId, dateFilter);
-      const revengeAnalysis = await BehavioralAnalyticsService.getRevengeTradeAnalysis(userId, dateFilter);
-      
-      // Generate insights based on data
-      const insights = behavioralAnalyticsController.generateInsights(overview, revengeAnalysis);
-      
-      await sendInDisplayCurrency(req, res, {
-        success: true,
-        data: insights
-      });
-    } catch (error) {
-      return handleAnalyticsError(error, res, next);
     }
   },
 
@@ -1049,141 +1006,6 @@ const behavioralAnalyticsController = {
     return validStructure;
   },
 
-  // Generate insights from behavioral data
-  generateInsights(overview, revengeAnalysis) {
-    const insights = [];
-    
-    // Revenge trading insights
-    // Below five flagged episodes the rates below are too noisy to describe.
-    if (Number(revengeAnalysis.statistics?.total_events) >= 5) {
-      const stats = revengeAnalysis.statistics;
-      
-      if (parseFloat(stats.loss_rate) > 70) {
-        insights.push({
-          type: 'warning',
-          title: 'Revenge trades mostly lost',
-          message: `After ${stats.total_events} losses you took revenge trades, and in ${stats.loss_rate}% of those cases the revenge trades lost money overall.`,
-          recommendation: 'Skip Same Ticker After Loss in the What-If Simulator shows what skipping them would have changed.',
-          severity: 'high'
-        });
-      }
-      
-      if (parseFloat(stats.avg_size_increase) > 25) {
-        insights.push({
-          type: 'risk',
-          title: 'Position Size Escalation',
-          message: `Your revenge trades after ${stats.total_events} losses were sized up to ${parseFloat(stats.avg_size_increase).toFixed(0)}% larger than the losing position on average.`,
-          recommendation: 'Check your size on the next entry after a loss against your normal size.',
-          severity: 'medium'
-        });
-      }
-      
-      if (parseFloat(stats.cooling_period_usage_rate) < 30) {
-        insights.push({
-          type: 'improvement',
-          title: 'Low Cooling Period Usage',
-          message: `You use cooling periods only ${stats.cooling_period_usage_rate}% of the time.`,
-          recommendation: 'Try setting automatic cooling periods after losses.',
-          severity: 'low'
-        });
-      }
-    }
-    
-    return {
-      insights,
-      overallRisk: behavioralAnalyticsController.calculateOverallRisk(overview, revengeAnalysis),
-      recommendations: behavioralAnalyticsController.generateRecommendations(insights)
-    };
-  },
-
-  // Calculate overall behavioral risk score
-  calculateOverallRisk(overview, revengeAnalysis) {
-    const stats = revengeAnalysis.statistics || {};
-    const patterns = overview.patterns || [];
-    const totalEvents = parseInt(stats.total_events) || 0;
-    const lossRate = parseFloat(stats.loss_rate) || 0;
-    const avgSizeIncrease = parseFloat(stats.avg_size_increase) || 0;
-    const coolingUsageRate = parseFloat(stats.cooling_period_usage_rate) || 0;
-
-    const highSeverityCount = patterns.reduce(
-      (sum, pattern) => sum + (parseInt(pattern.high_severity_count) || 0),
-      0
-    );
-    const mediumSeverityCount = patterns.reduce(
-      (sum, pattern) => sum + (parseInt(pattern.medium_severity_count) || 0),
-      0
-    );
-
-    const components = {
-      event_frequency: Math.min(totalEvents * 4, 30),
-      loss_rate: Math.min(lossRate * 0.25, 25),
-      position_size_escalation: Math.min(Math.max(avgSizeIncrease, 0) / 10, 25),
-      cooling_period_gap: totalEvents > 0 && coolingUsageRate < 30
-        ? ((30 - coolingUsageRate) / 30) * 10
-        : 0,
-      pattern_severity: Math.min((highSeverityCount * 8) + (mediumSeverityCount * 3), 20)
-    };
-
-    let riskScore = Object.values(components).reduce((sum, value) => sum + value, 0);
-    riskScore = Math.min(riskScore, 100);
-    
-    let riskLevel = 'low';
-    if (riskScore > 70) riskLevel = 'high';
-    else if (riskScore > 40) riskLevel = 'medium';
-    
-    return {
-      score: Math.round(riskScore),
-      level: riskLevel,
-      description: behavioralAnalyticsController.getRiskDescription(riskLevel),
-      components: {
-        event_frequency: Math.round(components.event_frequency),
-        loss_rate: Math.round(components.loss_rate),
-        position_size_escalation: Math.round(components.position_size_escalation),
-        cooling_period_gap: Math.round(components.cooling_period_gap),
-        pattern_severity: Math.round(components.pattern_severity)
-      }
-    };
-  },
-
-  // Get risk level description
-  getRiskDescription(level) {
-    const descriptions = {
-      low: 'The combined score is low. Review individual signals for high-severity patterns.',
-      medium: 'Some concerning patterns detected. Consider implementing safeguards.',
-      high: 'High-risk emotional trading patterns detected. Immediate action recommended.'
-    };
-    return descriptions[level] || descriptions.low;
-  },
-
-  // Generate actionable recommendations
-  generateRecommendations(insights) {
-    const recommendations = [];
-    
-    if (insights.some(i => i.type === 'warning' || i.severity === 'high')) {
-      recommendations.push({
-        priority: 'high',
-        action: 'Enable automatic trade blocking during high-risk periods',
-        benefit: 'Prevents emotional decision-making during vulnerable moments'
-      });
-    }
-    
-    if (insights.some(i => i.title.includes('Cooling Period'))) {
-      recommendations.push({
-        priority: 'medium',
-        action: 'Implement mandatory 30-minute cooling periods after losses',
-        benefit: 'Allows time for emotional regulation before making new trading decisions'
-      });
-    }
-    
-    recommendations.push({
-      priority: 'low',
-      action: 'Review your trading plan after each session',
-      benefit: 'Helps identify patterns and improve decision-making over time'
-    });
-    
-    return recommendations;
-  },
-
   // Analyze historical trades for behavioral patterns
   async analyzeHistoricalTrades(req, res, next) {
     try {
@@ -1531,85 +1353,6 @@ const behavioralAnalyticsController = {
         error: 'Analysis failed',
         message: error.message
       });
-    }
-  },
-
-  // Get trading personality analysis
-  async getPersonalityAnalysis(req, res, next) {
-    try {
-      const userId = req.user.id;
-      const { startDate, endDate, accounts } = req.query;
-
-      console.log(`Personality analysis requested for user ${userId}, dates: ${startDate} - ${endDate}`);
-
-      const accountsArray = accounts ? ensureString(accounts).split(',') : undefined;
-      const analysis = await TradingPersonalityService.analyzePersonality(userId, startDate, endDate, accountsArray);
-      
-      if (analysis.error) {
-        console.log(`Personality analysis returned error: ${analysis.error} - ${analysis.message}`);
-        return res.status(400).json({
-          error: analysis.error,
-          message: analysis.message
-        });
-      }
-      
-      await sendInDisplayCurrency(req, res, {
-        success: true,
-        data: analysis
-      });
-    } catch (error) {
-      console.error('Trading personality analysis error:', error);
-      if (error.message.includes('requires Pro tier')) {
-        return res.status(403).json({
-          error: 'Pro tier required',
-          message: error.message,
-          upgradeRequired: true
-        });
-      }
-      res.status(500).json({
-        error: 'Analysis failed',
-        message: error.message
-      });
-    }
-  },
-
-  // Get latest personality profile (with complete analysis data)
-  async getLatestPersonalityProfile(req, res, next) {
-    try {
-      const userId = req.user.id;
-      
-      const analysis = await TradingPersonalityService.getCompleteAnalysis(userId);
-      
-      if (!analysis) {
-        return await sendInDisplayCurrency(req, res, {
-          success: true,
-          data: null,
-          message: 'No personality analysis available. Run analysis first.'
-        });
-      }
-      
-      await sendInDisplayCurrency(req, res, {
-        success: true,
-        data: analysis
-      });
-    } catch (error) {
-      next(error);
-    }
-  },
-
-  // Get personality drift analysis
-  async getPersonalityDrift(req, res, next) {
-    try {
-      const userId = req.user.id;
-      
-      const driftAnalysis = await TradingPersonalityService.analyzeBehavioralDrift(userId);
-      
-      await sendInDisplayCurrency(req, res, {
-        success: true,
-        data: driftAnalysis
-      });
-    } catch (error) {
-      next(error);
     }
   }
 };

@@ -20,7 +20,6 @@ const afterWins = (overrides = {}) => ({
 const baseDossier = (overrides = {}) => ({
   observed: { window_days: 180, trades: 60, stop_usage_pct: 100, avg_r: 1.1, grade_counts: { A: 20, B: 30, C: 10 } },
   behavior: null,
-  personality: null,
   playbooks: null,
   ...overrides
 });
@@ -95,15 +94,6 @@ describe('analyticsController.buildDossierInsights', () => {
     expect(insight.body).toContain('they did worse on average. This is an early sign, not a proven habit.');
   });
 
-  test('reports high-severity drift', () => {
-    const insights = analyticsController.buildDossierInsights(baseDossier({
-      personality: { drift: { severity: 'high', from: 'momentum', to: 'scalper', hold_time_pct: -40, frequency_pct: 65 } }
-    }));
-    expect(insights).toHaveLength(1);
-    expect(insights[0]).toMatchObject({ type: 'behavior', priority: 38, headline: 'Your trading style has drifted' });
-    expect(insights[0].body).toContain('from momentum to scalper (hold time -40%, frequency +65%)');
-  });
-
   test('picks only the strongest discipline gap', () => {
     const insights = analyticsController.buildDossierInsights(baseDossier({
       observed: { window_days: 180, trades: 40, stop_usage_pct: 50, avg_r: 0.4, grade_counts: { A: 2, B: 8, D: 20, F: 10 } },
@@ -131,17 +121,16 @@ describe('analyticsController.buildDossierInsights', () => {
         revenge: { events: 5, avg_trigger_loss_usd: -100, total_additional_loss_usd: null, avg_size_increase_pct: null, avg_window_minutes: 10, last_event: null },
         after_wins: null,
         active_streak: { type: 'loss', length: 3, total_pnl_usd: null, last_trade_date: null }
-      },
-      personality: { drift: { severity: 'severe', from: 'a', to: 'b', hold_time_pct: null, frequency_pct: null } }
+      }
     }));
     expect(insights).toHaveLength(3);
-    expect(insights.map(i => i.type)).toEqual(['streak', 'behavior', 'behavior']);
+    expect(insights.map(i => i.type)).toEqual(['streak', 'behavior', 'discipline']);
   });
 
   test('computeDossierInsights builds only the sections it needs', async () => {
     AITraderContext.build.mockResolvedValueOnce(baseDossier());
     await analyticsController.computeDossierInsights('user-1');
-    expect(AITraderContext.build).toHaveBeenCalledWith('user-1', { sections: ['observed', 'behavior', 'personality', 'playbooks'] });
+    expect(AITraderContext.build).toHaveBeenCalledWith('user-1', { sections: ['observed', 'behavior', 'playbooks'] });
   });
 });
 

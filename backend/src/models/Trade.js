@@ -24,6 +24,7 @@ const AppError = require('../utils/AppError');
 const { riskAmountSql, weightedRSql } = require('../utils/riskSql');
 const { convertExcursionInputs } = require('../utils/excursionUnits');
 const memoryCache = require('../utils/cache');
+const { HOLD_TIME_SECONDS } = require('../utils/holdTimeRanges');
 /**
  * Round a numeric value to fit database precision
  * DECIMAL(20, 8) allows up to 12 integer digits and 8 decimal places
@@ -3804,50 +3805,12 @@ class Trade {
     return '1+ months' // Default for very long trades
   }
 
+  // Open trades are measured to now.
   static getHoldTimeFilter(holdTimeRange) {
-    // Calculate hold time as the difference between entry_time and exit_time
-    // For open trades (no exit_time), use current time
-    let timeCondition = '';
-    
-    switch (holdTimeRange) {
-      case '< 1 min':
-        timeCondition = ` AND EXTRACT(EPOCH FROM (COALESCE(t.exit_time, NOW()) - t.entry_time)) < 60`;
-        break;
-      case '1-5 min':
-        timeCondition = ` AND EXTRACT(EPOCH FROM (COALESCE(t.exit_time, NOW()) - t.entry_time)) BETWEEN 60 AND 300`;
-        break;
-      case '5-15 min':
-        timeCondition = ` AND EXTRACT(EPOCH FROM (COALESCE(t.exit_time, NOW()) - t.entry_time)) BETWEEN 300 AND 900`;
-        break;
-      case '15-30 min':
-        timeCondition = ` AND EXTRACT(EPOCH FROM (COALESCE(t.exit_time, NOW()) - t.entry_time)) BETWEEN 900 AND 1800`;
-        break;
-      case '30-60 min':
-        timeCondition = ` AND EXTRACT(EPOCH FROM (COALESCE(t.exit_time, NOW()) - t.entry_time)) BETWEEN 1800 AND 3600`;
-        break;
-      case '1-2 hours':
-        timeCondition = ` AND EXTRACT(EPOCH FROM (COALESCE(t.exit_time, NOW()) - t.entry_time)) BETWEEN 3600 AND 7200`;
-        break;
-      case '2-4 hours':
-        timeCondition = ` AND EXTRACT(EPOCH FROM (COALESCE(t.exit_time, NOW()) - t.entry_time)) BETWEEN 7200 AND 14400`;
-        break;
-      case '4-24 hours':
-        timeCondition = ` AND EXTRACT(EPOCH FROM (COALESCE(t.exit_time, NOW()) - t.entry_time)) BETWEEN 14400 AND 86400`;
-        break;
-      case '1-7 days':
-        timeCondition = ` AND EXTRACT(EPOCH FROM (COALESCE(t.exit_time, NOW()) - t.entry_time)) BETWEEN 86400 AND 604800`;
-        break;
-      case '1-4 weeks':
-        timeCondition = ` AND EXTRACT(EPOCH FROM (COALESCE(t.exit_time, NOW()) - t.entry_time)) BETWEEN 604800 AND 2419200`;
-        break;
-      case '1+ months':
-        timeCondition = ` AND EXTRACT(EPOCH FROM (COALESCE(t.exit_time, NOW()) - t.entry_time)) >= 2419200`;
-        break;
-      default:
-        timeCondition = '';
-    }
-    
-    return timeCondition;
+    if (!Object.hasOwn(HOLD_TIME_SECONDS, holdTimeRange)) return '';
+    const [from, to] = HOLD_TIME_SECONDS[holdTimeRange];
+    const held = 'EXTRACT(EPOCH FROM (COALESCE(t.exit_time, NOW()) - t.entry_time))';
+    return [from && ` AND ${held} >= ${from}`, to && ` AND ${held} < ${to}`].filter(Boolean).join('');
   }
 
   // Classify individual trades by strategy using technical analysis (basic fallback version)

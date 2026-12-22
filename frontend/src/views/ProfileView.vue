@@ -719,7 +719,7 @@
                                         placeholder="60"
                                     />
                                     <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
-                                        Auto mode uses your personality/profile. Individual trades can still override this.
+                                        Auto mode uses the trading styles in your profile. Individual trades can still override this.
                                     </p>
                                 </div>
                             </div>

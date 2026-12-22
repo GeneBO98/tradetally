@@ -1,5 +1,5 @@
-// Turns the measured facts from /behavioral-analytics/story into the sentences
-// on the Patterns tab. Written for someone who has never read a trading book:
+// Turns the measured facts from /behavioral-analytics/story and /overview into
+// the sentences on the Patterns and Overview tabs. Written for someone who has never read a trading book:
 // no ratios, no medians, no jargon. `money` and `signed` come from
 // useCurrencyFormatter so amounts follow the display currency.
 export const MIN_TRADES = 10
@@ -12,8 +12,8 @@ export const STATUS = {
   unknown: { label: 'Not enough to tell', badge: 'badge-neutral' }
 }
 
-const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`
-const outOf100 = rate => Math.round(rate * 100)
+export const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`
+export const outOf100 = rate => Math.round(rate * 100)
 
 // "2 minutes", "3 hours", "4 days": one unit, spelled out.
 export function duration(minutes) {
@@ -191,4 +191,43 @@ export function episodeSentence(episode, { money }) {
 
 export function formatPause(minutes) {
   return minutes % 60 === 0 ? `${minutes / 60}-hour` : `${minutes}-minute`
+}
+
+// Keys are the trade list's hold time filter values.
+export const HOLD_LABELS = {
+  '< 15 min': 'Under 15 minutes',
+  '15 min-4 hours': '15 minutes to 4 hours',
+  '4-24 hours': '4 to 24 hours',
+  '1-7 days': '1 to 7 days',
+  '1+ weeks': 'A week or more'
+}
+
+export function bigLossSentence(losses, formatDay) {
+  const { count, followed, trade_count: trades, day_count: days, last_date: last } = losses
+  if (!count && !trades) return 'No loss in this period was big enough to count.'
+  if (!trades) {
+    return count === 1
+      ? 'You had 1 big loss and did not follow it with a revenge trade.'
+      : `You had ${count} big losses and did not follow any of them with a revenge trade.`
+  }
+  const when = days === 1 ? `on ${formatDay(last)}` : `on ${days} days, most recently ${formatDay(last)}`
+  // The loss itself can sit just outside the chosen period.
+  if (!followed) return `You made ${plural(trades, 'revenge trade')} ${when}.`
+  return count === 1
+    ? `Your 1 big loss was followed by ${plural(trades, 'revenge trade')}, ${when}.`
+    : `${followed} of your ${count} big losses ${followed === 1 ? 'was' : 'were'} followed by revenge trades, ${when}.`
+}
+
+// Why a hold time link can open more rows than the table counted.
+export function countNote({ no_result_count: unpriced = 0, multi_leg_count: legs = 0 }) {
+  return [
+    unpriced > 0 && `${plural(unpriced, 'closed trade')} ${unpriced === 1 ? 'is' : 'are'} left out because no profit or loss is recorded.`,
+    legs > 0 && 'A trade with several legs counts once here, but the Trades page can list each leg.'
+  ].filter(Boolean).join(' ')
+}
+
+export function styleSentence({ style, trade_count: total }) {
+  const most = style.hold_bands.reduce((best, band) => (band.trade_count > best.trade_count ? band : best))
+  const label = HOLD_LABELS[most.hold_time].replace(/^[A-Z]/, letter => letter.toLowerCase())
+  return `Most often you hold a trade for ${label}: ${most.trade_count} of ${plural(total, 'trade')}. A typical trade lasts ${duration(style.median_hold_minutes)}.`
 }

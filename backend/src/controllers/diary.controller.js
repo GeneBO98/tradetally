@@ -742,7 +742,7 @@ const analyzeEntries = async (req, res) => {
     // Create analysis prompt
     const AITraderContext = require('../services/aiTraderContext');
     const dossierText = await AITraderContext.render(userId, {
-      sections: ['profile', 'observed', 'behavior', 'personality', 'playbooks', 'risk']
+      sections: ['profile', 'observed', 'behavior', 'playbooks', 'risk']
     });
     const prompt = createJournalAnalysisPrompt(journalData, startDate, endDate, dossierText);
 

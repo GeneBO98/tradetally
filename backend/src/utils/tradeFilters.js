@@ -155,33 +155,28 @@ function parseTradeFilters(query = {}, options = {}) {
   return filters;
 }
 
+const TRADE_LIST_FIELDS = [
+  'symbol', 'symbolExact', 'startDate', 'endDate', 'exitStartDate', 'exitEndDate',
+  'tags', 'strategy', 'sector', 'strategies', 'setups', 'sectors', 'hasNews',
+  'daysOfWeek', 'market_sessions', 'instrumentTypes', 'optionTypes', 'qualityGrades',
+  'side', 'minPrice', 'maxPrice', 'minQuantity', 'maxQuantity', 'status',
+  'minPnl', 'maxPnl', 'pnlType', 'broker', 'brokers', 'importId', 'accounts', 'holdTime',
+  'playbook_review', 'needs_review'
+];
+
 // Per-endpoint profiles. Field order mirrors the original inline object
 // literals so JSON.stringify-based cache keys and logged shapes are unchanged.
 const tradeFilterProfiles = {
   // trade.controller getUserTrades — coerced numbers, raw broker/brokers
   // strings, exit-date range, accounts. Pagination added at the call site.
   tradeList: {
-    fields: [
-      'symbol', 'symbolExact', 'startDate', 'endDate', 'exitStartDate', 'exitEndDate',
-      'tags', 'strategy', 'sector', 'strategies', 'setups', 'sectors', 'hasNews',
-      'daysOfWeek', 'market_sessions', 'instrumentTypes', 'optionTypes', 'qualityGrades',
-      'side', 'minPrice', 'maxPrice', 'minQuantity', 'maxQuantity', 'status',
-      'minPnl', 'maxPnl', 'pnlType', 'broker', 'brokers', 'importId', 'accounts',
-      'playbook_review', 'needs_review'
-    ],
+    fields: TRADE_LIST_FIELDS,
     coerceNumbers: true
   },
-  // trade.controller getTradesCount — like tradeList but no symbolExact /
-  // exit dates / accounts, and `brokers` is split into an array.
+  // trade.controller getTradesCount — the list's own fields, because this
+  // total sits next to that list. `brokers` is split into an array.
   tradeCount: {
-    fields: [
-      'symbol', 'startDate', 'endDate', 'tags', 'strategy', 'sector',
-      'strategies', 'setups', 'sectors', 'hasNews', 'daysOfWeek', 'market_sessions',
-      'instrumentTypes', 'optionTypes', 'qualityGrades', 'side',
-      'minPrice', 'maxPrice', 'minQuantity', 'maxQuantity', 'status',
-      'minPnl', 'maxPnl', 'pnlType', 'broker', 'brokers', 'importId',
-      'playbook_review', 'needs_review'
-    ],
+    fields: TRADE_LIST_FIELDS,
     coerceNumbers: true,
     splitBrokers: true
   },

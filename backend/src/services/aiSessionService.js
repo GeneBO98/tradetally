@@ -1119,7 +1119,7 @@ Be direct, data-driven, and specific. Do not give generic trading advice. Do not
       currency: await AICurrency.forUser(userId).catch(() => null),
       // Symbol-level market data is already in the trade summary; the
       // portfolio sections are what analysis needs.
-      sections: ['profile', 'observed', 'behavior', 'personality', 'edge', 'playbooks', 'risk']
+      sections: ['profile', 'observed', 'behavior', 'edge', 'playbooks', 'risk']
     });
     try {
       const profileResult = await db.query(
@@ -1632,7 +1632,7 @@ ${clipped}`;
   // ---------------------------------------------------------------------------
 
   // Same portfolio sections the original analysis rendered (createSession).
-  static FOLLOWUP_DOSSIER_SECTIONS = ['profile', 'observed', 'behavior', 'personality', 'edge', 'playbooks', 'risk'];
+  static FOLLOWUP_DOSSIER_SECTIONS = ['profile', 'observed', 'behavior', 'edge', 'playbooks', 'risk'];
   // Bookkeeping keys stored next to the filters that are not trade filters.
   static SESSION_NON_FILTER_KEYS = ['request_id', 'analysisType', 'tradeId', 'title', 'limit', 'offset'];
   static FOLLOWUP_SCOPE_MAX_CHARS = 400;

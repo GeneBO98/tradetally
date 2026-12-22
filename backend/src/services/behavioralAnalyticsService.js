@@ -1,4 +1,3 @@
-const { RETIRED_PATTERN_TYPE } = require('../utils/retiredPatterns');
 const tradeMultiplierSql = require('../utils/tradeMultiplierSql');
 const db = require('../config/database');
 const TierService = require('./tierService');
@@ -18,16 +17,6 @@ class BehavioralAnalyticsService {
       conditions.push(`AND ${column} <= $${params.length}`);
     }
     return conditions.join(' ');
-  }
-
-  static addTradeAccountCondition(params, accounts, tradeAlias = 't') {
-    if (!accounts || accounts.length === 0) return '';
-    if (accounts.includes('__unsorted__')) {
-      return `AND (${tradeAlias}.account_identifier IS NULL OR ${tradeAlias}.account_identifier = '')`;
-    }
-
-    params.push(accounts);
-    return `AND ${tradeAlias}.account_identifier = ANY($${params.length}::text[])`;
   }
 
   static addRevengeEventAccountCondition(params, accounts, eventAlias = 'rte') {
@@ -56,69 +45,6 @@ class BehavioralAnalyticsService {
     `;
   }
   
-  // Get behavioral analytics overview for a user
-  static async getBehavioralOverview(userId, dateFilter = '') {
-    // Check if user has access to behavioral analytics
-    const hasAccess = await TierService.hasFeatureAccess(userId, 'behavioral_analytics');
-    if (!hasAccess) {
-      throw new Error('Behavioral analytics requires Pro tier');
-    }
-
-    const params = [userId];
-    let paramCount = 1;
-
-    // Add date filter if provided
-    let dateCondition = this.addDateRange('detected_at', params, dateFilter);
-    const patternAccountCondition = this.addTradeAccountCondition(params, dateFilter.accounts, 'trigger_trade');
-
-    // Get pattern summary
-    const patternQuery = `
-      SELECT 
-        bp.pattern_type,
-        COUNT(*) as total_occurrences,
-        AVG(confidence_score) as avg_confidence,
-        COUNT(CASE WHEN severity = 'high' THEN 1 END) as high_severity_count,
-        COUNT(CASE WHEN severity = 'medium' THEN 1 END) as medium_severity_count,
-        COUNT(CASE WHEN severity = 'low' THEN 1 END) as low_severity_count,
-        MAX(detected_at) as last_occurrence
-      FROM behavioral_patterns bp
-      LEFT JOIN trades trigger_trade ON trigger_trade.id = bp.trigger_trade_id
-      WHERE bp.user_id = $1 AND bp.pattern_type <> '${RETIRED_PATTERN_TYPE}' ${dateCondition} ${patternAccountCondition}
-      GROUP BY bp.pattern_type
-      ORDER BY total_occurrences DESC
-    `;
-
-    const patternResult = await db.query(patternQuery, params);
-
-    // Get recent alerts
-    const alertQuery = `
-      SELECT 
-        ba.*,
-        bp.pattern_type,
-        bp.severity as pattern_severity
-      FROM behavioral_alerts ba
-      LEFT JOIN behavioral_patterns bp ON ba.pattern_id = bp.id
-      LEFT JOIN trades trigger_trade ON trigger_trade.id = bp.trigger_trade_id
-      WHERE ba.user_id = $1 ${dateCondition.replaceAll('detected_at', 'ba.created_at')} ${patternAccountCondition}
-      ORDER BY ba.created_at DESC
-      LIMIT 10
-    `;
-
-    const alertResult = await db.query(alertQuery, params);
-
-    // Get user settings
-    const settingsQuery = `
-      SELECT * FROM behavioral_settings WHERE user_id = $1
-    `;
-    const settingsResult = await db.query(settingsQuery, [userId]);
-
-    return {
-      patterns: patternResult.rows,
-      recentAlerts: alertResult.rows,
-      settings: settingsResult.rows[0] || null
-    };
-  }
-
   // Get detailed revenge trading analysis
   static async getRevengeTradeAnalysis(userId, dateFilter = '', paginationOptions = {}) {
     const hasAccess = await TierService.hasFeatureAccess(userId, 'revenge_trading_detection');

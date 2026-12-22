@@ -1,8 +1,9 @@
 const db = require('../config/database');
 const { fxUsd } = require('../utils/tradeFx');
 const { getUserTimezone } = require('../utils/timezone');
+const { HOLD_TIME_SECONDS, HOLD_BANDS } = require('../utils/holdTimeRanges');
 const { compareRanks, compareMeans } = require('./insightEvidence');
-const { positionTradeIds } = require('./revengeRule');
+const { positionTradeIds, isSignificantLoss } = require('./revengeRule');
 const TradeQueries = require('./tradeQueries');
 const RevengeDetectionService = require('./revengeDetectionService');
 const BehavioralAnalysisPositionService = require('./behavioralAnalysisPositionService');
@@ -24,10 +25,15 @@ function median(values) {
   return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
 }
 
+// Building a formatter is slow and the overview dates every trade, so keep them.
+const dayFormats = new Map();
 function localDate(value, timezone) {
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit'
-  }).format(new Date(value));
+  if (!dayFormats.has(timezone)) {
+    dayFormats.set(timezone, new Intl.DateTimeFormat('en-CA', {
+      timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit'
+    }));
+  }
+  return dayFormats.get(timezone).format(new Date(value));
 }
 
 // Average win against average loss, and the win rate those sizes need to break
@@ -171,11 +177,76 @@ function buildEpisodes(events, inScope, { pnlOf, timezone }) {
   }).sort((a, b) => new Date(b.trades[0].entry_time) - new Date(a.trades[0].entry_time));
 }
 
+// Every big loss in the filtered trades, and what followed it. `positions` keep
+// the P&L they were traded in as native_pnl, because that is what the rule reads.
+function bigLosses(positions, detection, timezone) {
+  const { rule } = detection.description;
+  const losses = positions.filter(position =>
+    isSignificantLoss({ pnl: position.native_pnl ?? position.pnl }, detection.accountSize, rule));
+  const inScope = new Map(positions.map(position => [String(position.id), position]));
+  const followUps = new Map();
+  const waits = [];
+  let followed = 0;
+
+  for (const event of detection.events) {
+    const trades = event.revengeTrades.filter(trade => inScope.has(String(trade.id)));
+    if (!trades.length) continue;
+    trades.forEach(trade => followUps.set(String(trade.id), inScope.get(String(trade.id))));
+    if (!inScope.has(String(event.trigger.id))) continue;
+    followed += 1;
+    waits.push(Math.min(...trades.map(trade => trade.minutes_after_loss)));
+  }
+
+  const trades = [...followUps.values()];
+  const days = trades.map(trade => localDate(trade.entry_time, timezone)).sort();
+  return {
+    count: losses.length,
+    followed,
+    trade_count: trades.length,
+    lost_count: trades.filter(trade => trade.pnl < 0).length,
+    follow_up_pnl: cents(sum(trades.map(trade => trade.pnl))),
+    first_reentry_minutes: median(waits),
+    day_count: new Set(days).size,
+    last_date: days.at(-1) || null,
+    sensitivity: detection.sensitivity,
+    rule: detection.description.full
+  };
+}
+
+function quantile(values, share) {
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted.length ? sorted[Math.round(share * (sorted.length - 1))] : null;
+}
+
+// How someone trades, as counts rather than labels: how long they hold, how
+// often they trade on the days they trade, and how large a usual position is.
+function tradingStyle(positions, timezone) {
+  const bands = HOLD_BANDS.map(hold_time => ({ hold_time, below: HOLD_TIME_SECONDS[hold_time][1] ?? Infinity, trades: [] }));
+  for (const position of positions) {
+    bands.find(({ below }) => position.hold_time_minutes * 60 < below).trades.push(position);
+  }
+  const days = new Set(positions.map(position => localDate(position.entry_time, timezone)));
+  const sizes = positions.map(position => Number(position.position_size)).filter(size => size > 0);
+  return {
+    active_days: days.size,
+    trades_per_active_day: days.size ? positions.length / days.size : null,
+    median_hold_minutes: median(positions.map(position => position.hold_time_minutes)),
+    usual_size: cents(median(sizes)),
+    low_size: cents(quantile(sizes, 0.25)),
+    high_size: cents(quantile(sizes, 0.75)),
+    hold_bands: bands.map(({ hold_time, trades }) => {
+      const { wins, losses, net_pnl, win_rate } = winLoss(trades);
+      return { hold_time, trade_count: trades.length, wins, losses, net_pnl, win_rate };
+    })
+  };
+}
+
 class BehaviorStoryService {
   // Closed positions behind the filtered trades, with P&L in USD.
   static async loadPositions(userId, filters = {}) {
     const { whereClause, values } = await TradeQueries._buildWhereClause(userId, filters);
-    const scoped = await db.query(`SELECT t.id, ${fxUsd('pnl')} AS pnl FROM trades t ${whereClause}`, values);
+    const scoped = await db.query(`SELECT t.id, ${fxUsd('pnl')} AS pnl,
+      (t.exit_price IS NOT NULL AND t.pnl IS NULL) AS no_result FROM trades t ${whereClause}`, values);
     const usd = new Map(scoped.rows.map(row => [String(row.id), Number(row.pnl) || 0]));
     const inScope = position => positionTradeIds(position).some(id => usd.has(id));
     const pnlOf = position => {
@@ -183,13 +254,31 @@ class BehaviorStoryService {
       return ids.every(id => usd.has(id)) ? sum(ids.map(id => usd.get(id))) : Number(position.pnl) || 0;
     };
     const positions = (await BehavioralAnalysisPositionService.getCompletedPositionsByTradeIds(userId, [...usd.keys()]))
-      .map(position => ({ ...position, pnl: pnlOf(position) }));
-    return { positions, inScope, pnlOf };
+      .map(position => ({ ...position, native_pnl: position.pnl, pnl: pnlOf(position) }));
+    return { positions, inScope, pnlOf, no_result_count: scoped.rows.filter(row => row.no_result).length };
   }
 
   // The after-wins check alone, for the AI features. Same rule as the page.
   static async getAfterWins(userId, filters = {}) {
     return sizeAfterWins((await this.loadPositions(userId, filters)).positions);
+  }
+
+  // The Overview tab: the same trades, rule and filters as the Patterns tab.
+  static async getOverview(userId, filters = {}) {
+    const [{ positions, no_result_count }, detection, timezone] = await Promise.all([
+      this.loadPositions(userId, filters),
+      RevengeDetectionService.detectForUser(userId),
+      getUserTimezone(userId)
+    ]);
+    return {
+      trade_count: positions.length,
+      // Why the trade list can show more rows than are counted here.
+      no_result_count,
+      multi_leg_count: positions.filter(position => positionTradeIds(position).length > 1).length,
+      win_loss: winLoss(positions),
+      big_losses: bigLosses(positions, detection, timezone),
+      style: tradingStyle(positions, timezone)
+    };
   }
 
   static async getStory(userId, filters = {}) {
@@ -222,3 +311,5 @@ module.exports.buildEpisodes = buildEpisodes;
 module.exports.winLoss = winLoss;
 module.exports.holdTimes = holdTimes;
 module.exports.sizeAfterWins = sizeAfterWins;
+module.exports.bigLosses = bigLosses;
+module.exports.tradingStyle = tradingStyle;

@@ -1,4 +1,5 @@
 const equityStatistics = require('../utils/equityStatistics');
+const { HOLD_TIME_SECONDS } = require('../utils/holdTimeRanges');
 const sectorBreakdown = require('../utils/sectorBreakdown');
 const { instructionsForPrompt } = require('../utils/aiAnalysisInstructions');
 const AITraderContext = require('../services/aiTraderContext');
@@ -299,10 +300,7 @@ function convertQueryToTradeFilters(query) {
   // aliases positive/negative and supports breakeven) so analytics and the
   // trade list agree for API callers, not just the web filter UI.
   const validPnlTypes = ['profit', 'loss', 'breakeven', 'positive', 'negative'];
-  const validHoldTimes = [
-    '< 1 min', '1-5 min', '5-15 min', '15-30 min', '30-60 min',
-    '1-2 hours', '2-4 hours', '4-24 hours', '1-7 days', '1-4 weeks', '1+ months'
-  ];
+  const validHoldTimes = Object.keys(HOLD_TIME_SECONDS);
 
   const sideVal = toSafeString(query.side);
   const statusVal = toSafeString(query.status);
@@ -2758,7 +2756,7 @@ const analyticsController = {
       let recommendations;
       try {
         const dossierText = await AITraderContext.render(req.user.id, {
-          sections: ['profile', 'observed', 'behavior', 'personality', 'edge', 'playbooks', 'risk']
+          sections: ['profile', 'observed', 'behavior', 'edge', 'playbooks', 'risk']
         });
         recommendations = await aiService.generateResponse(req.user.id, analyticsController.buildRecommendationPrompt(metrics, trades, tradingProfile, sectorData, dossierText) + instructionsForPrompt(userProfileSettings?.ai_analysis_instructions));
         if (!recommendations) {
@@ -3925,14 +3923,14 @@ const analyticsController = {
   // body on any parsing/AI failure so the dashboard never goes blank.
   /**
    * Deterministic dashboard insights derived from the trader dossier:
-   * behavioral tendencies (revenge trading, size after wins, drift), the
+   * behavioral tendencies (revenge trading, size after wins), the
    * active streak, and discipline gaps (missing stops, weak setup grades,
    * low playbook adherence). Pure given a dossier, so it is unit-testable
    * via buildDossierInsights().
    */
   async computeDossierInsights(userId) {
     const dossier = await AITraderContext.build(userId, {
-      sections: ['observed', 'behavior', 'personality', 'playbooks']
+      sections: ['observed', 'behavior', 'playbooks']
     });
     return analyticsController.buildDossierInsights(dossier);
   },
@@ -3944,7 +3942,6 @@ const analyticsController = {
     const behavior = dossier.behavior;
     const observed = dossier.observed;
     const playbooks = dossier.playbooks;
-    const personality = dossier.personality;
     const afterWins = behavior?.after_wins?.direction === 'higher' ? behavior.after_wins : null;
     const afterWinsFacts = afterWins && `trades you opened right after ${afterWins.streak_length} or more wins in a row were about ${afterWins.size_ratio.toFixed(1)} times your usual size, compared with ${afterWins.other_size_ratio.toFixed(1)} times for your other trades${afterWins.result.direction === 'lower' ? ', and they did worse on average' : ''}.${afterWins.strength === 'weak' ? ' This is an early sign, not a proven habit.' : ''}`;
 
@@ -3998,22 +3995,6 @@ const analyticsController = {
         body: `In the last ${afterWins.window_days} days, ${afterWinsFacts} Setting the day's position size before the first trade is one way to test whether it matters.`,
         source: 'computed',
         action_label: 'See behavioral analytics',
-        action_url: '/metrics/behavioral'
-      });
-    }
-
-    // Personality drift with real severity.
-    const drift = personality?.drift;
-    if (drift && ['high', 'severe'].includes(String(drift.severity).toLowerCase())) {
-      const change = drift.from && drift.to && drift.from !== drift.to ? `from ${drift.from} to ${drift.to}` : 'from your usual style';
-      insights.push({
-        type: 'behavior',
-        key: 'behavior:drift',
-        priority: 38,
-        headline: 'Your trading style has drifted',
-        body: `Recent trades moved ${change}${drift.hold_time_pct !== null ? ` (hold time ${drift.hold_time_pct >= 0 ? '+' : ''}${Math.round(drift.hold_time_pct)}%` : ''}${drift.frequency_pct !== null ? `${drift.hold_time_pct !== null ? ', ' : ' ('}frequency ${drift.frequency_pct >= 0 ? '+' : ''}${Math.round(drift.frequency_pct)}%)` : (drift.hold_time_pct !== null ? ')' : '')}. Decide whether this is deliberate; if not, return to the setup you grade best.`,
-        source: 'computed',
-        action_label: 'See personality analysis',
         action_url: '/metrics/behavioral'
       });
     }
@@ -4093,7 +4074,7 @@ const analyticsController = {
     // The dossier lets the rewrite reference the trader's goals, limits and
     // flagged patterns instead of generic coaching.
     const dossierText = await AITraderContext.render(userId, {
-      sections: ['profile', 'observed', 'behavior', 'personality', 'edge', 'playbooks', 'risk']
+      sections: ['profile', 'observed', 'behavior', 'edge', 'playbooks', 'risk']
     });
 
     // The caution on a weakly supported insight is added back by code, so the
