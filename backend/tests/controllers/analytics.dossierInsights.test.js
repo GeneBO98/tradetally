@@ -10,6 +10,13 @@ jest.mock('../../src/services/aiTraderContext', () => ({
 const AITraderContext = require('../../src/services/aiTraderContext');
 const analyticsController = require('../../src/controllers/analytics.controller');
 
+// Shape returned by AITraderContext.loadAfterWins
+const afterWins = (overrides = {}) => ({
+  window_days: 365, streak_length: 3, trade_count: 40, other_count: 200, size_ratio: 1.4, other_size_ratio: 1,
+  net_pnl_usd: -500, other_net_pnl_usd: 900, strength: 'strong', direction: 'higher',
+  result: { strength: 'none', direction: 'same' }, ...overrides
+});
+
 const baseDossier = (overrides = {}) => ({
   observed: { window_days: 180, trades: 60, stop_usage_pct: 100, avg_r: 1.1, grade_counts: { A: 20, B: 30, C: 10 } },
   behavior: null,
@@ -30,7 +37,7 @@ describe('analyticsController.buildDossierInsights', () => {
         window_days: 90,
         patterns: [],
         revenge: { events: 6, trades: 8, avg_trigger_loss_usd: -400, total_additional_loss_usd: -250, avg_size_increase_pct: 60, avg_window_minutes: 35, last_event: '2026-10-20' },
-        overconfidence: null,
+        after_wins: null,
         active_streak: { type: 'loss', length: 4, total_pnl_usd: -900, last_trade_date: '2026-10-28' }
       }
     }));
@@ -51,26 +58,41 @@ describe('analyticsController.buildDossierInsights', () => {
       behavior: {
         window_days: 90, patterns: [],
         revenge: { events: 4, avg_trigger_loss_usd: -400, total_additional_loss_usd: -250, avg_size_increase_pct: 60, avg_window_minutes: 35 },
-        overconfidence: { events: 4, avg_streak_length: 4, avg_size_increase_pct: 45, ended_in_loss: 2 },
+        after_wins: null,
         active_streak: { type: 'win', length: 5, total_pnl_usd: 1200 }
       }
     }));
     expect(insights).toEqual([]);
   });
 
-  test('notes size after a win streak once the detector has flagged enough of them', () => {
-    const insights = analyticsController.buildDossierInsights(baseDossier({
+  test('notes size after a win streak only when size measurably goes up', () => {
+    const during = (after_wins, length = 5) => analyticsController.buildDossierInsights(baseDossier({
       behavior: {
-        window_days: 90, patterns: [], revenge: null,
-        overconfidence: { events: 5, avg_streak_length: 4, avg_size_increase_pct: 45, ended_in_loss: 2, last_event: '2026-10-10' },
-        active_streak: { type: 'win', length: 5, total_pnl_usd: 1200, last_trade_date: '2026-10-28' }
+        window_days: 90, patterns: [], revenge: null, after_wins,
+        active_streak: { type: 'win', length, total_pnl_usd: 1200, last_trade_date: '2026-10-28' }
       }
     }));
 
-    expect(insights).toHaveLength(1);
-    expect(insights[0]).toMatchObject({ type: 'streak', priority: 42, headline: '5 wins in a row, watch your size' });
-    expect(insights[0].body).toContain('After 5 earlier win streaks, your size went up about 45%');
-    expect(insights[0].body).toContain('2 of 5 ended in a loss');
+    const [insight, ...rest] = during(afterWins());
+    expect(rest).toEqual([]);
+    expect(insight).toMatchObject({ type: 'streak', priority: 42, headline: '5 wins in a row, watch your size' });
+    expect(insight.body).toContain('about 1.4 times your usual size, compared with 1.0 times for your other trades.');
+    // Nothing proven about the results, so nothing said about them.
+    expect(insight.body).not.toMatch(/worse|loss|500/);
+    expect(during(afterWins(), 2)).toEqual([]);
+    expect(during(afterWins({ strength: 'weak', direction: 'lower' }))).toEqual([]);
+    expect(during(afterWins({ strength: 'none', direction: 'same', result: { strength: 'strong', direction: 'lower' } }))).toEqual([]);
+  });
+
+  test('outside a win streak, hedges weak evidence and reports worse results', () => {
+    const [insight] = analyticsController.buildDossierInsights(baseDossier({
+      behavior: {
+        window_days: 90, patterns: [], revenge: null, active_streak: null,
+        after_wins: afterWins({ strength: 'weak', result: { strength: 'strong', direction: 'lower' } })
+      }
+    }));
+    expect(insight).toMatchObject({ key: 'behavior:after_wins', headline: 'Your size may go up after wins' });
+    expect(insight.body).toContain('they did worse on average. This is an early sign, not a proven habit.');
   });
 
   test('reports high-severity drift', () => {
@@ -107,7 +129,7 @@ describe('analyticsController.buildDossierInsights', () => {
       behavior: {
         window_days: 90, patterns: [],
         revenge: { events: 5, avg_trigger_loss_usd: -100, total_additional_loss_usd: null, avg_size_increase_pct: null, avg_window_minutes: 10, last_event: null },
-        overconfidence: null,
+        after_wins: null,
         active_streak: { type: 'loss', length: 3, total_pnl_usd: null, last_trade_date: null }
       },
       personality: { drift: { severity: 'severe', from: 'a', to: 'b', hold_time_pct: null, frequency_pct: null } }

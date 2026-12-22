@@ -281,7 +281,7 @@ class SampleDataService {
   }
 
   /**
-   * Ensure default behavioural & overconfidence settings rows exist so the
+   * Ensure default behavioural settings exist so the
    * Behavioral Analytics overview can render for the new user.
    */
   static async _seedBehavioralSettings(userId) {
@@ -292,12 +292,6 @@ class SampleDataService {
           (user_id, revenge_trading_enabled, revenge_trading_sensitivity,
            cooling_period_minutes, enable_trade_blocking, loss_aversion_sensitivity, min_trades_for_analysis)
         VALUES ($1, true, 'medium', 30, false, 'medium', 10)
-        ON CONFLICT (user_id) DO NOTHING
-      `, [userId]);
-      await db.query(`
-        INSERT INTO overconfidence_settings
-          (user_id, detection_enabled, min_streak_length, position_increase_threshold, sensitivity)
-        VALUES ($1, true, 4, 40.00, 'medium')
         ON CONFLICT (user_id) DO NOTHING
       `, [userId]);
     } catch (err) {
@@ -321,14 +315,6 @@ class SampleDataService {
       }
     } catch (err) {
       console.log(`[SAMPLE-DATA] Loss aversion analyzer failed: ${err.message}`);
-    }
-
-    try {
-      const OverconfidenceAnalyticsService = require('./overconfidenceAnalyticsService');
-      await OverconfidenceAnalyticsService.analyzeHistoricalTrades(userId);
-      console.log('[SAMPLE-DATA] Overconfidence analysis persisted');
-    } catch (err) {
-      console.log(`[SAMPLE-DATA] Overconfidence analyzer failed: ${err.message}`);
     }
 
     try {

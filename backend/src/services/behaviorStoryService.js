@@ -172,23 +172,32 @@ function buildEpisodes(events, inScope, { pnlOf, timezone }) {
 }
 
 class BehaviorStoryService {
-  static async getStory(userId, filters = {}) {
+  // Closed positions behind the filtered trades, with P&L in USD.
+  static async loadPositions(userId, filters = {}) {
     const { whereClause, values } = await TradeQueries._buildWhereClause(userId, filters);
-    const [scoped, detection, timezone] = await Promise.all([
-      db.query(`SELECT t.id, ${fxUsd('pnl')} AS pnl FROM trades t ${whereClause}`, values),
-      RevengeDetectionService.detectForUser(userId),
-      getUserTimezone(userId)
-    ]);
-
+    const scoped = await db.query(`SELECT t.id, ${fxUsd('pnl')} AS pnl FROM trades t ${whereClause}`, values);
     const usd = new Map(scoped.rows.map(row => [String(row.id), Number(row.pnl) || 0]));
     const inScope = position => positionTradeIds(position).some(id => usd.has(id));
     const pnlOf = position => {
       const ids = positionTradeIds(position);
       return ids.every(id => usd.has(id)) ? sum(ids.map(id => usd.get(id))) : Number(position.pnl) || 0;
     };
-
     const positions = (await BehavioralAnalysisPositionService.getCompletedPositionsByTradeIds(userId, [...usd.keys()]))
       .map(position => ({ ...position, pnl: pnlOf(position) }));
+    return { positions, inScope, pnlOf };
+  }
+
+  // The after-wins check alone, for the AI features. Same rule as the page.
+  static async getAfterWins(userId, filters = {}) {
+    return sizeAfterWins((await this.loadPositions(userId, filters)).positions);
+  }
+
+  static async getStory(userId, filters = {}) {
+    const [{ positions, inScope, pnlOf }, detection, timezone] = await Promise.all([
+      this.loadPositions(userId, filters),
+      RevengeDetectionService.detectForUser(userId),
+      getUserTimezone(userId)
+    ]);
     const episodes = buildEpisodes(detection.events, inScope, { pnlOf, timezone });
 
     return {
