@@ -160,13 +160,11 @@
                 </div>
             </div>
 
-            <div v-if="activeBehavioralTab === 'overview' && overview" class="grid grid-cols-1 md:grid-cols-3 gap-6">
-                <div v-for="metric in overviewMetrics" :key="metric.label" class="card">
-                    <div class="card-body">
-                        <p class="text-sm text-gray-600 dark:text-gray-400">{{ metric.label }}</p>
-                        <p class="mt-2 text-2xl font-semibold tabular-nums">{{ metric.value }}</p>
-                        <p v-if="metric.hint" class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ metric.hint }}</p>
-                    </div>
+            <div v-if="activeBehavioralTab === 'overview' && overview" class="card">
+                <div class="card-body">
+                    <p class="text-sm text-gray-600 dark:text-gray-400">Revenge trades</p>
+                    <p class="mt-2 text-2xl font-semibold tabular-nums">{{ overview.revenge_trades?.count ?? "—" }}</p>
+                    <p v-if="overview.revenge_trades?.rule" class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ overview.revenge_trades.rule }}</p>
                 </div>
             </div>
 
@@ -833,16 +831,6 @@ const pagination = ref({
     totalPages: 0,
     hasNextPage: false,
     hasPreviousPage: false,
-});
-
-const overviewMetrics = computed(() => {
-    const patterns = overview.value?.patterns || [];
-    const total = (key) => patterns.reduce((sum, row) => sum + Number(row[key] || 0), 0);
-    return [
-        { label: "Behavioral signals", value: total("total_occurrences") },
-        { label: "High severity", value: total("high_severity_count") },
-        { label: "Revenge trades", value: overview.value?.revenge_trades?.count ?? "—", hint: overview.value?.revenge_trades?.rule || "" },
-    ];
 });
 
 // Labels come from the backend rule table (revengeRule.js) so the picker
