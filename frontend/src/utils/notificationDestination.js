@@ -6,6 +6,10 @@ export function notificationDestination({ type, metadata }) {
     case 'import_partial':
     case 'import_done': return metadata?.importId && !metadata.resolved
       ? { path: '/import', query: { result: metadata.importId } } : '/import'
+    case 'trade_review':
+      if (metadata?.area === 'imports') return '/import'
+      if (metadata?.trade_id && !metadata.resolved) return `/trades/${metadata.trade_id}`
+      return metadata?.resolved ? '/trades' : { path: '/trades', query: { needs_review: 'true' } }
     case 'symbols_pending': return { path: '/import', query: { symbols: 'unmapped' } }
     case 'feature_available':
       if (metadata?.area === 'broker_sync') return '/broker-sync'

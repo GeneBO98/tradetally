@@ -799,10 +799,10 @@
       <span v-if="periodOnly" class="text-data-secondary">Accounts follow the global selector.</span>
       <div v-else class="min-h-[1.25rem]">
         <div
-          v-if="filters.importId"
+          v-if="filters.importId || filters.needs_review"
           class="callout-info inline-flex items-center gap-2"
         >
-          <span>Showing trades from this import only</span>
+          <span>{{ filters.importId ? 'Showing trades from this import only' : 'Showing trades to check only' }}</span>
           <button
             type="button"
             class="font-medium text-primary-700 underline decoration-primary-300 underline-offset-2 hover:text-primary-800 dark:text-primary-300 dark:hover:text-primary-200"
@@ -1133,6 +1133,7 @@ const defaultFilters = {
   broker: '', // Keep for backward compatibility
   brokers: [], // New multi-select array
   importId: '',
+  needs_review: '',
   accounts: '',
   daysOfWeek: [], // New multi-select array for days
   market_sessions: [],
@@ -1150,7 +1151,7 @@ function urlHasFilterParams() {
     route.query.maxPrice || route.query.minQuantity || route.query.maxQuantity ||
     route.query.holdTime || route.query.broker || route.query.brokers ||
     route.query.minHoldTime || route.query.maxHoldTime || route.query.pnlType ||
-    route.query.importId || route.query.tags || route.query.market_sessions ||
+    route.query.importId || route.query.needs_review || route.query.tags || route.query.market_sessions ||
     route.query.playbook_review
   )
 }
@@ -1457,6 +1458,7 @@ const activeFiltersCount = computed(() => {
   if (filters.value.holdTime) count++
   if (filters.value.brokers && filters.value.brokers.length > 0) count++
   if (filters.value.importId) count++
+  if (filters.value.needs_review) count++
   if (filters.value.daysOfWeek && filters.value.daysOfWeek.length > 0) count++
   if (filters.value.market_sessions && filters.value.market_sessions.length > 0) count++
   if (filters.value.optionTypes && filters.value.optionTypes.length > 0) count++
@@ -1540,6 +1542,7 @@ function applyFilters() {
   if (filters.value.pnlType) cleanFilters.pnlType = filters.value.pnlType
   if (filters.value.holdTime) cleanFilters.holdTime = filters.value.holdTime
   if (filters.value.importId) cleanFilters.importId = filters.value.importId
+  if (filters.value.needs_review) cleanFilters.needs_review = filters.value.needs_review
   
   // Handle multi-select brokers - convert to comma-separated
   if (filters.value.brokers.length > 0) {
@@ -1583,7 +1586,7 @@ function applyFilters() {
     const filtersToSave = {}
     Object.keys(filters.value).forEach(key => {
       if (key === 'accounts' || key === 'date_preset') return
-      if (key === 'importId') return
+      if (key === 'importId' || key === 'needs_review') return
       const value = filters.value[key]
       // Only save non-empty values
       if (value !== '' && value !== null && value !== undefined) {
@@ -1646,10 +1649,12 @@ function resetFilters() {
 
 async function clearImportFilter() {
   filters.value.importId = ''
+  filters.value.needs_review = ''
 
-  if (route.query.importId) {
+  if (route.query.importId || route.query.needs_review) {
     const nextQuery = { ...route.query }
     delete nextQuery.importId
+    delete nextQuery.needs_review
     await router.replace({ query: nextQuery })
   }
 
@@ -2144,6 +2149,11 @@ onMounted(() => {
 
   if (route.query.importId) {
     filters.value.importId = route.query.importId
+    shouldApply = true
+  }
+
+  if (route.query.needs_review === 'true') {
+    filters.value.needs_review = 'true'
     shouldApply = true
   }
 

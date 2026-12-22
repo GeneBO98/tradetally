@@ -1,6 +1,7 @@
 const { isExecutionDuplicateMultiKey, isReversalSplitDuplicate, openQuantityFromStoredExecutions } = require('../dedup');
 const { findExistingPosition, positionLookupKeys } = require('../../positionKeys');
 const { extractAccountFromRecord } = require('../detect');
+const { isNewestFirst } = require('../rowOrder');
 const { normalizePositionQuantity, addQuantity, parseQuantity, cleanString, parseDateTime, parseNumeric } = require('../shared');
 
 
@@ -256,6 +257,14 @@ async function parseQuestradeTransactions(records, existingPositions = {}, conte
         diagnostics.skippedReasons.push({ row: rowIndex, reason: `Parse error: ${error.message}` });
       }
     }
+  }
+
+  // The Activities export has dates without times and lists the newest first.
+  const timeless = transactions.every(({ datetime }) => !datetime.includes('T') || datetime.endsWith('T00:00:00'));
+  if (timeless && isNewestFirst(transactions.map(({ date, symbol, description }) => ({
+    date, key: symbol, effect: /TO$/.test(description) ? 'open' : /TC$/.test(description) ? 'close' : null
+  })))) {
+    transactions.reverse();
   }
 
   // Sort transactions by symbol and datetime

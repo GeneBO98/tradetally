@@ -1970,6 +1970,7 @@ function buildFiltersFromQuery(query) {
   if (query.qualityGrades) f.qualityGrades = String(query.qualityGrades).split(',').filter(Boolean)
   if (query.playbook_review === 'reviewed' || query.playbook_review === 'unreviewed') f.playbook_review = query.playbook_review
   if (query.importId) f.importId = query.importId
+  if (query.needs_review === 'true') f.needs_review = 'true'
   if (query.includeArchived === 'true' || query.includeArchived === true) f.includeArchived = true
   return f
 }

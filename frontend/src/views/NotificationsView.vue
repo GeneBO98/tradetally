@@ -414,6 +414,7 @@ const getTypeLabel = (type) => {
     case 'import_done':
     case 'symbols_pending':
     case 'import_failed': return 'Import'
+    case 'trade_review': return 'Trades'
     case 'trade_comment': return 'Comment'
     case 'achievement_earned': return 'Achievement'
     case 'level_up': return 'Level Up'

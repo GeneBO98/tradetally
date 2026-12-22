@@ -178,7 +178,7 @@ const brokerParsers = {
       // and carry the real direction in Buy/Sell.
       row['B/S'] || row['Buy/Sell'] || row.BS ||
       row.Type || row.type || row.trade_type || row['trade_type'] || row.Action || row.action ||
-      row['Trans Code'] || row['trans code'] ||
+      row['Trans Code'] || row['trans code'] || row.TransactionType || row['Transaction Type'] ||
       row['Opening direction'] || row['Opening Direction'] ||
       row['Market pos.'] || row['Market Pos.'] || row['Market Position']
     );
