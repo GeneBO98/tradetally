@@ -338,3 +338,12 @@ frontend/src/components/dashboard/TestimonialPrompt.vue
 frontend/src/views/ReviewView.test.js
 scripts/patch-n8n-blog-x-length.js
 scripts/test-n8n-blog-x-length.js
+documentation/ghost/journal-search
+frontend/public/journal
+frontend/src/components/marketing/JournalMigration.vue
+frontend/src/components/marketing/SampleCalendar.vue
+frontend/src/components/marketing/JournalSearch.test.js
+frontend/src/data/marketingFacts.js
+frontend/src/data/seoLandingPages.js
+frontend/src/views/SeoLandingView.vue
+frontend/src/views/tools/AverageDownCalculatorView.test.js
