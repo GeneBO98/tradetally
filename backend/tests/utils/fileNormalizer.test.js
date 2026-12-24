@@ -120,6 +120,33 @@ describe('fileNormalizer', () => {
       ]);
     });
 
+    test('picks the trade sheet over a longer instructions sheet', () => {
+      const row = (n, cells) => `<row r="${n}">${cells.map((v, i) => `<c r="${'ABCDEFG'[i]}${n}" t="inlineStr"><is><t>${v}</t></is></c>`).join('')}</row>`;
+      const { csv, sheetName } = xlsxToCsv(buildXlsx({
+        sheets: [
+          { name: 'Read Me', xml: [1, 2, 3, 4, 5].map(n => row(n, [`Step ${n}`, 'Fill in the Trade Log'])).join('') },
+          { name: 'Trade Log', xml: row(1, ['Date In', 'Symbol', 'Direction', 'Quantity']) + row(2, ['2026-06-01', 'AAPL', 'Long', '20']) }
+        ]
+      }));
+      expect(sheetName).toBe('Trade Log');
+      expect(csv).toContain('2026-06-01,AAPL,Long,20');
+    });
+
+    test.each([
+      [['Contract', 'B/S', 'Filled Qty', 'Avg Price', 'Fill Time']],
+      [['Instrument Symbol', 'Type', 'Lots', 'Price', 'Date']],
+      [['trading_symbol', 'trade_type', 'quantity', 'price', 'trade_date']]
+    ])('keeps a long fills sheet headed %j ahead of a short position summary', headers => {
+      const row = (n, cells) => `<row r="${n}">${cells.map((v, i) => `<c r="${'ABCDEFG'[i]}${n}" t="inlineStr"><is><t>${v}</t></is></c>`).join('')}</row>`;
+      const { sheetName } = xlsxToCsv(buildXlsx({
+        sheets: [
+          { name: 'Open positions', xml: row(1, ['Symbol', 'Side', 'Quantity', 'Value']) + row(2, ['AAPL', 'Long', '20', '3000']) },
+          { name: 'Fills', xml: row(1, headers) + [2, 3, 4, 5].map(n => row(n, ['MESZ6', 'Buy', '1', '6000', '2026-12-01'])).join('') }
+        ]
+      }));
+      expect(sheetName).toBe('Fills');
+    });
+
     test('normalizeImportFile returns CSV bytes and a .csv file name', () => {
       const xlsx = buildXlsx({
         sharedStrings: ['A', 'B'],

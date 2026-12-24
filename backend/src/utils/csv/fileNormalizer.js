@@ -149,7 +149,11 @@ const BUILTIN_DATE_FORMAT_IDS = new Set([
 ]);
 
 function loadXml(text) {
-  return cheerio.load(text, { xml: { xmlMode: true, decodeEntities: true } });
+  // Some writers prefix every element ("<x:row>"), which is valid XML but
+  // would match none of the selectors below.
+  const prefix = /xmlns:([\w-]+)="http:\/\/schemas\.openxmlformats\.org\/spreadsheetml\/2006\/main"/.exec(text)?.[1];
+  const xml = prefix ? text.replace(new RegExp(`(</?)${prefix}:`, 'g'), '$1') : text;
+  return cheerio.load(xml, { xml: { xmlMode: true, decodeEntities: true } });
 }
 
 function entryText(entries, name) {
@@ -305,9 +309,25 @@ function rowsToCsv(rows) {
     .join('\n') + '\n';
 }
 
+// A workbook can carry more instructions than trades, so row count alone picks
+// the wrong sheet while a journal is still short.
+// The names follow what the parsers accept, so a broker's fills sheet
+// ("Contract", "B/S", "Filled Qty") counts as much as a tidy summary does.
+const TRADE_SYMBOL_HEADERS = ['symbol', 'ticker', 'stock', 'instrument', 'contract', 'product', 'market', 'pair', 'underlying', 'security', 'coin'];
+const TRADE_SIDE_HEADERS = ['side', 'direction', 'action', 'type', 'b/s', 'bs', 'buy/sell', 'trans code', 'transaction type', 'trade type', 'market pos', 'market position'];
+const TRADE_SIZE_HEADERS = ['quantity', 'qty', 'shares', 'size', 'volume', 'amount', 'lots', 'contracts', 'units', 'filled'];
+
+function looksLikeTradeTable(rows) {
+  return rows.slice(0, 15).some(row => {
+    const headers = row.map(cell => String(cell).trim().toLowerCase().replace(/[_.]+/g, ' ').trim()).filter(Boolean);
+    const has = names => headers.some(header => names.some(name => header === name || header.startsWith(`${name} `) || header.endsWith(` ${name}`)));
+    return headers.length >= 4 && has(TRADE_SYMBOL_HEADERS) && has(TRADE_SIDE_HEADERS) && has(TRADE_SIZE_HEADERS);
+  });
+}
+
 /**
- * Convert the sheet that looks most like a trade table (most non-empty rows)
- * into CSV text.
+ * Convert the sheet that looks most like a trade table (recognisable trade
+ * headers first, then most non-empty rows) into CSV text.
  * @returns {{csv: string, sheetName: string, sheetCount: number}}
  */
 function xlsxEntriesToCsv(entries) {
@@ -319,8 +339,10 @@ function xlsxEntriesToCsv(entries) {
     const xml = entryText(entries, sheet.path);
     if (!xml) continue;
     const rows = readSheetRows(xml, { sharedStrings, dateStyles });
-    if (rows.length >= 2 && (!best || rows.length > best.rows.length)) {
-      best = { sheet, rows };
+    if (rows.length < 2) continue;
+    const isTradeTable = looksLikeTradeTable(rows);
+    if (!best || (isTradeTable === best.isTradeTable ? rows.length > best.rows.length : isTradeTable)) {
+      best = { sheet, rows, isTradeTable };
     }
   }
   if (!best) throw importFileError('The Excel workbook has no sheet with a header row and data rows.');
