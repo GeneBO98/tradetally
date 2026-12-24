@@ -23,6 +23,7 @@ const {
   searchEntries,
   analyzeEntries,
   getAnalysisStatus,
+  getLatestAnalysis,
   getGeneralNotes,
   createGeneralNote,
   updateGeneralNote,
@@ -66,6 +67,7 @@ router.post('/tag-suggestions/:requestId/feedback', createRateLimiter({
 }), recordFeedback);
 
 router.get('/analyze', requiresTier('pro'), analyzeEntries);
+router.get('/analyze/latest', requiresTier('pro'), getLatestAnalysis);
 router.get('/analyze/:requestId', requiresTier('pro'), getAnalysisStatus);
 
 // Get diary entry by date

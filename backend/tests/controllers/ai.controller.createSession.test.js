@@ -4,8 +4,10 @@ jest.mock('../../src/services/aiSessionService', () => ({
 }));
 
 jest.mock('../../src/services/aiCreditService', () => ({}));
+jest.mock('../../src/services/aiRequestService', () => ({ run: jest.fn((_userId, _request, work) => work()) }));
 
 const AISessionService = require('../../src/services/aiSessionService');
+const AIRequestService = require('../../src/services/aiRequestService');
 const aiController = require('../../src/controllers/ai.controller');
 
 describe('aiController session creation recovery metadata', () => {
@@ -73,4 +75,14 @@ describe.each(['createSession', 'sendFollowup'])('%s public errors', (method) =>
     await aiController[method]({ user: { id: 'user-1' }, params: { id: 'session-1' }, body: { message: 'Review my trades' } }, res, jest.fn());
     expect(res.status).toHaveBeenCalledWith(402);
   });
+});
+
+test('a second question in a conversation that is still answering is refused, not queued', async () => {
+  AIRequestService.run.mockRejectedValueOnce(Object.assign(new Error('Still answering.'), { code: 'AI_REQUEST_CONFLICT' }));
+  const res = { status: jest.fn().mockReturnThis(), json: jest.fn().mockReturnThis() };
+  await aiController.sendFollowup({ user: { id: 'user-1' }, params: { id: 'session-1' }, body: { message: 'And now?', request_id: 'r-1' } }, res, jest.fn());
+  expect(AIRequestService.run).toHaveBeenCalledWith('user-1',
+    { request_id: 'r-1', kind: 'followup', session_id: 'session-1', message: 'And now?' }, expect.any(Function));
+  expect(res.status).toHaveBeenCalledWith(409);
+  expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ message: 'Still answering.' }));
 });

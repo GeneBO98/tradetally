@@ -23,7 +23,6 @@
           <button
             @click="startNewChat"
             class="btn-primary inline-flex w-full items-center justify-center gap-2"
-            :disabled="aiStore.generating"
           >
             <PlusIcon class="h-4 w-4" />
             New chat
@@ -45,11 +44,24 @@
             <div class="spinner spinner-sm"></div>
           </div>
 
-          <p v-else-if="!aiStore.recentSessions.length" class="py-6 text-center text-sm text-gray-500 dark:text-gray-400">
+          <p v-else-if="!aiStore.recentSessions.length && !unlistedRequests.length" class="py-6 text-center text-sm text-gray-500 dark:text-gray-400">
             No conversations yet.
           </p>
 
           <ul v-else class="-mx-2 max-h-[60vh] space-y-1 overflow-y-auto">
+            <!-- Asked, but not a conversation until there is an answer -->
+            <li v-for="request in unlistedRequests" :key="request.request_id">
+              <button
+                class="w-full rounded-md px-2 py-2 text-left transition-colors hover:bg-gray-50 dark:hover:bg-gray-800"
+                @click="openRequest(request)"
+              >
+                <p class="truncate text-sm font-medium text-gray-900 dark:text-white">{{ request.message || sessionTypeLabel(request.session_type) }}</p>
+                <p class="mt-0.5 flex items-center gap-1.5 text-xs text-gray-500 dark:text-gray-400">
+                  <template v-if="request.status === 'running'"><span class="spinner spinner-xs"></span>Working...</template>
+                  <template v-else>Did not finish · {{ formatSessionDate(request.created_at) }}</template>
+                </p>
+              </button>
+            </li>
             <li v-for="session in aiStore.recentSessions" :key="session.id">
               <div
                 class="group flex items-start gap-2 rounded-md px-2 py-2 transition-colors"
@@ -57,7 +69,10 @@
               >
                 <button class="min-w-0 flex-1 text-left" @click="openSession(session.id)">
                   <p class="truncate text-sm font-medium text-gray-900 dark:text-white">{{ session.title }}</p>
-                  <p class="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
+                  <p v-if="runningSessionIds.has(session.id)" class="mt-0.5 flex items-center gap-1.5 text-xs text-gray-500 dark:text-gray-400">
+                    <span class="spinner spinner-xs"></span>Working...
+                  </p>
+                  <p v-else class="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
                     {{ sessionTypeLabel(session.session_type) }} · {{ formatSessionDate(session.updated_at || session.created_at) }}
                   </p>
                 </button>
@@ -144,7 +159,7 @@
           <div v-if="aiStore.generating" class="flex justify-start">
             <div class="flex items-center gap-2 rounded-lg bg-gray-100 px-4 py-3 text-sm text-gray-600 dark:bg-gray-700 dark:text-gray-400">
               <div class="spinner spinner-xs"></div>
-              Reviewing your journal...
+              Reviewing your journal... You can leave this page and come back.
             </div>
           </div>
         </div>
@@ -167,7 +182,7 @@
                 :disabled="aiStore.savingMemoryNote"
                 @click="saveMemoryNote"
               >
-                {{ aiStore.savingMemoryNote ? 'Saving...' : 'Save'}} </button> <button type="button" class="btn-ghost btn-sm" :disabled="aiStore.savingMemoryNote" @click="aiStore.dismissMemoryNote()" > Dismiss </button> </div> </div> <div v-if="aiStore.error" class="callout-danger mb-3"> <p class="text-sm text-red-600 dark:text-red-200">{{ aiStore.error }}</p> <button @click="aiStore.clearError" class="mt-1 text-xs text-red-600 underline dark:text-red-400">Dismiss</button> </div> <p v-if="aiStore.currentSession && !aiStore.canAskFollowup" class="mb-3 text-sm text-gray-600 dark:text-gray-400"> This conversation reached its message limit. Start a new chat to keep going. </p> <form @submit.prevent="sendMessage()" class="flex items-end gap-2"> <textarea v-model="draft" rows="2" class="input flex-1 resize-none" :placeholder="aiStore.currentSession ?'Ask a follow-up...' : 'Ask about your trading, a position, or a stock...'"
+                {{ aiStore.savingMemoryNote ? 'Saving...' : 'Save'}} </button> <button type="button" class="btn-ghost btn-sm" :disabled="aiStore.savingMemoryNote" @click="aiStore.dismissMemoryNote()" > Dismiss </button> </div> </div> <div v-if="aiStore.error" class="callout-danger mb-3"> <p class="text-sm text-red-600 dark:text-red-200">{{ aiStore.error }}</p> <button @click="aiStore.clearError" class="mt-1 text-xs text-red-600 underline dark:text-red-400">Dismiss</button> </div> <p v-if="aiStore.currentSession && !aiStore.canAskFollowup" class="mb-3 text-sm text-gray-600 dark:text-gray-400"> This conversation reached its message limit. Start a new chat to keep going. </p> <form @submit.prevent="sendMessage()" class="flex items-end gap-2"> <textarea v-model="aiStore.draft" rows="2" class="input flex-1 resize-none" :placeholder="aiStore.currentSession ?'Ask a follow-up...' : 'Ask about your trading, a position, or a stock...'"
               :disabled="composerDisabled"
               maxlength="4000"
               @keydown.enter.exact.prevent="sendMessage()"
@@ -175,7 +190,7 @@
             <button
               type="submit"
               class="btn-primary inline-flex items-center gap-1"
-              :disabled="!draft.trim() || composerDisabled || !hasCreditsForNext"
+              :disabled="!aiStore.draft.trim() || composerDisabled || !hasCreditsForNext"
             >
               <PaperAirplaneIcon class="h-4 w-4" />
               <span class="hidden sm:inline">Send</span>
@@ -206,7 +221,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { PaperAirplaneIcon, PlusIcon, TrashIcon } from '@heroicons/vue/24/outline'
-import { useAIStore } from '@/stores/ai'
+import { pollDelay, useAIStore } from '@/stores/ai'
 import { useProAccess } from '@/composables/useProAccess'
 import { useNotification } from '@/composables/useNotification'
 import { useGlobalAccountFilter } from '@/composables/useGlobalAccountFilter'
@@ -229,7 +244,6 @@ const creditsLoaded = ref(false)
 const chatLocked = computed(() =>
   showProLock.value && creditsLoaded.value && aiStore.credits.tier_restricted === true
 )
-const draft = ref('')
 const messagesContainer = ref(null)
 const sessionFilter = ref('')
 const deletingSessionId = ref(null)
@@ -330,42 +344,79 @@ function setFilter(value) {
   loadSessions()
 }
 
+// Running or failed work that has no conversation in the list yet.
+const unlistedRequests = computed(() => aiStore.requests.filter(request =>
+  !request.session_id && request.status !== 'done' &&
+  (!sessionFilter.value || request.session_type === sessionFilter.value)
+))
+
+const runningRequests = computed(() => aiStore.requests.filter(request => request.status === 'running'))
+const runningSessionIds = computed(() => new Set(runningRequests.value.map(request => request.session_id).filter(Boolean)))
+
 async function openSession(sessionId) {
-  if (aiStore.generating || aiStore.currentSession?.id === sessionId) return
-  aiStore.clearError()
+  if (aiStore.currentSession?.id === sessionId) return
   try {
     await aiStore.loadSession(sessionId)
-    router.replace({ query: { ...route.query, session: sessionId } })
+    scrollToBottom()
+  } catch (error) {
+    aiStore.reset()
+    showError('Error', 'Could not load that conversation')
+  }
+}
+
+async function openRequest(request) {
+  try {
+    await aiStore.openRequest(request)
     scrollToBottom()
   } catch (error) {
     showError('Error', 'Could not load that conversation')
-    router.replace({ query: { ...route.query, session: undefined } })
+  }
+}
+
+let listTimer = null
+
+// Keep the list current while anything is being answered, here or elsewhere.
+async function refreshRunning(attempt = 0) {
+  clearTimeout(listTimer)
+  const before = runningRequests.value.length
+  try {
+    await aiStore.fetchRequests()
+    if (runningRequests.value.length < before) loadSessions()
+  } catch (error) {
+    console.warn('[AI-CHAT] Failed to refresh running requests:', error)
+  }
+  if (mounted && (runningRequests.value.length || aiStore.generating)) {
+    clearTimeout(listTimer)
+    listTimer = setTimeout(() => refreshRunning(attempt + 1), pollDelay(attempt))
   }
 }
 
 function startNewChat() {
   aiStore.reset()
-  draft.value = ''
-  router.replace({ query: { ...route.query, session: undefined } })
+}
+
+// The open conversation is in the URL, so it can be reloaded or linked to.
+function syncUrl() {
+  if (!initialized || aiStore.loading) return
+  const session = aiStore.currentSession?.id
+  if (route.query.session !== session) router.replace({ query: { ...route.query, session } })
 }
 
 async function sendMessage(text) {
-  const message = (text ?? draft.value).trim()
+  const message = (text ?? aiStore.draft).trim()
   if (!message || composerDisabled.value || !hasCreditsForNext.value) return
 
-  draft.value = ''
+  aiStore.draft = ''
   try {
     if (aiStore.currentSession) {
       await aiStore.sendFollowup(message)
     } else {
-      const result = await aiStore.createChatSession(message)
-      const sessionId = result.session_id || aiStore.currentSession?.id
-      if (sessionId) router.replace({ query: { ...route.query, session: sessionId } })
+      await aiStore.createChatSession(message)
     }
-    loadSessions()
+    if (mounted) loadSessions()
   } catch (error) {
+    // The store puts the question back so the user can try again
     console.error('[AI-CHAT] Failed to send message:', error)
-    draft.value = message
   }
 }
 
@@ -387,9 +438,7 @@ function confirmDelete(session) {
     async () => {
       deletingSessionId.value = session.id
       try {
-        const wasOpen = aiStore.currentSession?.id === session.id
         await aiStore.deleteSession(session.id)
-        if (wasOpen) router.replace({ query: { ...route.query, session: undefined } })
       } catch (error) {
         showError('Error', error.response?.data?.message || 'Failed to delete conversation')
       } finally {
@@ -401,15 +450,21 @@ function confirmDelete(session) {
 }
 
 watch(() => aiStore.messages.length, scrollToBottom)
+watch([() => aiStore.currentSession?.id, () => aiStore.loading], syncUrl)
+watch(() => aiStore.generating, () => {
+  if (initialized) refreshRunning()
+})
 
+let mounted = true
+let initializing = false
 let initialized = false
+aiStore.enter('chat')
 
 // The user profile can resolve after mount.
 async function initialize() {
-  if (initialized || !isTierResolved.value) return
-  initialized = true
+  if (initializing || !isTierResolved.value) return
+  initializing = true
 
-  aiStore.reset()
   try {
     await aiStore.fetchCredits()
     creditsLoaded.value = true
@@ -420,11 +475,21 @@ async function initialize() {
     initialLoading.value = false
     return
   }
+  aiStore.show('chat')
   await loadSessions()
 
+  // Come back to what was open, or was left running, unless a link asks for a
+  // particular conversation.
   if (typeof route.query.session === 'string') {
     await openSession(route.query.session)
+  } else {
+    await aiStore.resume()
   }
+  initialized = true
+  if (!mounted) return
+  syncUrl()
+  scrollToBottom()
+  refreshRunning()
 }
 
 watch(isTierResolved, initialize)
@@ -432,6 +497,8 @@ watch(isTierResolved, initialize)
 onMounted(initialize)
 
 onBeforeUnmount(() => {
-  if (!aiStore.generating) aiStore.reset()
+  mounted = false
+  clearTimeout(listTimer)
+  aiStore.leave('chat')
 })
 </script>

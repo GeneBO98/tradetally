@@ -96,7 +96,7 @@
     <div v-else-if="aiStore.loading && !aiStore.hasActiveSession" class="text-center py-12">
       <div class="spinner spinner-md mx-auto mb-4"></div>
       <p class="text-gray-600 dark:text-gray-400">{{ loadingText }}</p>
-      <p class="text-gray-500 dark:text-gray-500 text-xs mt-2">This may take a moment</p>
+      <p class="text-gray-500 dark:text-gray-500 text-xs mt-2">You can leave this page. The analysis will be here when you come back.</p>
     </div>
 
     <!-- Conversation View -->
@@ -131,7 +131,7 @@
                 <div class="w-2 h-2 bg-primary-600 rounded-full animate-bounce" style="animation-delay: 150ms"></div>
                 <div class="w-2 h-2 bg-primary-600 rounded-full animate-bounce" style="animation-delay: 300ms"></div>
               </div>
-              <span class="text-sm">Thinking...</span>
+              <span class="text-sm">Thinking... You can leave this page and come back.</span>
             </div>
           </div>
         </div>
@@ -148,7 +148,7 @@
       <div v-if="aiStore.canAskFollowup" class="border-t border-gray-200 dark:border-gray-700 pt-4">
         <form @submit.prevent="sendFollowup" class="flex gap-2">
           <input
-            v-model="followupMessage"
+            v-model="aiStore.draft"
             type="text"
             placeholder="Ask a follow-up question..."
             class="flex-1 input"
@@ -156,7 +156,7 @@
           />
           <button
             type="submit"
-            :disabled="!followupMessage.trim() || aiStore.generating || !aiStore.canSendFollowup"
+            :disabled="!aiStore.draft.trim() || aiStore.generating || !aiStore.canSendFollowup"
             class="btn-primary inline-flex items-center gap-1"
           >
             <PaperAirplaneIcon class="h-4 w-4" />
@@ -176,7 +176,7 @@
       <div v-else-if="aiStore.currentSession && aiStore.currentSession.followup_count >= aiStore.currentSession.max_followups"
            class="border-t border-gray-200 dark:border-gray-700 pt-4 text-center">
         <p class="text-sm text-gray-600 dark:text-gray-400 mb-3">
-          You've used all follow-up questions for this session. </p> <button @click="handleNewSession" :disabled="!aiStore.canStartSession" class="btn-primary inline-flex items-center gap-2" > <SparklesIcon class="h-4 w-4" /> Start New Analysis <span v-if="!aiStore.credits.unlimited" class="text-xs opacity-75"> ({{ aiStore.creditCosts.new_session }} credits) </span> </button> </div> </div> <!-- Error Display --> <div v-if="aiStore.error" class="callout-danger mt-4"> <p class="text-red-800 dark:text-red-400 text-sm">{{ aiStore.error }}</p> <button @click="aiStore.clearError" class="text-red-600 dark:text-red-400 text-xs underline mt-1"> Dismiss </button> </div> </div> </template> <script setup> import { computed, ref, onMounted, watch, nextTick } from'vue'
+          You've used all follow-up questions for this session. </p> <button @click="handleNewSession" :disabled="!aiStore.canStartSession" class="btn-primary inline-flex items-center gap-2" > <SparklesIcon class="h-4 w-4" /> Start New Analysis <span v-if="!aiStore.credits.unlimited" class="text-xs opacity-75"> ({{ aiStore.creditCosts.new_session }} credits) </span> </button> </div> </div> <!-- Error Display --> <div v-if="aiStore.error" class="callout-danger mt-4"> <p class="text-red-800 dark:text-red-400 text-sm">{{ aiStore.error }}</p> <button @click="aiStore.clearError" class="text-red-600 dark:text-red-400 text-xs underline mt-1"> Dismiss </button> </div> </div> </template> <script setup> import { computed, ref, onBeforeUnmount, onMounted, watch, nextTick } from 'vue'
 import { useAIStore } from '@/stores/ai'
 import { useTradesStore } from '@/stores/trades'
 import { SparklesIcon, PaperAirplaneIcon } from '@heroicons/vue/24/outline'
@@ -186,7 +186,6 @@ import { usesConfiguredAIProvider } from '@/utils/aiAccess'
 
 const aiStore = useAIStore()
 const tradesStore = useTradesStore()
-const emit = defineEmits(['session-created', 'followup-sent'])
 
 const props = defineProps({
   tradeId: {
@@ -225,7 +224,8 @@ const props = defineProps({
 
 const screenshot_context = computed(() => aiStore.currentSession?.image_context || aiStore.currentSession?.ai_metadata?.last_followup_image_context || aiStore.currentSession?.ai_metadata?.image_context || aiStore.currentSession?.trade_summary?.ai_metadata?.image_context)
 
-const followupMessage = ref('')
+const place = computed(() => (props.tradeId ? `trade:${props.tradeId}` : 'performance'))
+aiStore.enter(place.value)
 const messagesContainer = ref(null)
 const autoStartAttempted = ref(false)
 
@@ -272,11 +272,15 @@ watch(() => aiStore.messages.length, async () => {
   }
 })
 
+watch(place, name => aiStore.show(name))
+onBeforeUnmount(() => aiStore.leave(place.value))
+
 // Fetch credits on mount
 onMounted(async () => {
+  aiStore.show(place.value)
   try {
     await aiStore.fetchCredits()
-    if (props.autoStart && props.tradeId && !aiStore.hasActiveSession && !autoStartAttempted.value) {
+    if (props.autoStart && props.tradeId && !aiStore.hasActiveSession && !aiStore.generating && !autoStartAttempted.value) {
       autoStartAttempted.value = true
       await startNewSession()
     }
@@ -302,7 +306,6 @@ async function startNewSession() {
       analysisType: 'single_trade',
       tradeId: props.tradeId
     } : {})
-    emit('session-created', aiStore.currentSession)
 
     // Scroll to bottom after initial analysis
     await nextTick()
@@ -315,18 +318,15 @@ async function startNewSession() {
 }
 
 async function sendFollowup() {
-  if (!followupMessage.value.trim()) return
-
-  const message = followupMessage.value.trim()
-  followupMessage.value = ''
+  const message = aiStore.draft.trim()
+  if (!message) return
+  aiStore.draft = ''
 
   try {
     await aiStore.sendFollowup(message)
-    emit('followup-sent', aiStore.currentSession)
   } catch (error) {
+    // The store puts the question back so the user can try again
     console.error('[AI_PANEL] Error sending follow-up:', error)
-    // Restore the message so user can try again
-    followupMessage.value = message
   }
 }
 

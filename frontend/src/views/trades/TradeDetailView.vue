@@ -339,8 +339,6 @@
           empty-description="Start a focused AI review of this trade to diagnose what went wrong, evaluate the technical setup, and turn the available chart, image, news, sector, and execution data into specific next steps."
           start-label="Analyze This Trade"
           loading-text="Analyzing this trade..."
-          @session-created="loadStoredAIAnalyses"
-          @followup-sent="loadStoredAIAnalyses"
         />
       </div>
 
@@ -2078,11 +2076,22 @@ watch(showProLock, async locked => {
 }, { immediate: true })
 
 function toggleAIPanel() {
+  aiStore.enter(`trade:${trade.value.id}`)
   showAIPanel.value = !showAIPanel.value
-  if (showAIPanel.value) {
-    aiStore.reset()
-  }
+  aiStore.setPanelOpen(showAIPanel.value)
 }
+
+// Reopen the panel for an analysis that was left running, finished while the
+// user was elsewhere, or was still open when they left this trade.
+async function resumeAIPanel() {
+  aiStore.enter(`trade:${trade.value.id}`)
+  if (await aiStore.resume()) showAIPanel.value = true
+}
+
+// Answers can arrive long after the panel asked, or while it is hidden.
+watch(() => aiStore.generating, (generating, was_generating) => {
+  if (was_generating && !generating) loadStoredAIAnalyses()
+})
 
 // Load a stored analysis into the live panel so the user can keep asking
 // questions; the backend reopens expired sessions with fresh market data.
@@ -2090,6 +2099,7 @@ async function continueStoredAIAnalysis(analysis) {
   if (!analysis?.id || aiStore.generating) return
   try {
     await aiStore.loadSession(analysis.id)
+    aiStore.setPanelOpen(true)
     showAIPanel.value = true
     await nextTick()
     aiPanelRef.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
@@ -3068,6 +3078,7 @@ async function loadTrade() {
       loadPlaybooks()
       loadComments()
       loadStoredAIAnalyses()
+      resumeAIPanel()
       fetchQualityWeights()
       loadTradeAllocationFeature()
     }

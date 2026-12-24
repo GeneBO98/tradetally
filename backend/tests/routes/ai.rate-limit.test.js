@@ -20,7 +20,10 @@ jest.mock('../../src/controllers/ai.controller', () => ({
   closeSession: jest.fn(),
   getCredits: jest.fn(),
   getCreditHistory: jest.fn(),
-  addMemoryNote: jest.fn()
+  addMemoryNote: jest.fn(),
+  getRequests: jest.fn(),
+  getRequest: jest.fn(),
+  acknowledgeRequest: jest.fn()
 }));
 
 const express = require('express');

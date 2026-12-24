@@ -782,20 +782,22 @@ const { selectedAccount } = useGlobalAccountFilter()
 const showAdvanced = ref(false)
 const showAIPanel = ref(false)
 
-// The AI store is shared with the AI Chat page and trade detail panel; only
-// keep a loaded session here if it is a performance analysis.
+aiStore.enter('performance')
 function toggleAIPanel() {
   showAIPanel.value = !showAIPanel.value
-  const analysisType = aiStore.currentSession?.trade_summary?.analysis_type
-  if (showAIPanel.value && (analysisType === 'chat' || analysisType === 'single_trade')) {
-    aiStore.reset()
-  }
+  aiStore.setPanelOpen(showAIPanel.value)
 }
 
 // Pro gating. isFreeTier is false-safe: it stays true until the user is
 // loaded and confirmed Pro, so Pro-only data never renders early.
 const { isProUser, showProLock } = useProAccess()
 const isFreeTier = computed(() => !isProUser.value)
+
+// Reopen the panel for an analysis that was left running, finished while the
+// user was elsewhere, or was still open when they left this page.
+watch(isProUser, async is_pro => {
+  if (is_pro && await aiStore.resume()) showAIPanel.value = true
+}, { immediate: true })
 
 // Dropdown visibility
 const showStrategyDropdown = ref(false)

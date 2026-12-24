@@ -492,7 +492,62 @@ export const useDiaryStore = defineStore('diary', () => {
     resetFilters()
   }
 
-  // AI Analysis
+  // AI Analysis. Kept here rather than in the component so it survives leaving
+  // the journal page: { status, startDate, endDate, analysis, entriesAnalyzed, error }
+  const journalAnalysis = ref(null)
+  let analysisRun = 0
+  let latestAnalysisChecked = false
+
+  const trackJournalAnalysis = async (startDate, endDate, work) => {
+    const run = ++analysisRun
+    latestAnalysisChecked = true
+    journalAnalysis.value = { status: 'processing', startDate, endDate }
+    let outcome
+    try {
+      const result = await work()
+      outcome = { status: 'completed', analysis: result.analysis, entriesAnalyzed: result.entriesAnalyzed }
+    } catch (err) {
+      outcome = { status: 'failed', error: err.response?.data?.error || err.message || 'Failed to analyze journal entries' }
+    }
+    // Cleared or started again meanwhile
+    if (run === analysisRun) journalAnalysis.value = { startDate, endDate, ...outcome }
+  }
+
+  const startJournalAnalysis = (startDate, endDate) =>
+    trackJournalAnalysis(startDate, endDate, () => analyzeEntries(startDate, endDate))
+
+  /** After a reload, pick up an analysis that is running or just finished. */
+  const resumeJournalAnalysis = async () => {
+    if (latestAnalysisChecked) return
+    latestAnalysisChecked = true
+    const run = analysisRun
+    try {
+      const { latest } = (await api.get('/diary/analyze/latest')).data
+      if (!latest || run !== analysisRun) return
+      const { startDate, endDate } = latest.dateRange
+      if (latest.status === 'processing') {
+        await trackJournalAnalysis(startDate, endDate, () =>
+          recoverAnalysis(latest.request_id, Date.now() + JOURNAL_ANALYSIS_RECOVERY_TIMEOUT_MS))
+      } else if (latest.status === 'completed' && latest.analysis) {
+        journalAnalysis.value = {
+          status: 'completed', startDate, endDate, analysis: latest.analysis, entriesAnalyzed: latest.entriesAnalyzed
+        }
+      }
+    } catch (err) {
+      console.warn('[DIARY] Could not check for an earlier journal analysis:', err.message)
+    }
+  }
+
+  const dismissJournalAnalysis = () => {
+    analysisRun += 1
+    journalAnalysis.value = null
+  }
+
+  const clearJournalAnalysis = () => {
+    dismissJournalAnalysis()
+    latestAnalysisChecked = false
+  }
+
   const analyzeEntries = async (startDate, endDate) => {
     const request_id = createAnalysisRequestId()
     const recoveryDeadline = Date.now() + JOURNAL_ANALYSIS_RECOVERY_TIMEOUT_MS
@@ -602,6 +657,11 @@ export const useDiaryStore = defineStore('diary', () => {
     updateFilters,
     resetFilters,
     clearState,
-    analyzeEntries
+    analyzeEntries,
+    journalAnalysis,
+    startJournalAnalysis,
+    resumeJournalAnalysis,
+    dismissJournalAnalysis,
+    clearJournalAnalysis
   }
 })
