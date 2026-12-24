@@ -505,6 +505,9 @@ const tradeController = {
 
       const filters = {
         ...parseTradeFilters(req.query, tradeFilterProfiles.tradeList),
+        ...(['pnl', 'grossPnl'].includes(req.query.sortBy) ? {
+          sortBy: req.query.sortBy, sortOrder: req.query.sortOrder === 'desc' ? 'desc' : 'asc'
+        } : {}),
         // History links from the Accounts page can intentionally show trades
         // belonging to archived/non-reporting accounts. The flag is opt-in so
         // normal list and analytics requests retain the reporting defaults.

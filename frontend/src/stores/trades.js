@@ -32,6 +32,13 @@ export const useTradesStore = defineStore('trades', () => {
   const initialLoading = ref(true)
   const analyticsLoading = ref(false)
   const error = ref(null)
+  const sorting = ref({ sortBy: null, sortOrder: 'asc' })
+  function setSort(sortBy, sortOrder = 'asc') {
+    if (sortBy !== null && !['pnl', 'grossPnl'].includes(sortBy)) return
+    sorting.value = { sortBy, sortOrder: sortOrder === 'desc' ? 'desc' : 'asc' }
+    pagination.value.page = 1
+  }
+
   const pagination = ref({
     page: 1,
     limit: 50,
@@ -239,8 +246,10 @@ export const useTradesStore = defineStore('trades', () => {
 
   async function fetchTrades(params = {}) {
     loading.value = true
-    const requestGeneration = ++fetchGeneration
     const suppressAnalytics = params.suppressAnalytics === true
+    // A sort or page change keeps the same aggregate data and count.
+    // Let an in-flight summary finish even if the user sorts immediately.
+    const requestGeneration = suppressAnalytics && params.skipCountFetch ? fetchGeneration : ++fetchGeneration
     const skipCountFetch = params.skipCountFetch === true
     if (!suppressAnalytics) {
       analyticsLoading.value = true
@@ -254,6 +263,8 @@ export const useTradesStore = defineStore('trades', () => {
         includeSkipCount: true,
         skipCount
       })
+
+      if (sorting.value.sortBy) Object.assign(requestParams, sorting.value)
 
       // Analytics is independent of the current page. Start it at the same
       // time as the row request (unless suppressed, e.g. on pagination), and
@@ -762,6 +773,8 @@ export const useTradesStore = defineStore('trades', () => {
     error,
     filters,
     pagination,
+    sorting,
+    setSort,
     analytics,
     tradesCurrency,
     totalPnL,

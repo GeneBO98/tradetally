@@ -32,6 +32,33 @@ describe('trades store request params', () => {
     localStorage.clear()
   })
 
+  it('sorts the complete result set through API params while retaining filters and pagination', async () => {
+    const store = await loadStore()
+    store.setFilters({ symbol: 'AAPL', tags: ['earnings'] })
+    store.setPage(3)
+    store.setSort('pnl', 'asc')
+    expect(store.pagination.page).toBe(1)
+    api.get.mockResolvedValue({ data: { trades: [], total: 100 } })
+    await store.fetchTrades({ suppressAnalytics: true, skipCountFetch: true })
+    expect(api.get.mock.calls.find(([url]) => url === '/trades')[1].params).toMatchObject({
+      symbol: 'AAPL',
+      tags: 'earnings',
+      sortBy: 'pnl',
+      sortOrder: 'asc',
+      offset: 0
+    })
+    api.get.mockClear()
+    store.setPage(2)
+    await store.fetchTrades({ suppressAnalytics: true, skipCountFetch: true })
+    expect(api.get.mock.calls.find(([url]) => url === '/trades')[1].params).toMatchObject({
+      sortBy: 'pnl',
+      sortOrder: 'asc',
+      offset: 50
+    })
+    api.get.mockClear()
+    await store.fetchAnalytics()
+    expect(api.get.mock.calls[0][1].params.sortBy).toBeUndefined()
+  })
   it('serializes array filters as comma-separated strings', async () => {
     const store = await loadStore()
     store.setFilters({
