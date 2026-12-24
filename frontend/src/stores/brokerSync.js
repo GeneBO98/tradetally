@@ -132,7 +132,6 @@ export const useBrokerSyncStore = defineStore('brokerSync', () => {
       await fetchConnections()
       return response.data.data
     } catch (err) {
-      console.error(`[BROKER-SYNC] Failed to add ${brokerType} connection:`, err)
       error.value = err.response?.data?.error || 'Failed to add connection'
       throw err
     } finally {
