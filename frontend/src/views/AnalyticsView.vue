@@ -227,7 +227,7 @@
                      :class="showCompletionMessage ? 'text-green-700 dark:text-green-400' : 'text-yellow-600 dark:text-yellow-400'">
                   <span>
                     <MdiIcon v-if="showCompletionMessage" :icon="mdiCheckCircle" :size="16" class="mr-1 text-green-700 dark:text-green-400" />
-                    {{ showCompletionMessage ? 'All symbols processed!' : 'Processing symbols in background...' }}
+                    {{ showCompletionMessage ? 'All symbols processed!' : sectorRefreshPaused ? 'Automatic refresh paused' : 'Processing symbols in background...' }}
                   </span>
                   <span>{{ categorizationProgress.completed }}/{{ categorizationProgress.total }}</span>
                 </div>
@@ -702,6 +702,7 @@
 </template>
 
 <script setup>
+import { useSectorPerformance } from '@/composables/useSectorPerformance'
 import { pnlClass, winRateClass } from '@/utils/metricTone'
 import { resolveDatePreset, resolveMonthlyFilterParams } from '@/utils/datePresets'
 import { ref, onMounted, onUnmounted, nextTick, computed, watch, defineAsyncComponent } from 'vue'
@@ -917,26 +918,7 @@ const recommendations = ref(null)
 const recommendationError = ref(null)
 
 // Sector Performance
-const sectorData = ref([])
-const allSectorData = ref([]) // Store all sectors
-const sectorsToShow = ref(10) // Number of sectors to display
-const loadingSectors = ref(false)
-const loadingSectorRefresh = ref(false)
-const sectorStats = ref({
-  symbolsAnalyzed: 0,
-  totalSymbols: 0,
-  uncategorizedSymbols: 0,
-  failedSymbols: 0,
-  processedSymbols: 0
-})
-
-const categorizationProgress = ref({
-  total: 0,
-  completed: 0,
-  percentage: 0
-})
-
-const showCompletionMessage = ref(false)
+const sectorsToShow = ref(10)
 
 // Chart layout customization
 const chartDefinitions = [
@@ -1028,6 +1010,16 @@ const displayOverview = computed(() => overview.value)
 const visibleCharts = computed(() => {
   return chartLayout.value.filter(chart => chart.visible)
 })
+
+const sectorQuery = computed(() => {
+  if (!isProUser.value || activeAnalyticsTab.value !== 'symbol' ||
+      !visibleCharts.value.some(chart => chart.id === 'sector-performance')) return null
+  return buildFilterParams()
+})
+const {
+  allSectorData, sectorStats, categorizationProgress, loadingSectors, loadingSectorRefresh,
+  showCompletionMessage, paused: sectorRefreshPaused, refreshSectorData
+} = useSectorPerformance(sectorQuery)
 
 // Charts belonging to the active analytics tab. Writable so draggable can
 // reorder within a tab while preserving the order of charts on other tabs.
@@ -2396,8 +2388,6 @@ async function handleFilter(newFilters) {
     fetchDrawdownData()
   ])
 
-  // Load sector data asynchronously
-  fetchSectorData()
   loading.value = false
   initialLoading.value = false
 
@@ -2465,11 +2455,9 @@ async function applyFilters(newFilters = null) {
   if (activeAnalyticsTab.value === 'overview') {
     await overviewPromise
     initialLoading.value = false
-    fetchSectorData()
     await secondaryPromise
   } else {
     await Promise.all([overviewPromise, secondaryPromise])
-    fetchSectorData()
     initialLoading.value = false
   }
 
@@ -2650,54 +2638,6 @@ async function getRecommendations() {
   }
 }
 
-async function fetchSectorData() {
-  // /analytics/sectors* is Pro-only (403 for free users)
-  if (!isProUser.value) return
-  try {
-    loadingSectors.value = true
-    const params = buildFilterParams()
-    console.log('[SECTORS] Fetching sector performance data with filters:', params)
-    const response = await api.get('/analytics/sectors', { params })
-    console.log('[SECTORS] Sector response:', response.data)
-    sectorData.value = response.data.sectors || []
-    allSectorData.value = response.data.sectors || []
-    
-    // Update sector stats
-    sectorStats.value = {
-      symbolsAnalyzed: response.data.symbolsAnalyzed || 0,
-      totalSymbols: response.data.totalSymbols || 0,
-      uncategorizedSymbols: response.data.uncategorizedSymbols || 0,
-      failedSymbols: response.data.failedSymbols || 0,
-      processedSymbols: response.data.processedSymbols || 0
-    }
-    
-    // Initialize progress tracking (use processedSymbols to account for failed ones)
-    categorizationProgress.value = {
-      total: sectorStats.value.totalSymbols,
-      completed: sectorStats.value.processedSymbols,
-      percentage: sectorStats.value.totalSymbols > 0 
-        ? Math.round((sectorStats.value.processedSymbols / sectorStats.value.totalSymbols) * 100)
-        : 0
-    }
-    
-    console.log('[SUCCESS] Sector data loaded:', sectorData.value.length, 'sectors')
-    console.log('[SECTORS] Sector stats:', sectorStats.value)
-    console.log('[PROGRESS] Categorization progress:', categorizationProgress.value)
-    
-    // If there are uncategorized symbols, set up auto-refresh with progress updates
-    if (sectorStats.value.uncategorizedSymbols > 0) {
-      console.log('⏳ Setting up auto-refresh for uncategorized symbols...')
-      startProgressTracking()
-    }
-  } catch (error) {
-    console.error('[ERROR] Error fetching sector data:', error)
-    sectorData.value = []
-    sectorStats.value = { symbolsAnalyzed: 0, totalSymbols: 0, uncategorizedSymbols: 0 }
-  } finally {
-    loadingSectors.value = false
-  }
-}
-
 function navigateToSectorTrades(sectorName) {
   console.log(`[NAV] Navigating to trades for sector: ${sectorName}`)
   router.push({
@@ -2706,103 +2646,6 @@ function navigateToSectorTrades(sectorName) {
       sector: sectorName
     }
   })
-}
-
-async function refreshSectorData() {
-  if (!isProUser.value) return
-  try {
-    loadingSectorRefresh.value = true
-    const params = new URLSearchParams()
-    if (filters.value.startDate) params.append('startDate', filters.value.startDate)
-    if (filters.value.endDate) params.append('endDate', filters.value.endDate)
-    
-    console.log('[PROCESS] Refreshing sector performance data...')
-    const response = await api.get(`/analytics/sectors/refresh?${params}`)
-    sectorData.value = response.data.sectors || []
-    allSectorData.value = response.data.sectors || []
-    
-    // Update sector stats
-    const oldUncategorized = sectorStats.value.uncategorizedSymbols
-    sectorStats.value = {
-      symbolsAnalyzed: response.data.symbolsAnalyzed || 0,
-      totalSymbols: response.data.totalSymbols || 0,
-      uncategorizedSymbols: response.data.uncategorizedSymbols || 0,
-      failedSymbols: response.data.failedSymbols || 0,
-      processedSymbols: response.data.processedSymbols || 0
-    }
-    
-    // Update progress (use processedSymbols to account for failed ones)
-    categorizationProgress.value = {
-      total: sectorStats.value.totalSymbols,
-      completed: sectorStats.value.processedSymbols,
-      percentage: sectorStats.value.totalSymbols > 0 
-        ? Math.round((sectorStats.value.processedSymbols / sectorStats.value.totalSymbols) * 100)
-        : 0
-    }
-    
-    console.log('[SUCCESS] Sector data refreshed:', sectorData.value.length, 'sectors')
-    console.log('[UPDATE] Updated sector stats:', sectorStats.value)
-    console.log('[UPDATE] Updated categorization progress:', categorizationProgress.value)
-    
-    // Show success message if more symbols were categorized
-    if (oldUncategorized > sectorStats.value.uncategorizedSymbols) {
-      const newlyCategorized = oldUncategorized - sectorStats.value.uncategorizedSymbols
-      console.log(`[SUCCESS] ${newlyCategorized} additional symbols categorized!`)
-    }
-    
-    // Check if all symbols are now categorized
-    if (sectorStats.value.uncategorizedSymbols === 0 && sectorStats.value.totalSymbols > 0) {
-      console.log('[SUCCESS] All symbols categorized!')
-      showCompletionMessage.value = true
-      
-      // Hide completion message after 3 seconds
-      setTimeout(() => {
-        showCompletionMessage.value = false
-      }, 3000)
-      
-      // Clear progress interval
-      if (progressInterval) {
-        clearInterval(progressInterval)
-        progressInterval = null
-      }
-    } else if (sectorStats.value.uncategorizedSymbols > 0) {
-      // Continue tracking if there are still uncategorized symbols
-      startProgressTracking()
-    }
-    
-  } catch (error) {
-    console.error('[ERROR] Error refreshing sector data:', error)
-  } finally {
-    loadingSectorRefresh.value = false
-  }
-}
-
-let progressInterval = null
-
-function startProgressTracking() {
-  // Clear any existing interval
-  if (progressInterval) {
-    clearInterval(progressInterval)
-  }
-  
-  // Set up periodic progress checks
-  progressInterval = setInterval(async () => {
-    if (sectorStats.value.uncategorizedSymbols === 0) {
-      clearInterval(progressInterval)
-      progressInterval = null
-      return
-    }
-    
-    // Check progress every 10 seconds
-    await refreshSectorData()
-  }, 10000)
-  
-  // Also set up the 30-second refresh as backup
-  setTimeout(() => {
-    if (sectorStats.value.uncategorizedSymbols > 0) {
-      refreshSectorData()
-    }
-  }, 30000)
 }
 
 function formatDate(dateString) {
@@ -3086,7 +2929,6 @@ function navigateToTradesByDate(date) {
 watch(isProUser, async (is_pro, was_pro) => {
   if (!is_pro || was_pro) return
   await Promise.all([fetchSymbolStats(), fetchStrategyStats(), fetchHourOfDayStats()])
-  fetchSectorData()
   await nextTick()
   createDayOfWeekChart()
 })
@@ -3167,12 +3009,6 @@ onUnmounted(() => {
   }
   if (drawdownChartInstance) {
     drawdownChartInstance.destroy()
-  }
-  
-  // Clean up progress tracking interval
-  if (progressInterval) {
-    clearInterval(progressInterval)
-    progressInterval = null
   }
 })
 
