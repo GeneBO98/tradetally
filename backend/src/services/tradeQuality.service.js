@@ -9,7 +9,7 @@ const { easternParts } = require('../utils/usMarketSchedule');
  * Grades trades based on stock metrics from Finnhub API (using historical data from trade entry date):
  * - News sentiment (default weight - 30%) - from /news-sentiment API with keyword analysis fallback
  * - Gap from previous close (default weight - 20%) - calculated from previous day close vs entry price
- * - Relative volume (default weight - 20%) - calculated from /stock/candle volume vs /stock/metric 10-day avg
+ * - Relative volume (default weight - 20%) - daily volume vs the 10 sessions before the entry day
  * - Float/Shares Outstanding (default weight - 15%) - from /stock/profile2
  * - Price range (default weight - 15%) - from trade entry price
  *
@@ -36,11 +36,21 @@ const { easternParts } = require('../utils/usMarketSchedule');
 const DEFAULT_MIN_COVERAGE = 0.4;
 
 // Increment when stored quality_metrics must be recalculated after scoring changes.
-// Version 3: the gap uses the previous trading day across weekends and holidays.
-const QUALITY_CALCULATION_VERSION = 3;
+// Version 4: relative volume compares with the sessions before the entry, not
+// with the average on the day of grading.
+const QUALITY_CALCULATION_VERSION = 4;
 
-// Calendar days of daily bars fetched to find the previous trading day.
-const QUOTE_LOOKBACK_DAYS = 7;
+// Average volume uses this many sessions before the entry day, and needs at
+// least the minimum (a new listing has fewer).
+const VOLUME_SESSIONS = 10;
+const MIN_VOLUME_SESSIONS = 5;
+
+// Calendar days of daily bars fetched before the entry. Holds the previous
+// close and ten sessions, also across holidays.
+const QUOTE_LOOKBACK_DAYS = 21;
+
+// 16:00 ET. Before it, today's volume is not final.
+const SESSION_CLOSE_MINUTES = 16 * 60;
 
 // Per-instrument grading profiles. Weights are decimals summing to 1.0.
 const QUALITY_PROFILES = {
@@ -361,7 +371,8 @@ class TradeQualityService {
         this.getUserMinimumCoverage(userId, profileType),
         this.getStockProfile(dataSymbol),
         this.getQuote(dataSymbol, entryTime, profileType === 'stock' ? entryPrice : null),
-        this.getBasicFinancials(dataSymbol)
+        // Only a stock's float comes from here.
+        isOption ? null : this.getBasicFinancials(dataSymbol)
       ]);
 
       // Extract successful results, use null/defaults for failures
@@ -411,22 +422,14 @@ class TradeQualityService {
       const metricScores = {
         newsSentiment: this.scoreNewsSentiment(sentiment, side, { directional: !isOption }),
         gap: this.scoreGap(gap),
-        relativeVolume: this.scoreRelativeVolume(quote, financials?.avgVolume10Day)
+        relativeVolume: this.scoreRelativeVolume(quote?.relativeVolume)
       };
-
-      // Actual relative volume ratio for display
-      const actualVolume = quote?.v || null;
-      const avgVolume = financials?.avgVolume10Day || null;
-      // avgVolume is in millions, so convert to actual shares before calculating ratio
-      const relativeVolumeRatio = (actualVolume && avgVolume && avgVolume > 0)
-        ? actualVolume / (avgVolume * 1000000)
-        : null;
 
       // Raw values recorded alongside scores in the metrics breakdown
       const metricValues = {
         newsSentiment: sentiment?.sentiment ?? null,
         gap,
-        relativeVolume: relativeVolumeRatio
+        relativeVolume: quote?.relativeVolume ?? null
       };
 
       if (isOption) {
@@ -506,7 +509,7 @@ class TradeQualityService {
       const grade = this.scoreToGrade(weightedScore);
 
       console.log(`[QUALITY] ${symbol} quality: ${grade} (${weightedScore.toFixed(2)}/5.0)`);
-      console.log(`[QUALITY] Volume data: actual=${actualVolume}, 10-day avg=${avgVolume}, relative=${relativeVolumeRatio?.toFixed(2)}x`);
+      console.log(`[QUALITY] Relative volume: ${quote?.relativeVolume?.toFixed(2) ?? 'none'}x`);
 
       return {
         grade,
@@ -554,22 +557,19 @@ class TradeQualityService {
   }
 
   /**
-   * Get basic financials including 10-day average volume and shares outstanding
+   * Get basic financials: shares outstanding
    */
   async getBasicFinancials(symbol) {
     try {
       const response = await this.marketData.getBasicFinancials(symbol);
       const metrics = response?.metric || {};
-      const avgVolume10Day = metrics['10DayAverageTradingVolume'];
       const sharesOutstanding = metrics['sharesOutstanding'];
 
       console.log(`[QUALITY] Basic financials for ${symbol}:`, {
-        '10DayAvgVolume': avgVolume10Day,
         'sharesOutstanding': sharesOutstanding
       });
 
       return {
-        avgVolume10Day: avgVolume10Day || null,
         sharesOutstanding: sharesOutstanding || null
       };
     } catch (error) {
@@ -633,7 +633,7 @@ class TradeQualityService {
           c: latest.close,
           v: latest.volume,
           previousClose,
-          relativeVolume: null // Will need additional API call for average volume
+          relativeVolume: this.relativeVolume(candles, entryIndex)
         };
       }
 
@@ -837,21 +837,30 @@ class TradeQualityService {
   }
 
   /**
+   * Volume of the entry day against the average of the sessions before it.
+   * Null while the entry day is still trading: its volume is not final.
+   */
+  relativeVolume(candles, entryIndex, now = new Date()) {
+    const entryBar = candles[entryIndex];
+    const barTime = toEpochSeconds(entryBar.time ?? entryBar.timestamp);
+    const barDay = barTime && new Date(barTime * 1000).toISOString().slice(0, 10);
+    const { year, month, day, minutes } = easternParts(now);
+    const today = new Date(Date.UTC(year, month - 1, day)).toISOString().slice(0, 10);
+    if (barDay === today && minutes < SESSION_CLOSE_MINUTES) return null;
+
+    const before = candles.slice(0, entryIndex).map(bar => Number(bar.volume)).filter(volume => volume > 0).slice(-VOLUME_SESSIONS);
+    if (!(entryBar.volume > 0) || before.length < MIN_VOLUME_SESSIONS) return null;
+    return entryBar.volume / (before.reduce((sum, volume) => sum + volume, 0) / before.length);
+  }
+
+  /**
    * Score relative volume
    * Ideal: >= 5x, Acceptable: >= 3x, Poor: < 2x
-   * @param {Object} quote - Historical quote data with volume
-   * @param {number} avgVolume10Day - 10-day average trading volume
-   * @returns {number} Score from 0 to 1
+   * @param {number|null} relativeVolume - Entry-day volume as a multiple of the average
+   * @returns {number|null} Score from 0 to 1, or null without data
    */
-  scoreRelativeVolume(quote, avgVolume10Day) {
-    if (!quote || !quote.v || !avgVolume10Day || avgVolume10Day <= 0) {
-      return null; // No data - excluded from weighting
-    }
-
-    const actualVolume = quote.v;
-    // Finnhub returns avgVolume10Day in millions, so convert to actual shares
-    const avgVolumeInShares = avgVolume10Day * 1000000;
-    const relativeVolume = actualVolume / avgVolumeInShares;
+  scoreRelativeVolume(relativeVolume) {
+    if (!(relativeVolume > 0)) return null; // No data - excluded from weighting
 
     // Score based on relative volume multiples
     if (relativeVolume >= 5.0) return 1.0;      // Excellent - 5x+ average volume
