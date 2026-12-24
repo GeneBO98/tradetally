@@ -36,6 +36,9 @@ class BackgroundWorker {
       parallelJobQueue.startParallelProcessing();
       logger.logImport('[SUCCESS] Parallel job queue processing started');
       
+      const reclaimed = await jobQueue.reclaimRepairs();
+      if (reclaimed) logger.logImport(`[INFO] Running ${reclaimed} trade repairs again that the previous release finished`);
+
       // Start sequential processing for the job types the parallel queue
       // does not own (see utils/jobQueueConfig.js for ownership)
       jobQueue.startProcessing();
