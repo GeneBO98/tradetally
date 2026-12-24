@@ -2921,22 +2921,7 @@ const tradeController = {
     }
   },
 
-  async getImportHistory(req, res, next) {
-    try {
-      const query = `
-        SELECT * FROM import_logs
-        WHERE user_id = $1
-        ORDER BY created_at DESC
-        LIMIT 20
-      `;
-
-      const result = await db.query(query, [req.user.id]);
-      
-      res.json({ imports: result.rows });
-    } catch (error) {
-      next(error);
-    }
-  },
+  getImportHistory: require('../services/importHistory'),
 
   async getCusipResolutionStatus(req, res, next) {
     try {

@@ -344,7 +344,10 @@
                   class="checkbox"
                 />
                 <div class="min-w-0">
-                  <p class="truncate font-medium text-gray-900 dark:text-white">{{ importLog.file_name }}</p>
+                  <button v-if="importLog.status === 'completed'" type="button"
+                    class="block max-w-full truncate text-left font-medium text-primary-600 hover:underline dark:text-primary-400"
+                    @click="router.push({ path: '/import', query: { result: importLog.id } })">{{ importLog.file_name }}</button>
+                  <p v-else class="truncate font-medium text-gray-900 dark:text-white">{{ importLog.file_name }}</p>
                   <p class="text-sm text-gray-500 dark:text-gray-400">
                     {{ formatDate(importLog.created_at) }} • {{ importLog.broker }}
                   </p>
@@ -378,10 +381,11 @@
           <!-- Load More Button -->
           <div v-if="pagination.hasMore" class="mt-4 text-center">
             <button
+              :disabled="historyLoading"
               @click="loadMoreHistory"
               class="btn-secondary"
             >
-              Load More ({{ pagination.total - importHistory.length }} remaining)
+              Load More
             </button>
           </div>
         </div>
@@ -2863,40 +2867,54 @@ async function getImportAchievementNotifications() {
   }
 }
 
-async function fetchImportHistory(page = 1) {
-  try {
-    const response = await api.get('/trades/import/history', {
-      params: {
-        page,
-        limit: pagination.value.limit
-      }
-    })
-    
-    if (page === 1) {
-      importHistory.value = response.data.imports || []
-    } else {
-      // Append to existing history for "Load More"
-      importHistory.value.push(...(response.data.imports || []))
-    }
-    
-    pagination.value = response.data.pagination || {
-      page: 1,
-      limit: 5,
-      total: 0,
-      totalPages: 0,
-      hasMore: false
-    }
+const historyLoading = ref(false)
+let refreshQueued = false
+let historyDisposed = false
+onBeforeUnmount(() => { historyDisposed = true })
 
-    syncImportHistoryPolling(importHistory.value)
+async function fetchImportHistory(append = false) {
+  if (historyDisposed) return
+  if (historyLoading.value) {
+    if (!append) refreshQueued = true
+    return
+  }
+  historyLoading.value = true
+  const size = pagination.value.limit
+  // Refresh the expanded list in blocks, never collapse it to the first page.
+  const target = append ? importHistory.value.length + size : Math.max(size, importHistory.value.length)
+  const rows = append ? [...importHistory.value] : []
+  try {
+    let meta
+    do {
+      const params = { limit: Math.min(100, target - rows.length), summary: true }
+      if (rows.length) params.before = rows.at(-1).id
+      const { data } = await api.get('/trades/import/history', { params })
+      if (historyDisposed) return
+      rows.push(...(data.imports || []))
+      meta = data.pagination
+      if (!data.imports?.length) break
+    } while (meta?.hasMore && rows.length < target)
+
+    importHistory.value = rows
+    pagination.value = { ...meta, limit: size, page: Math.ceil(rows.length / size) || 1 }
+    const visible = new Set(rows.map(row => row.id))
+    selectedImportIds.value = new Set([...selectedImportIds.value].filter(id => visible.has(id)))
+    syncImportHistoryPolling(rows)
   } catch (error) {
-    console.error('Failed to fetch import history:', error)
+    if (historyDisposed) return
+    if (append && error.response?.status === 409) refreshQueued = true
+    else showError('Import history unavailable', 'Try again in a moment.')
+  } finally {
+    historyLoading.value = false
+    if (refreshQueued) {
+      refreshQueued = false
+      await fetchImportHistory()
+    }
   }
 }
 
 function loadMoreHistory() {
-  if (pagination.value.hasMore) {
-    fetchImportHistory(pagination.value.page + 1)
-  }
+  if (pagination.value.hasMore && !historyLoading.value) fetchImportHistory(true)
 }
 
 function hasActiveImportHistory(imports = importHistory.value) {

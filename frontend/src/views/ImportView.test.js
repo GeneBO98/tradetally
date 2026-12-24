@@ -174,6 +174,37 @@ describe('ImportView remembered import preferences', () => {
     mocks.authStore.user = { tier: 'pro', role: 'user' }
   })
 
+  it('loads older summaries once and keeps them visible on refresh', async () => {
+    const rows = Array.from({ length: 8 }, (_, i) => ({
+      id: String(i), file_name: 'file-' + i, status: 'completed', created_at: '2026-01-01'
+    }))
+    const requests = []
+    mocks.api.get.mockImplementation((url, options) => {
+      if (url !== '/trades/import/history') return apiGet(url)
+      const params = options.params
+      requests.push(params)
+      const start = params.before ? Number(params.before) + 1 : 0
+      return Promise.resolve({ data: {
+        imports: rows.slice(start, start + params.limit),
+        pagination: { hasMore: start + params.limit < rows.length, total: rows.length }
+      } })
+    })
+    const wrapper = mountView()
+    await flushPromises()
+    const view = wrapper.vm.$.setupState
+    await view.fetchImportHistory()
+    view.loadMoreHistory()
+    view.loadMoreHistory()
+    await flushPromises()
+    expect(requests.filter(params => params.before)).toEqual([{ before: '4', summary: true, limit: 5 }])
+    expect(wrapper.text()).toContain('file-7')
+    await view.fetchImportHistory()
+    expect(requests.at(-1).limit).toBe(8)
+    expect(wrapper.text()).toContain('file-7')
+    expect(view.importHistory).toHaveLength(8)
+    wrapper.unmount()
+  })
+
   // Header row of Tradovate's paired trades ("Position History") export.
   const TRADOVATE_PAIRED_HEADERS = [
     'Position ID', 'Timestamp', 'Trade Date', 'Net Pos', 'Net Price', 'Bought', 'Avg. Buy', 'Sold',
