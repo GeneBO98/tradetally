@@ -188,6 +188,13 @@ router.get('/portfolio/overview', investmentsController.getPortfolioOverview);
 router.get('/portfolio/positions', investmentsController.getPortfolioPositions);
 
 /**
+ * @route GET /api/investments/portfolio/diversification
+ * @desc Get sector weights, sector P/E ratios and diversification ideas
+ * @access Pro
+ */
+router.get('/portfolio/diversification', investmentsController.getPortfolioDiversification);
+
+/**
  * @route GET /api/investments/portfolio/performance
  * @desc Get portfolio performance versus benchmark
  * @access Pro

@@ -263,7 +263,8 @@ class HoldingsService {
       SET
         notes = COALESCE($3, notes),
         target_allocation_percent = COALESCE($4, target_allocation_percent),
-        sector = COALESCE($5, sector),
+        -- An empty string clears the user's choice; null leaves it alone
+        sector = NULLIF(COALESCE($5, sector), ''),
         updated_at = NOW()
       WHERE id = $1 AND user_id = $2
       RETURNING *

@@ -7,6 +7,7 @@ const EightPillarsService = require('../services/eightPillarsService');
 const FundamentalDataService = require('../services/fundamentalDataService');
 const HoldingsService = require('../services/holdingsService');
 const PortfolioService = require('../services/portfolioService');
+const DiversificationService = require('../services/diversificationService');
 const DcaReminderService = require('../services/dcaReminderService');
 const { parseReportDateRange } = require('../utils/reportDateRange');
 const RetirementService = require('../services/retirementService');
@@ -1022,6 +1023,20 @@ const getPortfolioPositions = async (req, res) => {
 };
 
 /**
+ * Get sector weights, sector P/E ratios and diversification ideas
+ * GET /api/investments/portfolio/diversification
+ * Percentages and ratios only, so there is nothing to convert for display.
+ */
+const getPortfolioDiversification = async (req, res) => {
+  try {
+    res.json(await DiversificationService.getDiversification(req.user.id, { accounts: req.query.accounts }));
+  } catch (error) {
+    console.error('[INVESTMENTS] Portfolio diversification error:', error);
+    res.status(error.status || 500).json({ error: 'Failed to get portfolio diversification' });
+  }
+};
+
+/**
  * Get portfolio performance versus benchmark
  * GET /api/investments/portfolio/performance
  */
@@ -1967,6 +1982,7 @@ module.exports = {
   // Portfolio
   getPortfolioOverview,
   getPortfolioPositions,
+  getPortfolioDiversification,
   getPortfolioPerformance,
   getPortfolioRebalance,
   getPortfolioAlerts,

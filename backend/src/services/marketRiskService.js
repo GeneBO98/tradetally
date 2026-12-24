@@ -6,7 +6,8 @@
  * - FRED public CSV endpoint (fredgraph.csv) for yield curve, VIX, high-yield
  *   spread, S&P 500, M2, corporate equities market value, GDP, and corporate
  *   net worth (Z.1 flow of funds series)
- * - multpl.com for the Shiller CAPE ratio
+ * - multpl.com for the Shiller CAPE ratio, with a public monthly copy of
+ *   Shiller's own data as the fallback
  *
  * Results are cached in the market_risk_cache table and refreshed at most
  * every CACHE_MAX_AGE_MS. Stale cache is served immediately while a
@@ -26,6 +27,9 @@ const REFRESH_RETRY_MS = 15 * 60 * 1000;
 
 const FRED_CSV_URL = 'https://fred.stlouisfed.org/graph/fredgraph.csv';
 const MULTPL_CAPE_URL = 'https://www.multpl.com/shiller-pe';
+const SHILLER_CSV_URL = 'https://raw.githubusercontent.com/datasets/s-and-p-500/main/data/data.csv';
+// The fallback is monthly; anything much older means it stopped updating
+const SHILLER_MAX_AGE_MS = 100 * 24 * 60 * 60 * 1000;
 const HTTP_TIMEOUT_MS = 15000;
 const USER_AGENT = 'TradeTally/market-risk (+https://tradetally.io)';
 
@@ -194,12 +198,38 @@ class MarketRiskService {
   // Indicators
   // ==========================================================================
 
-  async getShillerCape() {
+  async fetchMultplCape() {
     const html = await this.fetchText(MULTPL_CAPE_URL);
     const match = html.match(/Current Shiller PE Ratio is ([\d.]+)/i);
     if (!match) throw new Error('Could not parse Shiller CAPE from multpl.com');
     const value = parseFloat(match[1]);
     if (!Number.isFinite(value)) throw new Error('Invalid Shiller CAPE value');
+    return { value, date: new Date().toISOString().slice(0, 10) };
+  }
+
+  async fetchShillerCsvCape() {
+    const lines = (await this.fetchText(SHILLER_CSV_URL)).trim().split(/\r?\n/);
+    const header = lines[0].split(',');
+    const dateColumn = header.indexOf('Date');
+    const capeColumn = header.indexOf('PE10');
+    if (dateColumn < 0 || capeColumn < 0) throw new Error('Shiller data has no PE10 column');
+    // The newest month can be published before its ratio is
+    for (let i = lines.length - 1; i > 0; i--) {
+      const row = lines[i].split(',');
+      const value = parseFloat(row[capeColumn]);
+      if (!(value > 0)) continue;
+      const date = row[dateColumn];
+      if (!(Date.now() - Date.parse(date) < SHILLER_MAX_AGE_MS)) break;
+      return { value, date };
+    }
+    throw new Error('Shiller data has no recent CAPE');
+  }
+
+  async getShillerCape() {
+    const { value, date } = await this.fetchMultplCape().catch(error => {
+      console.warn(`${LOG_PREFIX} multpl.com CAPE unavailable, using Shiller data: ${error.message}`);
+      return this.fetchShillerCsvCape();
+    });
 
     let status, statusLabel;
     if (value >= 30) {
@@ -223,7 +253,7 @@ class MarketRiskService {
       status_label: statusLabel,
       detail: `${value.toFixed(1)}x vs ~17 long-term avg`,
       description: 'Cyclically-adjusted P/E for the S&P 500. Readings above ~30 have historically preceded weak decade-ahead returns.',
-      as_of: new Date().toISOString().slice(0, 10)
+      as_of: date
     };
   }
 
