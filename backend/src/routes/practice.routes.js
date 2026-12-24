@@ -3,6 +3,7 @@ const { getUserLocalDate } = require('../utils/timezone');
 const db = require('../config/database');
 const practice = require('../services/practice');
 const { createRateLimiter } = require('../utils/rateLimit');
+const { runInBackground } = require('../middleware/background');
 const limit = createRateLimiter({ windowMs: 900000, max: 6, message: 'Please wait before generating another draft.' });
 const handler = fn => async (req, res, next) => {
   try { await fn(req.user.id, req.body || {}, res); } catch (err) { next(err); }
@@ -33,15 +34,15 @@ router.put('/review', handler(async (id, { day, kept, focus }, res) => {
   res.sendStatus(result.rowCount ? 204 : 409);
 }));
 
-router.post('/suggest', limit, handler(async (id, body, res) => {
+router.post('/suggest', limit, runInBackground('playbook_draft', handler(async (id, body, res) => {
   if (!valid(body) || body.consent !== true) return res.sendStatus(400);
   const history = await practice.sessions(id);
   if (history.reduce((n,s) => n+s.trades,0) < 5)
     return res.status(422).json({ message: 'Close at least five real trades first. You can use a starter template now.' });
   try {
-    res.json(await practice.suggest(id, body.style, body.focus, history));
+    res.json({ ...await practice.suggest(id, body.style, body.focus, history), style: body.style });
   } catch {
     res.status(503).json({message: 'Check AI settings or use a starter template.'});
   }
-}));
+})));
 module.exports = router;

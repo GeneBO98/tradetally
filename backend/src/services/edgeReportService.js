@@ -474,7 +474,8 @@ Write the coaching summary now.`;
         sections: ['profile', 'playbooks']
       });
       const text = await AIService.generateResponse(userId, this.buildNarrativePrompt(report, dossierText), {
-        maxTokens: 400
+        maxTokens: 400,
+        thinkingRoom: true
       });
       if (typeof text !== 'string' || !text.trim()) {
         return fallback;

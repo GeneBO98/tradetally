@@ -9,6 +9,11 @@ import { selectHandle } from '@/test/baseSelect'
 const track = vi.hoisted(() => vi.fn())
 vi.mock('@/composables/useAnalytics', () => ({ useAnalytics: () => ({ track }) }))
 vi.mock('@/services/api', () => ({ default: { get: vi.fn() } }))
+// The strategy draft and AI summary have their own tests.
+vi.mock('@/composables/useBackgroundTask', async () => {
+  const { ref } = await import('vue')
+  return { useBackgroundTask: () => ({ running: ref(false), input: ref(null), start: vi.fn(), resume: vi.fn(), clear: vi.fn() }) }
+})
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ user: { settings: { display_currency: 'USD' } } }) }))
 vi.mock('vue-chartjs', () => ({ Line: { name: 'Line', props: ['data', 'options'], template: '<canvas />' } }))
 

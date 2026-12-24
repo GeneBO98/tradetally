@@ -2,6 +2,7 @@ const crypto = require('crypto');
 const AnalyticsCache = require('./analyticsCache');
 const { instructionsForPrompt } = require('../utils/aiAnalysisInstructions');
 const { checkedText } = require('../utils/aiTextChecks');
+const { withThinkingRoom } = require('../utils/localModel');
 
 // An AI-written reading of the simulator's supported patterns. Code decides
 // which patterns are supported and how strongly (simulatorFindings.js); the
@@ -162,9 +163,9 @@ class SimulatorPatternSummaryService {
       // A short, fixed-format job like CSV column matching: use the cheaper
       // classifier model when one is configured, so a flat price covers it.
       const settings = AISessionService.buildClassifierSettings(aiSettings);
-      response = await AIProvider.generateResponse(buildPrompt(findings, aiSettings.ai_analysis_instructions), settings, {
+      response = await AIProvider.generateResponse(buildPrompt(findings, aiSettings.ai_analysis_instructions), settings, withThinkingRoom({
         system: SYSTEM, maxTokens: 300 * findings.length + 300, temperature: 0.2
-      });
+      }, settings.provider));
     } catch (error) {
       console.warn('[SIMULATOR_SUMMARY] AI request failed:', error.message);
       throw summaryError('AI_UNAVAILABLE', 503, 'The AI summary is temporarily unavailable.');

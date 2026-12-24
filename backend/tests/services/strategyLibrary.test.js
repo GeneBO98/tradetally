@@ -1,6 +1,6 @@
 jest.mock('../../src/config/database', () => ({ query: jest.fn() }));
 jest.mock('../../src/services/aiSessionService', () => ({
-  getAISettings: jest.fn().mockResolvedValue({}), buildClassifierSettings: jest.fn(),
+  getAISettings: jest.fn().mockResolvedValue({}), buildClassifierSettings: jest.fn(settings => settings),
   creditCost: jest.fn().mockReturnValue(1), checkCredits: jest.fn(), chargeCredits: jest.fn()
 }));
 jest.mock('../../src/utils/aiProvider', () => ({ generateResponse: jest.fn() }));

@@ -4,7 +4,7 @@ import PlaybookStarter from './PlaybookStarter.vue'
 import PracticeReview from '../dashboard/PracticeReview.vue'
 import api from '@/services/api'
 
-vi.mock('@/services/api', () => ({default:{get:vi.fn(),post:vi.fn(),put:vi.fn()}}))
+vi.mock('@/services/api', () => ({default:{get:vi.fn(),post:vi.fn(),put:vi.fn(),delete:vi.fn()}}))
 vi.mock('vue-router', () => ({ useRouter:()=>({push:vi.fn()}), useRoute: () => ({query:{starter:'1'}}) }))
 vi.mock('@/composables/useAnalytics', () => ({useAnalytics:()=>({track:vi.fn()})}))
 const options = {global:{stubs:{RouterLink:true}}}
@@ -34,12 +34,26 @@ describe('practice screens', () => {
     await button(view,'Preview template').trigger('click')
     expect(api.post).not.toHaveBeenCalled()
     expect(view.emitted('use')).toBeUndefined()
-    api.post.mockResolvedValue({data:{draft:{name:'Review',rules:['Check','Pause']},days:2}})
+    api.post.mockResolvedValue({data:{draft:{name:'Review',rules:['Check','Pause']},days:2,style:'swing'}})
     await button(view,'Analyze my trades').trigger('click')
     await flushPromises()
     expect(api.post).toHaveBeenCalledWith('/playbooks/practice/suggest',{style:'swing',focus:'frequency',consent:true},expect.anything())
     await button(view,'Edit in profile').trigger('click')
     expect(view.emitted('use')[0][0]).toMatchObject({name:'Review',timeframe:'swing'})
+    view.unmount()
+  })
+  it('opens on a draft that was finished while the user was away, until it is used',async () => {
+    const task = {run_id:'r1',status:'done',response_status:200,response_body:{draft:{name:'Kept draft',rules:['Check','Pause']},days:4,style:'day'}}
+    api.get.mockImplementation(async url => ({data:url.startsWith('/background-tasks/') ? {task} : {profile,sessions:[{day:'2026-12-12',trades:1}]}}))
+    api.delete.mockResolvedValue({})
+    const view = mount(PlaybookStarter,options)
+    await flushPromises()
+    expect(view.text()).toContain('Kept draft')
+    expect(view.text()).toContain('Draft based on 4 trading dates.')
+    expect(api.delete).not.toHaveBeenCalled()
+    await button(view,'Edit in profile').trigger('click')
+    expect(view.emitted('use')[0][0]).toMatchObject({name:'Kept draft',timeframe:'day',source:'ai'})
+    expect(api.delete).toHaveBeenCalledWith('/background-tasks/r1')
     view.unmount()
   })
   it('saves a focus and lets the user review a real session',async () => {

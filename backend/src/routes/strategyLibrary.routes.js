@@ -2,6 +2,7 @@ const router = require('express').Router();
 const db = require('../config/database');
 const { createRateLimiter } = require('../utils/rateLimit');
 const library = require('../services/strategyLibrary');
+const { runInBackground } = require('../middleware/background');
 const limit = createRateLimiter({ windowMs: 900000, max: 10, message: 'Please wait before requesting another draft.' });
 const handle = fn => async (req, res, next) => {
   try { await fn(req, res); } catch (err) { next(err); }
@@ -37,7 +38,7 @@ router.delete('/:id', handle(async (req, res) => {
   res.sendStatus(result.rowCount ? 204 : 404);
 }));
 
-router.post('/draft', limit, async (req, res) => {
+router.post('/draft', limit, runInBackground('strategy_draft', async (req, res) => {
   const text = req.body?.text;
   if (req.body?.consent !== true || typeof text !== 'string' || !text.trim() || text.length > 6000) return res.sendStatus(400);
   try {
@@ -48,5 +49,5 @@ router.post('/draft', limit, async (req, res) => {
     if (/credit/i.test(error.message)) return res.status(402).json({ error: 'Insufficient AI credits.' });
     res.status(503).json({ error: 'Draft unavailable. Check your AI settings.' });
   }
-});
+}, { input: req => req.body?.text?.slice?.(0, 6000) }));
 module.exports = router;

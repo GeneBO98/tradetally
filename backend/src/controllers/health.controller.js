@@ -464,7 +464,7 @@ ${EVIDENCE_RULES}
 
 Return a JSON array of strings, one per comparison, in the same order, and nothing else.`;
 
-    const response = await aiService.generateResponse(userId, prompt, { temperature: 0.3, format: 'json' });
+    const response = await aiService.generateResponse(userId, prompt, { temperature: 0.3, format: 'json', thinkingRoom: true });
     const text = typeof response === 'string' ? response : JSON.stringify(response);
     const match = text.match(/\[[\s\S]*\]/);
     const rewrites = JSON.parse(match ? match[0] : text);

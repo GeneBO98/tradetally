@@ -4,6 +4,7 @@ const adminSettingsService = require('../services/adminSettings');
 const { validateAiProviderUrl, fetchAiProviderUrl } = require('./urlSecurity');
 const { sanitizeErrorForLogging, summarizeUrlForLogging } = require('./logSanitizer');
 const AIProvider = require('./aiProvider');
+const { withThinkingRoom } = require('./localModel');
 const { userAISettings, coalesceSettingsBundle } = require('./aiSettings');
 
 const hasOwn = (object, property) => Object.prototype.hasOwnProperty.call(object, property);
@@ -108,8 +109,10 @@ class AIService {
     }
   }
 
-  async generateResponse(userId, prompt, options = {}) {
+  // thinkingRoom: the answer is short, but a local model may think first.
+  async generateResponse(userId, prompt, { thinkingRoom = false, ...options } = {}) {
     const settings = await this.getUserSettings(userId);
+    if (thinkingRoom) options = withThinkingRoom(options, settings.provider);
     console.log('[AI] AI Service - Provider:', settings.provider);
     console.log('[AI] AI Service - Has API Key:', !!settings.apiKey);
     console.log('[AI] AI Service - API URL:', summarizeUrlForLogging(settings.apiUrl));
@@ -439,6 +442,7 @@ Your response:`;
           ],
           temperature: 0.1,
           ...optionalTokenLimit('max_tokens', options, 1000),
+          ...(options.reasoningEffort && { reasoning_effort: options.reasoningEffort }),
           stream: false
         })
       });

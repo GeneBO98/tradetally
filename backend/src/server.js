@@ -333,6 +333,7 @@ app.use('/api/unsubscribe', unsubscribeRoutes);
 app.use('/api/auth/passkey', passkeyRoutes);
 app.use('/api/testimonials', testimonialsRoutes);
 app.use('/api/edge-reports', edgeReportRoutes);
+app.use('/api/background-tasks', require('./routes/backgroundTasks.routes'));
 app.use('/api/tax-report', taxReportRoutes);
 app.use('/api/replay', replayRoutes);
 app.use('/api/backtest', backtestRoutes);

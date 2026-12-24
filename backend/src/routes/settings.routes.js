@@ -5,6 +5,7 @@ const settingsController = require('../controllers/settings.controller');
 const manualFxService = require('../services/manualFxService');
 const { authenticate, requireAdmin } = require('../middleware/auth');
 const { validate, schemas } = require('../middleware/validation');
+const { runInBackground } = require('../middleware/background');
 
 function isJsonUpload(file) {
   const filename = file?.originalname?.toLowerCase?.() || '';
@@ -61,7 +62,7 @@ router.put('/ai-provider', authenticate, settingsController.updateAIProviderSett
 router.get('/cusip-ai-provider', authenticate, settingsController.getCusipAIProviderSettings);
 router.put('/cusip-ai-provider', authenticate, settingsController.updateCusipAIProviderSettings);
 router.get('/export', authenticate, settingsController.exportUserData);
-router.post('/import', authenticate, upload.single('file'), settingsController.importUserData);
+router.post('/import', authenticate, upload.single('file'), runInBackground('data_import', settingsController.importUserData));
 
 // Admin Settings Routes
 router.get('/admin/ai', requireAdmin, settingsController.getAdminAISettings);

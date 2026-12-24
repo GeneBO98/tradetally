@@ -1564,6 +1564,7 @@
 import { ref, computed, onMounted, watch, defineAsyncComponent } from "vue";
 import { useAuthStore } from "@/stores/auth";
 import { useTradesStore } from "@/stores/trades";
+import { useBackgroundTask } from "@/composables/useBackgroundTask";
 import { useAccountsStore } from "@/stores/accounts";
 import { useVersionStore } from "@/stores/version";
 import { useUiPreferencesStore } from "@/stores/uiPreferences";
@@ -1601,7 +1602,7 @@ const tradesStore = useTradesStore();
 const accountsStore = useAccountsStore();
 const versionStore = useVersionStore();
 const uiPreferencesStore = useUiPreferencesStore();
-const { showSuccess, showError, showDangerConfirmation } = useNotification();
+const { showSuccess, showError, showWarning, showDangerConfirmation } = useNotification();
 
 // Weekly Edge Report is Pro-only: edgeReportService skips non-Pro users and
 // PUT /settings refuses to turn it on for them. Free users see a Pro badge, a
@@ -2012,7 +2013,6 @@ const adminCusipAiLoading = ref(false);
 // Export/Import Settings
 const exportLoading = ref(false);
 const csvExportLoading = ref(false);
-const importLoading = ref(false);
 const selectedFile = ref(null);
 
 // Trade Enrichment
@@ -2724,43 +2724,63 @@ function handleFileSelect(event) {
     }
 }
 
-async function importUserData() {
-    if (!selectedFile.value) {
-        showError("No File Selected", "Please select a file to import");
-        return;
-    }
-
-    importLoading.value = true;
-    try {
-        const formData = new FormData();
-        formData.append("file", selectedFile.value);
-
-        const response = await api.post("/settings/import", formData, {
-            headers: {
-                "Content-Type": "multipart/form-data",
-            },
-        });
-
-        const { tradesAdded, tagsAdded, equityAdded } = response.data;
+// Set when the import being followed is not the file selected now.
+let importIsEarlierFile = false;
+const { running: importLoading, start: startImport, resume: resumeImport } = useBackgroundTask("data_import", {
+    onDone({ tradesAdded, tagsAdded, equityAdded }) {
         showSuccess(
             "Import Complete",
             `Successfully imported ${tradesAdded} trades, ${tagsAdded} tags, and ${equityAdded} equity records`,
         );
 
-        // Clear the selected file
-        selectedFile.value = null;
-        // Reset the file input
-        const fileInput = document.querySelector('input[type="file"]');
-        if (fileInput) fileInput.value = "";
-    } catch (error) {
+        // Clear the selected file, unless it is still waiting for its turn
+        if (!importIsEarlierFile) {
+            selectedFile.value = null;
+            const fileInput = document.querySelector('input[type="file"]');
+            if (fileInput) fileInput.value = "";
+        }
+
+        return Promise.all([tradesStore.fetchTrades(), tradesStore.fetchAnalytics()]);
+    },
+    onFailed(error) {
         console.error("Import failed:", error);
         showError(
             "Import Failed",
             error.response?.data?.error || "Failed to import user data",
         );
-    } finally {
-        importLoading.value = false;
+    },
+});
+
+// Settings opens on General, where an import still running would go unseen.
+watch(importLoading, (running) => {
+    if (running) activeTab.value = "data";
+});
+
+function importUserData() {
+    if (!selectedFile.value) {
+        showError("No File Selected", "Please select a file to import");
+        return;
     }
+
+    importIsEarlierFile = false;
+    const formData = new FormData();
+    formData.append("file", selectedFile.value);
+    return startImport("/settings/import", formData, {
+        headers: {
+            "Content-Type": "multipart/form-data",
+        },
+        // Only the upload is waited for here, which a slow connection stretches.
+        timeout: 5 * 60 * 1000,
+        onStarted: ({ already_running }) => {
+            if (already_running) {
+                importIsEarlierFile = true;
+                showWarning(
+                    "Import Already Running",
+                    "Your earlier import is still being processed. Import this file again once it finishes.",
+                );
+            }
+        },
+    });
 }
 
 async function enrichTrades() {
@@ -2853,5 +2873,6 @@ watch(activeTab, (tabId) => {
 
 onMounted(() => {
     loadTabData(activeTab.value);
+    resumeImport();
 });
 </script>

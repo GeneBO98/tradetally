@@ -3,6 +3,7 @@ const router = express.Router();
 const healthController = require('../controllers/health.controller');
 const { authenticate } = require('../middleware/auth');
 const { requiresTier } = require('../middleware/tierAuth');
+const { runInBackground } = require('../middleware/background');
 
 
 /**
@@ -251,7 +252,7 @@ router.get('/data', authenticate, requiresTier('pro'), healthController.getHealt
  *       403:
  *         description: Requires Pro subscription
  */
-router.post('/analyze', authenticate, requiresTier('pro'), (req, res) => healthController.analyzeCorrelations(req, res));
+router.post('/analyze', authenticate, requiresTier('pro'), runInBackground('health_insights', (req, res) => healthController.analyzeCorrelations(req, res)));
 
 /**
  * @swagger
