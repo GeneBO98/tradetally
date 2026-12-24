@@ -25,6 +25,8 @@
  */
 const { parseExactQuantity } = require('../../utils/tradeQuantity');
 const crypto = require('crypto');
+const { parseForexPair } = require('../../utils/forexSymbols');
+const { tradingViewMarket, isCryptoVenue, cfdQuoteCurrency } = require('../../utils/csv/tradingviewMarkets');
 
 const TRADE_QUANTITY_FIELDS = ['quantity', 'qty', 'contracts', 'size', 'shares'];
 const FILL_QUANTITY_FIELDS = [...TRADE_QUANTITY_FIELDS, 'volume'];
@@ -44,14 +46,12 @@ const INSTRUMENT_ALIASES = Object.assign(Object.create(null), {
   option: 'option', options: 'option', opt: 'option',
   future: 'future', futures: 'future', fut: 'future',
   crypto: 'crypto', cryptocurrency: 'crypto', coin: 'crypto',
-  forex: 'forex', fx: 'forex', currency: 'forex', cfd: 'forex'
+  forex: 'forex', fx: 'forex', currency: 'forex', cfd: 'cfd'
 });
 
 // TradingView exchange prefixes used to guess the instrument type when the
 // sender does not say. An explicit instrumentType always wins.
 const FUTURES_EXCHANGES = /^(CME|CME_MINI|CBOT|CBOT_MINI|NYMEX|COMEX|ICE|ICEUS|ICEEUR|EUREX|SGX|OSE|HKEX_FUT|CFE)(_DL|_DLY)?$/;
-const CRYPTO_EXCHANGES = /^(BINANCE|BINANCEUS|COINBASE|KRAKEN|BYBIT|BITSTAMP|BITFINEX|OKX|KUCOIN|BITGET|GEMINI|CRYPTO|CRYPTOCAP|BITMEX|DERIBIT|MEXC|GATEIO|HTX|HUOBI|POLONIEX|UPBIT|BINGX|PHEMEX|BLACKBULL)$/;
-const FOREX_EXCHANGES = /^(FX|FX_IDC|OANDA|FXCM|SAXO|FOREXCOM|PEPPERSTONE|ICMARKETS|EIGHTCAP|FXOPEN|CAPITALCOM|ACTIVTRADES|EASYMARKETS|VANTAGE)$/;
 
 const SYMBOL_PATTERN = /^[A-Z0-9][A-Z0-9 .\-_/!=^&]*$/;
 
@@ -197,10 +197,27 @@ function inferInstrumentType({ symbol, exchange, hasOptionFields }) {
   if (/\d!$/.test(symbol)) return 'future';
   if (exchange) {
     if (FUTURES_EXCHANGES.test(exchange)) return 'future';
-    if (CRYPTO_EXCHANGES.test(exchange)) return 'crypto';
-    if (FOREX_EXCHANGES.test(exchange)) return 'forex';
   }
-  return 'stock';
+  const name = venueSymbol(symbol, exchange);
+  if (pairCurrency(symbol)) return 'forex';
+  return tradingViewMarket(name) || (isCryptoVenue(name) ? 'crypto' : 'stock');
+}
+
+const venueSymbol = (symbol, exchange) => (exchange ? `${exchange}:${symbol}` : symbol);
+
+function pairCurrency(symbol) {
+  try {
+    return parseForexPair(symbol).quote;
+  } catch {
+    return null;
+  }
+}
+
+/** The currency the price is in, or null for dollars and for anything that is not a pair or an index CFD. */
+function quoteCurrency({ symbol, exchange, instrumentType }) {
+  const currency = instrumentType === 'forex' ? pairCurrency(symbol)
+    : instrumentType === 'cfd' ? cfdQuoteCurrency(venueSymbol(symbol, exchange)) : null;
+  return currency && !['USD', 'XAU', 'XAG'].includes(currency) ? currency : null;
 }
 
 function readTags(reader) {
@@ -316,7 +333,7 @@ function readCommon(reader, { isTrade = false } = {}) {
   if (instrumentRaw !== undefined) {
     instrumentType = INSTRUMENT_ALIASES[instrumentRaw.toLowerCase()];
     if (!instrumentType) {
-      reader.fail('instrumentType', 'instrumentType must be one of stock, option, future, crypto, forex');
+      reader.fail('instrumentType', 'instrumentType must be one of stock, option, future, crypto, forex, cfd');
     }
   } else if (symbol) {
     instrumentType = inferInstrumentType({
@@ -332,6 +349,7 @@ function readCommon(reader, { isTrade = false } = {}) {
     symbol,
     exchange: exchange || null,
     instrumentType: instrumentType || 'stock',
+    currency: symbol ? quoteCurrency({ symbol, exchange, instrumentType }) : null,
     account: reader.string(['account', 'accountId', 'account_id', 'accountIdentifier', 'account_identifier'], { max: 50, label: 'account' }) || null,
     broker: reader.string(['broker', 'source'], { max: 50, label: 'broker' }) || DEFAULT_BROKER,
     // tradeId is only an idempotency key for whole trades: scripts often

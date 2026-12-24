@@ -66,6 +66,34 @@ describe('planContract', () => {
     expect(planContract(trade({ ...plain, pnl: '100' }))).toBeNull();
   });
 
+  test.each([
+    ['MGCG6', '-250', -50, { instrument_type: 'future', point_value: 10, underlying_asset: 'MGC' }],
+    ['MCLH6', '250', 500, { instrument_type: 'future', point_value: 100 }],
+    ['ENQU26', '250', 100, { instrument_type: 'future', point_value: 20 }],
+    ['BLACKBULL:NAS100', '250', 5, { instrument_type: 'cfd', point_value: null, underlying_asset: null }],
+    ['PAH3', '250', 5, { instrument_type: 'stock', point_value: null }]
+  ])('%s imported at the old $50 default takes its real value', (symbol, pnl, expected, values) => {
+    const exit = pnl.startsWith('-') ? 95 : 105;
+    // The result on the row was worked out with the same $50, so it proves nothing.
+    const row = trade({ symbol, instrument_type: 'future', point_value: '50.00', import_id: 'i', quantity: '1', entry_price: '100', exit_price: String(exit), pnl,
+      executions: [leg(100, exit, Number(pnl))] });
+    const plan = planContract(row);
+    expect(plan).toMatchObject({ pnl: expected, commission: 0, ...values });
+    expect(plan.executions[0]).toMatchObject({ pnl: expected, realized_pnl: expected });
+    for (const change of [{ import_id: null }, { point_value: '20' }, { pnl: '77' }]) expect(planContract({ ...row, ...change })).toBeNull();
+  });
+
+  test('the total cost stays under the headings the trade had', () => {
+    const row = trade({ symbol: 'MGCG6', instrument_type: 'future', point_value: '50', import_id: 'i', quantity: '1', entry_price: '100', exit_price: '105', pnl: '247',
+      commission: '1', fees: '2', executions: [leg(100, 105, 250, { commission: 3 })] });
+    expect(planContract(row)).toMatchObject({ pnl: 47, commission: 1, fees: 2 });
+  });
+
+  test.each(['ESZ6', 'VN30F1M', 'FX:GER30'])('%s at $50 is left alone', symbol => {
+    expect(planContract(trade({ symbol, instrument_type: 'future', point_value: '50', import_id: 'i', quantity: '1', entry_price: '100', exit_price: '105', pnl: '250',
+      executions: [leg(100, 105, 250)] }))).toBeNull();
+  });
+
   test('an open position is restored with no profit', () => {
     expect(planContract(trade({ symbol: 'MESM26', quantity: '2', exit_price: null, exit_time: null, pnl: null,
       executions: [fill('buy', 2, 5000, '2026-05-01T14:00:00Z')] }))).toMatchObject({ instrument_type: 'future', pnl: null, exit_price: null });
@@ -121,4 +149,12 @@ describe('unprovenProfit', () => {
   ])('%s', (_, change, expected) => {
     expect(unprovenProfit(trade(change), 'UTC')).toEqual(expected);
   });
+});
+
+test('a point value entered by hand that does not fit the contract is asked about', () => {
+  const row = trade({ symbol: 'MNQ1!', instrument_type: 'future', point_value: '50', quantity: '1', pnl: '100', executions: [leg(10, 12, 100)] });
+  expect(unprovenProfit(row)).toEqual({ problem: 'point_value', known: 2 });
+  expect(unprovenProfit({ ...row, point_value: '2', pnl: '4', executions: [leg(10, 12, 4)] })).toBeNull();
+  // Brokers that quote corn in dollars instead of cents.
+  expect(unprovenProfit({ ...row, symbol: 'ZCH6', point_value: '5000', pnl: '10000', executions: [leg(10, 12, 10000)] })).toBeNull();
 });

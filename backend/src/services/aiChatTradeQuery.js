@@ -78,6 +78,7 @@ class AIChatTradeQuery {
     [/\b(options?|calls?|puts?|spreads?|iron condors?)\b/i, 'option'],
     [/\b(futures?|contracts?|es|nq|mes|mnq)\b/i, 'future'],
     [/\b(forex|fx|currency pairs?)\b/i, 'forex'],
+    [/\b(cfds?)\b/i, 'cfd'],
     [/\b(crypto|bitcoin|btc|eth|ethereum)\b/i, 'crypto'],
     [/\b(stocks?|equities|shares)\b/i, 'stock']
   ];
@@ -545,7 +546,7 @@ ${clipped}`;
     else if (parsed.outcome === 'breakeven') { filters.pnlType = 'breakeven'; parts.push('breakeven'); }
 
     const instruments = (Array.isArray(parsed.instrument_types) ? parsed.instrument_types : [])
-      .filter(v => ['stock', 'option', 'future', 'forex', 'crypto'].includes(v));
+      .filter(v => ['stock', 'option', 'future', 'forex', 'crypto', 'cfd'].includes(v));
     if (instruments.length) { filters.instrumentTypes = instruments; parts.push(instruments.map(i => `${i}s`).join('/')); }
 
     const grades = (Array.isArray(parsed.quality_grades) ? parsed.quality_grades : [])

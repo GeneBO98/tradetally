@@ -83,7 +83,7 @@ Numbers can be sent as numbers or as strings. Field names can be camelCase or sn
 | `entryPrice`, `entryTime` | trade | Required. |
 | `exitPrice`, `exitTime` | trade | Optional. Send both or neither. |
 | `time` (or `timestamp`) | execution | ISO 8601, or epoch seconds or milliseconds. If you leave it out, TradeTally uses the time it received the request. A time with no zone is read as UTC. |
-| `instrumentType` | both | `stock`, `option`, `future`, `crypto` or `forex`. If you leave it out, TradeTally guesses from the symbol and `exchange`: `ES1!` and CME exchanges are futures, BINANCE and COINBASE are crypto, OANDA and FX_IDC are forex, and anything else is a stock. |
+| `instrumentType` | both | `stock`, `option`, `future`, `crypto`, `forex` or `cfd`. If you leave it out, TradeTally guesses from the symbol and `exchange`: `ES1!` and CME exchanges are futures, BINANCE and COINBASE are crypto, currency pairs are forex, other symbols from CFD brokers such as OANDA are CFDs, and anything else is a stock. |
 | `exchange` | both | Optional. Only used to guess `instrumentType`. |
 | `account` | both | Account identifier, up to 50 characters. Positions are tracked separately for each account. |
 | `commission`, `fees` | both | Optional. If a fill is split by a reversal, its costs are split in proportion. |
@@ -98,7 +98,7 @@ Numbers can be sent as numbers or as strings. Field names can be camelCase or sn
 | `stopLoss`, `takeProfit` | both | Optional prices. |
 | `prevMarketPosition`, `marketPosition` | execution | `long`, `short` or `flat`. See the TradingView section. |
 
-Prices are recorded in the trade's own currency. Currency conversion is not applied.
+Prices are recorded as sent. For currency pairs and index CFDs, TradeTally also records the currency they are quoted in (yen for `USDJPY`, euros for `OANDA:DE30EUR`), so their results count correctly in your totals. Anything else is treated as US dollars.
 
 ## Duplicates
 

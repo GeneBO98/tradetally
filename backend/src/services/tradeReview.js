@@ -212,6 +212,10 @@ const profitNotes = {
   contract: (trade, { kind }) => ({
     message: `Check this trade: ${trade.symbol} is ${kind.startsWith('o') ? 'an' : 'a'} ${kind}, but it was saved as shares.`,
     detail: `Its profit does not include the size of the contract, and the saved fills do not add up well enough to update it for you. Edit the trade, set the instrument type and check the fills, or delete it and import it again.`
+  }),
+  point_value: (trade, { known }) => ({
+    message: `Check the point value: ${trade.symbol} is saved at ${showMoney(Number(trade.point_value))} per point, but the contract is worth ${showMoney(known)}.`,
+    detail: `Its profit was worked out with ${showMoney(Number(trade.point_value))} per point. Edit the trade and correct the point value, or dismiss this note if you entered it on purpose.`
   })
 };
 
@@ -233,6 +237,8 @@ async function unclearProfits(user_id) {
 // What each kind of repair changed, said the way the owner will see it.
 const UPDATES = [
   [['contract_value'], (count, names) => `${plural(count, 'futures trade')} (${names}) now ${count === 1 ? 'uses' : 'use'} the full contract value`],
+  [['point_value'], (count, names) => `${plural(count, 'trade')} (${names}) ${count === 1 ? 'was' : 'were'} saved with the wrong value per point, so ${count === 1 ? 'its profit has' : 'their profits have'} been corrected`],
+  [['quote_currency'], (count, names) => `${plural(count, 'trade')} (${names}) priced in another currency ${count === 1 ? 'is' : 'are'} now converted instead of being counted as dollars`],
   [['option_contract'], (count, names) => `${plural(count, 'options trade')} (${names}) now ${count === 1 ? 'uses' : 'use'} the full contract value`],
   [['expired_value'], (count, names) => `${plural(count, 'expired option')} (${names}) now ${count === 1 ? 'closes' : 'close'} on the expiration date, with any earlier partial closes counted`],
   [['fill_value'], (count, names) => `${plural(count, 'trade')} (${names}) now ${count === 1 ? 'takes its' : 'take their'} profit directly from the fills`],
@@ -278,11 +284,12 @@ function describe({ splits, options, sales, buys, profits }) {
     parts.push(`${one ? 'An option' : `${showNumber(options.length)} options`} finished in the money but ${one ? 'was' : 'were'} closed at $0 because no closing fill was found: ${list(options.map(item => item.name))}. Enter ${ways}${shares}.`);
   }
   const unclear = problem => profits.filter(item => item.problem === problem).map(item => item.name);
-  const [unopened, uneven, unpriced, contracts] = ['no_opening', 'fills', 'prices', 'contract'].map(unclear);
+  const [unopened, uneven, unpriced, contracts, valued] = ['no_opening', 'fills', 'prices', 'contract', 'point_value'].map(unclear);
   if (unopened.length) parts.push(`${plural(unopened.length, 'trade')} (${list(unopened)}) came in without the opening fill, so the profit is now blank until the entry price is known. Check your other trades in the same symbol, then enter your entry price, or import an older file that has the fill.`);
   if (uneven.length) parts.push(`${plural(uneven.length, 'closed trade')} (${list(uneven)}) ${uneven.length === 1 ? 'has' : 'have'} missing fills, so the saved profit is an estimate. Compare ${uneven.length === 1 ? 'it' : 'them'} with your broker.`);
   if (unpriced.length) parts.push(`The prices on ${plural(unpriced.length, 'trade')} (${list(unpriced)}) do not give the saved profit. Check the side, size, entry and exit.`);
   if (contracts.length) parts.push(`${plural(contracts.length, 'contract')} (${list(contracts)}) ${contracts.length === 1 ? 'was' : 'were'} saved as shares. Set the instrument type and check the fills.`);
+  if (valued.length) parts.push(`${plural(valued.length, 'futures trade')} (${list(valued)}) ${valued.length === 1 ? 'uses' : 'use'} a point value that does not match the contract. Edit ${valued.length === 1 ? 'it' : 'them'} to correct the profit.`);
   const names = problem => splits.filter(item => item.problem === problem).map(item => item.name);
   const [unmatched, undated, tiny] = ['price', 'undated', 'too_small'].map(names);
   if (undated.length) parts.push(`${list(undated)} split, but the trade has no entry date. Add the date, quantity and price your broker shows.`);

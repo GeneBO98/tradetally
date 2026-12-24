@@ -4,12 +4,13 @@ const db = require('../config/database');
 const { insertRestTrade } = require('../services/restTradeCreation');
 const AchievementService = require('../services/achievementService');
 const { getUserLocalDate, getUserTimezone, getDateInTimezone } = require('../utils/timezone');
-const { getFuturesPointValue, getFuturesTickSize, extractUnderlyingFromFuturesSymbol, resolveFuturesRoot } = require('../utils/futuresUtils');
+const { getFuturesPointValue, getFuturesTickSize, extractUnderlyingFromFuturesSymbol, resolveFuturesRoot, valuationType } = require('../utils/futuresUtils');
 const { applyExecutionEdits } = require('../services/executionEdits');
 const { computeTradePnl, addFillToGroupedLegs, remaining_quantity, hasGroupedShape, closingFills } = require('../services/pnlEngine');
 const logger = require('../utils/logger');
 const { toSnakeCase } = require('../utils/caseConvert');
 const { stripUsListing } = require('../utils/listingSymbol');
+const { settledInstrumentType } = require('../utils/csv/tradingviewMarkets');
 
 // Trade-level import warnings are stored as a JSON array or SQL NULL (never an
 // empty array), so "no warnings" is a single, indexable state.
@@ -84,16 +85,6 @@ function optionFieldsError(missing) {
   });
 }
 
-function normalizeInstrumentType(instrumentType, symbol = null) {
-  const normalized = String(instrumentType || '').trim().toLowerCase();
-  if (normalized === 'future' || normalized === 'futures') return 'future';
-  // A trade saved as a stock is only read as a future when the product is known;
-  // listed tickers can have the same shape as a contract.
-  if (normalized === 'stock' ? resolveFuturesRoot(symbol) : normalized !== 'option' && extractUnderlyingFromFuturesSymbol(symbol)) return 'future';
-  if (normalized === 'option' || normalized === 'crypto' || normalized === 'stock') return normalized;
-  return normalized || 'stock';
-}
-
 async function timedDbQuery(label, query, values = []) {
   const startedAt = Date.now();
 
@@ -164,7 +155,7 @@ class Trade {
       quantity, side, commission, entryCommission, exitCommission, fees, notes, isPublic, broker,
       strategy, setup, tags, pnl: providedPnL, pnlPercent: providedPnLPercent,
       executionData, executions, mae, mfe, confidence, tradeDate,
-      instrumentType = 'stock', strikePrice, expirationDate, optionType,
+      instrumentType: statedType = 'stock', strikePrice, expirationDate, optionType,
       contractSize, underlyingSymbol, contractMonth, contractYear,
       tickSize, pointValue, underlyingAsset, importId,
       originalCurrency, original_currency, exchangeRate, exchange_rate, originalEntryPriceCurrency,
@@ -178,6 +169,9 @@ class Trade {
       postExitMae, postExitMfe, post_exit_mae, post_exit_mfe,
       importWarnings, import_warnings
     } = tradeData;
+
+    // 'stock' is what callers send when they do not know.
+    const instrumentType = statedType === 'stock' ? settledInstrumentType(symbol) || 'stock' : statedType;
 
     // Use snake_case version if provided, fallback to camelCase for legacy support
     const finalAccountIdentifier = account_identifier || accountIdentifier;
@@ -2228,7 +2222,7 @@ class Trade {
       return null;
     }
 
-    const normalizedInstrumentType = normalizeInstrumentType(instrumentType, symbol);
+    const normalizedInstrumentType = valuationType(instrumentType, symbol);
 
     let multiplier = 1;
     if (normalizedInstrumentType === 'future') {
@@ -2370,7 +2364,7 @@ class Trade {
 
     let rMultiple;
     const parsedQty = parseFloat(quantity);
-    const normalizedInstrumentType = normalizeInstrumentType(instrumentType, symbol);
+    const normalizedInstrumentType = valuationType(instrumentType, symbol);
 
     if (isFinite(parsedQty) && parsedQty > 0) {
       const totalRiskAmount = this.calculateRiskAmount(
@@ -2449,7 +2443,7 @@ class Trade {
     } else if (takeProfitType === 'dollar') {
       const dollars = parseFloat(this.getSettingValue(settings, 'default_take_profit_dollars', 'defaultTakeProfitDollars'));
       const quantity = parseFloat(trade.quantity);
-      const instrumentType = normalizeInstrumentType(trade.instrument_type || trade.instrumentType || 'stock', trade.symbol);
+      const instrumentType = valuationType(trade.instrument_type || trade.instrumentType || 'stock', trade.symbol);
       let pointValue = trade.point_value ?? trade.pointValue;
 
       if (instrumentType === 'future') {
@@ -2526,7 +2520,7 @@ class Trade {
         stopLoss = entryPrice * (1 + stopLossPercent / 100);
       }
     } else if (stopLossType === 'points') {
-      const instrument_type = normalizeInstrumentType(trade.instrument_type || trade.instrumentType || 'stock', trade.symbol);
+      const instrument_type = valuationType(trade.instrument_type || trade.instrumentType || 'stock', trade.symbol);
       const underlying = String(instrument_type === 'future'
         ? (trade.underlying_asset || trade.underlyingAsset || extractUnderlyingFromFuturesSymbol(trade.symbol))
         : trade.symbol || '').trim().toUpperCase();
@@ -2541,7 +2535,7 @@ class Trade {
       const stopLossDollars = parseFloat(this.getSettingValue(settings, 'default_stop_loss_dollars', 'defaultStopLossDollars'));
       if (!isFinite(stopLossDollars) || stopLossDollars <= 0 || !isFinite(quantity) || quantity <= 0) return null;
 
-      const instrumentType = normalizeInstrumentType(trade.instrument_type || trade.instrumentType || 'stock', trade.symbol);
+      const instrumentType = valuationType(trade.instrument_type || trade.instrumentType || 'stock', trade.symbol);
 
       // Resolve the futures point value the same way calculateRiskAmount does;
       // the stored multiplier may be absent on imported contracts.

@@ -82,7 +82,8 @@ async function repair(user_id) {
     }
     await db.withTransaction(async client => {
       // The row keeps its id, notes and attachments. When it held both sides
-      // the shorts become a second trade copied from it.
+      // the shorts become a second trade copied from it, including when it was
+      // imported, so later repairs of old imports still find it.
       const [first, second] = parts;
       const values = part => Object.fromEntries(FIELDS.map(field => [field, part[field]]));
       const updated = await client.query(`
@@ -99,7 +100,7 @@ async function repair(user_id) {
       }
       const copy = await client.query(`
         INSERT INTO trades SELECT (jsonb_populate_record(NULL::trades, to_jsonb(t) || $2::jsonb
-          || jsonb_build_object('id', gen_random_uuid(), 'created_at', NOW(), 'updated_at', NOW()))).*
+          || jsonb_build_object('id', gen_random_uuid(), 'updated_at', NOW()))).*
         FROM trades t WHERE id = $1 RETURNING id`,
       [trade.id, JSON.stringify({ ...DERIVED, ...values(second) })]);
       ids.push(copy.rows[0].id);

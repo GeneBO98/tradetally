@@ -1,4 +1,4 @@
-const instruments = { stock: 'Stock', option: 'Options', future: 'Futures', forex: 'Forex', crypto: 'Crypto', mixed: 'Mixed' }
+const instruments = { stock: 'Stock', option: 'Options', future: 'Futures', forex: 'Forex', crypto: 'Crypto', cfd: 'CFDs', mixed: 'Mixed' }
 const styles = { scalper: 'Scalper', intraday: 'Intraday', day_swing: 'Day Swing', multi_day_swing: 'Multi-day Swing' }
 
 function duration(minutes) {

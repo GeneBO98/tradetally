@@ -5,7 +5,8 @@ const { computeTradePnl, deriveAction, hasGroupedShape, isBuyAction, isSellActio
 const { parseExecutions, toEpochSeconds } = require('./tradeFills');
 const { fillExitEvents, fillPnlGap } = require('./executionPnlByDate');
 const { parseInstrumentData } = require('./csv/shared');
-const { getFuturesTickSize } = require('./futuresUtils');
+const { tradingViewMarket, cfdQuoteCurrency } = require('./csv/tradingviewMarkets');
+const { getFuturesTickSize, getFuturesPointValue, resolveFuturesRoot, isPlausibleFuturesSymbol } = require('./futuresUtils');
 const { addQuantity, normalizePositionQuantity } = require('./tradeQuantity');
 
 const number = value => Number(value) || 0;
@@ -59,22 +60,46 @@ function planFromCash(trade, timezone) {
   return { entry_price, exit_price, commission, fees, pnl, pnl_percent: percent(pnl, entry_price * book.bought), executions: annotatedExecutions };
 }
 
+// What a point was worth when an import did not know the contract.
+const OLD_DEFAULT = 50;
+
 /**
- * Futures that were saved as shares, so a point counted as one dollar. Many
- * files also give a result for each row. When those results fit the contract's
- * point value less a normal cost, both are right. Without them, the stored
- * profit has to be exactly what counting a point as one dollar gives.
+ * The type and point value a trade should have had, when it was saved with a
+ * stand-in: a future as shares, an imported future at the old default, or an
+ * index CFD or share that was taken for a contract.
+ */
+function correctContract(trade) {
+  if (!native(trade)) return null;
+  const stock = isStock(trade);
+  if (!stock && !(trade.instrument_type === 'future' && trade.import_id && Number(trade.point_value) === OLD_DEFAULT)) return null;
+  const contract = parseInstrumentData(trade.symbol);
+  if (contract.instrumentType === 'future' && contract.pointValue) {
+    return !stock && contract.pointValue === OLD_DEFAULT ? null : { ...contract, was: stock ? 1 : OLD_DEFAULT };
+  }
+  if (stock) return null;
+  const type = tradingViewMarket(trade.symbol) || (isPlausibleFuturesSymbol(trade.symbol) ? null : 'stock');
+  // An index quoted in another currency also needs converting, which this cannot do.
+  if (!type || cfdQuoteCurrency(trade.symbol) !== 'USD') return null;
+  return { instrumentType: type, pointValue: 1, was: OLD_DEFAULT };
+}
+
+/**
+ * Futures that were saved as shares, so a point counted as one dollar, or with
+ * the old default of $50. Many files also give a result for each row. When
+ * those results fit the contract's point value less a normal cost, both are
+ * right. Without them, the stored profit has to be exactly what the wrong
+ * point value gives.
  */
 function planContract(trade, timezone) {
   const stored = parseExecutions(trade.executions).filter(Boolean);
   const { side, quantity: size, entry_price: entry, exit_price: exit } = trade;
   const legs = stored.length ? stored : [{ side, quantity: Number(size), entry_price: entry, exit_price: exit }];
-  if (!isStock(trade) || !native(trade)) return null;
-  const contract = parseInstrumentData(trade.symbol);
-  const point_value = contract.instrumentType === 'future' ? contract.pointValue : null;
-  if (!point_value) return null;
-  const tick_size = getFuturesTickSize(contract.underlyingAsset);
-  const file = hasGroupedShape(legs) && legs.every(leg => leg.pnl != null) ? fromFile(legs, trade.side, point_value, tick_size) : null;
+  const contract = correctContract(trade);
+  if (!contract) return null;
+  const { was, pointValue: point_value, instrumentType: instrument_type } = contract;
+  const tick_size = instrument_type === 'future' ? getFuturesTickSize(contract.underlyingAsset) : null;
+  // A result on the fills of a stored future was worked out here, not by the file.
+  const file = was === 1 && hasGroupedShape(legs) && legs.every(leg => leg.pnl != null) ? fromFile(legs, trade.side, point_value, tick_size) : null;
   const value = (pointValue, executions) => computeTradePnl({ side: trade.side, instrumentType: 'future', pointValue, executions,
     fallbackCommission: trade.commission, fallbackFees: trade.fees, timezone, tradeId: trade.id });
   const { aggregate, annotatedExecutions } = value(point_value, file?.legs || legs);
@@ -82,12 +107,19 @@ function planContract(trade, timezone) {
   if (aggregate.is_fully_closed !== closed || aggregate.quantity !== Number(trade.quantity)) return null;
   if (!file?.proven) {
     // Two contracts under one symbol, such as ES and NQ, sit far apart in price.
-    if (closed && Math.abs(Math.log(aggregate.exit_price / aggregate.entry_price)) > Math.log(1.25)) return null;
-    if (!close(number(value(1, legs).aggregate.pnl), number(trade.pnl), 0.02)) return null;
+    // A stored future with its own month cannot be a mix, and crude can move this far.
+    const single = was !== 1 && /[FGHJKMNQUVXZ]\d{1,4}$/.test(trade.symbol);
+    if (closed && !single && Math.abs(Math.log(aggregate.exit_price / aggregate.entry_price)) > Math.log(1.25)) return null;
+    if (!close(number(value(was, legs).aggregate.pnl), number(trade.pnl), was === 1 ? 0.02 : 0.02 + Math.abs(number(trade.pnl)) * 1e-4)) return null;
   }
-  const { entry_price, exit_price, quantity, commission, fees, pnl, pnl_percent } = aggregate;
-  return { entry_price, exit_price, quantity, commission, fees, pnl, pnl_percent, executions: stored.length ? annotatedExecutions : stored, instrument_type: 'future',
-    point_value, tick_size, underlying_asset: contract.underlyingAsset, contract_month: contract.contractMonth, contract_year: contract.contractYear };
+  const { entry_price, exit_price, quantity, pnl, pnl_percent } = aggregate;
+  // The fills may file a cost under the other heading. Keep the trade's own split of the same total.
+  const { commission, fees } = close(aggregate.commission + aggregate.fees, number(trade.commission) + number(trade.fees), 0.005)
+    ? { commission: number(trade.commission), fees: number(trade.fees) } : aggregate;
+  return { entry_price, exit_price, quantity, commission, fees, pnl, pnl_percent, instrument_type,
+    executions: stored.length ? annotatedExecutions.map(fill => (was !== 1 && fill.pnl != null ? { ...fill, pnl: fill.realized_pnl } : fill)) : stored,
+    point_value: instrument_type === 'future' ? point_value : null, tick_size, underlying_asset: contract.underlyingAsset ?? null,
+    contract_month: contract.contractMonth ?? null, contract_year: contract.contractYear ?? null };
 }
 
 /** The legs with the cost and direction each file result implies, or null if one does not fit. */
@@ -169,6 +201,10 @@ function planJoined(trades, timezone) {
  */
 function unprovenProfit(trade, timezone) {
   if (trade.exit_price == null || !native(trade)) return null;
+  const known = trade.instrument_type === 'future' && !trade.import_id && !trade.broker_connection_id && Number(trade.point_value) > 0
+    ? getFuturesPointValue(resolveFuturesRoot(String(trade.symbol).replace(/^[A-Z_]+:/i, ''))) : null;
+  // Brokers that quote cents in dollars use a hundred times the point value.
+  if (known && ![known, known * 100].some(value => close(value, Number(trade.point_value), 1e-6))) return { problem: 'point_value', known };
   const contract = isStock(trade) && /\d/.test(trade.symbol) ? parseInstrumentData(trade.symbol) : {};
   if (contract.pointValue > 0) return { problem: 'contract', kind: 'futures contract' };
   if (contract.instrumentType === 'option') return { problem: 'contract', kind: 'option contract' };

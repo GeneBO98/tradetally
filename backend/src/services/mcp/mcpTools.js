@@ -60,7 +60,7 @@ const FILTER_PROPERTIES = Object.freeze({
   strategy: { type: 'string', minLength: 1, maxLength: 100, description: 'Exact strategy name as stored on the trade.' },
   setup: { type: 'string', minLength: 1, maxLength: 100, description: 'Exact setup name as stored on the trade.' },
   account: { type: 'string', minLength: 1, maxLength: 100, description: 'Account identifier (see get_trading_vocabulary).' },
-  instrument_type: { type: 'string', enum: ['stock', 'option', 'future', 'crypto', 'forex'], description: 'Instrument type.' }
+  instrument_type: { type: 'string', enum: ['stock', 'option', 'future', 'crypto', 'forex', 'cfd'], description: 'Instrument type.' }
 });
 
 function pickFilterProperties(names) {

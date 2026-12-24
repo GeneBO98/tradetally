@@ -184,6 +184,7 @@ test('955 turns reversed TradingView longs into shorts without changing P&L', as
   await db.query(sql(955));
   expect((await jobs()).map(job => job.type)).toEqual(['tradingview_side_repair']);
 
+  await db.query("UPDATE trades SET created_at = '2026-04-02T00:00:00Z' WHERE id = $1", [both]);
   const service = require('../../src/services/tradingViewSideRepair');
   expect(await service.repair(user.id)).toEqual({ flipped: 1, separated: 1, skipped: 1 });
   expect(await service.repair(user.id)).toEqual({ flipped: 0, separated: 0, skipped: 1 });
@@ -201,6 +202,8 @@ test('955 turns reversed TradingView longs into shorts without changing P&L', as
   expect(Number(kept.quantity)).toBe(1);
   const { rows: [added] } = await db.query('SELECT * FROM trades WHERE user_id = $1 AND NOT (id = ANY($2::uuid[]))', [user.id, [short, both, long, wrongTotal]]);
   expect(added).toMatchObject({ side: 'short', symbol: 'MNQH6', broker: 'tradingview' });
+  // Later repairs only look at trades imported before their release.
+  expect(added.created_at).toEqual((await read(both)).created_at);
   expect([Number(added.quantity), Number(added.pnl), Number(added.entry_price), Number(added.exit_price)]).toEqual([2, -20, 25145, 25150]);
   expect((await read(long)).pnl).toBe(80);
   expect((await read(wrongTotal)).side).toBe('long');

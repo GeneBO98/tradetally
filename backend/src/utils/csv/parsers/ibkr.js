@@ -1,6 +1,7 @@
 const { getFuturesPointValue, extractUnderlyingFromFuturesSymbol } = require('../../futuresUtils');
 const { isExecutionDuplicateMultiKey, executionIdentityMatches } = require('../dedup');
 const { extractAccountFromRecord } = require('../detect');
+const { buildPositionKey } = require('../../positionKeys');
 const { normalizePositionQuantity, addQuantity, parseDate, parseDateTime, getExecutionTimeBounds, cleanString, parseInstrumentData, parseNumeric, markAsListedSecurity } = require('../shared');
 
 function normalizeIBKRFieldName(value) {
@@ -46,10 +47,7 @@ const IBKR_CFD_ASSET_CLASSES = new Set(['CFD', 'CFDS']);
 const IBKR_STOCK_ASSET_CLASSES = new Set(['STK', 'STOCK', 'STOCKS']);
 const IBKR_FUTURES_ASSET_CLASSES = new Set(['FUT', 'FUTURE', 'FUTURES']);
 
-// Must match buildPositionKey in trade.controller.js and ibkrService.js.
-function ibkrCfdPositionKey(symbol) {
-  return `${symbol}__cfd`;
-}
+const ibkrCfdPositionKey = symbol => buildPositionKey({ symbol, instrument_type: 'cfd' });
 
 // IBKR writes futures expiries as YYYYMMDD or YYYYMM, alone in the Expiry
 // column or inside a symbol such as "FESX 20261218 M".

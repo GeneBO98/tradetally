@@ -834,11 +834,12 @@ class JobQueue {
   }
 
   // Migrations can run while the previous release is still taking jobs. A repair
-  // it finished has none of the counts added with migration 964, so run it again.
+  // it finished lacks the count of the step a migration added, so run it again.
   async reclaimRepairs() {
     const { rowCount } = await db.query(`UPDATE job_queue j SET status = 'pending', started_at = NULL, completed_at = NULL
-      FROM migrations m WHERE m.filename = '964_profit_repairs.sql' AND j.type = 'position_repair' AND j.status = 'completed'
-        AND j.completed_at > m.applied_at - INTERVAL '1 minute' AND NOT COALESCE(j.result ? 'correctProfits', false)`);
+      FROM (VALUES ('964_profit_repairs.sql', 'correctProfits'), ('969_index_cfds_and_point_values.sql', 'correctPointValues')) AS added(file, step)
+      JOIN migrations m ON m.filename = added.file WHERE j.type = 'position_repair' AND j.status = 'completed'
+        AND j.completed_at > m.applied_at - INTERVAL '1 minute' AND NOT COALESCE(j.result ? added.step, false)`);
     return rowCount;
   }
 

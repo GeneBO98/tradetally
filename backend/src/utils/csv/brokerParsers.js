@@ -1,6 +1,6 @@
 const { parseIBKRTradeConfirmationInstrumentData } = require('./parsers/ibkr');
 const { buildOccOptionSymbol } = require('./parsers/normalizedBrokerRows');
-const { getTradingViewSpotInstrumentData } = require('./parsers/tradingview');
+const { getTradingViewSettledType } = require('./parsers/tradingview');
 const { parseLightspeedDateTime, parseLightspeedSide, calculateLightspeedFees } = require('./parsers/lightspeed');
 const { normalizePositionQuantity, parseQuantity, parseDate, parseTimeOnly, parseDateTime, parseSide, parseTradervueSide, cleanString, parseTagList, parseInstrumentData, parseNumeric, parseInteger, hasExplicitTimezone } = require('./shared');
 
@@ -715,7 +715,7 @@ const brokerParsers = {
 
     // Parse instrument data for futures/options
     let instrumentData = parseInstrumentData(symbol);
-    if (instrumentData.instrumentType === 'stock') instrumentData = getTradingViewSpotInstrumentData(symbol);
+    if (instrumentData.instrumentType === 'stock') instrumentData = getTradingViewSettledType(symbol);
 
     return {
       symbol: symbol,

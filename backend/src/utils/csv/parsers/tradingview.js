@@ -2,8 +2,7 @@ const { getFuturesPointValue, extractUnderlyingFromFuturesSymbol } = require('..
 const { isExecutionDuplicateMultiKey } = require('../dedup');
 const { extractAccountFromRecord } = require('../detect');
 const { applyOrderLevels } = require('../orderLevels');
-const { tradingViewMarket } = require('../tradingviewMarkets');
-const { buildPositionKey } = require('../../positionKeys');
+const { tradingViewMarket, settledInstrumentType, cfdQuoteCurrency } = require('../tradingviewMarkets');
 const { normalizePositionQuantity, addQuantity, parseQuantity, parseDate, parseDateTime, getExecutionTimeBounds, cleanString, parseNumeric } = require('../shared');
 
 const FOREX_CURRENCIES = new Set([
@@ -40,15 +39,22 @@ function getTradingViewForexInstrumentData(symbol) {
   };
 }
 
-/**
- * For the paper and performance formats, which only need the type. A pair not
- * quoted in dollars stays a stock there: calling it forex would also convert
- * its result, and trades already stored from these files are not converted.
- */
+/** A currency pair, coin or CFD with the currency its price is in, or null. */
 function getTradingViewSpotInstrumentData(symbol) {
   const forex = getTradingViewForexInstrumentData(symbol);
-  if (forex) return forex.currencyConversionRequired ? { instrumentType: 'stock', contractSize: null } : forex;
-  return { instrumentType: tradingViewMarket(symbol) || 'stock', contractSize: null };
+  if (forex) return forex;
+  const market = tradingViewMarket(symbol);
+  if (!market) return null;
+  const currency = market === 'cfd' ? cfdQuoteCurrency(symbol) : 'USD';
+  return {
+    instrumentType: market, contractSize: null, underlyingAsset: null, contractMonth: null, contractYear: null, tickSize: null, pointValue: null,
+    ...(currency !== 'USD' && { quoteCurrency: currency, originalCurrency: currency, currencyConversionRequired: true })
+  };
+}
+
+/** For files that state their own P&L, whose currency is not the price's. */
+function getTradingViewSettledType(symbol) {
+  return { instrumentType: settledInstrumentType(symbol) || 'stock', contractSize: null };
 }
 
 function getTradingViewFuturesInstrumentData(symbol) {
@@ -68,13 +74,8 @@ function getTradingViewFuturesInstrumentData(symbol) {
   const exchangeMatch = normalizedSymbol.match(/^([^:]+):(.+)$/);
   const contractSymbol = exchangeMatch ? exchangeMatch[2] : normalizedSymbol;
 
-  const forexInstrument = getTradingViewForexInstrumentData(normalizedSymbol);
-  if (forexInstrument) return forexInstrument;
-
-  const market = tradingViewMarket(normalizedSymbol);
-  if (market) {
-    return { instrumentType: market, contractSize: null, underlyingAsset: null, contractMonth: null, contractYear: null, tickSize: null, pointValue: null };
-  }
+  const spot = getTradingViewSpotInstrumentData(normalizedSymbol);
+  if (spot) return spot;
 
   // Index CFDs such as BLACKBULL:NAS100 and BLACKBULL:SPX500 contain
   // digits too. Their broker prefix does not identify an exchange future.
@@ -363,10 +364,7 @@ async function parseTradingViewTransactions(records, existingPositions = {}, con
     // Track position and round-trip trades
     // Start with existing position if we have one for this symbol
     // Futures are saved without the exchange prefix, so look up both names.
-    // CFDs are filed under their own key, or the plain name if saved as a stock.
-    const lookupKeys = [...new Set([
-      buildPositionKey({ symbol: tradeSymbol, instrument_type: instrumentData.instrumentType }), symbol, tradeSymbol
-    ])];
+    const lookupKeys = [...new Set([symbol, tradeSymbol])];
     const existingPosition = lookupKeys.map(key => existingPositions[key]).find(Boolean);
     if (!existingPosition && symbolTransactions[0]?.action === 'sell' && diagnostics) {
       diagnostics.warnings.push(
@@ -720,7 +718,9 @@ async function parseTradingViewPaperTrades(records, context = {}) {
       }
 
       // Detect futures instrument from symbol
-      const underlying = extractUnderlyingFromFuturesSymbol(rawSymbol);
+      // HK50 and UK100 are index CFDs that also read as contracts, so look there first.
+      const spot = getTradingViewSpotInstrumentData(rawSymbol);
+      const underlying = spot ? null : extractUnderlyingFromFuturesSymbol(rawSymbol);
       const pointValue = underlying ? getFuturesPointValue(underlying) : 1;
       const isFuture = !!underlying;
 
@@ -735,7 +735,7 @@ async function parseTradingViewPaperTrades(records, context = {}) {
         underlyingAsset: underlying,
         pointValue: pointValue,
         contractSize: pointValue
-      } : getTradingViewSpotInstrumentData(rawSymbol);
+      } : spot || { instrumentType: 'stock', contractSize: null };
 
       // Determine account identifier
       const accountIdentifier = context.selectedAccountId || null;
@@ -815,7 +815,7 @@ async function parseTradingViewPaperTrades(records, context = {}) {
 module.exports = {
   getTradingViewForexInstrumentData,
   getTradingViewFuturesInstrumentData,
-  getTradingViewSpotInstrumentData,
+  getTradingViewSettledType,
   hasTradingViewOrderHistoryHeaders,
   parseTradingViewTransactions,
   parseTradingViewPaperTrades

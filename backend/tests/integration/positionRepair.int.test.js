@@ -208,14 +208,16 @@ describe('profits the fills do not support', () => {
   });
 
   test('a repair finished by the previous release during the upgrade runs again', async () => {
-    await db.query("UPDATE migrations SET applied_at = '2026-06-20T12:00:00Z' WHERE filename = '964_profit_repairs.sql'");
+    await db.query("UPDATE migrations SET applied_at = '2026-06-20T12:00:00Z' WHERE filename IN ('964_profit_repairs.sql', '969_index_cfds_and_point_values.sql')");
     const add = (completed_at, result) => insert('job_queue', { type: 'position_repair', user_id: user, data: { userId: user }, status: 'completed', completed_at, result });
     const before = await add('2026-06-19T12:00:00Z', { flagged: 0 });
     const during = await add('2026-06-20T12:01:00Z', { flagged: 0 });
-    const after = await add('2026-06-20T12:05:00Z', { correctProfits: 0, flagged: 0 });
-    expect(await jobQueue.reclaimRepairs()).toBe(1);
+    const after = await add('2026-06-20T12:05:00Z', { correctProfits: 0, correctPointValues: 0, flagged: 0 });
+    // Finished by a release that had 964's step but not 969's.
+    const between = await add('2026-06-20T12:02:00Z', { correctProfits: 0, flagged: 0 });
+    expect(await jobQueue.reclaimRepairs()).toBe(2);
     const { rows } = await db.query('SELECT id, status FROM job_queue');
-    expect(Object.fromEntries(rows.map(row => [row.id, row.status]))).toEqual({ [before]: 'completed', [during]: 'pending', [after]: 'completed' });
+    expect(Object.fromEntries(rows.map(row => [row.id, row.status]))).toEqual({ [before]: 'completed', [during]: 'pending', [between]: 'pending', [after]: 'completed' });
   });
 
   test('a sale without its purchase loses its profit, and the owner is asked once', async () => {
