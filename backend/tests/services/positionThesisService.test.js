@@ -168,6 +168,12 @@ describe('saving and checking', () => {
     expect(AIProvider.generateResponse).not.toHaveBeenCalled();
   });
 
+  test.each([['lmstudio', 4000], ['gemini', 1800]])('leaves %s room to think before it answers', async (provider, maxTokens) => {
+    AISessionService.buildClassifierSettings.mockImplementation(settings => ({ ...settings, provider }));
+    await check();
+    expect(AIProvider.generateResponse.mock.calls[0][2]).toMatchObject({ maxTokens, reasoningEffort: 'low' });
+  });
+
   test('keeps the last verdict and charges nothing when data, model or answer fails', async () => {
     collectEvidence.mockResolvedValueOnce({ items: [], news: 'failed', fundamentals: 'empty' });
     await expect(check()).rejects.toMatchObject({ code: 'DATA_UNAVAILABLE' });

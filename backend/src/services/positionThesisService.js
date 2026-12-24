@@ -18,7 +18,8 @@ const MAX_POINTS = 4;
 const MAX_EXPLANATION = 400;
 const RECHECK_DAYS = 7;
 const MAX_AUTO_CHECKS_PER_USER = 25;
-const CLAIM_MINUTES = 5;
+// Long enough for a slow local model to use its whole reply limit.
+const CLAIM_MINUTES = 10;
 
 const SYSTEM = `You check whether the reason someone gave for buying a stock still holds. You are given the reason and a numbered list of evidence: recent news headlines (N1, N2, ...) and company figures (F1, F2, ...).
 
@@ -367,12 +368,20 @@ class PositionThesisService {
     const AIProvider = require('../utils/aiProvider');
     const AITraderContext = require('./aiTraderContext');
     const profile = await AITraderContext.render(userId, { sections: ['profile'] });
+    const classifier = AISessionService.buildClassifierSettings(ai_settings);
     let response;
     try {
       response = await AIProvider.generateResponse(
         buildPrompt(position, reason, evidence, { profile, instructions: ai_settings.ai_analysis_instructions }),
-        AISessionService.buildClassifierSettings(ai_settings),
-        { system: SYSTEM, maxTokens: 1800, temperature: 0.1, sensitive: true }
+        classifier,
+        {
+          system: SYSTEM,
+          // Thinking counts towards the limit, so a local model needs more room.
+          maxTokens: classifier.provider === 'lmstudio' ? 4000 : 1800,
+          reasoningEffort: 'low',
+          temperature: 0.1,
+          sensitive: true
+        }
       );
     } catch (error) {
       console.warn('[THESIS] AI request failed:', error.message);
