@@ -9,6 +9,7 @@ const { applyExecutionEdits } = require('../services/executionEdits');
 const { computeTradePnl, addFillToGroupedLegs, remaining_quantity, hasGroupedShape, closingFills } = require('../services/pnlEngine');
 const logger = require('../utils/logger');
 const { toSnakeCase } = require('../utils/caseConvert');
+const { stripUsListing } = require('../utils/listingSymbol');
 
 // Trade-level import warnings are stored as a JSON array or SQL NULL (never an
 // empty array), so "no warnings" is a single, indexable state.
@@ -157,8 +158,9 @@ class Trade {
   }
 
   static async create(userId, tradeData, options = {}) {
+    const symbol = stripUsListing(tradeData.symbol);
     const {
-      symbol, entryTime, exitTime, entryPrice, exitPrice,
+      entryTime, exitTime, entryPrice, exitPrice,
       quantity, side, commission, entryCommission, exitCommission, fees, notes, isPublic, broker,
       strategy, setup, tags, pnl: providedPnL, pnlPercent: providedPnLPercent,
       executionData, executions, mae, mfe, confidence, tradeDate,
@@ -1253,6 +1255,7 @@ class Trade {
   }
 
   static async update(id, userId, updates, options = {}) {
+    if (updates.symbol) updates.symbol = stripUsListing(updates.symbol);
     // Accept the canonical API names without emitting duplicate SQL assignments.
     for (const [field, legacy] of [['post_exit_mae', 'postExitMae'], ['post_exit_mfe', 'postExitMfe']]) {
       if (updates[field] !== undefined) {
