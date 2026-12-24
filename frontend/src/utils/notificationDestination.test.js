@@ -25,6 +25,14 @@ describe('in-app destinations', () => {
     expect(open({ count: 1, trade_id: 'abc', resolved: true })).toBe('/trades')
   })
 
+  it('opens the reason a warning is about, and leaves other portfolio alerts alone', () => {
+    const open = metadata => destination({ type: 'portfolio_alert', metadata })
+    expect(open({ category: 'thesis', symbol: 'INTC', is_contract: false })).toEqual({ path: '/analysis', query: { tab: 'holdings', thesis: 'INTC' } })
+    expect(open({ category: 'thesis', symbol: 'INTC', is_contract: true }).query).toEqual({ tab: 'holdings', thesis: 'INTC', contracts: 'true' })
+    expect(open({ category: 'thesis', symbol: 'INTC', resolved: true })).toBeUndefined()
+    expect(open({ category: 'drawdown' })).toBeUndefined()
+  })
+
   it('opens the trades that were updated', () => {
     expect(destination({ type: 'trades_updated', metadata: { count: 4 } })).toBe('/trades')
     expect(destination({ type: 'trades_updated', metadata: { count: 1, trade_id: 'abc' } })).toBe('/trades/abc')

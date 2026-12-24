@@ -523,6 +523,16 @@ class PortfolioService {
     return positions;
   }
 
+  // What is held right now, without prices. For callers that only need to know
+  // which positions exist.
+  static async getOpenPositions(userId) {
+    const [manualPositions, tradePositions] = await Promise.all([
+      this._getManualPositions(userId, []),
+      this._getTradePositions(userId, [])
+    ]);
+    return this._mergePositions(manualPositions, tradePositions, {});
+  }
+
   static async getRebalancePlan(userId, options = {}) {
     const positions = await this.getPositions(userId, options);
     const preferences = await this.getPreferences(userId);

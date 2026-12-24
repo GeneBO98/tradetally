@@ -29,7 +29,7 @@ const dividend = { id: 'd1', totalAmount: 45, dividendPerShare: 0.45, sharesHeld
 
 const mountView = async () => {
   const wrapper = mount(HoldingDetailView, {
-    global: { stubs: { StockLogo: true, EightPillarsCard: true, AddLotModal: true, BaseDatePicker: true, BaseSelect: true } }
+    global: { stubs: { StockLogo: true, PositionThesisPanel: true, EightPillarsCard: true, AddLotModal: true, BaseDatePicker: true, BaseSelect: true } }
   })
   await flushPromises()
   return wrapper

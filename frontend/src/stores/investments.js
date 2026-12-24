@@ -14,6 +14,12 @@ export const useInvestmentsStore = defineStore('investments', () => {
   const portfolioAlertSummary = ref(null)
   const portfolioPreferences = ref(null)
   const dcaReminder = ref(null)
+  // Why the user bought each open position, with the latest AI check of it.
+  const positionTheses = ref([])
+  const positionThesesLoaded = ref(false)
+  const thesisAi = ref(null)
+  const thesisChecks = ref({}) // key -> true while this page waits for a check
+  const thesisErrors = ref({}) // key -> why the last check here failed
   const dcaReminderLoading = ref(false)
   const searchHistory = ref([])
   // Starter lists for the screener landing state (lowest P/E, most pillars, earnings)
@@ -474,6 +480,56 @@ export const useInvestmentsStore = defineStore('investments', () => {
     }
   }
 
+  const thesisKey = (symbol, is_contract = false) => `${symbol}|${Boolean(is_contract)}`
+
+  function getPositionThesis(symbol, is_contract = false) {
+    const thesis = positionTheses.value.find(item => thesisKey(item.symbol, item.is_contract) === thesisKey(symbol, is_contract))
+    return thesis || null
+  }
+
+  function putPositionThesis(symbol, is_contract, thesis) {
+    const others = positionTheses.value.filter(item => thesisKey(item.symbol, item.is_contract) !== thesisKey(symbol, is_contract))
+    positionTheses.value = thesis ? [...others, thesis] : others
+  }
+
+  const isThesisChecking = (symbol, is_contract = false) =>
+    Boolean(thesisChecks.value[thesisKey(symbol, is_contract)] || getPositionThesis(symbol, is_contract)?.checking)
+
+  async function fetchPositionTheses() {
+    const response = await api.get('/investments/portfolio/theses')
+    positionTheses.value = response.data.theses
+    thesisAi.value = response.data.ai
+    positionThesesLoaded.value = true
+  }
+
+  async function savePositionThesis({ symbol, is_contract = false, reason }) {
+    const response = await api.put('/investments/portfolio/theses', { symbol, is_contract, reason })
+    putPositionThesis(symbol, is_contract, response.data.thesis)
+    delete thesisErrors.value[thesisKey(symbol, is_contract)]
+    return response.data.thesis
+  }
+
+  // Runs apart from saving, because a local model can take a minute. The result
+  // lands in the store, so it shows up even after the dialog is closed.
+  async function checkPositionThesis({ symbol, is_contract = false }) {
+    const key = thesisKey(symbol, is_contract)
+    if (thesisChecks.value[key]) return
+    thesisChecks.value[key] = true
+    delete thesisErrors.value[key]
+    try {
+      const response = await api.post('/investments/portfolio/theses/check', { symbol, is_contract }, { timeout: 180000 })
+      putPositionThesis(symbol, is_contract, response.data.thesis)
+    } catch (err) {
+      thesisErrors.value[key] = err.response?.data?.code
+        ? err.response.data.error
+        : 'The check did not finish. Try again in a moment.'
+    } finally {
+      delete thesisChecks.value[key]
+    }
+  }
+
+  const getThesisError = (symbol, is_contract = false) => thesisErrors.value[thesisKey(symbol, is_contract)] || null
+
   async function fetchDcaReminder() {
     dcaReminderLoading.value = true
     error.value = null
@@ -730,6 +786,10 @@ export const useInvestmentsStore = defineStore('investments', () => {
     portfolioRebalance.value = null
     portfolioAlertSummary.value = null
     portfolioPreferences.value = null
+    positionTheses.value = []
+    positionThesesLoaded.value = false
+    thesisAi.value = null
+    thesisErrors.value = {}
     dcaReminder.value = null
     dcaReminderLoading.value = false
     searchHistory.value = []
@@ -757,6 +817,9 @@ export const useInvestmentsStore = defineStore('investments', () => {
     portfolioPerformance,
     portfolioRebalance,
     portfolioAlertSummary,
+    positionTheses,
+    positionThesesLoaded,
+    thesisAi,
     portfolioPreferences,
     dcaReminder,
     dcaReminderLoading,
@@ -815,6 +878,12 @@ export const useInvestmentsStore = defineStore('investments', () => {
     fetchPortfolioAlerts,
     fetchPortfolioPreferences,
     updatePortfolioPreferences,
+    getPositionThesis,
+    isThesisChecking,
+    getThesisError,
+    fetchPositionTheses,
+    savePositionThesis,
+    checkPositionThesis,
     fetchDcaReminder,
     saveDcaReminder,
     completeDcaReminder,

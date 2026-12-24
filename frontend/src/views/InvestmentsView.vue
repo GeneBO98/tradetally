@@ -545,7 +545,7 @@
                         </div>
                     </div>
 
-                    <div class="overflow-x-auto">
+                    <div class="overflow-x-auto [container-type:inline-size]">
                         <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
                             <thead class="table-head">
                                 <tr>
@@ -576,10 +576,11 @@
                                 </tr>
                             </thead>
                             <tbody class="bg-white dark:bg-gray-800 divide-y divide-gray-200 dark:divide-gray-700">
-                                <tr
+                                <template
                                     v-for="position in rebalanceRows"
                                     :key="`${position.symbol}-${position.hasOwnQuote === false}`"
                                 >
+                                <tr>
                                     <td class="align-top px-4 py-3">
                                         <div class="flex items-center gap-3">
                                             <StockLogo
@@ -712,6 +713,19 @@
                                         </button>
                                     </td>
                                 </tr>
+                                <tr v-if="investmentsStore.positionThesesLoaded" class="!border-t-0">
+                                    <td colspan="8" class="px-4 py-3 !pt-0">
+                                        <!-- As wide as the visible part of the table, which scrolls sideways -->
+                                        <PositionThesisSummary
+                                            class="sticky left-4 w-[calc(100cqw-2rem)] max-w-4xl"
+                                            :symbol="position.symbol"
+                                            :is-contract="position.hasOwnQuote === false"
+                                            :requested="isRequestedThesis(position)"
+                                            @closed="clearRequestedThesis"
+                                        />
+                                    </td>
+                                </tr>
+                                </template>
                             </tbody>
                         </table>
                     </div>
@@ -1110,7 +1124,7 @@
                                             class="checkbox mt-0.5"
                                         />
                                         <span class="text-xs text-gray-700 dark:text-gray-300">
-                                            Send drift and drawdown alerts to Notifications
+                                            Send drift, drawdown and buying reason alerts to Notifications
                                         </span>
                                     </label>
                                     <button
@@ -1528,11 +1542,13 @@ import PortfolioPerformanceChart from "@/components/investments/PortfolioPerform
 import { useScannerStore } from "@/stores/scanner";
 import { useGlobalAccountFilter } from "@/composables/useGlobalAccountFilter";
 import { useVisibilityPolling } from "@/composables/useVisibilityPolling";
+import { useRequestedThesis } from "@/composables/useRequestedThesis";
 import StockLogo from "@/components/common/StockLogo.vue";
 import SymbolAutocomplete from "@/components/common/SymbolAutocomplete.vue";
 import IncomeAnalytics from "@/components/investments/IncomeAnalytics.vue";
 import ScreenerStartPanel from "@/components/investments/ScreenerStartPanel.vue";
 import DcaReminderCard from "@/components/investments/DcaReminderCard.vue";
+import PositionThesisSummary from "@/components/investments/PositionThesisSummary.vue";
 
 const router = useRouter();
 const route = useRoute();
@@ -2085,9 +2101,22 @@ function pruneComparisonSelection() {
     }
 }
 
+// Loaded apart from the positions, which are cached and polled for prices.
+function loadPositionTheses() {
+    return investmentsStore.fetchPositionTheses().catch((error) => {
+        console.warn("[INVESTMENTS] Failed to load position reasons:", error);
+    });
+}
+
+// A check started in another tab or before a reload is still running.
+useVisibilityPolling(loadPositionTheses, 5000, {
+    enabled: computed(() => activeTab.value === "holdings" && investmentsStore.positionTheses.some((thesis) => thesis.checking)),
+});
+
 onMounted(async () => {
     // Non-blocking fetches that don't gate initial Holdings paint.
     investmentsStore.fetchSearchHistory().catch(() => {});
+    loadPositionTheses();
     const accountsPromise = fetchAccounts();
 
     try {
@@ -2140,6 +2169,20 @@ watch(
     },
 );
 
+const { isRequested: isRequestedThesis, clearRequest: clearRequestedThesis } = useRequestedThesis(
+    rebalanceRows,
+    computed(() => activeTab.value === "holdings" && !initialLoading.value &&
+        !investmentsStore.portfolioLoading && investmentsStore.positionThesesLoaded),
+);
+
+// The warning can be newer than what this page loaded.
+watch(
+    () => route.query.thesis,
+    (symbol) => {
+        if (symbol && investmentsStore.positionThesesLoaded) loadPositionTheses();
+    },
+);
+
 // Watch for tab changes to load scanner data and update URL
 watch(activeTab, async (newTab) => {
     // Update URL with current tab (replace to avoid cluttering browser history)
@@ -2156,6 +2199,7 @@ watch(activeTab, async (newTab) => {
     }
 
     if (newTab === "holdings") {
+        loadPositionTheses();
         await loadPortfolioData(); // cached — instant if still fresh
         loadAccountComparison().catch((error) => {
             console.error("Failed to load account comparison:", error);

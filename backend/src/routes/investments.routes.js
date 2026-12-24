@@ -265,6 +265,27 @@ router.delete('/portfolio/dca-reminder', investmentsController.deleteDcaReminder
 router.put('/portfolio/targets', investmentsController.setPortfolioTarget);
 
 /**
+ * @route GET /api/investments/portfolio/theses
+ * @desc Why the user bought each position, with the latest AI check of it
+ * @access Pro
+ */
+router.get('/portfolio/theses', investmentsController.getPositionTheses);
+
+/**
+ * @route PUT /api/investments/portfolio/theses
+ * @desc Save, change or clear why an open position was bought
+ * @access Pro
+ */
+router.put('/portfolio/theses', validate(schemas.positionThesisSave), investmentsController.savePositionThesis);
+
+/**
+ * @route POST /api/investments/portfolio/theses/check
+ * @desc Check a saved reason against recent news and fundamentals with AI
+ * @access Pro
+ */
+router.post('/portfolio/theses/check', validate(schemas.positionThesisCheck), investmentsController.checkPositionThesis);
+
+/**
  * @route GET /api/investments/portfolio/summary
  * @desc Get portfolio summary
  * @access Pro
