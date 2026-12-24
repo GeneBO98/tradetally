@@ -5,6 +5,9 @@ const db = require('../../src/config/database');
 const BrokerConnection = require('../../src/models/BrokerConnection');
 const registry = require('../../src/services/brokerSync/credentialBrokers');
 const axios = require('axios');
+const controller = require('../../src/controllers/brokerSync.controller');
+
+afterAll(() => db.pool.end());
 
 test('TradeZero reconnect rotates the encrypted credentials in place and replay preserves one trade', async () => {
   const userId = randomUUID();
@@ -12,9 +15,10 @@ test('TradeZero reconnect rotates the encrypted credentials in place and replay 
   const env = { ...process.env, ENABLE_TRADEZERO_PERSONAL_SYNC: 'true', BILLING_ENABLED: 'false', FEATURES_BILLING_ENABLED: 'false' };
   jest.replaceProperty(process, 'env', env);
   const provider = registry.getProvider('tradezero');
+  const accounts = [{ account, accountType: 'Paper' }];
   const get = jest.spyOn(axios, 'get').mockImplementation(async url => {
     if (url === 'https://webapi.tradezero.com/v1/api/accounts') {
-      return { data: { accounts: [{ account, accountType: 'Paper' }] } };
+      return { data: { accounts } };
     }
     if (!url.includes('/orders-with-pagination/')) throw new Error('Unexpected request');
     const fill = { symbol: 'AAPL', securityType: 'Stock', qty: 5, currency: 'USD' };
@@ -48,6 +52,18 @@ test('TradeZero reconnect rotates the encrypted credentials in place and replay 
     expect(initial.imported).toBe(1);
     const second = await connect('synthetic-secret-2');
     expect(second.id).toBe(first.id);
+
+    // Account ID was optional at connect time. A newly visible account must
+    // neither break Test Connection nor redirect the next scheduled sync.
+    accounts.unshift({ account: 'OTHER12345', accountType: 'Paper' });
+    const req = { user: { id: userId }, params: { id: second.id } };
+    const res = { json: jest.fn() };
+    const next = jest.fn();
+    await controller.testConnection(req, res, next);
+    expect(next).not.toHaveBeenCalled();
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ success: true }));
+    expect(JSON.stringify(res.json.mock.calls)).not.toContain('synthetic-secret');
+    expect((await BrokerConnection.findById(second.id)).connectionStatus).toBe('active');
     expect(await provider.syncTrades(second, options)).toMatchObject({ imported: 0, duplicates: 1 });
     expect(get).toHaveBeenLastCalledWith(expect.stringContaining('/orders-with-pagination/'),
       expect.objectContaining({ headers: expect.objectContaining({ 'TZ-API-SECRET-KEY': 'synthetic-secret-2' }) }));
@@ -55,9 +71,56 @@ test('TradeZero reconnect rotates the encrypted credentials in place and replay 
     expect(rows).toHaveLength(1);
     expect(Number(rows[0].pnl)).toBe(5);
     expect(rows[0].executions).toHaveLength(2);
+
+    // A replacement account on its own must not silently pass validation.
+    accounts.pop();
+    await controller.testConnection(req, res, next);
+    expect(res.json).toHaveBeenLastCalledWith(expect.objectContaining({ success: false }));
   } finally {
     jest.restoreAllMocks();
-    try { await db.query('DELETE FROM users WHERE id = $1', [userId]); }
-    finally { await db.pool.end(); }
+    await db.query('DELETE FROM users WHERE id = $1', [userId]);
+  }
+});
+
+test('a short cannot close an orphaned long in another account with the same suffix', async () => {
+  const userId = randomUUID();
+  const first = 'FIRST1234';
+  const second = 'SECOND1234';
+  const provider = require('../../src/services/brokerSync/tradezeroService');
+  jest.spyOn(axios, 'get').mockImplementation(async url => {
+    if (url.endsWith('/v1/api/accounts')) {
+      return { data: { accounts: [first, second].map(account => ({ account, accountType: 'Paper' })) } };
+    }
+    const buy = url.includes(`/accounts/${first}/`);
+    return { data: { tradingHistory: [{
+      symbol: 'AAPL', securityType: 'Stock', qty: 5, currency: 'USD', tradeId: 1,
+      side: buy ? 'Buy' : 'SellShort', price: buy ? 100 : 110,
+      tradeDate: buy ? '2024-01-03T15:00:00Z' : '2024-01-03T16:00:00Z'
+    }] } };
+  });
+  const sync = async externalAccountId => {
+    const saved = await BrokerConnection.create(userId, {
+      brokerType: 'tradezero', brokerEnvironment: 'paper', externalAccountId,
+      apiCredentials: { keyId: 'test-key', secretKey: 'test-secret' }
+    });
+    const connection = await BrokerConnection.findById(saved.id, true);
+    await provider.syncTrades(connection, { startDate: '2024-01-01' });
+    return saved.id;
+  };
+  try {
+    await db.query("INSERT INTO users (id, email, username, password_hash) VALUES ($1, $2, $3, 'test-only')",
+      [userId, `tz-${userId}@example.com`, `tz_${userId.slice(0, 8)}`]);
+    const oldId = await sync(first);
+    await BrokerConnection.delete(oldId);
+    const newId = await sync(second);
+    const { rows } = await db.query(`SELECT account_identifier, broker_connection_id, side, exit_time,
+      jsonb_array_length(executions) AS fills FROM trades WHERE user_id = $1 ORDER BY entry_time`, [userId]);
+    expect(rows).toEqual([
+      { account_identifier: first, broker_connection_id: null, side: 'long', exit_time: null, fills: 1 },
+      { account_identifier: second, broker_connection_id: newId, side: 'short', exit_time: null, fills: 1 }
+    ]);
+  } finally {
+    jest.restoreAllMocks();
+    await db.query('DELETE FROM users WHERE id = $1', [userId]);
   }
 });

@@ -34,7 +34,7 @@ Review and sign the required agreements yourself. Once all are signed, open **AP
    | Account ID | Leave blank for a single account. If the key sees several, enter the exact account to import. |
 
 3. Leave **Auto-sync** off for the first run. **Last 360 Days** is the default. Choose **Custom** for earlier history. Include opening fills for any positions closed during the period. If you already imported a statement, check the last covered date and any open lots before choosing an overlapping range. A sale without its opening buy can look like a short.
-4. Choose **Connect**. TradeTally checks the account and environment, then encrypts the credentials. Connecting alone imports no trades. Verify the environment and label under **Connected Brokers**. The card menu also offers **Test Connection**.
+4. Choose **Connect**. TradeTally checks the account and environment, then encrypts the credentials. TradeTally stores the full account ID with imported trades so accounts with identical last four characters stay separate. Test Connection and scheduled sync keep using the selected account even if your key gains access to others. Connecting alone imports no trades. Verify the environment and label under **Connected Brokers**. The card menu also offers **Test Connection**.
 5. Choose **Sync Now**. Review **Sync History** for warnings. Compare one completed trade, its quantity, direction, fees, time and net P&L with TradeZero. Check open positions separately. Several fills can form one journal trade.
 6. Repeat **Sync Now** with unchanged history. Expect no new copies. For automatic updates open **Settings**, enable **Auto-sync**, select a frequency such as **Daily**, choose your local time and save changes. Use one connection per account.
 

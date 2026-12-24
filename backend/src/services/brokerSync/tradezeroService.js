@@ -292,7 +292,13 @@ class TradeZeroService extends OAuthBrokerBase {
         if (environment !== actual) {
           throw safeError('The key does not match the selected TradeZero environment. Check Paper or Live.');
         }
-        return selected.account.trim();
+        const accountId = selected.account.trim();
+        // Trade.create truncates account_identifier to 50 characters. A
+        // truncated ID would no longer identify the same position on replay.
+        if (accountId.length > 50) {
+          throw safeError('This TradeZero account ID exceeds the journal limit of 50 characters.');
+        }
+        return accountId;
       }
       if (attempt < ACCOUNT_ATTEMPTS - 1) await this.sleep(ACCOUNT_RETRY_DELAYS_MS[attempt]);
     }
@@ -414,7 +420,9 @@ class TradeZeroService extends OAuthBrokerBase {
         if (!symbol || !(quantity > 0) || !Number.isFinite(quantity) || !(price > 0) || !Number.isFinite(price) || !time) { skipped.invalid++; continue; }
 
         executions.push({
-          accountIdentifier: mask(accountId),
+          // Stored positions survive disconnects. Matching by the display
+          // suffix can join fills from unrelated accounts on a later sync.
+          accountIdentifier: accountId,
           tradeId,
           key,
           symbol: instrumentType === 'option' ? symbol.replace(/ +/g, ' ') : symbol,

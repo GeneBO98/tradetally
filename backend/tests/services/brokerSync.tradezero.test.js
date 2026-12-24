@@ -209,6 +209,13 @@ describe('tradezero accounts and credentials', () => {
     });
   });
 
+  test('rejects account IDs that would be truncated in stored trades', async () => {
+    mockApi({ accounts: ['A'.repeat(51)] });
+    expect(await tradezero.validateCredentials(credentials())).toMatchObject({
+      valid: false, message: expect.stringMatching(/50 characters/)
+    });
+  });
+
   test('checks the environment against accountType, never the ID prefix', async () => {
     axios.get.mockResolvedValue({ data: { accounts: [{ account: 'SIM12345', accountType: 'Paper' }] } });
     expect((await tradezero.validateCredentials(credentials(), 'live')).valid).toBe(false);
@@ -566,7 +573,7 @@ describe('tradezero sync', () => {
       exitPrice: 12,
       broker: 'tradezero',
       instrumentType: 'stock',
-      accountIdentifier: '****2345',
+      accountIdentifier: ACCOUNT,
       broker_trade_id: `tradezero:${ACCOUNT}:101`
     });
     expect(trade.executionData.map(execution => execution.execution_id)).toEqual([`${ACCOUNT}:101`, `${ACCOUNT}:102`]);

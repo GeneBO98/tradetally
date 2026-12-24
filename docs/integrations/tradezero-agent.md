@@ -15,7 +15,7 @@ Use the [setup guide](tradezero.md) for a personal TradeTally installation. For 
 
 - The backend registry in `backend/src/services/brokerSync/credentialBrokers.js` serves the form through `GET /api/broker-sync/providers`. Only expose the provider on explicit opt-in. Keep the existing tier and authentication checks.
 - The generic modal submits to `POST /api/broker-sync/connections/credential/tradezero`. Preserve the existing encrypted bundle and the unique user, broker, environment and account identity. Never log the body or an Axios error carrying headers.
-- In `tradezeroService.js` keep the host fixed and redirects disabled. Allow only `GET /v1/api/accounts` and `GET /v1/api/accounts/{id}/orders-with-pagination/start-date/{YYYY-MM-DD}`. Match the canonical account and its `accountType` on every sync. Never infer the environment from a prefix.
+- In `tradezeroService.js` keep the host fixed and redirects disabled. Allow only `GET /v1/api/accounts` and `GET /v1/api/accounts/{id}/orders-with-pagination/start-date/{YYYY-MM-DD}`. Use the saved account ID for Test Connection and every sync. Verify `accountType`. Keep the full account ID for position matching, including after a disconnect. Use masked labels only for display. Never infer the environment from a prefix.
 - Keep pagination bounded. Reject incomplete results before writing. Preserve Eastern execution times, stable account-scoped fill IDs and the shared position-cycle importer. Test short covers, overlapping pages, retry limits, partial closes, and masked errors using synthetic fixtures.
 - Keep the form, connection card, reconnect path and settings range consistent. No provider keys belong in client configuration or fixtures. Keep the README, deployment templates and setup guide in sync.
 
