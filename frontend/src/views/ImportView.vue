@@ -345,7 +345,7 @@
                 />
                 <div class="min-w-0">
                   <button v-if="importLog.status === 'completed'" type="button"
-                    class="block max-w-full truncate text-left font-medium text-primary-600 hover:underline dark:text-primary-400"
+                    class="block max-w-full truncate text-left font-medium text-primary-700 hover:underline dark:text-primary-400"
                     @click="router.push({ path: '/import', query: { result: importLog.id } })">{{ importLog.file_name }}</button>
                   <p v-else class="truncate font-medium text-gray-900 dark:text-white">{{ importLog.file_name }}</p>
                   <p class="text-sm text-gray-500 dark:text-gray-400">
