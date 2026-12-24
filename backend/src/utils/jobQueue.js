@@ -833,6 +833,15 @@ class JobQueue {
     return { ...repaired, flagged, waiting: waiting + open.filter(item => item.failed).length };
   }
 
+  // Migrations can run while the previous release is still taking jobs. A repair
+  // it finished has none of the counts added with migration 964, so run it again.
+  async reclaimRepairs() {
+    const { rowCount } = await db.query(`UPDATE job_queue j SET status = 'pending', started_at = NULL, completed_at = NULL
+      FROM migrations m WHERE m.filename = '964_profit_repairs.sql' AND j.type = 'position_repair' AND j.status = 'completed'
+        AND j.completed_at > m.applied_at - INTERVAL '1 minute' AND NOT COALESCE(j.result ? 'correctProfits', false)`);
+    return rowCount;
+  }
+
   async processMAERecalc(data) {
     const MAEEstimator = require('./maeEstimator');
     const AnalyticsCache = require('../services/analyticsCache');

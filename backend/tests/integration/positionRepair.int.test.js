@@ -207,6 +207,17 @@ describe('profits the fills do not support', () => {
     expect(Date.now() - (await notices('trades_updated'))[0].created_at).toBeLessThan(60000);
   });
 
+  test('a repair finished by the previous release during the upgrade runs again', async () => {
+    await db.query("UPDATE migrations SET applied_at = '2026-06-20T12:00:00Z' WHERE filename = '964_profit_repairs.sql'");
+    const add = (completed_at, result) => insert('job_queue', { type: 'position_repair', user_id: user, data: { userId: user }, status: 'completed', completed_at, result });
+    const before = await add('2026-06-19T12:00:00Z', { flagged: 0 });
+    const during = await add('2026-06-20T12:01:00Z', { flagged: 0 });
+    const after = await add('2026-06-20T12:05:00Z', { correctProfits: 0, flagged: 0 });
+    expect(await jobQueue.reclaimRepairs()).toBe(1);
+    const { rows } = await db.query('SELECT id, status FROM job_queue');
+    expect(Object.fromEntries(rows.map(row => [row.id, row.status]))).toEqual({ [before]: 'completed', [during]: 'pending', [after]: 'completed' });
+  });
+
   test('a sale without its purchase loses its profit, and the owner is asked once', async () => {
     const closed = { broker: 'schwab', exit_price: 120, exit_time: '2026-05-01T15:00:00Z' };
     const sale = await addTrade({ ...closed, entry_price: null, pnl: 1200, executions: [fill('sell', 10, 120, '2026-05-01T15:00:00Z', { type: 'exit' })] });
