@@ -24,6 +24,17 @@ describe('useVisibilityPolling', () => {
     delete document.hidden
   })
 
+  it('cannot be restarted by a late response after scope disposal', () => {
+    const callback = vi.fn()
+    const scope = effectScope()
+    const poller = scope.run(() => useVisibilityPolling(callback, 1000))
+    scope.stop()
+    poller.start()
+    vi.advanceTimersByTime(2000)
+    expect(poller.isActive.value).toBe(false)
+    expect(callback).not.toHaveBeenCalled()
+  })
+
   it('polls on the interval after start and stops on stop', () => {
     const callback = vi.fn()
     const { start, stop, isActive } = useVisibilityPolling(callback, 1000)

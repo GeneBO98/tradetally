@@ -31,6 +31,7 @@ export function useVisibilityPolling(callback, intervalMs, options = {}) {
 
   const isActive = ref(false)
   let timerId = null
+  let disposed = false
   let running = false
   let lastRunAt = 0
   let listenerAttached = false
@@ -84,7 +85,7 @@ export function useVisibilityPolling(callback, intervalMs, options = {}) {
   }
 
   function start() {
-    if (isActive.value) return
+    if (disposed || isActive.value) return
     isActive.value = true
     if (!listenerAttached) {
       document.addEventListener('visibilitychange', handleVisibilityChange)
@@ -111,7 +112,11 @@ export function useVisibilityPolling(callback, intervalMs, options = {}) {
   }
 
   if (getCurrentScope()) {
-    onScopeDispose(stop)
+    // A pending request may call start() after its component unmounts.
+    onScopeDispose(() => {
+      disposed = true
+      stop()
+    })
   }
 
   return { start, stop, isActive }

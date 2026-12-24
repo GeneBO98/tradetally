@@ -2791,7 +2791,6 @@ const analyticsController = {
 
   async getSectorPerformance(req, res, next) {
     try {
-      console.log('[SECTOR] Starting sector performance analysis...');
 
       // Use buildFilterConditions for consistency
       const { filterConditions, params: filterParams } = await buildFilterConditions(req.query, req.user.id);
@@ -2799,11 +2798,7 @@ const analyticsController = {
 
       const { startDate, endDate } = req.query;
 
-      console.log('Sector performance request - Filters:', req.query);
-      console.log('Sector performance - Query params:', params);
-
       // Get all symbols and their P&L from trades
-      console.log('[QUERY] Fetching symbols and P&L from trades...');
       const groupByPosition = await isPositionGroupingEnabled(req.user.id);
       const be = await analyticsBreakevenPredicate(req.user.id, groupByPosition);
       const symbolQuery = groupByPosition
@@ -2845,8 +2840,6 @@ const analyticsController = {
       const symbolResult = await db.query(symbolQuery, params);
       const symbolData = symbolResult.rows;
 
-      console.log(`[INFO] Found ${symbolData.length} unique symbols to analyze`);
-
       if (symbolData.length === 0) {
         return res.json({
           sectors: [],
@@ -2855,7 +2848,6 @@ const analyticsController = {
       }
 
       // Get industry data from permanent storage first (fast)
-      console.log('[STORAGE] Fetching industry data from permanent storage...');
       const symbols = symbolData.map(s => s.symbol);
 
       // Get all categories from storage (including those that failed categorization)
@@ -2871,8 +2863,6 @@ const analyticsController = {
         storedCategories.set(row.symbol, row);
       }
 
-      console.log(`[DATA] Found ${storedCategories.size} stored symbols in permanent storage`);
-
       const { sectorMap, categorizedCount, failedSymbols, uncategorizedSymbols } =
         sectorBreakdown(symbolData, storedCategories);
 
@@ -2883,8 +2873,6 @@ const analyticsController = {
         avg_pnl: sector.total_trades > 0 ? (sector.total_pnl / sector.total_trades).toFixed(2) : 0,
         symbol_count: sector.symbols.length
       })).sort((a, b) => b.total_pnl - a.total_pnl);
-
-      console.log(`[RETURN] Returning ${sectors.length} sectors immediately`);
 
       const resultData = {
         sectors,
@@ -2899,11 +2887,6 @@ const analyticsController = {
           endDate: endDate || null
         }
       };
-
-      // Uncategorized symbols will be picked up by the symbol category scheduler
-      if (uncategorizedSymbols.length > 0) {
-        console.log(`[INFO] ${uncategorizedSymbols.length} uncategorized symbols will be processed by the category scheduler`);
-      }
 
       res.json(await convertForDisplay(req, resultData));
 
@@ -3009,111 +2992,10 @@ const analyticsController = {
     }
   },
 
-  async refreshSectorPerformance(req, res, next) {
-    try {
-      console.log('[REFRESH] Refreshing sector performance data...');
-
-      // Use buildFilterConditions for consistency
-      const { filterConditions, params: filterParams } = await buildFilterConditions(req.query, req.user.id);
-      const params = [req.user.id, ...filterParams];
-
-      const { startDate, endDate } = req.query;
-
-      // Get all symbols and their P&L from trades
-      const groupByPosition = await isPositionGroupingEnabled(req.user.id);
-      const be = await analyticsBreakevenPredicate(req.user.id, groupByPosition);
-      const symbolQuery = groupByPosition
-        ? `
-        WITH positions AS (
-            SELECT
-            COALESCE(NULLIF(underlying_symbol, ''), symbol) as symbol,
-            SUM(${fxUsd('pnl', 't')}) as pnl,
-            SUM(${fxUsd('pnl', 't')} + COALESCE(${fxUsd('commission', 't')}, 0) + COALESCE(${fxUsd('fees', 't')}, 0)) as gross_pnl
-          FROM trades t
-          WHERE t.user_id = $1 ${filterConditions} AND ${CLOSED_TRADE_SQL}
-          GROUP BY COALESCE(NULLIF(underlying_symbol, ''), symbol), ${POSITION_GROUP_KEY}
-        )
-        SELECT
-          symbol,
-          COUNT(*) as total_trades,
-          COALESCE(SUM(pnl), 0) as total_pnl,
-          COALESCE(AVG(pnl), 0) as avg_pnl,
-          COUNT(CASE WHEN ${be.isNot} AND pnl > 0 THEN 1 END) as winning_trades
-        FROM positions
-        GROUP BY symbol
-        HAVING COUNT(*) > 0
-        ORDER BY total_pnl DESC
-      `
-        : `
-        SELECT
-          symbol,
-          COUNT(*) as total_trades,
-          COALESCE(SUM(${fxUsd('pnl', 't')}), 0) as total_pnl,
-          COALESCE(AVG(${fxUsd('pnl', 't')}), 0) as avg_pnl,
-          COUNT(CASE WHEN ${be.isNot} AND pnl > 0 THEN 1 END) as winning_trades
-        FROM trades t
-        WHERE t.user_id = $1 ${filterConditions} AND ${CLOSED_TRADE_SQL}
-        GROUP BY symbol
-        HAVING COUNT(*) > 0
-        ORDER BY total_pnl DESC
-      `;
-
-      const symbolResult = await db.query(symbolQuery, params);
-      const symbolData = symbolResult.rows;
-
-      if (symbolData.length === 0) {
-        return res.json({
-          sectors: [],
-          message: 'No trading data found for the selected date range'
-        });
-      }
-
-      const symbols = symbolData.map(s => s.symbol);
-
-      // Get all categories from storage (including those that failed categorization)
-      const storedQuery = `
-        SELECT symbol, finnhub_industry, company_name
-        FROM symbol_categories
-        WHERE symbol = ANY($1::text[])
-      `;
-      const storedResult = await db.query(storedQuery, [symbols]);
-      const storedCategories = new Map();
-
-      for (const row of storedResult.rows) {
-        storedCategories.set(row.symbol, row);
-      }
-
-      const { sectorMap, categorizedCount, failedSymbols, uncategorizedSymbols } =
-        sectorBreakdown(symbolData, storedCategories);
-
-      // Convert map to array and calculate additional metrics
-      const sectors = Array.from(sectorMap.values()).map(sector => ({
-        ...sector,
-        win_rate: sector.total_trades > 0 ? ((sector.winning_trades / sector.total_trades) * 100).toFixed(2) : 0,
-        avg_pnl: sector.total_trades > 0 ? (sector.total_pnl / sector.total_trades).toFixed(2) : 0,
-        symbol_count: sector.symbols.length
-      })).sort((a, b) => b.total_pnl - a.total_pnl);
-
-      const resultData = {
-        sectors,
-        analysisDate: new Date().toISOString(),
-        symbolsAnalyzed: categorizedCount,
-        totalSymbols: symbolData.length,
-        uncategorizedSymbols: uncategorizedSymbols.length,
-        failedSymbols: failedSymbols,
-        processedSymbols: categorizedCount + failedSymbols,
-        dateRange: {
-          startDate: startDate || null,
-          endDate: endDate || null
-        }
-      };
-
-      res.json(await convertForDisplay(req, resultData));
-
-    } catch (error) {
-      console.error('Error refreshing sector performance:', error);
-      next(error);
-    }
+  // The scheduler writes categories independently. Both routes read the
+  // latest stored categories with the same grouping and filter semantics.
+  refreshSectorPerformance(req, res, next) {
+    return analyticsController.getSectorPerformance(req, res, next);
   },
 
   // Dashboard summary mode: short, single insight for the AiInsightCard.
