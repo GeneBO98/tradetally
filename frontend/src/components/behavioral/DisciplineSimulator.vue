@@ -251,7 +251,7 @@
                     <span v-if="stoppedEarly(pt).cost > 0">({{ signed(-stoppedEarly(pt).cost) }})</span>
                   </td>
                   <td class="px-3 py-2 font-semibold" :class="tone(pt.delta_pnl)">{{ signed(pt.delta_pnl) }}</td>
-                  <td class="pl-1 md:px-3 md:py-1">
+                  <td class="pl-1 pr-1 md:px-3 md:py-1">
                     <button
                       type="button"
                       :aria-label="(isActiveCap(pt) ? 'Active stop ' : 'Apply stop ') + capLabel(pt)"
@@ -306,7 +306,7 @@
                     <td class="hidden md:table-cell md:px-3 md:py-2"></td>
                     <td class="hidden md:table-cell md:px-3 md:py-2"></td>
                     <td class="px-3 py-2 font-semibold">{{ signed(0) }}</td>
-                    <td class="pl-1 md:px-3 md:py-1">
+                    <td class="pl-1 pr-1 md:px-3 md:py-1">
                       <button
                         type="button" class="btn-link min-h-11 md:min-h-8" :disabled="!exitActive"
                         :aria-label="exitActive ? 'Apply your recorded exits' : 'Active: your recorded exits'"
@@ -332,7 +332,7 @@
                     <td class="order-last col-span-3 text-left text-xs md:px-3 md:py-2 md:text-right md:text-sm" :class="tone(row.model.gains_added)"><span class="md:hidden">Locked in </span>{{ signed(row.model.gains_added) }}</td>
                     <td class="order-last col-span-3 text-left text-xs md:px-3 md:py-2 md:text-right md:text-sm" :class="tone(-row.model.upside_capped)"><span class="md:hidden">Given up </span>{{ signed(-row.model.upside_capped) }}</td>
                     <td class="px-3 py-2 font-semibold" :class="tone(row.model.exit_delta_pnl)">{{ signed(row.model.exit_delta_pnl) }}</td>
-                    <td class="pl-1 md:px-3 md:py-1">
+                    <td class="pl-1 pr-1 md:px-3 md:py-1">
                       <button
                         type="button" class="btn-link min-h-11 md:min-h-8" :disabled="row.active"
                         :aria-label="(row.active ? 'Active: ' : 'Apply ') + row.model.label"

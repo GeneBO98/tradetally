@@ -306,7 +306,7 @@
         <div class="card-body">
           <h3 class="heading-card">Trades excluded from broker sync</h3>
           <p class="mt-1 text-sm text-gray-600 dark:text-gray-300">Deleted trades stay excluded from future syncs. Restore eligibility to import one again on the next sync.</p>
-          <div class="mt-4 max-h-64 overflow-auto divide-y divide-gray-200 dark:divide-gray-700">
+          <div class="-mx-1 mt-4 max-h-64 overflow-auto px-1 divide-y divide-gray-200 dark:divide-gray-700">
             <div v-for="entry in excludedTrades" :key="entry.id" class="flex items-center justify-between gap-3 py-2 text-sm">
               <span class="text-gray-800 dark:text-gray-200"><template v-if="entry.broker_type">{{ formatExclusionBroker(entry.broker_type) }} · </template>{{ entry.symbol }} · {{ entry.side }}<template v-if="entry.account_identifier"> · {{ entry.account_identifier }}</template> · {{ formatDate(entry.entry_time) }}</span>
               <button type="button" class="btn-link"
@@ -414,7 +414,7 @@
                 </template>
               </tbody>
             </table>
-            <div v-if="store.history_has_more" class="flex justify-center pt-4"><button type="button" class="btn-secondary btn-sm" :disabled="history_loading" @click="fetchHistoryLogs(true)">{{ history_loading ? 'Loading…' : 'Load older history' }}</button></div>
+            <div v-if="store.history_has_more" class="flex justify-center pb-1 pt-4"><button type="button" class="btn-secondary btn-sm" :disabled="history_loading" @click="fetchHistoryLogs(true)">{{ history_loading ? 'Loading…' : 'Load older history' }}</button></div>
           </div>
         </div>
       </div>

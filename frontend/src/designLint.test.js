@@ -69,6 +69,12 @@ describe('design system consistency', () => {
     expect(bad).toEqual([])
   })
 
+  it('builds underline tabs on .tab, whose focus ring is not cut off by a scrolling tab bar', () => {
+    const bad = offenders(f => [...f.text.matchAll(/:class="([^"]*\btab-inactive\b[^"]*)"/g)].some(m =>
+      ![...m[1].matchAll(/'([^']*)'/g)].some(q => q[1].split(/\s+/).includes('tab'))))
+    expect(bad).toEqual([])
+  })
+
   it('uses .heading-page for every page title', () => {
     const bad = offenders(f =>
       [...f.text.matchAll(/<h1\b[^>]*?\sclass="([^"]*)"/g)].some(m => !/\bheading-page\b/.test(m[1]))

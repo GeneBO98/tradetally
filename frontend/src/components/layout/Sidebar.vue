@@ -277,7 +277,7 @@
               @click="closeUserMenu"
               @mouseenter="prefetchRoute('/profile')"
               @focus="prefetchRoute('/profile')"
-              class="popover-item group/item"
+              class="popover-item focus-inset group/item"
               :class="{ 'popover-item--active': $route.name === 'profile' }"
               :style="{ animationDelay: '0ms' }"
             >
@@ -298,7 +298,7 @@
               @click="closeUserMenu"
               @mouseenter="prefetchRoute('/price-alerts')"
               @focus="prefetchRoute('/price-alerts')"
-              class="popover-item group/item"
+              class="popover-item focus-inset group/item"
               :class="{ 'popover-item--active': $route.name === 'price-alerts' }"
               :style="{ animationDelay: '35ms' }"
             >
@@ -320,7 +320,7 @@
               @click="closeUserMenu"
               @mouseenter="prefetchRoute('/admin/users')"
               @focus="prefetchRoute('/admin/users')"
-              class="popover-item group/item"
+              class="popover-item focus-inset group/item"
               :class="{ 'popover-item--active': isAdminRouteActive }"
               :style="{ animationDelay: '70ms' }"
             >
@@ -340,7 +340,7 @@
           <div class="border-t border-gray-200/80 py-1.5 dark:border-gray-700/60">
             <button
               @click="handleLogout"
-              class="popover-item popover-item--danger group/item w-full"
+              class="popover-item focus-inset popover-item--danger group/item w-full"
               :style="{ animationDelay: '105ms' }"
             >
               <span class="popover-accent popover-accent--danger scale-y-0 group-hover/item:scale-y-100"></span>

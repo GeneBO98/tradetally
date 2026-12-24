@@ -389,6 +389,21 @@
     @apply border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300 dark:text-gray-400 dark:hover:text-gray-300;
   }
 
+  /* Focus ring drawn inside the control. For anything that sits flush against
+     an edge that clips (scrolling tab bars, list rows, menu items), where a
+     normal ring is cut off. An outline, so it also shows over child content. */
+  .tab:focus,
+  .focus-inset:focus {
+    outline: none;
+    box-shadow: none;
+  }
+  .tab:focus-visible,
+  .focus-inset:focus-visible {
+    @apply rounded;
+    outline: 2px solid theme('colors.primary.500');
+    outline-offset: -2px;
+  }
+
   /* Brand tagline on auth pages. */
   .brand-tagline {
     @apply text-xl sm:text-2xl md:text-3xl font-bold uppercase tracking-wide text-primary-700 dark:text-primary-400 whitespace-nowrap;

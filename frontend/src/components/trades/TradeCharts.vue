@@ -25,6 +25,7 @@
                         :href="chart.chartUrl || chart.chart_url"
                         target="_blank"
                         rel="noopener noreferrer"
+                        class="focus-inset block"
                     >
                         <div class="relative">
                             <!-- Try to load as image first -->

@@ -93,7 +93,7 @@
               />
 
               <!-- Quick-pick chips (drive the same state as the dropdown) -->
-              <div class="mt-2 flex items-center gap-1.5 pb-1 h-scroll-fade">
+              <div class="-mx-1 mt-1 flex items-center gap-1.5 p-1 h-scroll-fade">
                 <span class="flex-shrink-0 text-xs text-gray-500 dark:text-gray-400">Quick pick:</span>
                 <button
                   v-for="brokerOption in popularBrokerOptions"

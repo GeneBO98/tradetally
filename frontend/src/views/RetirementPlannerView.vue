@@ -903,7 +903,7 @@
                   <tr
                     v-for="scenario in projection?.scenarios || []"
                     :key="scenario.key"
-                    class="cursor-pointer transition-colors hover:bg-primary-50 dark:hover:bg-primary-900/20"
+                    class="focus-inset cursor-pointer transition-colors hover:bg-primary-50 dark:hover:bg-primary-900/20"
                     :class="{ 'bg-primary-50 dark:bg-primary-900/20': scenario.key === selectedScenarioKey }"
                     tabindex="0"
                     :aria-label="`${scenario.label}${scenario.key === selectedScenarioKey ? ', selected' : ''}`"

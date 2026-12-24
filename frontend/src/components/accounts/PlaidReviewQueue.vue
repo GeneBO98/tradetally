@@ -51,7 +51,7 @@
 
       <!-- Tab filter -->
       <div v-if="accountId" class="mt-3 -mb-1 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <div class="flex items-center gap-1 overflow-x-auto">
+        <div class="-m-1 flex items-center gap-1 overflow-x-auto p-1">
           <button
             v-for="tab in tabs"
             :key="tab.id"

@@ -1,5 +1,5 @@
 <template>
-  <div class="overflow-hidden">
+  <div class="min-w-0">
     <!-- Results Count and Sort -->
     <div class="flex items-center justify-between mb-4">
       <p class="text-sm text-gray-600 dark:text-gray-400">

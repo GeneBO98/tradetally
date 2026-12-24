@@ -20,7 +20,7 @@
                     ]"
                     :key="tab.id"
                     @click="activeTab = tab.id"
-                    :class="[ 'whitespace-nowrap py-4 px-1 border-b-2 font-medium text-sm', activeTab === tab.id ? 'tab-active' : 'tab-inactive', ]"
+                    :class="[ 'tab', activeTab === tab.id ? 'tab-active' : 'tab-inactive', ]"
                 >
                     {{ tab.label }}
                 </button>

@@ -113,7 +113,7 @@
                         v-for="tab in tabs"
                         :key="tab.key"
                         @click="activeTab = tab.key"
-                        :class="[ 'py-3 px-1 border-b-2 font-medium text-sm', activeTab === tab.key ? 'tab-active' : 'tab-inactive', ]"
+                        :class="[ 'tab py-3', activeTab === tab.key ? 'tab-active' : 'tab-inactive', ]"
                     >
                         <MdiIcon :icon="tab.icon" :size="20" class="mr-2" />
                         {{ tab.name }}
