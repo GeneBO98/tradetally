@@ -4,7 +4,8 @@
 -- src/utils/csv/tradingviewMarkets.js.
 -- All of these types are worth one dollar per point per unit, so no P&L
 -- changes. Rows whose P&L is not price move x size are left alone, because
--- they still need a repair that only reads stocks.
+-- they still need a repair that only reads stocks. Pairs not quoted in dollars
+-- are left alone too: as forex their amounts would have to be converted.
 WITH named AS (
   SELECT id, UPPER(TRIM(symbol)) AS name FROM trades
   WHERE broker = 'tradingview' AND COALESCE(instrument_type, 'stock') = 'stock'
@@ -14,6 +15,7 @@ WITH named AS (
 ), typed AS (
   SELECT id, CASE
     WHEN name ~ '^([^:]+:)*(AUD|BRL|CAD|CHF|CNH|CNY|CZK|DKK|EUR|GBP|HKD|HUF|IDR|ILS|INR|JPY|KRW|MXN|MYR|NOK|NZD|PHP|PLN|RUB|SEK|SGD|THB|TRY|XAG|XAU|ZAR)USD$' THEN 'forex'
+    WHEN name ~ '^([^:]+:)*(AUD|BRL|CAD|CHF|CNH|CNY|CZK|DKK|EUR|GBP|HKD|HUF|IDR|ILS|INR|JPY|KRW|MXN|MYR|NOK|NZD|PHP|PLN|RUB|SEK|SGD|THB|TRY|USD|XAG|XAU|ZAR)(AUD|BRL|CAD|CHF|CNH|CNY|CZK|DKK|EUR|GBP|HKD|HUF|IDR|ILS|INR|JPY|KRW|MXN|MYR|NOK|NZD|PHP|PLN|RUB|SEK|SGD|THB|TRY|XAG|XAU|ZAR)$' THEN NULL
     WHEN name ~ '^([A-Z0-9_]+:)?[A-Z0-9]{1,4}([FGHJKMNQUVXZ][0-9]{1,4}|[0-9]+!)$' THEN NULL
     WHEN name ~ '^([A-Z0-9_]+:)?((BTC|ETH|SOL|XRP|DOGE|ADA|LTC|BCH|BNB|AVAX|LINK|DOT|TRX|XLM|SHIB|SUI|HYPE)USD|[A-Z0-9]{2,15}(USDT|USDC))(\.P)?$' THEN 'crypto'
     WHEN name ~ '^(BINANCE|BINANCEUS|BINGX|BITFINEX|BITGET|BITMEX|BITSTAMP|BITUNIX|BYBIT|COINBASE|COINEX|CRYPTO|CRYPTOCOM|DERIBIT|GATEIO|GEMINI|HTX|HUOBI|HYPERLIQUID|KRAKEN|KUCOIN|MEXC|OKX|PHEMEX|POLONIEX|UPBIT|WHITEBIT|WOONETWORK):'

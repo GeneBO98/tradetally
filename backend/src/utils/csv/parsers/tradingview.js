@@ -40,10 +40,15 @@ function getTradingViewForexInstrumentData(symbol) {
   };
 }
 
-/** The same for formats that only need to know what a non-contract symbol is. */
+/**
+ * For the paper and performance formats, which only need the type. A pair not
+ * quoted in dollars stays a stock there: calling it forex would also convert
+ * its result, and trades already stored from these files are not converted.
+ */
 function getTradingViewSpotInstrumentData(symbol) {
-  return getTradingViewForexInstrumentData(symbol)
-    || { instrumentType: tradingViewMarket(symbol) || 'stock', contractSize: null };
+  const forex = getTradingViewForexInstrumentData(symbol);
+  if (forex) return forex.currencyConversionRequired ? { instrumentType: 'stock', contractSize: null } : forex;
+  return { instrumentType: tradingViewMarket(symbol) || 'stock', contractSize: null };
 }
 
 function getTradingViewFuturesInstrumentData(symbol) {

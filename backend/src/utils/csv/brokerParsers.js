@@ -715,12 +715,7 @@ const brokerParsers = {
 
     // Parse instrument data for futures/options
     let instrumentData = parseInstrumentData(symbol);
-    if (instrumentData.instrumentType === 'stock') {
-      // The file states its own P&L, so a pair quoted in another currency is
-      // left alone: converting that figure again would be wrong.
-      const spot = getTradingViewSpotInstrumentData(symbol);
-      if (!spot.currencyConversionRequired) instrumentData = spot;
-    }
+    if (instrumentData.instrumentType === 'stock') instrumentData = getTradingViewSpotInstrumentData(symbol);
 
     return {
       symbol: symbol,

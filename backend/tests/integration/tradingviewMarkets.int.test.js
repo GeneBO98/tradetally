@@ -15,15 +15,17 @@ const relabel = () => db.query(fs.readFileSync(path.join(__dirname, '../../migra
 const users = [];
 let user;
 
-beforeEach(async () => {
+async function newUser() {
   const suffix = randomUUID().slice(0, 8);
-  user = (await db.query(
+  const created = (await db.query(
     `INSERT INTO users (email, username, password_hash, is_verified, is_active, admin_approved, role)
      VALUES ($1, $2, 'integration-test-hash', true, true, true, 'user') RETURNING *`,
     [`int-tv-${suffix}@example.com`, `int_tv_${suffix}`])).rows[0];
-  await db.query('INSERT INTO user_settings (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING', [user.id]);
-  users.push(user.id);
-});
+  await db.query('INSERT INTO user_settings (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING', [created.id]);
+  users.push(created.id);
+  return created;
+}
+beforeEach(async () => { user = await newUser(); });
 afterAll(async () => {
   await db.query('DELETE FROM users WHERE id = ANY($1)', [users]);
   await db.pool.end();
@@ -65,7 +67,7 @@ const addTrade = (symbol, fields = {}) => {
 };
 
 test('968 gives stored trades the type the parser gives new ones', async () => {
-  const expected = Object.entries(cases).flatMap(([type, symbols]) => symbols.map(symbol => [symbol, type]));
+  const expected = Object.entries(cases.types).flatMap(([type, symbols]) => symbols.map(symbol => [symbol, type]));
   for (const [symbol] of expected) await addTrade(symbol);
   await relabel();
   const stored = await trades();
@@ -74,13 +76,18 @@ test('968 gives stored trades the type the parser gives new ones', async () => {
 });
 
 test('968 leaves other brokers, set types and unexplained results alone', async () => {
+  const other = user;
+  user = await newUser();
   await addTrade('OANDA:XAUUSD', { broker: 'generic' });
   await addTrade('TVC:SILVER', { instrument_type: 'crypto' });
   await addTrade('TVC:GOLD', { pnl: 200 });
+  for (const pair of cases.otherQuotePairs) await addTrade(pair, { user_id: other.id });
   await addTrade('TVC:DJI', { exit_time: null, exit_price: null, pnl: null });
   await relabel();
   expect((await trades()).map(trade => [trade.symbol, trade.type])).toEqual([
     ['OANDA:XAUUSD', 'stock'], ['TVC:DJI', 'cfd'], ['TVC:GOLD', 'stock'], ['TVC:SILVER', 'crypto']]);
+  const pairs = await db.query('SELECT DISTINCT instrument_type AS type FROM trades WHERE user_id = $1', [other.id]);
+  expect(pairs.rows).toEqual([{ type: 'stock' }]);
 });
 
 const history = [
