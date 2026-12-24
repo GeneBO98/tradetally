@@ -236,6 +236,32 @@ export const FEATURE_TOURS = [
         fallbackBody: 'Select at least five closed trades to see “Patterns in your actual trades” in the What-If Simulator. When available, “Summarize with AI” explains patterns that passed the evidence check.'
       }
     ]
+  },
+  {
+    id: '2026-12-trade-conditions',
+    releasedAt: '2026-12-24',
+    title: 'Stops from your orders, results by conditions',
+    summary: 'TradingView and Tradovate imports now read your stops and targets, and Analytics shows how you do in different market conditions.',
+    steps: [
+      {
+        id: 'order-levels',
+        route: { name: 'import' },
+        target: 'import-dropzone',
+        title: 'Stops and targets come in with your orders',
+        body: 'Import order history from TradingView or Tradovate, and the stop and target you placed with an entry are added to the trade. If you moved a stop later, your broker may only show its last price, so check those trades.',
+        fallbackBody: 'On the Import page, upload order history from TradingView or Tradovate. The stop and target you placed with an entry are added to the trade.'
+      },
+      {
+        id: 'trade-conditions',
+        route: { name: 'metrics' },
+        target: 'trade-conditions',
+        targetRequiresInteraction: true,
+        audience: 'pro',
+        title: 'See which conditions suit you',
+        body: 'Results by Trade Conditions compares your trades by stock move, volume, days to expiration and strike distance.',
+        fallbackBody: 'In Analytics, open the By Symbol & Strategy tab and find Results by Trade Conditions. It compares your trades by stock move, volume, days to expiration and strike distance.'
+      }
+    ]
   }
 ]
 

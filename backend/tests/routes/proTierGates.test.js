@@ -76,6 +76,7 @@ const PRO_ROUTES = [
   ['get', '/api/analytics/symbol-stats'],
   ['get', '/api/analytics/symbols'],
   ['get', '/api/analytics/strategies'],
+  ['get', '/api/analytics/conditions'],
   ['get', '/api/equity/k-ratio'],
   ['get', '/api/diary/analyze'],
   ['get', '/api/diary/analyze/req-1'],
