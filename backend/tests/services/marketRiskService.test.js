@@ -54,3 +54,16 @@ test('missing FRED observations are skipped and true zeros are retained', async 
 test.each([[4, 0, 'elevated'], [2, 0, 'caution'], [0, 4, 'caution'], [0, 2, 'mixed'], [0, 1, 'normal']])('risk levels with %i red and %i amber', (red, amber, level) => {
   expect(risk.buildSummary([...Array(red).fill({ status: 'red' }), ...Array(amber).fill({ status: 'amber' })]).level).toBe(level);
 });
+
+test('Shiller CAPE falls back to monthly data when multpl.com is down, skipping months without a ratio', async () => {
+  jest.spyOn(console, 'warn').mockImplementation(() => {});
+  const month = offset => { const d = new Date(); d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() - offset); return d.toISOString().slice(0, 10); };
+  const serve = csv => jest.spyOn(risk, 'fetchText').mockImplementation(async url => {
+    if (url.includes('multpl')) throw new Error('ECONNREFUSED');
+    return csv;
+  });
+  serve(`Date,SP500,PE10\n${month(1)},7390.2,38.37\n${month(0)},7405.9,\n`);
+  expect(await risk.getShillerCape()).toMatchObject({ value: 38.37, as_of: month(1), status: 'red' });
+  serve('Date,SP500,PE10\n2020-01-01,3278.2,30.99\n');
+  await expect(risk.getShillerCape()).rejects.toThrow('no recent CAPE');
+});

@@ -351,6 +351,11 @@ export const useInvestmentsStore = defineStore('investments', () => {
     }
   }
 
+  async function fetchDiversification(params = {}) {
+    const response = await api.get('/investments/portfolio/diversification', { params })
+    return response.data
+  }
+
   // `silent` is used by the price-polling loop: it skips the loading toggle so
   // the UI doesn't flash spinners / disable controls on every background poll.
   async function fetchPortfolioOverview(params = {}, { silent = false } = {}) {
@@ -808,6 +813,7 @@ export const useInvestmentsStore = defineStore('investments', () => {
     // Portfolio
     fetchPortfolioSummary,
     fetchIncome,
+    fetchDiversification,
     fetchPortfolioOverview,
     fetchPortfolioPositions,
     fetchPortfolioPerformance,

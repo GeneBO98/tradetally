@@ -32,7 +32,7 @@
 
         <!-- Tabs -->
         <div class="border-b border-gray-200 dark:border-gray-700 mb-6">
-            <nav class="-mb-px flex space-x-8">
+            <nav class="-mb-px flex space-x-8 overflow-x-auto overflow-y-hidden">
                 <button class="btn-link"
                     @click="activeTab = 'screener'"
                     :class="[ 'tab', activeTab === 'screener' ? 'tab-active' : 'tab-inactive', ]"
@@ -50,6 +50,12 @@
                     >
                         {{ investmentsStore.holdingCount }}
                     </span>
+                </button>
+                <button class="btn-link"
+                    @click="activeTab = 'diversification'"
+                    :class="[ 'tab', activeTab === 'diversification' ? 'tab-active' : 'tab-inactive', ]"
+                >
+                    Diversification
                 </button>
                 <button class="btn-link"
                     @click="activeTab = 'scanner'"
@@ -1207,6 +1213,13 @@
             </template>
         </div>
 
+        <!-- Diversification Tab -->
+        <DiversificationPanel
+            v-if="activeTab === 'diversification'"
+            ref="diversificationPanel"
+            @add-holding="showAddHoldingModal = true"
+        />
+
         <!-- Stock Scanner Tab -->
         <div v-if="activeTab === 'scanner'">
             <div
@@ -1531,6 +1544,7 @@ import { useVisibilityPolling } from "@/composables/useVisibilityPolling";
 import StockLogo from "@/components/common/StockLogo.vue";
 import SymbolAutocomplete from "@/components/common/SymbolAutocomplete.vue";
 import IncomeAnalytics from "@/components/investments/IncomeAnalytics.vue";
+import DiversificationPanel from "@/components/investments/DiversificationPanel.vue";
 import ScreenerStartPanel from "@/components/investments/ScreenerStartPanel.vue";
 import DcaReminderCard from "@/components/investments/DcaReminderCard.vue";
 
@@ -1543,7 +1557,7 @@ const { selectedAccount, selectedAccountLabel, accounts, fetchAccounts, setAccou
     useGlobalAccountFilter();
 
 // Valid tab names
-const validTabs = ["screener", "holdings", "scanner", "income"];
+const validTabs = ["screener", "holdings", "diversification", "scanner", "income"];
 
 // Initialize tab from URL or default to 'screener'
 // Legacy 'analyzer' tab is now merged into 'screener'
@@ -1556,6 +1570,7 @@ const getInitialTab = () => {
 const activeTab = ref(getInitialTab());
 const searchSymbol = ref("");
 const showAddHoldingModal = ref(false);
+const diversificationPanel = ref(null);
 const showFavoritesOnly = ref(false);
 const holdingToDelete = ref(null);
 const portfolioPeriods = ["this_month", "last_month", "1M", "3M", "6M", "1Y", "5Y", "10Y", "YTD", "ALL"];
@@ -2301,6 +2316,7 @@ async function deleteHolding() {
 
 async function onHoldingCreated() {
     showAddHoldingModal.value = false;
+    diversificationPanel.value?.reload();
     periodDataCache.clear();
     await loadPortfolioData({ force: true });
 }
