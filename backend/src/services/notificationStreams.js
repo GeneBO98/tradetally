@@ -3,7 +3,9 @@ const logger = require('../utils/logger');
 // Keep tabs independent. Replacing a user's previous stream makes each
 // displaced EventSource reconnect and then evict the other tab in turn.
 const sseConnections = new Map();
-const MAX_STREAMS_PER_USER = 12;
+// Browsers typically allow six HTTP/1.1 connections per origin. Leave two
+// available for normal requests when one account opens several tabs.
+const MAX_STREAMS_PER_USER = 4;
 
 function removeStream(userId, stream) {
   const streams = sseConnections.get(userId);

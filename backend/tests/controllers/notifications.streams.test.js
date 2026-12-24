@@ -49,12 +49,21 @@ describe('notification tabs', () => {
     expect(jest.getTimerCount()).toBe(1);
   });
 
-  test('limits concurrent streams without displacing existing tabs', async () => {
-    for (let i = 0; i < 12; i++) await subscribe('one');
-    const extra = await subscribe('one');
-    expect(extra.status).toHaveBeenCalledWith(204);
-    expect(tabs[0].end).not.toHaveBeenCalled();
-    tabs[0].emit('close');
+  test('reserves two of six HTTP/1.1 connections for ordinary requests', async () => {
+    const active = await Promise.all(Array.from({ length: 4 }, () => subscribe('one')));
+    for (const tab of active) expect(tab.writeHead).toHaveBeenCalledWith(200, expect.any(Object));
+
+    for (let i = 0; i < 2; i++) {
+      const extra = await subscribe('one');
+      expect(extra.status).toHaveBeenCalledWith(204);
+      expect(extra.end).toHaveBeenCalledTimes(1);
+      expect(extra.writeHead).not.toHaveBeenCalled();
+    }
+    expect(jest.getTimerCount()).toBe(4);
+    for (const tab of active) expect(tab.end).not.toHaveBeenCalled();
+    expect((await subscribe('two')).writeHead).toHaveBeenCalled();
+
+    active[0].emit('close');
     expect((await subscribe('one')).writeHead).toHaveBeenCalled();
   });
 
