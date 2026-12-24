@@ -29,7 +29,7 @@ jest.mock('../../../src/config/database', () => {
         const linked = new Set([...mockState.receipts.values()].map(receipt => receipt.trade_id).filter(Boolean));
         const rows = mockState.trades
           .filter(trade => trade.user_id === params[0] && trade.symbol === params[1]
-            && trade.instrument_type === params[2] && (trade.account_identifier || '') === params[3]
+            && params[2].includes(trade.instrument_type) && (trade.account_identifier || '') === params[3]
             && trade.exit_time === null && linked.has(trade.id))
           .reverse();
         return { rowCount: rows.length, rows: rows.slice(0, 1) };

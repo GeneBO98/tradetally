@@ -142,6 +142,21 @@ function extractUnderlyingFromFuturesSymbol(symbol) {
   return display ? display[1] : null;
 }
 
+/**
+ * The type to value a trade by. Shares can have the same letters as a futures
+ * product (ZM, ES, MET, CL), so a trade saved as a stock only counts as a
+ * future when its symbol is a dated or continuous contract of a known product,
+ * or a root no share uses. Any other stated type is taken at its word: HK50
+ * and UK100 are CFDs, not contracts.
+ */
+function valuationType(type, symbol) {
+  const stated = String(type || 'stock').trim().toLowerCase() || 'stock';
+  if (stated === 'futures') return 'future';
+  if (stated !== 'stock') return stated;
+  const extracted = extractUnderlyingFromFuturesSymbol(symbol);
+  return (extracted && isKnownFuturesRoot(extracted)) || FUTURES_ONLY_ROOTS.has(normalizeRoot(symbol)) ? 'future' : 'stock';
+}
+
 // Keep reporting SQL on the same contract list as the execution engine.
 function futuresPointValues() {
   return Object.fromEntries([...Object.keys(FUTURES_CONTRACTS), ...Object.keys(ROOT_ALIASES)]
@@ -157,5 +172,6 @@ module.exports = {
   extractUnderlyingFromFuturesSymbol,
   isKnownFuturesRoot,
   isPlausibleFuturesSymbol,
-  resolveFuturesRoot
+  resolveFuturesRoot,
+  valuationType
 };

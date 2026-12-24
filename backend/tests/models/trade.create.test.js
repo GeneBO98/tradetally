@@ -92,6 +92,28 @@ describe('Trade.create', () => {
     expect(inserts.map(([, params]) => params[2])).toEqual(['2026-01-15', '2026-01-14']);
   });
 
+  it('settles the type of a trade from its symbol, unless a broker sync stated it', async () => {
+    const base = { symbol: 'BTCUSD', side: 'long', quantity: 1, entryPrice: 100, entryTime: '2026-06-01T14:30:00Z', instrumentType: 'stock' };
+    await Trade.create('user-1', base, { skipApiCalls: true });
+    await Trade.create('user-1', { ...base, brokerConnectionId: 'connection-1' }, { skipApiCalls: true });
+    const types = db.query.mock.calls.filter(([sql]) => sql.includes('INSERT INTO trades')).map(([sql, params]) =>
+      params[sql.match(/INSERT INTO trades\s*\(([\s\S]*?)\)/)[1].split(',').map(column => column.trim()).indexOf('instrument_type')]);
+    expect(types).toEqual(['crypto', 'stock']);
+  });
+
+  it('reads a stop or target of zero as none, except the target of a short option', async () => {
+    jest.spyOn(User, 'getSettings').mockResolvedValue(null);
+    const base = { quantity: 1, entryPrice: 100, entryTime: '2026-06-01T14:30:00Z', stopLoss: 0, takeProfit: '0' };
+    await Trade.create('user-1', { ...base, symbol: 'AAPL', side: 'long' }, { skipApiCalls: true });
+    await Trade.create('user-1', { ...base, symbol: 'AAPL', side: 'short', instrumentType: 'option', strikePrice: 100,
+      expirationDate: '2026-07-17', optionType: 'put', underlyingSymbol: 'AAPL', stopLoss: 120 }, { skipApiCalls: true });
+    const saved = db.query.mock.calls.filter(([sql]) => sql.includes('INSERT INTO trades')).map(([sql, params]) => {
+      const columns = sql.match(/INSERT INTO trades\s*\(([\s\S]*?)\)/)[1].split(',').map(column => column.trim());
+      return ['stop_loss', 'take_profit'].map(name => params[columns.indexOf(name)]);
+    });
+    expect(saved).toEqual([[null, null], [120, 0]]);
+  });
+
   it('applies the instrument point default on creation while preserving explicit stops', async () => {
     jest.spyOn(User, 'getSettings').mockResolvedValue({
       default_stop_loss_type: 'points', default_stop_loss_points: 2,

@@ -1,5 +1,6 @@
 const { quantitiesMatch } = require('./tradeQuantity');
 const { optionContractKey } = require('./positionKeys');
+const { settledInstrumentType } = require('./csv/tradingviewMarkets');
 /**
  * Duplicate detection for CSV trade imports.
  *
@@ -55,12 +56,14 @@ function newTradeInstrumentType(tradeData) {
 /**
  * Same type, or a type an older import got wrong: MetaTrader rows were all
  * saved as stocks, listed shares shaped like a contract (PAH3) as futures, and
- * TradingView crypto, currency pairs and CFDs as stocks.
+ * crypto, currency pairs and CFDs as stocks or futures. A symbol that settles
+ * its own type (BINANCE:BTCUSDT) is one instrument whatever it was saved as.
  */
 function isSameInstrument(row, type) {
   const stored_type = row.instrument_type || 'stock';
   return stored_type === type
     || row.broker === 'metatrader5'
+    || (stored_type !== 'option' && type !== 'option' && settledInstrumentType(row.symbol) !== null)
     || (row.broker === 'tradingview' && stored_type === 'stock' && ['crypto', 'forex', 'cfd'].includes(type))
     || (stored_type === 'future' && type === 'stock' && /^[A-Z0-9]+[FGHJKMNQUVXZ]\d{1,2}$/.test(row.symbol));
 }

@@ -1,4 +1,5 @@
 const { parseInstrumentData } = require('./csv/shared');
+const { tradingViewMarket } = require('./csv/tradingviewMarkets');
 
 /**
  * Keys that decide which stored position an imported fill belongs to.
@@ -19,8 +20,8 @@ function optionPositionKey(symbol, { strike_price, expiration_date, option_type 
 
 // Key a stored trades row. IBKR sync and the CSV worker share this.
 function buildPositionKey(row) {
-  // CFDs share tickers with stocks; key them apart (see ibkrCfdPositionKey).
-  if (row.instrument_type === 'cfd') return `${row.symbol}__cfd`;
+  // CFDs share tickers with stocks; key them apart unless the name says it all.
+  if (row.instrument_type === 'cfd' && !tradingViewMarket(row.symbol)) return `${row.symbol}__cfd`;
   if (row.instrument_type === 'option' && row.strike_price && row.expiration_date && row.option_type) {
     return optionPositionKey(row.symbol, row);
   }

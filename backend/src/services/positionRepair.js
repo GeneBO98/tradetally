@@ -469,30 +469,37 @@ async function restoreDecimals(user_id) {
   return repaired;
 }
 
-// These errors came from imports made before this release. What is imported
-// after it is read correctly and is left to the owner.
-const beforeProfitFix = `t.created_at < COALESCE((SELECT applied_at FROM migrations WHERE filename = '964_profit_repairs.sql'), NOW())`;
+// These errors came from imports made before the release that fixed them. What
+// is imported after it is read correctly and is left to the owner.
+const before = migration => `t.created_at < COALESCE((SELECT applied_at FROM migrations WHERE filename = '${migration}'), NOW())`;
+const beforeProfitFix = before('964_profit_repairs.sql');
 
 /** Option contracts saved as shares of a stock with that name. */
 const restoreOptions = async user_id => (await require('./optionReclassification').reclassify(user_id)).updated;
 
 /** Closed trades, and contracts saved as shares, whose own fills show another result. */
-async function correctProfits(user_id) {
+const correctProfits = user_id => saveProven(user_id, `${beforeProfitFix} AND COALESCE(t.instrument_type, 'stock') = 'stock'
+  AND (t.symbol ~ '\\d' OR (t.exit_price IS NOT NULL AND t.entry_price IS NOT NULL AND t.pnl IS NOT NULL))`,
+(trade, timezone) => [['contract_value', planContract(trade, timezone)], ['fill_value', planFromCash(trade, timezone)]]);
+
+/** Imported futures, index CFDs and shares saved at the old default of $50 a point. */
+const correctPointValues = user_id => saveProven(user_id, `${before('969_index_cfds_and_point_values.sql')}
+  AND t.instrument_type = 'future' AND t.point_value = 50 AND t.import_id IS NOT NULL`,
+(trade, timezone) => [['point_value', planContract(trade, timezone)]]);
+
+async function saveProven(user_id, where, plans) {
   const { rows } = await db.query(`
     SELECT t.*, t.xmin::text AS version FROM trades t
-    WHERE t.user_id = $1 AND ${realTradeSql('t')} AND ${beforeProfitFix}
-      AND COALESCE(t.instrument_type, 'stock') = 'stock' AND jsonb_typeof(t.executions) = 'array'
-      AND (t.symbol ~ '\\d' OR (t.exit_price IS NOT NULL AND t.entry_price IS NOT NULL AND t.pnl IS NOT NULL))`, [user_id]);
+    WHERE t.user_id = $1 AND ${realTradeSql('t')} AND jsonb_typeof(t.executions) = 'array' AND ${where}`, [user_id]);
   const timezone = await getUserTimezone(user_id);
   let repaired = 0;
   for (const trade of rows) {
     if (edited(trade)) continue;
-    const contract = planContract(trade, timezone);
-    const values = contract || planFromCash(trade, timezone);
+    const [reason, values] = plans(trade, timezone).find(([, plan]) => plan) || [];
     if (!values) continue;
     const next = { ...trade, ...values };
     await db.withTransaction(async client => {
-      await log(client, [trade], trade.id, contract ? 'contract_value' : 'fill_value');
+      await log(client, [trade], trade.id, reason);
       await save(client, trade, { ...values, r_value: next.exit_price == null ? null : rValue(next, next) });
     });
     repaired++;
@@ -583,7 +590,7 @@ async function afterImport(user_id) {
 
 async function repair(user_id) {
   const result = {};
-  const steps = { removeDuplicates, removeRepeatedImports, removeSuperseded, revalueExpired, mergeLateCloses, removeSplitRows, restoreDecimals, restoreOptions, correctProfits, settleSales, removeEmpty };
+  const steps = { removeDuplicates, removeRepeatedImports, removeSuperseded, revalueExpired, mergeLateCloses, removeSplitRows, restoreDecimals, restoreOptions, correctProfits, correctPointValues, settleSales, removeEmpty };
   const failures = [];
   // Joining a late close can show that the whole position is stored twice, so
   // go round again until nothing changes.
@@ -605,4 +612,4 @@ async function repair(user_id) {
 }
 
 module.exports = { beforeProfitFix, edited, repair, afterImport, mergeLateCloses, removeDuplicates, removeRepeatedImports, removeSuperseded,
-  revalueExpired, removeSplitRows, restoreDecimals, restoreOptions, correctProfits, settleSales, removeEmpty };
+  revalueExpired, removeSplitRows, restoreDecimals, restoreOptions, correctProfits, correctPointValues, settleSales, removeEmpty };

@@ -97,6 +97,7 @@ function buildRequest(userId, context, overrides) {
 
 function instrumentFields(item) {
   const fields = { instrumentType: item.instrumentType };
+  if (item.currency) fields.originalCurrency = item.currency;
   if (item.strikePrice !== null) fields.strikePrice = item.strikePrice;
   if (item.expirationDate) fields.expirationDate = item.expirationDate;
   if (item.optionType) fields.optionType = item.optionType;
@@ -149,7 +150,9 @@ async function addFillViaController(userId, tradeId, fill, context) {
 
 /** The newest open trade created by the intake for this position key. */
 async function findOpenIntakeTrade(userId, item) {
-  const params = [userId, item.symbol, item.instrumentType, item.account || ''];
+  // CFDs from forex brokers were once taken for forex, and BLACKBULL's for crypto.
+  const types = item.instrumentType === 'cfd' ? ['cfd', 'forex', 'crypto'] : [item.instrumentType];
+  const params = [userId, item.symbol, types, item.account || ''];
   let optionClause = '';
   if (item.instrumentType === 'option') {
     // OCC symbols already identify the contract; field-described contracts
@@ -171,7 +174,7 @@ async function findOpenIntakeTrade(userId, item) {
     `SELECT t.* FROM trades t
      WHERE ${realTradeSql('t')} AND t.user_id = $1
        AND UPPER(t.symbol) = $2
-       AND COALESCE(t.instrument_type, 'stock') = $3
+       AND COALESCE(t.instrument_type, 'stock') = ANY($3)
        AND COALESCE(t.account_identifier, '') = $4
        AND t.exit_time IS NULL
        ${optionClause}

@@ -77,6 +77,18 @@ describe('trade intake payload normalization', () => {
     expect(items.map(item => item.instrumentType)).toEqual(['future', 'crypto', 'forex', 'future']);
   });
 
+  test('tells CFDs from forex and records the currency they are quoted in', () => {
+    const fill = { action: 'buy', quantity: 1, price: 100, time: '2026-03-02T14:30:00Z' };
+    const items = normalizeDelivery([
+      { ...fill, symbol: 'NAS100USD', exchange: 'OANDA' }, { ...fill, symbol: 'NAS100', exchange: 'BLACKBULL' },
+      { ...fill, symbol: 'OANDA:DE30EUR' }, { ...fill, symbol: 'USDJPY', exchange: 'FX' },
+      { ...fill, symbol: 'GOLD', exchange: 'TVC' }, { ...fill, symbol: 'GOLD', exchange: 'NYSE' },
+      { ...fill, symbol: 'UK100', instrumentType: 'cfd', exchange: 'PEPPERSTONE' }
+    ]);
+    expect(items.map(item => [item.instrumentType, item.currency])).toEqual([
+      ['cfd', null], ['cfd', null], ['cfd', 'EUR'], ['forex', 'JPY'], ['cfd', null], ['stock', null], ['cfd', 'GBP']]);
+  });
+
   test('rejects Object.prototype member names as instrument types', () => {
     for (const instrumentType of ['constructor', '__proto__', 'toString', 'hasOwnProperty']) {
       expectValidationError(

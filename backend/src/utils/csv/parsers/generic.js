@@ -166,8 +166,8 @@ async function parseGenericTransactions(records, existingPositions = {}, customM
             side: side,
             commission: readCommission(row),
             fees: readFees(row),
-            stopLoss: mapping.stop_loss_column ? parseNumeric(row[mapping.stop_loss_column]) : null,
-            takeProfit: mapping.take_profit_column ? parseNumeric(row[mapping.take_profit_column]) : null,
+            stopLoss: mapping.stop_loss_column ? parseNumeric(row[mapping.stop_loss_column], null) : null,
+            takeProfit: mapping.take_profit_column ? parseNumeric(row[mapping.take_profit_column], null) : null,
             broker: 'custom'
           };
         };

@@ -65,7 +65,7 @@ function safeTimezone(timezone) {
   }
 }
 
-const instruments = ['stock', 'option', 'future', 'crypto', 'forex'];
+const instruments = ['stock', 'option', 'future', 'crypto', 'forex', 'cfd'];
 
 function instrumentOf(row) {
   const type = String(row.instrument_type || '').trim().toLowerCase().replace(/^(stock|option|future)s$/, '$1') || 'stock';

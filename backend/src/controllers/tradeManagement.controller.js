@@ -13,7 +13,7 @@ const TradeQueries = require('../services/tradeQueries');
 const AnalyticsCache = require('../services/analyticsCache');
 const logger = require('../utils/logger');
 const TargetHitAnalysisService = require('../services/targetHitAnalysisService');
-const { getFuturesPointValue, extractUnderlyingFromFuturesSymbol, resolveFuturesRoot } = require('../utils/futuresUtils');
+const { getFuturesPointValue, extractUnderlyingFromFuturesSymbol, valuationType } = require('../utils/futuresUtils');
 const { parseTradeFilters, tradeFilterProfiles } = require('../utils/tradeFilters');
 const { uuidv4 } = require('../utils/uuid');
 const { getBreakevenToleranceConfig, breakevenPredicate, isBreakevenGrossPnl } = require('../utils/breakeven');
@@ -29,15 +29,7 @@ function parseTradeManagementFilters(query = {}) {
   return parseTradeFilters(query, tradeFilterProfiles.tradeManagement);
 }
 
-function inferInstrumentType(trade) {
-  const rawType = String(trade?.instrument_type || trade?.instrumentType || 'stock').trim().toLowerCase();
-  if (rawType === 'future' || rawType === 'futures') return 'future';
-  // Listed tickers can have the same shape as a contract, so a stock is only
-  // read as a future when the product is known.
-  if (rawType === 'stock' ? resolveFuturesRoot(trade?.symbol) : rawType !== 'option' && extractUnderlyingFromFuturesSymbol(trade?.symbol)) return 'future';
-  if (rawType === 'option' || rawType === 'crypto' || rawType === 'stock') return rawType;
-  return rawType || 'stock';
-}
+const inferInstrumentType = trade => valuationType(trade?.instrument_type || trade?.instrumentType, trade?.symbol);
 
 function roundR(value) {
   return Math.round(value * 100) / 100;
