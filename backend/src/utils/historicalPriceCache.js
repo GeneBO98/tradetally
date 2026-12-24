@@ -64,7 +64,7 @@ async function hasRange(symbol, startDate, endDate) {
 }
 
 /**
- * Bulk insert candles (immutable historical data).
+ * Bulk insert candles. A price monitor snapshot is provisional until a completed daily candle arrives.
  * Uses ON CONFLICT DO NOTHING since historical prices don't change.
  * @param {string} symbol
  * @param {Array} candles - Array of {time, open, high, low, close, volume}
@@ -80,10 +80,16 @@ async function insertCandles(symbol, candles, dataSource) {
   const placeholders = [];
   let paramIndex = 1;
 
+  // ON CONFLICT DO UPDATE cannot touch the same row twice. Keep the
+  // first candle per UTC date, matching the previous DO NOTHING behavior.
+  const seen = new Set();
   for (const candle of candles) {
     // Convert unix timestamp to date string
     const date = new Date(candle.time * 1000);
     const dateStr = date.toISOString().split('T')[0];
+
+    if (seen.has(dateStr)) continue;
+    seen.add(dateStr);
 
     placeholders.push(
       `($${paramIndex}, $${paramIndex + 1}, $${paramIndex + 2}, $${paramIndex + 3}, $${paramIndex + 4}, $${paramIndex + 5}, $${paramIndex + 6}, $${paramIndex + 7})`
@@ -105,11 +111,20 @@ async function insertCandles(symbol, candles, dataSource) {
   const query = `
     INSERT INTO historical_prices (symbol, price_date, open, high, low, close, volume, data_source)
     VALUES ${placeholders.join(', ')}
-    ON CONFLICT (symbol, price_date) DO NOTHING
+    ON CONFLICT (symbol, price_date) DO UPDATE SET
+      open = EXCLUDED.open, high = EXCLUDED.high, low = EXCLUDED.low,
+      close = EXCLUDED.close, volume = EXCLUDED.volume,
+      data_source = EXCLUDED.data_source, updated_at = CURRENT_TIMESTAMP
+    WHERE historical_prices.data_source = 'price_monitor'
+      AND EXCLUDED.data_source NOT IN ('price_monitor', 'unknown', '')
+      AND EXCLUDED.price_date < (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::date
+      AND EXCLUDED.open BETWEEN EXCLUDED.low AND EXCLUDED.high
+      AND EXCLUDED.close BETWEEN EXCLUDED.low AND EXCLUDED.high
+      AND EXCLUDED.low > 0 AND EXCLUDED.volume > 0
   `;
 
-  await db.query(query, values);
-  console.log(`[PRICE-CACHE] Inserted ${candles.length} candles for ${symbolUpper} from ${dataSource}`);
+  const result = await db.query(query, values);
+  console.log(`[PRICE-CACHE] Stored ${result.rowCount} candles for ${symbolUpper} from ${dataSource}`);
 }
 
 /**
