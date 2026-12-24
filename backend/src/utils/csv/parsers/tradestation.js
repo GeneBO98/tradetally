@@ -1,11 +1,14 @@
 const { brokerParsers } = require('../brokerParsers');
 const { parseTimeOnly } = require('../shared');
 const { localToUTC } = require('../../timezone');
+const { positionLookupKeys, findExistingPosition } = require('../../positionKeys');
+const { findStoredFills } = require('../dedup');
+const { addQuantity } = require('../../tradeQuantity');
 const { getExecutionSignedQuantity, normalizeParsedTradeInstrumentData, rebuildTradeFromExecutions } = require('../grouping');
 
 // Trade.update replaces the execution collection. Replay stored fills so
 // earlier scale-ins and partial exits survive subsequent daily imports.
-function positionFills(position) {
+function positionFills(position, context) {
   const stored = Array.isArray(position.executions) ? position.executions : [];
   let history = stored.map(execution => ({
     original: execution,
@@ -29,11 +32,42 @@ function positionFills(position) {
   }
   return history.map((fill, index) => ({
     ...fill,
-    entryTime: fill.entryTime instanceof Date ? fill.entryTime.toISOString() : fill.entryTime,
+    // Stored times without a zone are UTC.
+    entryTime: fill.entryTime instanceof Date ? fill.entryTime.toISOString()
+      : context.userTimezone ? localToUTC(fill.entryTime, 'UTC') : fill.entryTime,
     tradeDate: position.tradeDate,
     // Stored source indices belong to a different file.
     sourceIndex: index - history.length
   }));
+}
+
+/** Trades stored for this instrument and account, apart from the open position. */
+function otherStoredTrades(first, position, context) {
+  const keys = positionLookupKeys(first.symbol, first);
+  const account = context.accountMode === 'none' ? null : first.accountIdentifier;
+  return (context.storedTrades || []).filter(trade => trade.id !== position?.id && keys.includes(trade.key)
+    && (first.instrumentType === 'option' || trade.instrument_type !== 'option')
+    && (!account || String(trade.account_identifier || '') === String(account))
+  );
+}
+
+/**
+ * True when the file and a closed trade share fills but tell another story: the
+ * trade was closed without an exit fill, or has fills in the time of the file
+ * that the file does not. What is left of the file is then no new trade.
+ */
+function disagreesWithClosedTrade(trades, entries, fileStart) {
+  const byRecord = new Map();
+  for (const entry of entries) {
+    if (!byRecord.has(entry.record)) byRecord.set(entry.record, []);
+    byRecord.get(entry.record).push(entry);
+  }
+  return trades.some(trade => {
+    const stored = trade.executions.flatMap(record => byRecord.get(record) || []);
+    if (!trade.closed || !stored.some(entry => entry.claimed)) return false;
+    const net = trade.executions.reduce((sum, execution) => addQuantity(sum, getExecutionSignedQuantity(execution)), 0);
+    return net !== 0 || stored.some(entry => !entry.claimed && entry.time >= fileStart);
+  });
 }
 
 function parseTradeStationTransactions(records, context) {
@@ -65,11 +99,16 @@ function parseTradeStationTransactions(records, context) {
   const trades = [];
   const consumed = new Set();
   const continued = new Set();
-  for (const fills of groups.values()) {
+  for (const group of groups.values()) {
+    let fills = group;
+    // Compare with stored UTC times, and in order, on one clock.
+    if (context.userTimezone) {
+      for (const fill of fills) fill.entryTime = localToUTC(fill.entryTime, context.userTimezone);
+    }
     fills.sort((a, b) => Date.parse(a.entryTime) - Date.parse(b.entryTime));
     // Resolve the multiplier before grouping so a rejected instrument is
     // reported once per source row and valid futures use the correct P&L.
-    const first = normalizeParsedTradeInstrumentData(fills[0]);
+    let first = normalizeParsedTradeInstrumentData(fills[0]);
     if (first.instrumentType === 'future' && !(Number.isFinite(Number(first.pointValue)) && first.pointValue > 0)) {
       diagnostics.invalidRows += fills.length;
       for (const fill of fills) {
@@ -80,18 +119,40 @@ function parseTradeStationTransactions(records, context) {
       }
       continue;
     }
-    const position = context.existingPositions?.[first.symbol];
+    const position = findExistingPosition(context.existingPositions, first.symbol, first);
     const account = position?.account_identifier ?? position?.accountIdentifier;
     const matches = position?.id && !continued.has(position.id) &&
       (!account || !first.accountIdentifier || String(account) === String(first.accountIdentifier));
+    const history = matches ? positionFills(position, context) : [];
+    const asExecution = fill => ({
+      datetime: fill.entryTime, action: fill.side === 'long' ? 'buy' : 'sell', quantity: fill.quantity, price: fill.entryPrice
+    });
+    // A file can repeat fills of earlier files. Adding them again would grow
+    // the open position, or open a new one from an exit already stored.
+    const others = otherStoredTrades(first, matches ? position : null, context);
+    const { found: known, entries } = findStoredFills(fills.map(asExecution), [
+      ...history.map(fill => ({ ...fill.original, ...asExecution(fill) })),
+      ...others.flatMap(trade => trade.executions)
+    ], context);
+    // The import worker compares whole trades. Leave it the complete group when
+    // the rest belongs to a closed trade: equal fills of one second with only
+    // some stored, or a trade whose fills differ from the file.
+    const same = fill => [fill.entryTime, fill.side, fill.entryPrice].join('|');
+    const knownFills = new Set([...known].map(index => same(fills[index])));
+    const partlyStored = !matches && known.size < fills.length && (
+      fills.some((fill, index) => !known.has(index) && knownFills.has(same(fill)))
+      || disagreesWithClosedTrade(others, entries, Date.parse(fills[0].entryTime)));
+    if (known.size && !partlyStored) {
+      for (const index of known) consumed.add(fills[index].sourceIndex);
+      diagnostics.duplicateExecutions = (diagnostics.duplicateExecutions || 0) + known.size;
+      fills = fills.filter((_, index) => !known.has(index));
+      if (!fills.length) continue;
+      first = normalizeParsedTradeInstrumentData(fills[0]);
+    }
     if (matches) {
       continued.add(position.id);
       first.accountIdentifier ||= account;
-      // Compare new local timestamps with stored UTC timestamps on one clock.
-      if (context.userTimezone) {
-        for (const fill of fills) fill.entryTime = localToUTC(fill.entryTime, context.userTimezone);
-      }
-      fills.unshift(...positionFills(position));
+      fills.unshift(...history);
     } else if (first.side === 'short' && records[first.sourceIndex].Side.toUpperCase() !== 'SS') {
       diagnostics.warnings.push(
         `TradeStation history for ${first.symbol} starts with a Sell while no prior open position was found. This may be a true short trade, or the CSV may be missing earlier opening buys.`

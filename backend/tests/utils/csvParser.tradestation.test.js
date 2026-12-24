@@ -127,4 +127,20 @@ describe('TradeStation overnight positions', () => {
       { side: 'short', quantity: 50 }, { accountIdentifier: 'other', side: 'short', quantity: 10 }]);
     expect(trades.filter(t => t.isUpdate)).toHaveLength(1);
   });
+
+  test('does not add fills the open position already holds', async () => {
+    const executions = [{ datetime: '2026-04-30T13:30:00', action: 'buy', quantity: 100, price: 150, commission: 1, fees: 0 }];
+    const { trades, diagnostics } = await parse([fill('B', 100, 150, 30, 'AAPL')], existing({ executions }));
+    expect(trades).toEqual([]);
+    expect(diagnostics).toMatchObject({ duplicateExecutions: 1, consumedRows: 1, skippedRows: 0 });
+  });
+
+  test('recognises a fill that was adjusted for a split, once', async () => {
+    const executions = [{ datetime: '2026-04-30T13:30:00Z', action: 'buy', quantity: 200, price: 75, commission: 1, fees: 0,
+      split: { original: { quantity: 100, price: 150 }, events: [{ ratio: 2 }] } }];
+    const buy = fill('B', 100, 150, 30, 'AAPL');
+    const { trades, diagnostics } = await parse([buy, buy], existing({ quantity: 200, executions }));
+    expect(diagnostics.duplicateExecutions).toBe(1);
+    expect(trades).toMatchObject([{ isUpdate: true, quantity: 300 }]);
+  });
 });

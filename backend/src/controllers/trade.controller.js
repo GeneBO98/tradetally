@@ -2016,7 +2016,7 @@ const tradeController = {
           const completedTradesParams = [fileUserId];
           let completedTradesQuery = `
             SELECT id, symbol, executions, instrument_type, strike_price, expiration_date, option_type, conid,
-                   original_entry_price_currency
+                   account_identifier, original_entry_price_currency
             FROM trades
             WHERE ${realTradeSql()} AND user_id = $1
             AND exit_price IS NOT NULL
@@ -2031,6 +2031,11 @@ const tradeController = {
 
           // Convert to context format
           const existingPositions = {};
+          // Every stored trade with its account, to recognise fills that come back in another file.
+          const storedTrades = [];
+          const rememberTrade = (row, key, executions, closed) => storedTrades.push({
+            id: row.id, key, closed, instrument_type: row.instrument_type, account_identifier: row.account_identifier, executions
+          });
           openPositionsResult.rows.forEach(row => {
             // Parse executions JSON if it's a string
             let parsedExecutions = [];
@@ -2071,6 +2076,7 @@ const tradeController = {
 
             // Store by composite key (primary)
             existingPositions[positionKey] = positionData;
+            rememberTrade(row, positionKey, parsedExecutions, false);
 
             // Also store by conid key if available (for IBKR reliable matching)
             if (row.conid) {
@@ -2112,6 +2118,7 @@ const tradeController = {
               existingExecutions[executionKey] = [];
             }
             existingExecutions[executionKey].push(...parsedExecutions);
+            rememberTrade(row, executionKey, parsedExecutions, true);
 
             // Also store by conid key if available (for IBKR reliable matching)
             if (row.conid) {
@@ -2163,6 +2170,8 @@ const tradeController = {
           const context = {
             existingPositions,
             existingExecutions,
+            storedTrades,
+            accountMode,
             userId: req.user.id,
             fileName,
             importId,
@@ -2657,6 +2666,7 @@ const tradeController = {
               skippedRows: parseDiagnostics.skippedRows,
               expected_skipped_rows: parseDiagnostics.expected_skipped_rows || 0,
               invalidRows: parseDiagnostics.invalidRows,
+              duplicateExecutions: parseDiagnostics.duplicateExecutions || 0,
               skippedReasons: parseDiagnostics.skippedReasons?.slice(0, 50) || [], // Limit to first 50 skip reasons
               warnings: parseDiagnostics.warnings || [],
               trade_warnings: tradeWarnings,
