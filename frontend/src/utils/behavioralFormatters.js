@@ -13,31 +13,6 @@ export function formatDate(dateString) {
   });
 }
 
-// Format minutes to human-readable duration
-export function formatMinutes(minutes) {
-  // Handle edge cases
-  if (minutes === null || minutes === undefined || isNaN(minutes)) {
-    return "N/A";
-  }
-
-  const mins = Math.round(Number(minutes));
-
-  if (mins < 1) {
-    return "< 1m";
-  } else if (mins < 60) {
-    return `${mins}m`;
-  } else if (mins < 1440) {
-    const hours = Math.floor(mins / 60);
-    const remainingMins = mins % 60;
-    return remainingMins > 0 ? `${hours}h ${remainingMins}m` : `${hours}h`;
-  } else {
-    const days = Math.floor(mins / 1440);
-    const remainingMinutes = mins % 1440;
-    const hours = Math.floor(remainingMinutes / 60);
-    return hours > 0 ? `${days}d ${hours}h` : `${days}d`;
-  }
-}
-
 // Calculate time between two trade timestamps
 export function getTimeBetweenTrades(startTime, endTime) {
   if (!startTime || !endTime) return "Unknown";
@@ -72,13 +47,6 @@ export function getPnLValue(trade) {
   // If pnl is missing, return 0 and log an error
   console.error("Missing pnl field in trade data:", trade);
   return 0;
-}
-
-// Title-case a personality identifier (e.g. "mean_reversion" -> "Mean Reversion")
-export function formatPersonalityName(personality) {
-  return String(personality || "")
-    .replace(/_/g, " ")
-    .replace(/\b\w/g, (char) => char.toUpperCase());
 }
 
 // Title-case a strategy identifier

@@ -31,7 +31,7 @@ export function getTradeImportWarnings(trade) {
 }
 
 // Notes added by a later check of stored trades, not by the importer.
-const TRADE_REVIEW_CODES = ['split_unclear', 'expired_in_the_money', 'import_misread']
+const TRADE_REVIEW_CODES = ['split_unclear', 'expired_in_the_money', 'import_misread', 'profit_unclear']
 
 export function needsTradeReview(warnings) {
   return warnings.some((warning) => TRADE_REVIEW_CODES.includes(warning.code))

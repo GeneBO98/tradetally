@@ -864,14 +864,6 @@ class LossAversionAnalyticsService {
         return this.getDefaultAnalysisParameters();
       }
 
-      // Import TradingPersonalityService here to avoid circular dependencies
-      const TradingPersonalityService = require('./tradingPersonalityService');
-      const profile = await TradingPersonalityService.getLatestProfile(userId);
-      
-      if (!profile) {
-        return this.getDefaultAnalysisParameters();
-      }
-
       // Analyze user's actual trading patterns
       const tradesQuery = `
         SELECT 
@@ -892,13 +884,12 @@ class LossAversionAnalyticsService {
       // Calculate percentage of multiday trades
       const multidayTrades = trades.filter(t => parseFloat(t.hold_time_days) >= 1).length;
       const multidayPercentage = trades.length > 0 ? (multidayTrades / trades.length) * 100 : 0;
-      
-      // Get average hold time
-      const avgHoldTime = profile.avg_hold_time_minutes || 0;
-      const personality = profile.primary_personality || 'scalper';
+
+      const holds = trades.map(t => parseFloat(t.hold_time_minutes)).sort((a, b) => a - b);
+      const medianHoldTime = holds[Math.floor(holds.length / 2)] || 0;
 
       // Determine trader type and parameters
-      if (personality === 'swing' || multidayPercentage >= 50 || avgHoldTime > 1440) {
+      if (multidayPercentage >= 50) {
         // Swing trader parameters
         return {
           traderType: 'swing',
@@ -913,7 +904,7 @@ class LossAversionAnalyticsService {
             { name: 'priceAfter2Weeks', seconds: 14 * 24 * 60 * 60 }
           ]
         };
-      } else if (personality === 'momentum' || (avgHoldTime > 240 && avgHoldTime <= 1440)) {
+      } else if (medianHoldTime > 240) {
         // Momentum/short-term swing parameters  
         return {
           traderType: 'momentum',

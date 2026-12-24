@@ -24,4 +24,9 @@ describe('in-app destinations', () => {
     expect(open({ count: 9, area: 'imports' })).toBe('/import')
     expect(open({ count: 1, trade_id: 'abc', resolved: true })).toBe('/trades')
   })
+
+  it('opens the trades that were updated', () => {
+    expect(destination({ type: 'trades_updated', metadata: { count: 4 } })).toBe('/trades')
+    expect(destination({ type: 'trades_updated', metadata: { count: 1, trade_id: 'abc' } })).toBe('/trades/abc')
+  })
 })

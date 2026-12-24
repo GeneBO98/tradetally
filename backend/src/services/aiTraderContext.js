@@ -10,7 +10,7 @@ const AICurrency = require('./aiCurrency');
  *
  * One place that assembles everything TradeTally knows about the trader that
  * is NOT raw activity: the declared profile, what their trades reveal, known
- * behavioral tendencies, personality drift, the latest Edge Report, playbook
+ * behavioral tendencies, the latest Edge Report, playbook
  * rules and adherence, risk limits, watchlists, and holdings. Every AI prompt
  * (chat, analysis sessions, recommendations, journal analysis, Edge Report
  * narrative, weekly recap, dashboard insights) renders the same dossier so
@@ -36,7 +36,7 @@ class AITraderContext {
   static MAX_ABOUT_CHARS = 2000;
 
   static ALL_SECTIONS = [
-    'profile', 'observed', 'behavior', 'personality', 'edge',
+    'profile', 'observed', 'behavior', 'edge',
     'playbooks', 'risk', 'watchlist', 'holdings'
   ];
 
@@ -303,53 +303,6 @@ class AITraderContext {
     };
   }
 
-  /** Latest computed personality profile and drift reading. */
-  static async loadPersonality(userId) {
-    const [profile, drift] = await Promise.all([
-      db.query(
-        `SELECT primary_personality, personality_confidence, avg_hold_time_minutes,
-                avg_trade_frequency_per_day, risk_tolerance, position_sizing_consistency,
-                stop_loss_discipline, optimal_strategy_adherence, total_trades_analyzed,
-                analysis_end_date
-         FROM trading_personality_profiles
-         WHERE user_id = $1 ORDER BY updated_at DESC LIMIT 1`,
-        [userId]
-      ),
-      db.query(
-        `SELECT analysis_date, previous_primary_personality, current_primary_personality,
-                drift_severity, hold_time_drift_percent, frequency_drift_percent,
-                risk_tolerance_drift, drift_performance_impact
-         FROM personality_drift_tracking
-         WHERE user_id = $1 ORDER BY analysis_date DESC LIMIT 1`,
-        [userId]
-      )
-    ]);
-    const row = profile.rows[0];
-    const driftRow = drift.rows[0];
-    if (!row && !driftRow) return null;
-    return {
-      primary: row?.primary_personality || null,
-      confidence: this.toNumber(row?.personality_confidence),
-      avg_hold_minutes: this.toNumber(row?.avg_hold_time_minutes),
-      trades_per_day: this.toNumber(row?.avg_trade_frequency_per_day),
-      observed_risk_tolerance: row?.risk_tolerance || null,
-      sizing_consistency: this.toNumber(row?.position_sizing_consistency),
-      stop_discipline: this.toNumber(row?.stop_loss_discipline),
-      strategy_adherence: this.toNumber(row?.optimal_strategy_adherence),
-      trades_analyzed: row?.total_trades_analyzed || null,
-      as_of: this.isoDate(row?.analysis_end_date),
-      drift: driftRow ? {
-        date: this.isoDate(driftRow.analysis_date),
-        from: driftRow.previous_primary_personality,
-        to: driftRow.current_primary_personality,
-        severity: driftRow.drift_severity,
-        hold_time_pct: this.toNumber(driftRow.hold_time_drift_percent),
-        frequency_pct: this.toNumber(driftRow.frequency_drift_percent),
-        performance_impact: this.toNumber(driftRow.drift_performance_impact)
-      } : null
-    };
-  }
-
   /** Most recent weekly Edge Report. */
   static async loadEdge(userId) {
     const result = await db.query(
@@ -515,7 +468,6 @@ class AITraderContext {
         profile: () => this.loadProfile(userId),
         observed: () => this.loadObserved(userId),
         behavior: () => this.loadBehavior(userId),
-        personality: () => this.loadPersonality(userId),
         edge: () => this.loadEdge(userId),
         playbooks: () => this.loadPlaybooks(userId),
         risk: () => this.loadRisk(userId),
@@ -652,37 +604,6 @@ class AITraderContext {
     lines.push('');
   }
 
-  static formatPersonality(personality, lines) {
-    if (!personality) return;
-    lines.push('TRADING PERSONALITY (computed from behavior):');
-    if (personality.primary) {
-      const parts = [
-        `${personality.primary}${personality.confidence !== null ? ` (${Math.round(personality.confidence)}% confidence)` : ''}`,
-        personality.avg_hold_minutes !== null ? `avg hold ${this.formatMinutes(personality.avg_hold_minutes)}` : null,
-        personality.trades_per_day !== null ? `${personality.trades_per_day.toFixed(1)} trades/day` : null,
-        personality.observed_risk_tolerance ? `observed risk tolerance ${personality.observed_risk_tolerance}` : null
-      ].filter(Boolean).join(', ');
-      lines.push(`- Primary: ${parts}`);
-      const scores = [
-        personality.stop_discipline !== null ? `stop-loss discipline ${Math.round(personality.stop_discipline)}/100` : null,
-        personality.sizing_consistency !== null ? `sizing consistency ${Math.round(personality.sizing_consistency)}/100` : null,
-        personality.strategy_adherence !== null ? `strategy adherence ${Math.round(personality.strategy_adherence)}/100` : null
-      ].filter(Boolean).join(', ');
-      if (scores) lines.push(`- Scores: ${scores}`);
-    }
-    if (personality.drift) {
-      const d = personality.drift;
-      const change = d.from && d.to && d.from !== d.to ? `shifted from ${d.from} to ${d.to}` : 'no personality change';
-      const details = [
-        d.hold_time_pct !== null ? `hold time ${d.hold_time_pct >= 0 ? '+' : ''}${Math.round(d.hold_time_pct)}%` : null,
-        d.frequency_pct !== null ? `frequency ${d.frequency_pct >= 0 ? '+' : ''}${Math.round(d.frequency_pct)}%` : null,
-        d.performance_impact !== null ? `performance impact ${d.performance_impact >= 0 ? '+' : ''}${d.performance_impact.toFixed(1)}` : null
-      ].filter(Boolean).join(', ');
-      lines.push(`- Drift (${d.date || 'latest'}): ${d.severity || 'unknown'} severity, ${change}${details ? `; ${details}` : ''}`);
-    }
-    lines.push('');
-  }
-
   static formatEdge(edge, lines, currency) {
     if (!edge) return;
     const money = value => currency.format(currency.fromUsd(value));
@@ -785,7 +706,6 @@ class AITraderContext {
     if (wanted.has('profile')) this.formatProfile(dossier.profile, lines);
     if (wanted.has('observed')) this.formatObserved(dossier.observed, lines, cur);
     if (wanted.has('behavior')) this.formatBehavior(dossier.behavior, lines, cur);
-    if (wanted.has('personality')) this.formatPersonality(dossier.personality, lines);
     if (wanted.has('edge')) this.formatEdge(dossier.edge, lines, cur);
     if (wanted.has('playbooks')) this.formatPlaybooks(dossier.playbooks, lines);
     if (wanted.has('risk')) this.formatRisk(dossier.risk, lines, cur);

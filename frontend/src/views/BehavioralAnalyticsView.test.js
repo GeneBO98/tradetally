@@ -20,7 +20,6 @@ async function render(hasAccess, query = {}) {
   vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
   api.get.mockImplementation(async path => {
     if (path === '/features/check/behavioral_analytics') return { data: { hasAccess } }
-    if (path.includes('/insights')) return { data: { data: null } }
     return { data: { data: path.endsWith('/alerts') ? [] : {} } }
   })
   await router.replace({ name: 'behavioral-analytics', query })
@@ -50,7 +49,7 @@ describe('discipline simulator tab', () => {
     const bar = wrapper.getComponent({ name: 'StickyFilterBar' })
     const panel = () => wrapper.getComponent({ name: 'TradeFilters' })
     expect(wrapper.text()).toContain('All time')
-    expect(wrapper.text()).not.toContain('Analyze Historical Trades')
+    expect(wrapper.findComponent({ name: 'BehaviorOverview' }).exists()).toBe(false)
     expect(trigger.attributes('aria-expanded')).toBe('false')
     expect(bar.props('overlayOpen')).toBe(false)
     expect(panel().props('periodOnly')).toBe(false)
@@ -71,7 +70,7 @@ describe('discipline simulator tab', () => {
     await flushPromises()
     expect(panel().props('periodOnly')).toBe(false)
     expect(bar.props('compactOverlay')).toBe(false)
-    expect(wrapper.text()).toContain('Analyze Historical Trades')
+    expect(wrapper.getComponent({ name: 'BehaviorOverview' }).props('filters')).toEqual({ startDate: '2026-03-01', endDate: '2026-03-15', accounts: 'A' })
     wrapper.unmount()
     localStorage.removeItem('behavioralAnalyticsFilters')
   })

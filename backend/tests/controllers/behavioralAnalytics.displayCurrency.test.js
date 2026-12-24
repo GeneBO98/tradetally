@@ -2,7 +2,7 @@ jest.mock('../../src/config/database', () => ({ query: jest.fn() }));
 jest.mock('../../src/models/User', () => ({ getSettings: jest.fn() }));
 jest.mock('../../src/utils/currencyConverter', () => ({ getDailyCrossRate: jest.fn() }));
 jest.mock('../../src/services/lossAversionAnalyticsService', () => ({ getLatestMetrics: jest.fn(), getTopMissedTrades: jest.fn() }));
-jest.mock('../../src/services/behaviorStoryService', () => ({ getStory: jest.fn() }));
+jest.mock('../../src/services/behaviorStoryService', () => ({ getStory: jest.fn(), getOverview: jest.fn() }));
 jest.mock('../../src/services/tierService', () => ({ hasFeatureAccess: jest.fn().mockResolvedValue(true) }));
 // The AI summary has its own suite; here it only has to receive the right findings.
 jest.mock('../../src/services/simulatorPatternSummaryService', () => ({ status: jest.fn(), generate: jest.fn() }));
@@ -360,4 +360,25 @@ test('the AI summary is offered and written from the patterns the server finds, 
     run.mockRestore();
     Summary.status.mockReset();
   }
+});
+
+test('the overview reads the filtered trades and converts every amount, not the counts', async () => {
+  const Story = require('../../src/services/behaviorStoryService');
+  currencyConverter.getDailyCrossRate.mockResolvedValue(0.5);
+  User.getSettings.mockResolvedValue({ display_currency: 'EUR' });
+  Story.getOverview.mockResolvedValue({
+    trade_count: 9,
+    win_loss: { wins: 5, losses: 4, net_pnl: 100, avg_win: 60, avg_loss: 50, win_rate: 0.55, break_even_win_rate: 0.45 },
+    big_losses: { count: 3, followed: 1, trade_count: 2, lost_count: 1, follow_up_pnl: -80, first_reentry_minutes: 4 },
+    style: { trades_per_active_day: 3, usual_size: 1000, low_size: 400, high_size: 2000, hold_bands: [{ hold_time: '< 15 min', trade_count: 9, net_pnl: 100 }] }
+  });
+  const res = makeRes();
+  await controller.getOverview({ user: { id: 'u' }, query: { accounts: 'A', startDate: '2026-01-01' }, headers: {} }, res, jest.fn());
+  expect(Story.getOverview).toHaveBeenCalledWith('u', expect.objectContaining({ accounts: ['A'], startDate: '2026-01-01' }));
+  expect(res.json.mock.calls[0][0].data).toMatchObject({
+    trade_count: 9,
+    win_loss: { net_pnl: 50, avg_win: 30, avg_loss: 25, win_rate: 0.55 },
+    big_losses: { count: 3, lost_count: 1, follow_up_pnl: -40, first_reentry_minutes: 4 },
+    style: { trades_per_active_day: 3, usual_size: 500, low_size: 200, high_size: 1000, hold_bands: [{ trade_count: 9, net_pnl: 50 }] }
+  });
 });

@@ -138,10 +138,10 @@ async function closeResolved() {
 }
 
 // The inbox shows the last 30 days. Someone who has been away longer has not
-// seen the request to check their trades, so keep an unread one current.
+// seen what changed in their trades or needs a check, so keep an unread one current.
 async function renewUnread() {
   await db.query(`UPDATE notifications n SET created_at=now() FROM in_app_events e
-    WHERE e.notification_id=n.id AND e.kind='trade_review' AND e.resolved_at IS NULL
+    WHERE e.notification_id=n.id AND e.kind IN ('trade_review','trades_updated') AND e.resolved_at IS NULL
       AND NOT n.read AND n.created_at < now()-interval '25 days'`);
 }
 

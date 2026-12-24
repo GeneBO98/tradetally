@@ -466,10 +466,14 @@ class FmpClient {
     }
 
     await cache.set('stock_candles', cacheKey, candles);
-    try {
-      await historicalPriceCache.insertCandles(symbolUpper, candles, 'fmp');
-    } catch (dbErr) {
-      console.warn(`[PRICE-CACHE] Failed to persist FMP candles for ${symbolUpper}: ${dbErr.message}`);
+    // The persistent price cache has one row per UTC day. Intraday
+    // candles belong only in the resolution-specific cache above.
+    if (isDaily) {
+      try {
+        await historicalPriceCache.insertCandles(symbolUpper, candles, 'fmp');
+      } catch (dbErr) {
+        console.warn(`[PRICE-CACHE] Failed to persist FMP candles for ${symbolUpper}: ${dbErr.message}`);
+      }
     }
     if (userId) {
       await ApiUsageService.trackApiCall(userId, 'candle');

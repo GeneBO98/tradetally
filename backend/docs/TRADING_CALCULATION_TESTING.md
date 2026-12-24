@@ -53,6 +53,11 @@ Completed trade counts, win rates and per-trade averages use the final exit
 day. Maximum drawdown starts at zero and follows cumulative daily net P&L
 within the selected period.
 
+The saved P&L of a closed trade is the figure every page shows. When its fills
+are incomplete, daily attribution puts the difference on the last exit so the
+days still add up to it. `profit_repair_cases` covers the corrections the
+position repair job makes to trades saved with a profit their fills disprove.
+
 When testing a trade across a month boundary, verify that summing both
 months' realized amounts matches the combined period. Include a position
 with equal and opposite partial exits and check its daily R values separately.

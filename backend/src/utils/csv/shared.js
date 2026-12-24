@@ -1,5 +1,5 @@
 const { normalizePositionQuantity, addQuantity, quantitiesMatch } = require('../tradeQuantity');
-const { getFuturesPointValue, getFuturesOptionMultiplier, isPlausibleFuturesSymbol, extractUnderlyingFromFuturesSymbol } = require('../futuresUtils');
+const { getFuturesPointValue, getFuturesOptionMultiplier, isPlausibleFuturesSymbol, extractUnderlyingFromFuturesSymbol, contractCode } = require('../futuresUtils');
 
 const MONTH_NAME_NUMBERS = {
   jan: 1,
@@ -970,7 +970,7 @@ function parseInstrumentData(symbol, { is_future = false } = {}) {
   }
 
   // Normalize: uppercase and standardize spaces
-  const normalizedSymbol = symbol.toString().toUpperCase().replace(/\s+/g, ' ').trim();
+  const normalizedSymbol = contractCode(symbol.toString().toUpperCase().replace(/\s+/g, ' ').trim());
 
   const option = parseOptionSymbol(normalizedSymbol);
   // The date digits must be a real day; "AAA 99JAN26 99 C" is no contract.

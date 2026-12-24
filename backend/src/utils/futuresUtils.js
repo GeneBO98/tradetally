@@ -117,10 +117,22 @@ function isPlausibleFuturesSymbol(symbol) {
   return isKnownFuturesRoot(root) && Number(year) >= 80;
 }
 
+// Index futures that some platforms export by name: "E-MINI NASDAQ-100 JUN 26".
+const NAMED_CONTRACTS = [[/^S&P 500\b/, 'ES', 'MES'], [/^NASDAQ[- ]?100\b/, 'NQ', 'MNQ'],
+  [/^RUSSELL 2000\b/, 'RTY', 'M2K'], [/^DOW\b/, 'YM', 'MYM']];
+
+/** Rewrite a spelled-out contract as its code, "NQ JUN 26". Others are returned as given. */
+function contractCode(symbol) {
+  const named = String(symbol || '').trim().toUpperCase()
+    .match(/^(MICRO )?E-?MINI (.+?)\s+((?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)\s?\d{2})$/);
+  const contract = named && NAMED_CONTRACTS.find(([name]) => name.test(named[2]));
+  return contract ? `${contract[named[1] ? 2 : 1]} ${named[3]}` : symbol;
+}
+
 /** Accept broker contract, exchange-prefixed, continuous and display symbols. */
 function extractUnderlyingFromFuturesSymbol(symbol) {
   if (!symbol || !isPlausibleFuturesSymbol(symbol)) return null;
-  const normalized = String(symbol).trim().toUpperCase()
+  const normalized = String(contractCode(symbol)).trim().toUpperCase()
     .replace(/^F\.[A-Z]{2,}\./, '').replace(/^[A-Z_]+:/, '').replace(/^\//, '');
   const contract = normalized.match(/^([A-Z0-9]{1,4})([FGHJKMNQUVXZ])(\d{1,4})$/);
   if (contract && /[A-Z]/.test(contract[1])) return contract[1];
@@ -137,6 +149,7 @@ function futuresPointValues() {
 }
 
 module.exports = {
+  contractCode,
   futuresPointValues,
   getFuturesPointValue,
   getFuturesOptionMultiplier,

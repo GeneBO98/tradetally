@@ -156,9 +156,17 @@ describe('loss aversion report calculations', () => {
     });
 
   test('infer hold time and detect swing history at the 50% boundary', async () => {
-    db.query.mockResolvedValueOnce({ rows: [{ primary_personality: 'scalper' }] })
-      .mockResolvedValueOnce({ rows: [{ hold_time_days: 1 }, { hold_time_days: 0.5 }] });
-    expect((await service.getAnalysisParameters('u')).traderType).toBe('swing');
+    const held = (...minutes) => db.query.mockResolvedValueOnce({
+      rows: minutes.map(value => ({ hold_time_minutes: value, hold_time_days: value / 1440 }))
+    });
+    const type = async () => (await service.getAnalysisParameters('u')).traderType;
+    held(1440, 720);
+    expect(await type()).toBe('swing');
+    // One long hold does not turn a scalper into anything else.
+    held(5, 241, 10);
+    expect(await type()).toBe('scalper');
+    held(5, 241, 300);
+    expect(await type()).toBe('momentum');
     feed.getCandles.mockResolvedValueOnce(null);
     await service.analyzePriceMovementAfterExit({ symbol: 'ABC', exit_price: 100, exit_time: new Date(5400000), side: 'long', entry_time: new Date(0) });
     expect(feed.getCandles).toHaveBeenLastCalledWith('ABC', '5', 5400 - 21600, 27000);

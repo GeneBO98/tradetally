@@ -174,6 +174,37 @@ describe('ImportView remembered import preferences', () => {
     mocks.authStore.user = { tier: 'pro', role: 'user' }
   })
 
+  it('loads older summaries once and keeps them visible on refresh', async () => {
+    const rows = Array.from({ length: 8 }, (_, i) => ({
+      id: String(i), file_name: 'file-' + i, status: 'completed', created_at: '2026-01-01'
+    }))
+    const requests = []
+    mocks.api.get.mockImplementation((url, options) => {
+      if (url !== '/trades/import/history') return apiGet(url)
+      const params = options.params
+      requests.push(params)
+      const start = params.before ? Number(params.before) + 1 : 0
+      return Promise.resolve({ data: {
+        imports: rows.slice(start, start + params.limit),
+        pagination: { hasMore: start + params.limit < rows.length, total: rows.length }
+      } })
+    })
+    const wrapper = mountView()
+    await flushPromises()
+    const view = wrapper.vm.$.setupState
+    await view.fetchImportHistory()
+    view.loadMoreHistory()
+    view.loadMoreHistory()
+    await flushPromises()
+    expect(requests.filter(params => params.before)).toEqual([{ before: '4', summary: true, limit: 5 }])
+    expect(wrapper.text()).toContain('file-7')
+    await view.fetchImportHistory()
+    expect(requests.at(-1).limit).toBe(8)
+    expect(wrapper.text()).toContain('file-7')
+    expect(view.importHistory).toHaveLength(8)
+    wrapper.unmount()
+  })
+
   // Header row of Tradovate's paired trades ("Position History") export.
   const TRADOVATE_PAIRED_HEADERS = [
     'Position ID', 'Timestamp', 'Trade Date', 'Net Pos', 'Net Price', 'Bought', 'Avg. Buy', 'Sold',
@@ -325,6 +356,39 @@ describe('ImportView remembered import preferences', () => {
       expect(JSON.stringify(call)).not.toContain('3f1c9a52')
       wrapper.unmount()
     } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it.each(['pending', 'in flight', 'not found', 'rate limited'])('bounds status requests when %s', async mode => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    let wrapper
+    try {
+      mocks.tradesStore.importTrades.mockResolvedValue({ importId: 'pending-import' })
+      let polls = 0
+      let finish
+      const pending = { data: { importLog: { status: 'processing' } } }
+      mocks.api.get.mockImplementation(url => {
+        if (url !== '/trades/import/status/pending-import') return apiGet(url)
+        polls++
+        if (mode === 'in flight') return new Promise(resolve => { finish = resolve })
+        if (mode === 'not found') return Promise.reject({ response: { status: 404 } })
+        if (mode === 'rate limited') return Promise.reject({ response: { status: 429 }, retryAfter: 30 })
+        return Promise.resolve(pending)
+      })
+      wrapper = mountView()
+      await flushPromises()
+      await attachCsv(wrapper)
+      await wrapper.get('form').trigger('submit')
+      await vi.waitFor(() => expect(polls).toBe(1))
+      if (mode === 'not found' || mode === 'rate limited') await vi.advanceTimersByTimeAsync(10000)
+      wrapper.unmount()
+      wrapper = null
+      finish?.(pending)
+      await vi.advanceTimersByTimeAsync(60000)
+      expect(polls).toBe(1)
+    } finally {
+      wrapper?.unmount()
       vi.useRealTimers()
     }
   })

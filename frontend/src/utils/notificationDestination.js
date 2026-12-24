@@ -10,6 +10,7 @@ export function notificationDestination({ type, metadata }) {
       if (metadata?.area === 'imports') return '/import'
       if (metadata?.trade_id && !metadata.resolved) return `/trades/${metadata.trade_id}`
       return metadata?.resolved ? '/trades' : { path: '/trades', query: { needs_review: 'true' } }
+    case 'trades_updated': return metadata?.trade_id ? `/trades/${metadata.trade_id}` : '/trades'
     case 'symbols_pending': return { path: '/import', query: { symbols: 'unmapped' } }
     case 'feature_available':
       if (metadata?.area === 'broker_sync') return '/broker-sync'

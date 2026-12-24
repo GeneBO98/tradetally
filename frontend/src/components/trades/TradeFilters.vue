@@ -1005,7 +1005,10 @@ const holdTimeOptions = [
   { value: '4-24 hours', label: '4-24 hours' },
   { value: '1-7 days', label: '1-7 days' },
   { value: '1-4 weeks', label: '1-4 weeks' },
-  { value: '1+ months', label: '1+ months' }
+  { value: '1+ months', label: '1+ months' },
+  { value: '< 15 min', label: 'Under 15 minutes' },
+  { value: '15 min-4 hours', label: '15 minutes to 4 hours' },
+  { value: '1+ weeks', label: '1 week or more' }
 ]
 
 // News filter options

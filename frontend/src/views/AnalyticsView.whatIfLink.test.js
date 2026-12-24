@@ -20,7 +20,7 @@ const savedLayout = [
 
 async function render() {
   const wrapper = shallowMount(AnalyticsView, {
-    global: { plugins: [createPinia()], stubs: { draggable: false, RouterLink: { props: ['to'], template: '<a :data-to="JSON.stringify(to)"><slot /></a>' } } }
+    global: { plugins: [createPinia()], stubs: { draggable: false, ProLockedSection: { template: '<slot />' }, RouterLink: { props: ['to'], template: '<a :data-to="JSON.stringify(to)"><slot /></a>' } } }
   })
   await flushPromises()
   return wrapper
@@ -47,5 +47,36 @@ describe('AnalyticsView What-If slot', () => {
     Object.assign(access, { isProUser: false, showProLock: true })
     const wrapper = await render()
     expect(wrapper.get('[data-testid="what-if-simulator-link"] .badge-primary').text()).toBe('Pro')
+  })
+})
+
+describe('sector progress polling', () => {
+  it('only refreshes the visible sector tab, stops on stalled progress and disposes its timer', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'] })
+    const pending = { data: { uncategorizedSymbols: 3, totalSymbols: 5, processedSymbols: 2 } }
+    api.get.mockReset().mockImplementation(async url => url.startsWith('/analytics/sectors') ? pending : { data: {} })
+    access.isProUser = { value: true }
+    const refreshCalls = () => api.get.mock.calls.filter(([url]) => url === '/analytics/sectors/refresh').length
+    let wrapper
+    try {
+      wrapper = await render()
+      await vi.advanceTimersByTimeAsync(60000)
+      expect(refreshCalls()).toBe(0)
+      expect(api.get.mock.calls.some(([url]) => url === '/analytics/sectors')).toBe(false)
+      await wrapper.findAll('button').find(btn => btn.text().includes('By Symbol')).trigger('click')
+      await vi.advanceTimersByTimeAsync(180000)
+      expect(refreshCalls()).toBe(6)
+      await wrapper.findAll('button').find(btn => btn.text() === 'Refresh').trigger('click')
+      await flushPromises()
+      expect(refreshCalls()).toBe(7)
+      wrapper.unmount()
+      wrapper = null
+      await vi.advanceTimersByTimeAsync(90000)
+      expect(refreshCalls()).toBe(7)
+    } finally {
+      wrapper?.unmount()
+      access.isProUser = true
+      vi.useRealTimers()
+    }
   })
 })

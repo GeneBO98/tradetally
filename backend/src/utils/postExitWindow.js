@@ -4,7 +4,8 @@
 // create/update request paths.
 //
 // Resolution order: per-trade override -> profile manual setting ->
-// trading-personality profile -> trading-style heuristic -> 60min default.
+// saved trading-personality profile (no longer calculated, but accounts that
+// have one keep their window) -> trading-style heuristic -> 60min default.
 
 const db = require('../config/database');
 const User = require('../models/User');

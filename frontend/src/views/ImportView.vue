@@ -344,7 +344,10 @@
                   class="checkbox"
                 />
                 <div class="min-w-0">
-                  <p class="truncate font-medium text-gray-900 dark:text-white">{{ importLog.file_name }}</p>
+                  <button v-if="importLog.status === 'completed'" type="button"
+                    class="block max-w-full truncate text-left font-medium text-primary-700 hover:underline dark:text-primary-400"
+                    @click="router.push({ path: '/import', query: { result: importLog.id } })">{{ importLog.file_name }}</button>
+                  <p v-else class="truncate font-medium text-gray-900 dark:text-white">{{ importLog.file_name }}</p>
                   <p class="text-sm text-gray-500 dark:text-gray-400">
                     {{ formatDate(importLog.created_at) }} • {{ importLog.broker }}
                   </p>
@@ -378,10 +381,11 @@
           <!-- Load More Button -->
           <div v-if="pagination.hasMore" class="mt-4 text-center">
             <button
+              :disabled="historyLoading"
               @click="loadMoreHistory"
               class="btn-secondary"
             >
-              Load More ({{ pagination.total - importHistory.length }} remaining)
+              Load More
             </button>
           </div>
         </div>
@@ -2863,40 +2867,54 @@ async function getImportAchievementNotifications() {
   }
 }
 
-async function fetchImportHistory(page = 1) {
-  try {
-    const response = await api.get('/trades/import/history', {
-      params: {
-        page,
-        limit: pagination.value.limit
-      }
-    })
-    
-    if (page === 1) {
-      importHistory.value = response.data.imports || []
-    } else {
-      // Append to existing history for "Load More"
-      importHistory.value.push(...(response.data.imports || []))
-    }
-    
-    pagination.value = response.data.pagination || {
-      page: 1,
-      limit: 5,
-      total: 0,
-      totalPages: 0,
-      hasMore: false
-    }
+const historyLoading = ref(false)
+let refreshQueued = false
+let historyDisposed = false
+onBeforeUnmount(() => { historyDisposed = true })
 
-    syncImportHistoryPolling(importHistory.value)
+async function fetchImportHistory(append = false) {
+  if (historyDisposed) return
+  if (historyLoading.value) {
+    if (!append) refreshQueued = true
+    return
+  }
+  historyLoading.value = true
+  const size = pagination.value.limit
+  // Refresh the expanded list in blocks, never collapse it to the first page.
+  const target = append ? importHistory.value.length + size : Math.max(size, importHistory.value.length)
+  const rows = append ? [...importHistory.value] : []
+  try {
+    let meta
+    do {
+      const params = { limit: Math.min(100, target - rows.length), summary: true }
+      if (rows.length) params.before = rows.at(-1).id
+      const { data } = await api.get('/trades/import/history', { params })
+      if (historyDisposed) return
+      rows.push(...(data.imports || []))
+      meta = data.pagination
+      if (!data.imports?.length) break
+    } while (meta?.hasMore && rows.length < target)
+
+    importHistory.value = rows
+    pagination.value = { ...meta, limit: size, page: Math.ceil(rows.length / size) || 1 }
+    const visible = new Set(rows.map(row => row.id))
+    selectedImportIds.value = new Set([...selectedImportIds.value].filter(id => visible.has(id)))
+    syncImportHistoryPolling(rows)
   } catch (error) {
-    console.error('Failed to fetch import history:', error)
+    if (historyDisposed) return
+    if (append && error.response?.status === 409) refreshQueued = true
+    else showError('Import history unavailable', 'Try again in a moment.')
+  } finally {
+    historyLoading.value = false
+    if (refreshQueued) {
+      refreshQueued = false
+      await fetchImportHistory()
+    }
   }
 }
 
 function loadMoreHistory() {
-  if (pagination.value.hasMore) {
-    fetchImportHistory(pagination.value.page + 1)
-  }
+  if (pagination.value.hasMore && !historyLoading.value) fetchImportHistory(true)
 }
 
 function hasActiveImportHistory(imports = importHistory.value) {
@@ -3329,31 +3347,18 @@ function handleMappingCreated() {
   fetchUnmappedCusipsCount()
 }
 
-// Handle resolution started - start polling for updates
-function handleResolutionStarted(data) {
-  console.log(`[CUSIP POLLING] Resolution started for ${data.total} CUSIPs - starting polling every 3 seconds`)
+// Resolution events can repeat. Share one visibility-aware timer and keep
+// the five-minute deadline even if the tab spends time in the background.
+let resolutionDeadline = 0
+const resolutionPolling = useVisibilityPolling(async () => {
+  if (Date.now() >= resolutionDeadline) return resolutionPolling.stop()
+  await fetchUnmappedCusipsCount()
+  if (unmappedCusipsCount.value === 0) resolutionPolling.stop()
+}, 3000)
 
-  let pollCount = 0
-
-  // Start polling every 3 seconds to update the count
-  const pollInterval = setInterval(async () => {
-    pollCount++
-    console.log(`[CUSIP POLLING] Poll #${pollCount} - checking for updates...`)
-
-    await fetchUnmappedCusipsCount()
-
-    // Stop polling if no more unmapped CUSIPs
-    if (unmappedCusipsCount.value === 0) {
-      clearInterval(pollInterval)
-      console.log(`[CUSIP POLLING] Polling stopped after ${pollCount} polls - all CUSIPs resolved!`)
-    }
-  }, 3000)
-
-  // Stop polling after 5 minutes regardless (safety net)
-  setTimeout(() => {
-    clearInterval(pollInterval)
-    console.log(`[CUSIP POLLING] Polling stopped after 5 minutes timeout (${pollCount} polls completed)`)
-  }, 5 * 60 * 1000)
+function handleResolutionStarted() {
+  resolutionDeadline = Date.now() + 5 * 60 * 1000
+  resolutionPolling.start()
 }
 
 // Reopen a completed result without replaying completion tracking or rewards.
@@ -3401,6 +3406,7 @@ function cancelImportProgressToast() {
 }
 
 function scheduleImportProgressToast() {
+  if (disposed) return
   cancelImportProgressToast()
   importProgressToastTimer = setTimeout(() => {
     importProgressToastTimer = null
@@ -3408,17 +3414,31 @@ function scheduleImportProgressToast() {
   }, IMPORT_PROGRESS_TOAST_DELAY_MS)
 }
 
-onBeforeUnmount(cancelImportProgressToast)
+// Each import owns at most one retry. Leaving the view stops observation,
+// while the server continues processing and records completion in history.
+const statusTimers = new Map()
+let disposed = false
+onBeforeUnmount(() => {
+  disposed = true
+  cancelImportProgressToast()
+  for (const timer of statusTimers.values()) clearTimeout(timer)
+  statusTimers.clear()
+})
 
 function pollImportStatus(importId) {
+  if (disposed || statusTimers.has(importId)) return
   const poll = async () => {
+    statusTimers.set(importId, null)
+    let retryDelay = 2000
     try {
       suppressCelebrations(15000)
       const statusRes = await api.get(`/trades/import/status/${importId}`)
+      if (disposed) return
       const importLog = statusRes.data.importLog
       const status = importLog?.status
 
       if (status === 'completed' || status === 'failed') {
+        statusTimers.delete(importId)
         cancelImportProgressToast()
         if (status === 'completed' && !document.hidden && router.currentRoute?.value?.path === '/import') {
           api.post(`/notifications/imports/${importId}/seen`).catch(() => {})
@@ -3585,8 +3605,17 @@ function pollImportStatus(importId) {
         }
         return
       }
-    } catch (_) {}
-    setTimeout(poll, 2000)
+    } catch (error) {
+      if (disposed || !statusTimers.has(importId)) return
+      if ([401, 403, 404].includes(error.response?.status)) {
+        statusTimers.delete(importId)
+        cancelImportProgressToast()
+        showError('Import unavailable', 'Check Import History for the latest results.')
+        return
+      }
+      if (error.response?.status === 429) retryDelay = (Number(error.retryAfter) || 60) * 1000
+    }
+    if (!disposed) statusTimers.set(importId, setTimeout(poll, retryDelay))
   }
   poll()
 }

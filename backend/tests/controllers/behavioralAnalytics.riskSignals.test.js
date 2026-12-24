@@ -9,7 +9,7 @@ jest.mock('../../src/utils/displayCurrency', () => ({
   convertForDisplay: jest.fn((amount) => ({ amount, currency: 'USD' }))
 }));
 ['behavioralAnalyticsService', 'behavioralAnalyticsServiceV2',
-  'lossAversionAnalyticsService', 'tradingPersonalityService', 'revengeTradeDetector', 'tierService',
+  'lossAversionAnalyticsService', 'revengeTradeDetector', 'tierService',
   'tickDataService'].forEach(name => jest.mock(`../../src/services/${name}`, () => ({})));
 
 const db = require('../../src/config/database');
