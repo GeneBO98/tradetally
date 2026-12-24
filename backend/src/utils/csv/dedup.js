@@ -279,7 +279,74 @@ function createDateOnlyFillMatcher(keys, context) {
   };
 }
 
+/**
+ * Which of these fills are already stored. Each stored fill accounts for one
+ * fill of the file, so equal partial fills are counted, not merged.
+ *
+ * @param {Array} fills - { datetime, action (buy/sell), quantity, price }
+ * @param {Array} stored - records from trades.executions
+ * @returns {{ found: Set<number>, entries: Array }} positions in fills, and
+ *   every stored fill as { record, time, claimed }
+ */
+function findStoredFills(fills, stored, context) {
+  // One entry per stored fill. A split-adjusted fill has two versions, in the
+  // units of then and of now. Indexed by second to stay fast on long histories.
+  const bySecond = new Map();
+  const entries = [];
+  for (const record of stored) {
+    const legs = storedExecutionFills(record).map(leg => {
+      const zoneless = typeof leg.datetime === 'string' && context?.userTimezone;
+      const action = storedFillDirection(leg);
+      return {
+        exit: leg.fill_leg === 'exit',
+        leg,
+        time: new Date(zoneless ? localToUTC(leg.datetime, 'UTC') : leg.datetime).getTime(),
+        direction: { long: 'buy', short: 'sell' }[action] || action
+      };
+    });
+    for (const versions of [legs.filter(leg => !leg.exit), legs.filter(leg => leg.exit)]) {
+      const time = versions[0]?.time;
+      if (!Number.isFinite(time)) continue;
+      const second = Math.floor(time / 1000);
+      const entry = { record, time, versions, claimed: false };
+      entries.push(entry);
+      if (!bySecond.has(second)) bySecond.set(second, []);
+      bySecond.get(second).push(entry);
+    }
+  }
+
+  const candidates = fills.map(fill => {
+    const time = importTimeMs(fill.datetime, context);
+    const second = Math.floor(time / 1000);
+    return [second - 1, second, second + 1].flatMap(key => bySecond.get(key) || []).flatMap(entry => {
+      const versions = entry.versions.filter(({ leg, time: storedTime, direction }) =>
+        Math.abs(storedTime - time) < 1000 && (!direction || direction === fill.action) && fillPricesMatch(leg, fill));
+      return versions.length ? [{ entry, versions }] : [];
+    });
+  });
+
+  const found = new Set();
+  fills.forEach((fill, index) => {
+    const match = candidates[index].find(({ entry, versions }) =>
+      !entry.claimed && versions.some(({ leg }) => quantitiesMatch(leg.quantity, fill.quantity)));
+    if (!match) return;
+    match.entry.claimed = true;
+    found.add(index);
+  });
+  // A fill that reversed a position is stored in two parts, one per trade.
+  fills.forEach((fill, index) => {
+    if (found.has(index)) return;
+    const parts = candidates[index].filter(({ entry }) => !entry.claimed);
+    const total = parts.reduce((sum, { versions }) => addQuantity(sum, versions[0].leg.quantity), 0);
+    if (parts.length < 2 || !quantitiesMatch(total, fill.quantity)) return;
+    parts.forEach(({ entry }) => { entry.claimed = true; });
+    found.add(index);
+  });
+  return { found, entries };
+}
+
 module.exports = {
+  findStoredFills,
   createDateOnlyFillMatcher,
   isExecutionDuplicate,
   isExecutionDuplicateMultiKey,
