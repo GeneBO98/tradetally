@@ -1,6 +1,19 @@
 const db = require('../config/database');
 const { getUserLocalDate } = require('../utils/timezone');
 
+// Keep attachment fields consistent across list, detail and calendar reads.
+// The list uses this inside a per-entry subquery after pagination.
+const ATTACHMENTS_SQL = `json_agg(
+  json_build_object(
+    'id', da.id,
+    'file_url', da.file_url,
+    'file_type', da.file_type,
+    'file_name', da.file_name,
+    'file_size', da.file_size,
+    'uploaded_at', da.uploaded_at
+  )
+) FILTER (WHERE da.id IS NOT NULL)`;
+
 class Diary {
   static async create(userId, entryData) {
     const {
@@ -42,16 +55,7 @@ class Diary {
   static async findById(id, userId = null) {
     let query = `
       SELECT de.*, 
-        json_agg(
-          json_build_object(
-            'id', da.id,
-            'file_url', da.file_url,
-            'file_type', da.file_type,
-            'file_name', da.file_name,
-            'file_size', da.file_size,
-            'uploaded_at', da.uploaded_at
-          )
-        ) FILTER (WHERE da.id IS NOT NULL) as attachments
+        ${ATTACHMENTS_SQL} as attachments
       FROM diary_entries de
       LEFT JOIN diary_attachments da ON de.id = da.diary_entry_id
       WHERE de.id = $1
@@ -76,22 +80,13 @@ class Diary {
       tags, marketBias, search
     } = filters;
 
+    // Count only the matching entry IDs. Keep long notes and attachment
+    // JSON out of the window and sort until the page has been selected.
     let query = `
-      SELECT de.*,
-        json_agg(
-          json_build_object(
-            'id', da.id,
-            'file_url', da.file_url,
-            'file_type', da.file_type,
-            'file_name', da.file_name,
-            'file_size', da.file_size,
-            'uploaded_at', da.uploaded_at
-          )
-        ) FILTER (WHERE da.id IS NOT NULL) as attachments,
-        COUNT(*) OVER() as total_count
-      FROM diary_entries de
-      LEFT JOIN diary_attachments da ON de.id = da.diary_entry_id
-      WHERE de.user_id = $1
+      WITH page AS (
+        SELECT de.id, COUNT(*) OVER() AS total_count
+        FROM diary_entries de
+        WHERE de.user_id = $1
     `;
 
     const values = [userId];
@@ -152,9 +147,15 @@ class Diary {
     }
 
     query += `
-      GROUP BY de.id
-      ORDER BY de.entry_date DESC, de.created_at DESC
-      LIMIT $${paramCount} OFFSET $${paramCount + 1}
+        ORDER BY de.entry_date DESC, de.created_at DESC, de.id DESC
+        LIMIT $${paramCount} OFFSET $${paramCount + 1}
+      )
+      SELECT de.*,
+        (SELECT ${ATTACHMENTS_SQL} FROM diary_attachments da WHERE da.diary_entry_id = de.id) AS attachments,
+        page.total_count
+      FROM page
+      JOIN diary_entries de ON de.id = page.id
+      ORDER BY de.entry_date DESC, de.created_at DESC, de.id DESC
     `;
 
     values.push(limit, offset);
@@ -174,16 +175,7 @@ class Diary {
   static async findAllByDate(userId, date, entryType = 'diary') {
     const query = `
       SELECT de.*,
-        json_agg(
-          json_build_object(
-            'id', da.id,
-            'file_url', da.file_url,
-            'file_type', da.file_type,
-            'file_name', da.file_name,
-            'file_size', da.file_size,
-            'uploaded_at', da.uploaded_at
-          )
-        ) FILTER (WHERE da.id IS NOT NULL) as attachments
+        ${ATTACHMENTS_SQL} as attachments
       FROM diary_entries de
       LEFT JOIN diary_attachments da ON de.id = da.diary_entry_id
       WHERE de.user_id = $1 AND de.entry_date = $2::date AND de.entry_type = $3
@@ -208,16 +200,7 @@ class Diary {
   static async findByDateRange(userId, startDate, endDate) {
     const query = `
       SELECT de.*,
-        json_agg(
-          json_build_object(
-            'id', da.id,
-            'file_url', da.file_url,
-            'file_type', da.file_type,
-            'file_name', da.file_name,
-            'file_size', da.file_size,
-            'uploaded_at', da.uploaded_at
-          )
-        ) FILTER (WHERE da.id IS NOT NULL) as attachments
+        ${ATTACHMENTS_SQL} as attachments
       FROM diary_entries de
       LEFT JOIN diary_attachments da ON de.id = da.diary_entry_id
       WHERE de.user_id = $1 
