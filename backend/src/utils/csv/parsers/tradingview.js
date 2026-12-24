@@ -1,6 +1,7 @@
 const { getFuturesPointValue, extractUnderlyingFromFuturesSymbol } = require('../../futuresUtils');
 const { isExecutionDuplicateMultiKey } = require('../dedup');
 const { extractAccountFromRecord } = require('../detect');
+const { applyOrderLevels } = require('../orderLevels');
 const { normalizePositionQuantity, addQuantity, parseQuantity, parseDate, parseDateTime, getExecutionTimeBounds, cleanString, parseNumeric } = require('../shared');
 
 const FOREX_CURRENCIES = new Set([
@@ -124,6 +125,7 @@ async function parseTradingViewTransactions(records, existingPositions = {}, con
   console.log(`Processing ${records.length} TradingView transaction records`);
 
   const transactions = [];
+  const orderRowsBySymbol = {};
   const completedTrades = [];
   const lastTradeEndTime = {};
   const nearZeroResidualWarnings = new Set();
@@ -179,6 +181,23 @@ async function parseTradingViewTransactions(records, existingPositions = {}, con
       const orderId = getField(record, 'Order ID') || '';
       const orderType = getField(record, 'Type') || '';
       const leverage = getField(record, 'Leverage') || '';
+
+      // Unfilled orders are not trades, but they hold the stop and target.
+      // Without a placing time there is no telling when a level was set.
+      if (symbol && placingTime) {
+        (orderRowsBySymbol[symbol] ||= []).push({
+          type: orderType,
+          action: side === 'buy' ? 'buy' : 'sell',
+          stopPrice: parseNumeric(getField(record, 'Stop Price')),
+          limitPrice: parseNumeric(getField(record, 'Limit Price')),
+          quantity,
+          setAt: parseDateTime(placingTime),
+          endedAt: /^(filled|cancell?ed|expired)?$/.test(status) ? parseDateTime(closingTime) : null,
+          status: fileHasStatusColumn ? statusRaw : 'Filled',
+          account: context.selectedAccountId ||
+            (context.accountColumnName ? extractAccountFromRecord(record, context.accountColumnName) : null)
+        });
+      }
 
       // Only require Filled status when the CSV actually includes a Status column.
       if (fileHasStatusColumn && status !== 'filled') {
@@ -277,6 +296,7 @@ async function parseTradingViewTransactions(records, existingPositions = {}, con
   // Process transactions using round-trip trade grouping
   for (const symbol in transactionsBySymbol) {
     const symbolTransactions = transactionsBySymbol[symbol];
+    const firstTradeOfSymbol = completedTrades.length;
 
     console.log(`\n=== Processing ${symbolTransactions.length} TradingView transactions for ${symbol} ===`);
 
@@ -575,6 +595,8 @@ async function parseTradingViewTransactions(records, existingPositions = {}, con
 
       completedTrades.push(currentTrade);
     }
+
+    applyOrderLevels(completedTrades.slice(firstTradeOfSymbol), orderRowsBySymbol[symbol] || []);
   }
 
   console.log(`Created ${completedTrades.length} TradingView trades from ${transactions.length} transactions`);

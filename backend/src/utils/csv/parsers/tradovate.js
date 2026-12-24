@@ -1,6 +1,7 @@
 const { getFuturesPointValue, getFuturesTickSize, extractUnderlyingFromFuturesSymbol } = require('../../futuresUtils');
 const { isExecutionDuplicate } = require('../dedup');
 const { extractAccountFromRecord, hasTradovateFillHeaders } = require('../detect');
+const { applyOrderLevels } = require('../orderLevels');
 const { normalizePositionQuantity, addQuantity, parseDate, parseDateTime, getExecutionTimeBounds, cleanString, parseInstrumentData, parseNumeric, parseInteger } = require('../shared');
 
 
@@ -249,6 +250,7 @@ async function parseTradovateTransactions(records, existingPositions = {}, conte
   });
 
   const transactions = [];
+  const orderRowsBySymbol = {};
   const completedTrades = [];
   const lastTradeEndTime = {};
 
@@ -264,12 +266,32 @@ async function parseTradovateTransactions(records, existingPositions = {}, conte
       // Handle column names with potential leading spaces
       const status = (record.Status || record.status || '').trim();
 
+      const contract = cleanString(record.Contract || record.contract);
+
+      // Unfilled orders are not trades, but they hold the stop and target.
+      // Timestamp is the order's last change, so a stop moved later in the
+      // trade carries a later time and is not taken for the original.
+      if (contract && record.Type && record.Timestamp) {
+        (orderRowsBySymbol[contract] ||= []).push({
+          type: record.Type,
+          action: (record['B/S'] || record.bs || '').trim().toLowerCase() === 'buy' ? 'buy' : 'sell',
+          stopPrice: parseNumeric(record.decimalStop || record['Stop Price']),
+          limitPrice: parseNumeric(record.decimalLimit || record['Limit Price']),
+          quantity: parseNumeric(record.filledQty || record['Filled Qty'] || record.Quantity),
+          setAt: parseDateTime(record.Timestamp),
+          setAtIsLastChange: true,
+          endedAt: record['Fill Time'] ? parseDateTime(record['Fill Time']) : null,
+          status,
+          account: context.selectedAccountId ||
+            (context.accountColumnName ? extractAccountFromRecord(record, context.accountColumnName) : null)
+        });
+      }
+
       // Only process filled orders
       if (status !== 'Filled') {
         continue;
       }
 
-      const contract = cleanString(record.Contract || record.contract);
       const product = cleanString(record.Product || record.product);
       const productDesc = record['Product Description'] || record.productDescription || '';
       const side = (record['B/S'] || record.bs || '').trim().toLowerCase();
@@ -355,6 +377,7 @@ async function parseTradovateTransactions(records, existingPositions = {}, conte
   // Process transactions using round-trip trade grouping
   for (const symbol in transactionsBySymbol) {
     const symbolTransactions = transactionsBySymbol[symbol];
+    const firstTradeOfSymbol = completedTrades.length;
 
     console.log(`\n=== Processing ${symbolTransactions.length} Tradovate transactions for ${symbol} ===`);
 
@@ -657,6 +680,8 @@ async function parseTradovateTransactions(records, existingPositions = {}, conte
       console.log(`  [CHECK] Open ${currentTrade.side} position: ${netQuantity} contracts`);
       completedTrades.push(currentTrade);
     }
+
+    applyOrderLevels(completedTrades.slice(firstTradeOfSymbol), orderRowsBySymbol[symbol] || []);
   }
 
   console.log(`\n[SUCCESS] Created ${completedTrades.length} trades from ${transactions.length} Tradovate transactions`);

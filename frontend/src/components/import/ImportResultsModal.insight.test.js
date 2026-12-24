@@ -99,3 +99,17 @@ describe('ImportResultsModal first leak diagnosis', () => {
     expect(wrapper.find('[data-testid="import-first-diagnosis"]').exists()).toBe(false)
   })
 })
+
+describe('ImportResultsModal order levels', () => {
+  const diagnostics = { totalRows: 6, parsedRows: 2, skippedRows: 0, invalidRows: 0, skippedReasons: [], warnings: [] }
+
+  it('says how many stops and targets were read, and that a stop may have been moved', () => {
+    const notice = mountModal({ diagnostics: { ...diagnostics, order_levels: { stops: 2, targets: 1 } } }).find('[data-testid="order-levels"]')
+    expect(notice.text()).toContain('Read 2 stops and 1 target from your order history')
+    expect(notice.text()).toContain('last price')
+  })
+
+  it('shows nothing when none were read', () => {
+    expect(mountModal({ diagnostics }).find('[data-testid="order-levels"]').exists()).toBe(false)
+  })
+})

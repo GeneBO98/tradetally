@@ -1554,6 +1554,30 @@ const analyticsController = {
     }
   },
 
+  async getTradeConditions(req, res, next) {
+    try {
+      const { filterConditions, params: filterParams } = await buildFilterConditions(req.query, req.user.id);
+      const groupByPosition = await isPositionGroupingEnabled(req.user.id);
+      const breakeven = await analyticsBreakevenPredicate(req.user.id, groupByPosition);
+
+      return await sendCachedAnalytics(req, res, 'conditions', {
+        query: req.query,
+        grp: groupByPosition,
+        be: breakeven.is
+      }, async () => ({
+        conditions: await require('../services/tradeConditionsService').getTradeConditions({
+          params: [req.user.id, ...filterParams],
+          filterConditions,
+          closedTradeSql: CLOSED_TRADE_SQL,
+          breakeven,
+          groupByPosition
+        })
+      }));
+    } catch (error) {
+      next(error);
+    }
+  },
+
   async getHourOfDayStats(req, res, next) {
     try {
       const { filterConditions, params: filterParams } = await buildFilterConditions(req.query, req.user.id);

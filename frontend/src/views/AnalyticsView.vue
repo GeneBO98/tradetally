@@ -554,6 +554,17 @@
               </ProLockedSection>
             </template>
 
+            <!-- Results by Trade Conditions -->
+            <template v-else-if="element.id === 'trade-conditions'">
+              <ProLockedSection
+                title="Results by Trade Conditions"
+                feature="advanced_analytics"
+                description="See how your results change with the stock's move, its volume, days to expiration and strike distance."
+              >
+                <TradeConditionsReport :conditions="tradeConditions" :r-value-mode="rValueMode" />
+              </ProLockedSection>
+            </template>
+
             <!-- Hour of Day Performance -->
             <template v-else-if="element.id === 'hour-of-day-performance'">
               <ProLockedSection
@@ -722,6 +733,7 @@ import { useProAccess } from '@/composables/useProAccess'
 import OverviewStats from '@/components/analytics/OverviewStats.vue'
 import DetailedStats from '@/components/analytics/DetailedStats.vue'
 const MonteCarloCard = defineAsyncComponent(() => import('@/components/analytics/MonteCarloCard.vue'))
+const TradeConditionsReport = defineAsyncComponent(() => import('@/components/analytics/TradeConditionsReport.vue'))
 const TagPerformanceTable = defineAsyncComponent(() => import('@/components/analytics/TagPerformanceTable.vue'))
 const StrategyPerformanceTable = defineAsyncComponent(() => import('@/components/analytics/StrategyPerformanceTable.vue'))
 const HourOfDayTable = defineAsyncComponent(() => import('@/components/analytics/HourOfDayTable.vue'))
@@ -909,6 +921,7 @@ const performanceData = ref([])
 const symbolStats = ref([])
 const tagStats = ref([])
 const strategyStats = ref([])
+const tradeConditions = ref([])
 const hourOfDayStats = ref([])
 
 // Recommendations
@@ -941,6 +954,7 @@ const chartDefinitions = [
   { id: 'news-sentiment', title: 'News Sentiment Correlation', defaultSize: 'full', category: 'charts', tab: 'symbol' },
   { id: 'tag-performance', title: 'Tag Performance', defaultSize: 'full', category: 'tables', tab: 'symbol' },
   { id: 'strategy-performance', title: 'Strategy/Setup Performance', defaultSize: 'full', category: 'tables', tab: 'symbol' },
+  { id: 'trade-conditions', title: 'Results by Trade Conditions', defaultSize: 'full', category: 'tables', tab: 'symbol' },
   { id: 'hour-of-day-performance', title: 'Hour of Day Performance', defaultSize: 'full', category: 'tables', tab: 'time' },
   { id: 'mae-mfe-analysis', title: 'MAE / MFE Analysis', defaultSize: 'full', category: 'charts', tab: 'time' }
 ]
@@ -2246,6 +2260,17 @@ async function fetchStrategyStats() {
   }
 }
 
+async function fetchTradeConditions() {
+  // /analytics/conditions is Pro-only (403 for free users)
+  if (!isProUser.value) return
+  try {
+    const response = await api.get('/analytics/conditions', { params: buildFilterParams() })
+    tradeConditions.value = response.data.conditions
+  } catch (error) {
+    console.error('Failed to fetch trade conditions:', error)
+  }
+}
+
 async function fetchHourOfDayStats() {
   // /analytics/hours is Pro-only (403 for free users)
   if (!isProUser.value) return
@@ -2383,6 +2408,7 @@ async function handleFilter(newFilters) {
     fetchSymbolStats(),
     fetchTagStats(),
     fetchStrategyStats(),
+    fetchTradeConditions(),
     fetchHourOfDayStats(),
     fetchChartData(),
     fetchDrawdownData()
@@ -2447,6 +2473,7 @@ async function applyFilters(newFilters = null) {
     fetchSymbolStats(),
     fetchTagStats(),
     fetchStrategyStats(),
+    fetchTradeConditions(),
     fetchHourOfDayStats(),
     fetchChartData(),
     fetchDrawdownData()
@@ -2928,7 +2955,7 @@ function navigateToTradesByDate(date) {
 // Pro-only sections that were skipped on the first pass.
 watch(isProUser, async (is_pro, was_pro) => {
   if (!is_pro || was_pro) return
-  await Promise.all([fetchSymbolStats(), fetchStrategyStats(), fetchHourOfDayStats()])
+  await Promise.all([fetchSymbolStats(), fetchStrategyStats(), fetchTradeConditions(), fetchHourOfDayStats()])
   await nextTick()
   createDayOfWeekChart()
 })

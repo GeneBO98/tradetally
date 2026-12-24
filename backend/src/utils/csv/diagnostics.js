@@ -1,5 +1,6 @@
 const { localToUTC } = require('../timezone');
 const { convertTradeDatetimesToUTC, normalizeExecutionCollections, normalizeParsedTradeInstrumentData, repairTradeReversals } = require('./grouping');
+const { countOrderLevels } = require('./orderLevels');
 const { parseTimeOnly } = require('./shared');
 
 
@@ -239,6 +240,7 @@ function wrapResultWithDiagnostics(trades, diagnostics, unresolvedCusips = [], u
 
   // Update diagnostics with final counts
   diagnostics.parsedRows = trades.length;
+  diagnostics.order_levels = countOrderLevels(trades);
 
   // Calculate skip rate
   if (diagnostics.totalRows > 0) {

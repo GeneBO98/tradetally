@@ -106,6 +106,20 @@ router.get('/strategies', authenticate, requirePro, analyticsController.getStrat
 
 /**
  * @swagger
+ * /api/analytics/conditions:
+ *   get:
+ *     summary: Results by the conditions trades were entered in (stock move, volume, days to expiration, strike distance)
+ *     tags: [Analytics]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: One entry per condition with its buckets and, where the evidence carries it, a finding
+ */
+router.get('/conditions', authenticate, requirePro, analyticsController.getTradeConditions);
+
+/**
+ * @swagger
  * /api/analytics/hours:
  *   get:
  *     summary: Get hour of day statistics

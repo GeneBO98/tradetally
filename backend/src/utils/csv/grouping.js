@@ -1,6 +1,7 @@
 const { localToUTC } = require('../timezone');
 const { normalizePositionQuantity, addQuantity, getExecutionTimeBounds, parseInstrumentData, markAsListedSecurity } = require('./shared');
 const { computeTradePnl } = require('../../services/pnlEngine');
+const { mergeOrderLevels } = require('./orderLevels');
 const { createImportWarning, attachImportWarning, IMPORT_WARNING_VERDICTS } = require('./importWarnings');
 
 
@@ -115,6 +116,8 @@ function applyTradeGrouping(trades, settings) {
           } else {
             currentGroup.executionData.push(newExecution);
           }
+
+          mergeOrderLevels(currentGroup, trade);
 
           // Calculate weighted average entry price
           const totalQuantity = addQuantity(currentGroup.quantity, trade.quantity);
