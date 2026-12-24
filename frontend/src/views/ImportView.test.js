@@ -329,6 +329,39 @@ describe('ImportView remembered import preferences', () => {
     }
   })
 
+  it.each(['pending', 'in flight', 'not found', 'rate limited'])('bounds status requests when %s', async mode => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    let wrapper
+    try {
+      mocks.tradesStore.importTrades.mockResolvedValue({ importId: 'pending-import' })
+      let polls = 0
+      let finish
+      const pending = { data: { importLog: { status: 'processing' } } }
+      mocks.api.get.mockImplementation(url => {
+        if (url !== '/trades/import/status/pending-import') return apiGet(url)
+        polls++
+        if (mode === 'in flight') return new Promise(resolve => { finish = resolve })
+        if (mode === 'not found') return Promise.reject({ response: { status: 404 } })
+        if (mode === 'rate limited') return Promise.reject({ response: { status: 429 }, retryAfter: 30 })
+        return Promise.resolve(pending)
+      })
+      wrapper = mountView()
+      await flushPromises()
+      await attachCsv(wrapper)
+      await wrapper.get('form').trigger('submit')
+      await vi.waitFor(() => expect(polls).toBe(1))
+      if (mode === 'not found' || mode === 'rate limited') await vi.advanceTimersByTimeAsync(10000)
+      wrapper.unmount()
+      wrapper = null
+      finish?.(pending)
+      await vi.advanceTimersByTimeAsync(60000)
+      expect(polls).toBe(1)
+    } finally {
+      wrapper?.unmount()
+      vi.useRealTimers()
+    }
+  })
+
   it('tells free users about the per-file import limit', async () => {
     mocks.authStore.user = { tier: 'free', role: 'user', billingEnabled: true }
 

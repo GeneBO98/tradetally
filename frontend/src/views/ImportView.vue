@@ -3329,31 +3329,18 @@ function handleMappingCreated() {
   fetchUnmappedCusipsCount()
 }
 
-// Handle resolution started - start polling for updates
-function handleResolutionStarted(data) {
-  console.log(`[CUSIP POLLING] Resolution started for ${data.total} CUSIPs - starting polling every 3 seconds`)
+// Resolution events can repeat. Share one visibility-aware timer and keep
+// the five-minute deadline even if the tab spends time in the background.
+let resolutionDeadline = 0
+const resolutionPolling = useVisibilityPolling(async () => {
+  if (Date.now() >= resolutionDeadline) return resolutionPolling.stop()
+  await fetchUnmappedCusipsCount()
+  if (unmappedCusipsCount.value === 0) resolutionPolling.stop()
+}, 3000)
 
-  let pollCount = 0
-
-  // Start polling every 3 seconds to update the count
-  const pollInterval = setInterval(async () => {
-    pollCount++
-    console.log(`[CUSIP POLLING] Poll #${pollCount} - checking for updates...`)
-
-    await fetchUnmappedCusipsCount()
-
-    // Stop polling if no more unmapped CUSIPs
-    if (unmappedCusipsCount.value === 0) {
-      clearInterval(pollInterval)
-      console.log(`[CUSIP POLLING] Polling stopped after ${pollCount} polls - all CUSIPs resolved!`)
-    }
-  }, 3000)
-
-  // Stop polling after 5 minutes regardless (safety net)
-  setTimeout(() => {
-    clearInterval(pollInterval)
-    console.log(`[CUSIP POLLING] Polling stopped after 5 minutes timeout (${pollCount} polls completed)`)
-  }, 5 * 60 * 1000)
+function handleResolutionStarted() {
+  resolutionDeadline = Date.now() + 5 * 60 * 1000
+  resolutionPolling.start()
 }
 
 // Reopen a completed result without replaying completion tracking or rewards.
@@ -3401,6 +3388,7 @@ function cancelImportProgressToast() {
 }
 
 function scheduleImportProgressToast() {
+  if (disposed) return
   cancelImportProgressToast()
   importProgressToastTimer = setTimeout(() => {
     importProgressToastTimer = null
@@ -3408,17 +3396,31 @@ function scheduleImportProgressToast() {
   }, IMPORT_PROGRESS_TOAST_DELAY_MS)
 }
 
-onBeforeUnmount(cancelImportProgressToast)
+// Each import owns at most one retry. Leaving the view stops observation,
+// while the server continues processing and records completion in history.
+const statusTimers = new Map()
+let disposed = false
+onBeforeUnmount(() => {
+  disposed = true
+  cancelImportProgressToast()
+  for (const timer of statusTimers.values()) clearTimeout(timer)
+  statusTimers.clear()
+})
 
 function pollImportStatus(importId) {
+  if (disposed || statusTimers.has(importId)) return
   const poll = async () => {
+    statusTimers.set(importId, null)
+    let retryDelay = 2000
     try {
       suppressCelebrations(15000)
       const statusRes = await api.get(`/trades/import/status/${importId}`)
+      if (disposed) return
       const importLog = statusRes.data.importLog
       const status = importLog?.status
 
       if (status === 'completed' || status === 'failed') {
+        statusTimers.delete(importId)
         cancelImportProgressToast()
         if (status === 'completed' && !document.hidden && router.currentRoute?.value?.path === '/import') {
           api.post(`/notifications/imports/${importId}/seen`).catch(() => {})
@@ -3585,8 +3587,17 @@ function pollImportStatus(importId) {
         }
         return
       }
-    } catch (_) {}
-    setTimeout(poll, 2000)
+    } catch (error) {
+      if (disposed || !statusTimers.has(importId)) return
+      if ([401, 403, 404].includes(error.response?.status)) {
+        statusTimers.delete(importId)
+        cancelImportProgressToast()
+        showError('Import unavailable', 'Check Import History for the latest results.')
+        return
+      }
+      if (error.response?.status === 429) retryDelay = (Number(error.retryAfter) || 60) * 1000
+    }
+    if (!disposed) statusTimers.set(importId, setTimeout(poll, retryDelay))
   }
   poll()
 }
