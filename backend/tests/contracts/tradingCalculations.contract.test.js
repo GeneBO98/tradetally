@@ -194,3 +194,11 @@ test.each(contracts.open_futures_multipliers)('open futures multiplier for $symb
 test('options with unspecified contract size use the same standard multiplier across the model and engine', () => {
   expect(Trade.calculatePnL(2, 0, 1, 'short', 1, 0, 'option')).toBe(199);
 });
+
+test.each(contracts.profit_repair_cases)('profit repair: $id', ({ plan, trade, expected }) => {
+  const values = require('../../src/utils/profitRepair')[plan](trade, 'UTC');
+  for (const [field, value] of Object.entries(expected)) {
+    if (value === null) expect(values[field]).toBeNull();
+    else expect(values[field]).toBeCloseTo(value);
+  }
+});

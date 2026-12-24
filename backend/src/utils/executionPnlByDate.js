@@ -76,6 +76,9 @@ function legacyExitEventFromExecution(execution, trade, timezone) {
 }
 
 function getExitEventFromExecution(execution, trade, timezone, computedExecution = null) {
+  // The engine marks opening fills with null. A profit left on one by the
+  // original file is not another exit.
+  if (execution.realized_pnl === null) return null;
   const realized = parseNumericValue(execution.realized_pnl);
   if (realized != null) {
     const date = execution.exit_date
@@ -102,10 +105,32 @@ function getExitEventFromExecution(execution, trade, timezone, computedExecution
   return legacyExitEventFromExecution(execution, trade, timezone);
 }
 
-// Returns one realized-P&L event per closing execution. Engine-stamped
-// realized_pnl/exit_date values are authoritative; legacy rows are reconstructed
-// with the canonical P&L engine until every installation has completed backfill.
+// Returns one realized-P&L event per closing execution. The trade's own P&L is
+// the figure every other page shows, so when the fills of a closed trade are
+// incomplete or do not add up to it, the last exit carries the difference.
 function tradeExitEvents(trade, timezone) {
+  const events = fillExitEvents(trade, timezone);
+  const gap = fillPnlGap(trade, events);
+  if (Math.abs(gap) < 0.005) return events;
+  const last = events.reduce((latest, event) => (event.date >= latest.date ? event : latest));
+  return events.map(event => (event === last
+    ? { ...event, pnl: event.pnl + gap, gross_pnl: (event.gross_pnl ?? event.pnl) + gap } : event));
+}
+
+// How far the stored P&L of a closed trade is from the sum of its exits.
+function fillPnlGap(trade, events) {
+  const stored = parseNumericValue(trade.pnl);
+  if (stored == null || !events.length || (trade.exit_price == null && !trade.exit_time)) return 0;
+  const gap = stored - events.reduce((sum, event) => sum + event.pnl, 0);
+  // Some older rows store the profit before costs. The fills have it after them.
+  const costs = (parseNumericValue(trade.commission) || 0) + (parseNumericValue(trade.fees) || 0);
+  return costs && Math.abs(gap - costs) < 0.02 ? 0 : gap;
+}
+
+// Engine-stamped realized_pnl/exit_date values are authoritative; legacy rows are
+// reconstructed with the canonical P&L engine until every installation has
+// completed backfill.
+function fillExitEvents(trade, timezone) {
   const executions = Array.isArray(trade.executions) ? trade.executions.filter(Boolean) : [];
   if (executions.length === 0) return [];
 
@@ -317,6 +342,8 @@ function buildExecutionDailyPnlRows(
 module.exports = {
   buildCalendarOverviewRows,
   buildExecutionDailyPnlRows,
+  fillExitEvents,
+  fillPnlGap,
   getExecutionDateString,
   parseNumericValue,
   realizedRByDate,

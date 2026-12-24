@@ -2402,5 +2402,95 @@
       "trade": { "commission": 6 },
       "expected": { "entry_commission": 3, "exit_commission": 3 }
     }
+  ],
+  "profit_repair_cases": [
+    {
+      "id": "short_with_swapped_prices",
+      "plan": "planFromCash",
+      "trade": {
+        "symbol": "ACME",
+        "side": "short",
+        "quantity": 10,
+        "entry_price": 102,
+        "exit_price": 99,
+        "pnl": 29,
+        "commission": 1,
+        "fees": 0,
+        "instrument_type": "stock",
+        "executions": [
+          {
+            "action": "sell",
+            "quantity": 10,
+            "price": 99,
+            "datetime": "2026-05-01T14:30:00Z"
+          },
+          {
+            "action": "buy",
+            "quantity": 10,
+            "price": 102,
+            "datetime": "2026-05-01T15:00:00Z"
+          }
+        ]
+      },
+      "expected": {
+        "entry_price": 99,
+        "exit_price": 102,
+        "pnl": -31
+      }
+    },
+    {
+      "id": "future_saved_as_shares",
+      "plan": "planContract",
+      "trade": {
+        "symbol": "E-MINI S&P 500 JUN 26",
+        "side": "long",
+        "quantity": 1,
+        "entry_price": 6000,
+        "exit_price": 6004,
+        "pnl": 4,
+        "commission": 0,
+        "fees": 0,
+        "instrument_type": "stock",
+        "executions": [
+          {
+            "side": "long",
+            "quantity": 1,
+            "entryPrice": 6000,
+            "exitPrice": 6004,
+            "pnl": 196
+          }
+        ]
+      },
+      "expected": {
+        "point_value": 50,
+        "commission": 4,
+        "pnl": 196
+      }
+    },
+    {
+      "id": "sale_without_its_purchase",
+      "plan": "planUnknownCost",
+      "trade": {
+        "symbol": "ACME",
+        "side": "long",
+        "quantity": 10,
+        "entry_price": null,
+        "exit_price": 120,
+        "pnl": 1200,
+        "instrument_type": "stock",
+        "executions": [
+          {
+            "action": "sell",
+            "type": "exit",
+            "quantity": 10,
+            "price": 120,
+            "datetime": "2026-05-01T15:00:00Z"
+          }
+        ]
+      },
+      "expected": {
+        "pnl": null
+      }
+    }
   ]
 }
