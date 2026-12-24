@@ -82,10 +82,10 @@ describe('September 23–October 1 import diagnostics regressions', () => {
     expect(result.trades[0]).toMatchObject({ instrumentType: 'option', contractSize: 100, quantity: 2, pnl: 396 });
   });
 
-  test.each(['BLACKBULL:NAS100', 'CAPITALCOM:NAS100', 'BLACKBULL:SPX500'])('does not value %s as an exchange future', async symbol => {
+  test.each([['BLACKBULL:NAS100', 'cfd'], ['CAPITALCOM:NAS100', 'cfd'], ['BLACKBULL:SPX500', 'stock']])('does not value %s as an exchange future', async (symbol, instrumentType) => {
     const csv = `Symbol,Side,Quantity,Fill price,Status,Closing time,Order ID\n${symbol},Sell,20,100,Filled,2026-10-01 10:00:00,open\n${symbol},Buy,20,110,Filled,2026-10-01 11:00:00,close`;
     const result = await parseCSV(Buffer.from(csv), 'tradingview', context);
-    expect(result.trades[0].instrumentType).toBe('stock');
+    expect(result.trades[0]).toMatchObject({ instrumentType, pointValue: null });
     expect(result.trades[0].pnl).toBe(-200);
     const { computeTradePnl } = require('../../src/services/pnlEngine');
     expect(computeTradePnl({ side: result.trades[0].side, instrumentType: result.trades[0].instrumentType, executions: result.trades[0].executions }).aggregate.pnl).toBe(-200);

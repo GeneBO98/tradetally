@@ -1,5 +1,6 @@
 const { parseIBKRTradeConfirmationInstrumentData } = require('./parsers/ibkr');
 const { buildOccOptionSymbol } = require('./parsers/normalizedBrokerRows');
+const { getTradingViewSpotInstrumentData } = require('./parsers/tradingview');
 const { parseLightspeedDateTime, parseLightspeedSide, calculateLightspeedFees } = require('./parsers/lightspeed');
 const { normalizePositionQuantity, parseQuantity, parseDate, parseTimeOnly, parseDateTime, parseSide, parseTradervueSide, cleanString, parseTagList, parseInstrumentData, parseNumeric, parseInteger, hasExplicitTimezone } = require('./shared');
 
@@ -713,7 +714,13 @@ const brokerParsers = {
       || (entryTime ? entryTime.split('T')[0] : null);
 
     // Parse instrument data for futures/options
-    const instrumentData = parseInstrumentData(symbol);
+    let instrumentData = parseInstrumentData(symbol);
+    if (instrumentData.instrumentType === 'stock') {
+      // The file states its own P&L, so a pair quoted in another currency is
+      // left alone: converting that figure again would be wrong.
+      const spot = getTradingViewSpotInstrumentData(symbol);
+      if (!spot.currencyConversionRequired) instrumentData = spot;
+    }
 
     return {
       symbol: symbol,
