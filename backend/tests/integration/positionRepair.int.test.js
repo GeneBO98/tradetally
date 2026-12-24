@@ -200,7 +200,7 @@ describe('profits the fills do not support', () => {
     expect(await notices()).toEqual([]);
     const sent = await notices('trades_updated');
     expect(sent.map(row => row.data)).toEqual([expect.objectContaining({ title: 'Trades updated', trade_id: id,
-      message: 'We applied our latest import rules to your older trades: 1 trade (ACME) now takes its profit directly from the fills. Your profit totals reflect these updates.' })]);
+      message: 'We applied our latest import rules to your older trades: 1 trade (ACME) now takes its profit directly from the fills. Your calendar and profit totals reflect these updates.' })]);
     expect(sent[0].data.resolved).toBeUndefined();
     await db.query("UPDATE notifications SET created_at = NOW() - INTERVAL '26 days'");
     await scheduler.renewUnread();
@@ -218,6 +218,18 @@ describe('profits the fills do not support', () => {
     expect(notice.data.message).toContain('ACME');
     expect(notice.data.message).toContain('OTHER');
     expect(await jobQueue.processPositionRepair(user)).toMatchObject({ settleSales: 0, flagged: 0 });
+  });
+
+  test('updates told together with a question are not announced again', async () => {
+    const closed = { exit_time: '2026-05-01T15:00:00Z' };
+    await addTrade({ ...closed, side: 'short', entry_price: 102, exit_price: 99, pnl: 30,
+      executions: [fill('sell', 10, 99, '2026-05-01T14:30:00Z'), fill('buy', 10, 102, '2026-05-01T15:00:00Z')] });
+    await addTrade({ ...closed, broker: 'schwab', symbol: 'OTHER', entry_price: null, exit_price: 120, pnl: 1200, executions: [fill('sell', 10, 120, '2026-05-01T15:00:00Z', { type: 'exit' })] });
+    expect(await jobQueue.processPositionRepair(user)).toMatchObject({ correctProfits: 1, flagged: 1 });
+    await jobQueue.processPositionRepair(user);
+    const sent = await notices();
+    expect(sent.map(row => row.data.message)).toEqual([expect.stringMatching(/^We applied .* 1 trade \(ACME\) now .* updates\. 1 trade \(OTHER\) came in/)]);
+    expect(await notices('trades_updated')).toEqual([]);
   });
 });
 

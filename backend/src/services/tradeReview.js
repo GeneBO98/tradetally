@@ -15,6 +15,7 @@ const { beforeProfitFix, edited } = require('./positionRepair');
 const { getUserTimezone } = require('../utils/timezone');
 
 const KIND = 'trade_review';
+const UPDATED = 'trades_updated';
 const CODES = ['split_unclear', 'expired_in_the_money', 'import_misread', 'profit_unclear'];
 
 const DAY = 86400000;
@@ -233,18 +234,22 @@ async function unclearProfits(user_id) {
 const UPDATES = [
   [['contract_value'], (count, names) => `${plural(count, 'futures trade')} (${names}) now ${count === 1 ? 'uses' : 'use'} the full contract value`],
   [['option_contract'], (count, names) => `${plural(count, 'options trade')} (${names}) now ${count === 1 ? 'uses' : 'use'} the full contract value`],
-  [['expired_value'], (count, names) => `${plural(count, 'expired option')} (${names}) now ${count === 1 ? 'closes' : 'close'} at expiration and ${count === 1 ? 'counts' : 'count'} any earlier partial closes`],
+  [['expired_value'], (count, names) => `${plural(count, 'expired option')} (${names}) now ${count === 1 ? 'closes' : 'close'} on the expiration date, with any earlier partial closes counted`],
   [['fill_value'], (count, names) => `${plural(count, 'trade')} (${names}) now ${count === 1 ? 'takes its' : 'take their'} profit directly from the fills`],
   [['matched_sale', 'late_close'], (count, names) => `closing fills that came in separately (${names}) are now part of the trade they closed`],
   [['duplicate'], (count, names) => `${plural(count, 'duplicate')} (${names}) ${count === 1 ? 'was' : 'were'} removed`]
 ];
 
-/** What the latest repairs changed for this user, or null. */
+/** What the repairs changed since this user was last told, or null. */
 async function updates(user_id) {
-  const { rows } = await db.query(`SELECT reason, MAX(id) AS last_id, array_agg(DISTINCT COALESCE(kept_trade_id, trade_id)) AS ids,
-      COUNT(DISTINCT trade_id)::int AS count, array_agg(DISTINCT original->>'symbol') AS names
-    FROM trade_repair_log WHERE user_id = $1 AND created_at > NOW() - INTERVAL '1 day' AND reason = ANY($2::text[]) GROUP BY 1`,
-  [user_id, UPDATES.flatMap(([reasons]) => reasons)]);
+  const { rows } = await db.query(`SELECT l.reason, MAX(l.id) AS last_id, array_agg(DISTINCT COALESCE(l.kept_trade_id, l.trade_id)) AS ids,
+      COUNT(DISTINCT l.trade_id)::int AS count,
+      array_agg(DISTINCT COALESCE(t.underlying_symbol, l.original->>'underlying_symbol', t.underlying_asset, l.original->>'symbol')) AS names
+    FROM trade_repair_log l LEFT JOIN trades t ON t.id = COALESCE(l.kept_trade_id, l.trade_id) AND t.user_id = l.user_id
+    WHERE l.user_id = $1 AND l.reason = ANY($2::text[])
+      AND l.created_at > COALESCE((SELECT MAX(e.created_at) FROM in_app_events e WHERE e.user_id = $1 AND e.kind = ANY($3::text[])), '-infinity')
+    GROUP BY 1`,
+  [user_id, UPDATES.flatMap(([reasons]) => reasons), [KIND, UPDATED]]);
   if (!rows.length) return null;
   const done = UPDATES.flatMap(([reasons, say]) => {
     const found = rows.filter(row => reasons.includes(row.reason));
@@ -252,8 +257,7 @@ async function updates(user_id) {
   });
   const ids = [...new Set(rows.flatMap(row => row.ids))];
   return {
-    message: `We applied our latest import rules to your older trades: ${done.length > 1 ? `${done.slice(0, -1).join('; ')}; and ${done.at(-1)}` : done[0]}. Your profit totals reflect these updates.`,
-    // The same repairs are announced once, even if the job runs again.
+    message: `We applied our latest import rules to your older trades: ${done.length > 1 ? `${done.slice(0, -1).join('; ')}; and ${done.at(-1)}` : done[0]}. Your calendar and profit totals reflect these updates.`,
     key: Math.max(...rows.map(row => Number(row.last_id))),
     extra: { count: ids.length, ...(ids.length === 1 && { trade_id: ids[0] }) }
   };
@@ -315,7 +319,7 @@ async function review(user_id, { unresolved = [] } = {}) {
     ...buys.flatMap(row => row.ids.map(id => ({ id, warning: importNotes.buys(row.file_name) })))];
   const updated = await updates(user_id);
   if (!flags.length) {
-    if (updated) await inAppEvents.send(user_id, 'trades_updated', updated.key, updated.message, updated.extra);
+    if (updated) await inAppEvents.send(user_id, UPDATED, updated.key, updated.message, updated.extra);
     return { flagged: 0, waiting, ...(updated && { message: updated.message, extra: updated.extra }) };
   }
 
