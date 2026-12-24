@@ -1,5 +1,6 @@
 const db = require('../config/database');
 const EmailService = require('./emailService');
+const { assertEmailLogWritable } = require('./emailLog');
 const YearWrappedService = require('./yearWrappedService');
 const maskEmail = require('../utils/maskEmail');
 const { tradeDaySql } = require('../utils/tradeDay');
@@ -70,6 +71,7 @@ class YearWrappedEmailScheduler {
         console.log(`[YEAR_WRAPPED_EMAIL] No unsent eligible users for ${year}`);
         return { sent: 0, failed: 0 };
       }
+      await assertEmailLogWritable();
 
       let sent = 0;
       let failed = 0;

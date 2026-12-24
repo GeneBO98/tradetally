@@ -4,6 +4,7 @@ const unsubscribeService = require('./unsubscribeService');
 const escapeHtml = require('../utils/escapeHtml');
 const { loadTemplate, renderTemplate } = require('../utils/emailTemplateLoader');
 const db = require('../config/database');
+const { insertEmailLog } = require('./emailLog');
 const maskEmail = require('../utils/maskEmail');
 
 function getEmailProvider() {
@@ -11,13 +12,9 @@ function getEmailProvider() {
 }
 
 class EmailService {
-  static async logEmail({ recipient, subject, emailType, htmlBody, textBody, status, errorMessage, userId, metadata }) {
+  static async logEmail(entry) {
     try {
-      await db.query(
-        `INSERT INTO email_log (recipient, subject, email_type, html_body, text_body, status, error_message, user_id, metadata, sent_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, CASE WHEN $6 = 'sent' THEN NOW() ELSE NULL END)`,
-        [recipient, subject, emailType, htmlBody, textBody, status || 'sent', errorMessage || null, userId || null, JSON.stringify(metadata || {})]
-      );
+      await insertEmailLog(db, entry);
     } catch (err) {
       console.error('Failed to log email:', err.message);
     }
