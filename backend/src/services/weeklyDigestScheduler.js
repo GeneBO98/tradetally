@@ -1,4 +1,6 @@
+const db = require('../config/database');
 const EmailService = require('./emailService');
+const { assertEmailLogWritable } = require('./emailLog');
 const TierService = require('./tierService');
 const weeklyInsights = require('./weeklyDigest/insights');
 const aiRecap = require('./weeklyDigest/aiRecap');
@@ -14,11 +16,16 @@ class WeeklyDigestScheduler {
       console.log('[EMAIL] Sending weekly digests...');
       const { startStr, endStr } = this.getWindow();
 
-      const aggregates = await weeklyInsights.fetchWeeklyAggregates(startStr, endStr);
+      // This job also runs at every server start, so a Monday with several
+      // restarts would otherwise repeat the digest each time.
+      const alreadySent = await this.getUsersSentSince(endStr);
+      const aggregates = (await weeklyInsights.fetchWeeklyAggregates(startStr, endStr))
+        .filter(agg => !alreadySent.has(String(agg.userId)));
       if (aggregates.length === 0) {
         console.log('No weekly digests to send');
         return;
       }
+      await assertEmailLogWritable();
 
       const frontendUrl = process.env.FRONTEND_URL || 'https://tradetally.io';
       const dashboardUrl = `${frontendUrl}/dashboard`;
@@ -62,6 +69,20 @@ class WeeklyDigestScheduler {
     } catch (error) {
       console.error('Error sending weekly digests:', error);
     }
+  }
+
+  // Users whose digest went out after the reported week ended (UTC).
+  static async getUsersSentSince(endStr) {
+    const { rows } = await db.query(
+      `SELECT DISTINCT user_id
+         FROM email_log
+        WHERE email_type = 'weekly_digest'
+          AND status = 'sent'
+          AND user_id IS NOT NULL
+          AND sent_at >= ($1::date + 1)::timestamp AT TIME ZONE 'UTC'`,
+      [endStr]
+    );
+    return new Set(rows.map(row => String(row.user_id)));
   }
 
   // The completed Monday-Sunday week before the Monday run: seven dates
