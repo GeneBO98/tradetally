@@ -1641,15 +1641,6 @@ const isAllSelected = computed(() => {
   return tradesStore.trades.length > 0 && selectedTrades.value.length === tradesStore.trades.length
 })
 
-// Watch for pagination changes and refetch trades only
-// Analytics and total count don't need to be refetched on pagination since they represent totals across ALL filtered data
-watch(
-  () => tradesStore.pagination.page,
-  () => {
-    tradesStore.fetchTrades({ suppressAnalytics: true, skipCountFetch: true })
-  }
-)
-
 // React to the global account selector here in the view. TradeFilters has its
 // own watch on selectedAccount, but it lives inside the filters modal
 // (mounted only while open) which is unmounted on page load — so its watcher is
@@ -2070,6 +2061,12 @@ onMounted(() => {
       tradesStore.setFilters({ ...tradesStore.filters, accounts: globalAccount, includeArchived: false })
     }
   }
+  // Reconcile the initial sort and filters before observing page changes.
+  // A page reset during mount must not cancel the full fetch below.
+  watch(
+    () => tradesStore.pagination.page,
+    () => tradesStore.fetchTrades({ suppressAnalytics: true, skipCountFetch: true })
+  )
   tradesStore.fetchTrades() // fetchTrades now includes analytics in parallel
 
   // Initialize table scroll width after component is mounted

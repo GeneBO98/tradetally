@@ -170,6 +170,16 @@ describe('TradeListView P&L sorting', () => {
     expect(fetchTrades).toHaveBeenCalledOnce()
     wrapper.unmount()
   })
+  it('keeps the full initial fetch when resetting a sort from a later page', async () => {
+    tradesStoreMock.pagination.page = 3
+    tradesStoreMock.sorting = { sortBy: 'grossPnl', sortOrder: 'desc' }
+    const wrapper = await mountView()
+    expect(tradesStoreMock.pagination.page).toBe(1)
+    expect(tradesStoreMock.sorting.sortBy).toBeNull()
+    expect(fetchTrades.mock.calls).toEqual([[]])
+    wrapper.unmount()
+  })
+
   it('opens a sort-only deep link without a filter back link', async () => {
     query.sortBy = 'pnl'
     query.sortOrder = 'asc'
