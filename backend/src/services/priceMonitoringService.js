@@ -19,6 +19,7 @@ const maskEmail = require('../utils/maskEmail');
 class PriceMonitoringService {
   constructor() {
     this.isRunning = false;
+    this.pendingPriceCycle = null;
     this.monitoringInterval = null;
     this.intervalMs = 30000; // 30 seconds
     this.failedSymbols = new Map(); // Track failed symbols to reduce log spam
@@ -199,7 +200,18 @@ class PriceMonitoringService {
     return symbols.filter(symbol => finnhub.isCryptoSymbol(symbol) || !refreshedSinceClose.has(symbol));
   }
 
-  async monitorPrices() {
+  monitorPrices() {
+    // setInterval does not wait for an async tick. Share the running poll
+    // instead of advancing the rotation and checking alerts twice.
+    if (!this.pendingPriceCycle) {
+      this.pendingPriceCycle = this.runPriceCycle().finally(() => {
+        this.pendingPriceCycle = null;
+      });
+    }
+    return this.pendingPriceCycle;
+  }
+
+  async runPriceCycle() {
     try {
       let allSymbols = await this.getMonitoredSymbols();
 
