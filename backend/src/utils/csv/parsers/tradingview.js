@@ -2,6 +2,8 @@ const { getFuturesPointValue, extractUnderlyingFromFuturesSymbol } = require('..
 const { isExecutionDuplicateMultiKey } = require('../dedup');
 const { extractAccountFromRecord } = require('../detect');
 const { applyOrderLevels } = require('../orderLevels');
+const { tradingViewMarket } = require('../tradingviewMarkets');
+const { buildPositionKey } = require('../../positionKeys');
 const { normalizePositionQuantity, addQuantity, parseQuantity, parseDate, parseDateTime, getExecutionTimeBounds, cleanString, parseNumeric } = require('../shared');
 
 const FOREX_CURRENCIES = new Set([
@@ -38,6 +40,16 @@ function getTradingViewForexInstrumentData(symbol) {
   };
 }
 
+/**
+ * For the paper and performance formats, which only need the type. A pair not
+ * quoted in dollars stays a stock there: calling it forex would also convert
+ * its result, and trades already stored from these files are not converted.
+ */
+function getTradingViewSpotInstrumentData(symbol) {
+  const forex = getTradingViewForexInstrumentData(symbol);
+  if (forex) return forex.currencyConversionRequired ? { instrumentType: 'stock', contractSize: null } : forex;
+  return { instrumentType: tradingViewMarket(symbol) || 'stock', contractSize: null };
+}
 
 function getTradingViewFuturesInstrumentData(symbol) {
   if (!symbol) {
@@ -58,6 +70,11 @@ function getTradingViewFuturesInstrumentData(symbol) {
 
   const forexInstrument = getTradingViewForexInstrumentData(normalizedSymbol);
   if (forexInstrument) return forexInstrument;
+
+  const market = tradingViewMarket(normalizedSymbol);
+  if (market) {
+    return { instrumentType: market, contractSize: null, underlyingAsset: null, contractMonth: null, contractYear: null, tickSize: null, pointValue: null };
+  }
 
   // Index CFDs such as BLACKBULL:NAS100 and BLACKBULL:SPX500 contain
   // digits too. Their broker prefix does not identify an exchange future.
@@ -346,7 +363,10 @@ async function parseTradingViewTransactions(records, existingPositions = {}, con
     // Track position and round-trip trades
     // Start with existing position if we have one for this symbol
     // Futures are saved without the exchange prefix, so look up both names.
-    const lookupKeys = [...new Set([symbol, tradeSymbol])];
+    // CFDs are filed under their own key, or the plain name if saved as a stock.
+    const lookupKeys = [...new Set([
+      buildPositionKey({ symbol: tradeSymbol, instrument_type: instrumentData.instrumentType }), symbol, tradeSymbol
+    ])];
     const existingPosition = lookupKeys.map(key => existingPositions[key]).find(Boolean);
     if (!existingPosition && symbolTransactions[0]?.action === 'sell' && diagnostics) {
       diagnostics.warnings.push(
@@ -715,10 +735,7 @@ async function parseTradingViewPaperTrades(records, context = {}) {
         underlyingAsset: underlying,
         pointValue: pointValue,
         contractSize: pointValue
-      } : {
-        instrumentType: 'stock',
-        contractSize: null
-      };
+      } : getTradingViewSpotInstrumentData(rawSymbol);
 
       // Determine account identifier
       const accountIdentifier = context.selectedAccountId || null;
@@ -798,6 +815,7 @@ async function parseTradingViewPaperTrades(records, context = {}) {
 module.exports = {
   getTradingViewForexInstrumentData,
   getTradingViewFuturesInstrumentData,
+  getTradingViewSpotInstrumentData,
   hasTradingViewOrderHistoryHeaders,
   parseTradingViewTransactions,
   parseTradingViewPaperTrades
