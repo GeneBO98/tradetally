@@ -28,6 +28,7 @@ const { normalizeSupportedBrokerRows, hasEditedOptionTransactionHeaders, normali
 const { createCostReader, parseQuantity, parseDate, extractDateFromFilename, parseDateTime, parseSide, normalizeRecord, parseInstrumentData, parseNumeric, isValidTrade, cleanString, parseInteger } = require('./shared');
 const { decodeIBKRFlexReport } = require('../ibkrFlexReport');
 const { normalizeCsvBuffer, stripNullCharacters } = require('./encoding');
+const { isJournalTemplate, normalizeJournalTemplateRecords } = require('./journalTemplate');
 
 function createDiagnostics(broker) {
   return {
@@ -924,6 +925,11 @@ async function parseCSVForBroker(fileBuffer, broker = 'generic', context = {}) {
       records = records.map(normalizeRecord);
     }
 
+    const journalTemplate = broker === 'generic' && !context.customMapping && isJournalTemplate(records[0]);
+    if (journalTemplate) {
+      records = normalizeJournalTemplateRecords(records).map(normalizeRecord);
+    }
+
     if (broker === 'generic' && !context.generic_date_order) {
       const inferredDateOrder = inferGenericOpenCloseDateOrder(records);
       if (inferredDateOrder) {
@@ -1445,6 +1451,9 @@ async function parseCSVForBroker(fileBuffer, broker = 'generic', context = {}) {
       try {
         let trade = broker === 'generic' ? parser(record, context) : parser(record, context);
         if (isValidTrade(trade)) {
+          const setup = journalTemplate ? cleanString(record.Setup) : '';
+          if (setup) trade.setup = setup.slice(0, 100);
+
           // Parse instrument data for futures/options detection
           if (trade.symbol) {
             const instrumentData = parseInstrumentData(trade.symbol);
