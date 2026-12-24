@@ -3,7 +3,7 @@ const notifications = require('./notificationService');
 
 // Keep titles consistent in the bell and the full inbox.
 const labels = {
-  trade_review: 'Trades to check',
+  trade_review: 'Trades to check', trades_updated: 'Trades updated',
   sync_failed: 'Broker sync interrupted', sync_recovered: 'Broker sync restored',
   import_review: 'Import needs review', import_partial: 'Partial import',
   import_done: 'Import completed', symbols_pending: 'Unresolved symbols',

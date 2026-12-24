@@ -11,7 +11,7 @@ const Trade = require('../models/Trade');
 
 // Loose on purpose; the import parser makes the decision.
 const CANDIDATE_SQL = `COALESCE(t.instrument_type, 'stock') = 'stock' AND t.symbol ~ '\\d'
-  AND (t.symbol ~* '\\d{6}[CP]\\d' OR t.symbol ~* '\\s.*\\d.*(C|P|CALL|PUT)$')`;
+  AND (t.symbol ~* '\\d{6}[CP]\\d' OR t.symbol ~* '\\d_[CP]\\d' OR t.symbol ~* '\\s.*\\d.*(C|P|CALL|PUT)$')`;
 
 // Some files were converted to share counts before import: every quantity is a
 // multiple of 100 and costs come to a cent or less a unit. Those P&L figures
@@ -92,6 +92,10 @@ async function reclassify(user_id) {
       SELECT * FROM jsonb_to_recordset($1::jsonb) AS x(id uuid, version text, symbol text, underlying_symbol text,
         strike_price numeric, expiration_date date, option_type text, contract_size numeric, quantity numeric,
         pnl numeric, pnl_percent numeric, r_value numeric, executions jsonb)
+    ), logged AS (
+      INSERT INTO trade_repair_log (user_id, trade_id, kept_trade_id, reason, original)
+      SELECT t.user_id, t.id, t.id, 'option_contract', to_jsonb(t) FROM trades t JOIN restated x ON t.id = x.id
+      WHERE t.user_id = $2 AND t.xmin::text = x.version
     ), updated AS (
       UPDATE trades t SET instrument_type = 'option', symbol = x.symbol, underlying_symbol = x.underlying_symbol,
         strike_price = x.strike_price, expiration_date = x.expiration_date, option_type = x.option_type,

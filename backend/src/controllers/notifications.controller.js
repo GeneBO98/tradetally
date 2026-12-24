@@ -5,7 +5,7 @@ const { uuidv4 } = require('../utils/uuid');
 const LEGACY_NOTIFICATION_TYPES = new Set(['price_alert', 'trade_comment']);
 const NOTIFICATION_CATEGORY_TYPES = {
   alerts: ['price_alert', 'portfolio_alert', 'behavioral_alert', 'earnings_announcement'],
-  trades: ['trade_comment', 'import_failed', 'import_review', 'import_partial', 'import_done', 'trade_review', 'symbols_pending', 'journal_prompt', 'trade_milestone', 'report_ready', 'pattern_detected'],
+  trades: ['trade_comment', 'import_failed', 'import_review', 'import_partial', 'import_done', 'trade_review', 'trades_updated', 'symbols_pending', 'journal_prompt', 'trade_milestone', 'report_ready', 'pattern_detected'],
   achievements: ['achievement_earned', 'level_up', 'challenge_joined', 'challenge_completed', 'leaderboard_ranking'],
   mentions: ['web_mention_alert'],
   account: ['broker_reauth_expiring', 'broker_reauth_required', 'sync_failed', 'sync_recovered', 'payment_failed', 'feature_available'],

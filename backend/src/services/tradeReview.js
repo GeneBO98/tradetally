@@ -10,9 +10,12 @@ const { parseExecutions } = require('../utils/tradeFills');
 const { notCovered } = require('./splitPositions');
 const { rawFill, fillDate } = require('../utils/splitFills');
 const { createImportWarning } = require('../utils/csv/importWarnings');
+const { unprovenProfit } = require('../utils/profitRepair');
+const { beforeProfitFix, edited } = require('./positionRepair');
+const { getUserTimezone } = require('../utils/timezone');
 
 const KIND = 'trade_review';
-const CODES = ['split_unclear', 'expired_in_the_money', 'import_misread'];
+const CODES = ['split_unclear', 'expired_in_the_money', 'import_misread', 'profit_unclear'];
 
 const DAY = 86400000;
 const showDate = value => new Date(`${value}T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
@@ -186,20 +189,77 @@ const importNotes = {
   })
 };
 
-/** What the repairs changed for this user, in one sentence. */
-async function repaired(user_id) {
-  const { rows } = await db.query(`SELECT reason, COUNT(DISTINCT trade_id)::int AS count FROM trade_repair_log
-    WHERE user_id = $1 AND created_at > NOW() - INTERVAL '1 day' GROUP BY 1`, [user_id]);
-  const count = reason => rows.find(row => row.reason === reason)?.count || 0;
-  const done = [];
-  if (count('duplicate')) done.push(`removed ${plural(count('duplicate'), 'duplicate trade')}`);
-  if (count('expired_value')) done.push(`corrected the profit on ${plural(count('expired_value'), 'expired option')}`);
-  if (count('late_close')) done.push('joined option closes that had been saved as separate trades');
-  if (!done.length) return '';
-  return `We ${done.length > 1 ? `${done.slice(0, -1).join(', ')} and ${done.at(-1)}` : done[0]}. `;
+const showMoney = value => `${value < 0 ? '-' : ''}$${Math.abs(value).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const unit = trade => (['option', 'future'].includes(trade.instrument_type) ? 'contracts' : 'shares');
+
+const profitNotes = {
+  no_opening: trade => (trade.side === 'long' ? {
+    message: 'Add your entry price: this sale was saved without its purchase.',
+    detail: `Its profit was based on the sale alone, so it is now blank until the purchase is known. Check your other ${trade.symbol} trades first, because part of the purchase may be there. Otherwise edit the trade and enter what you paid, or import an older file that has the purchase.`
+  } : {
+    message: 'Add your entry price: this purchase was saved without the short sale it closed.',
+    detail: `Its profit was based on the purchase alone, so it is now blank until the short sale is known. Check your other ${trade.symbol} trades first, because part of the short sale may be there. Otherwise edit the trade and enter the price you sold short at, or import an older file that has the sale.`
+  }),
+  fills: (trade, { bought, sold }) => ({
+    message: `Check the fills: ${showNumber(bought)} ${unit(trade)} bought and ${showNumber(sold)} sold, but the trade is marked closed.`,
+    detail: `The saved profit of ${showMoney(Number(trade.pnl))} is an estimate, because part of this trade was never imported. Compare it with your broker, then correct the quantity and prices or import the missing fills.`
+  }),
+  prices: trade => ({
+    message: 'Check the prices: they do not give the profit saved with this trade.',
+    detail: `The saved profit is ${showMoney(Number(trade.pnl))}. Compare the side, size, entry and exit with your broker and correct what differs.`
+  }),
+  contract: (trade, { kind }) => ({
+    message: `Check this trade: ${trade.symbol} is ${kind.startsWith('o') ? 'an' : 'a'} ${kind}, but it was saved as shares.`,
+    detail: `Its profit does not include the size of the contract, and the saved fills do not add up well enough to update it for you. Edit the trade, set the instrument type and check the fills, or delete it and import it again.`
+  })
+};
+
+/** Closed trades whose profit the stored fills cannot confirm. */
+async function unclearProfits(user_id) {
+  const { rows } = await db.query(`
+    SELECT t.* FROM trades t WHERE t.user_id = $1 AND ${realTradeSql('t')} AND ${beforeProfitFix} AND t.exit_price IS NOT NULL
+      AND jsonb_typeof(t.executions) = 'array'
+      AND (t.pnl IS NOT NULL OR EXISTS (SELECT 1 FROM trade_repair_log l WHERE l.trade_id = t.id AND l.reason = 'unknown_cost'))
+    ORDER BY t.exit_time DESC NULLS LAST`, [user_id]);
+  const timezone = await getUserTimezone(user_id);
+  return rows.flatMap(trade => {
+    const found = edited(trade) ? null : unprovenProfit(trade, timezone);
+    return found ? [{ id: trade.id, name: trade.symbol, problem: found.problem,
+      warning: createImportWarning({ code: 'profit_unclear', ...profitNotes[found.problem](trade, found) }) }] : [];
+  });
 }
 
-function describe({ splits, options, sales, buys }) {
+// What each kind of repair changed, said the way the owner will see it.
+const UPDATES = [
+  [['contract_value'], (count, names) => `${plural(count, 'futures trade')} (${names}) now ${count === 1 ? 'uses' : 'use'} the full contract value`],
+  [['option_contract'], (count, names) => `${plural(count, 'options trade')} (${names}) now ${count === 1 ? 'uses' : 'use'} the full contract value`],
+  [['expired_value'], (count, names) => `${plural(count, 'expired option')} (${names}) now ${count === 1 ? 'closes' : 'close'} at expiration and ${count === 1 ? 'counts' : 'count'} any earlier partial closes`],
+  [['fill_value'], (count, names) => `${plural(count, 'trade')} (${names}) now ${count === 1 ? 'takes its' : 'take their'} profit directly from the fills`],
+  [['matched_sale', 'late_close'], (count, names) => `closing fills that came in separately (${names}) are now part of the trade they closed`],
+  [['duplicate'], (count, names) => `${plural(count, 'duplicate')} (${names}) ${count === 1 ? 'was' : 'were'} removed`]
+];
+
+/** What the latest repairs changed for this user, or null. */
+async function updates(user_id) {
+  const { rows } = await db.query(`SELECT reason, MAX(id) AS last_id, array_agg(DISTINCT COALESCE(kept_trade_id, trade_id)) AS ids,
+      COUNT(DISTINCT trade_id)::int AS count, array_agg(DISTINCT original->>'symbol') AS names
+    FROM trade_repair_log WHERE user_id = $1 AND created_at > NOW() - INTERVAL '1 day' AND reason = ANY($2::text[]) GROUP BY 1`,
+  [user_id, UPDATES.flatMap(([reasons]) => reasons)]);
+  if (!rows.length) return null;
+  const done = UPDATES.flatMap(([reasons, say]) => {
+    const found = rows.filter(row => reasons.includes(row.reason));
+    return found.length ? [say(found.reduce((sum, row) => sum + row.count, 0), list(found.flatMap(row => row.names)))] : [];
+  });
+  const ids = [...new Set(rows.flatMap(row => row.ids))];
+  return {
+    message: `We applied our latest import rules to your older trades: ${done.length > 1 ? `${done.slice(0, -1).join('; ')}; and ${done.at(-1)}` : done[0]}. Your profit totals reflect these updates.`,
+    // The same repairs are announced once, even if the job runs again.
+    key: Math.max(...rows.map(row => Number(row.last_id))),
+    extra: { count: ids.length, ...(ids.length === 1 && { trade_id: ids[0] }) }
+  };
+}
+
+function describe({ splits, options, sales, buys, profits }) {
   const parts = [];
   for (const row of sales) {
     parts.push(`Your Questrade file "${row.file_name}" was read in the wrong order and lost some purchases, so ${plural(row.ids.length, 'sale')} (${list(row.symbols)}) ${row.ids.length === 1 ? 'shows as an open short' : 'show as open shorts'}. This is fixed. Delete that import and upload the same file again. If some still show, import an earlier export that has those purchases.`);
@@ -213,6 +273,12 @@ function describe({ splits, options, sales, buys }) {
     const shares = options.some(item => !item.cash) ? `, or add the shares if ${one ? 'it was' : 'they were'} assigned or exercised` : '';
     parts.push(`${one ? 'An option' : `${showNumber(options.length)} options`} finished in the money but ${one ? 'was' : 'were'} closed at $0 because no closing fill was found: ${list(options.map(item => item.name))}. Enter ${ways}${shares}.`);
   }
+  const unclear = problem => profits.filter(item => item.problem === problem).map(item => item.name);
+  const [unopened, uneven, unpriced, contracts] = ['no_opening', 'fills', 'prices', 'contract'].map(unclear);
+  if (unopened.length) parts.push(`${plural(unopened.length, 'trade')} (${list(unopened)}) came in without the opening fill, so the profit is now blank until the entry price is known. Check your other trades in the same symbol, then enter your entry price, or import an older file that has the fill.`);
+  if (uneven.length) parts.push(`${plural(uneven.length, 'closed trade')} (${list(uneven)}) ${uneven.length === 1 ? 'has' : 'have'} missing fills, so the saved profit is an estimate. Compare ${uneven.length === 1 ? 'it' : 'them'} with your broker.`);
+  if (unpriced.length) parts.push(`The prices on ${plural(unpriced.length, 'trade')} (${list(unpriced)}) do not give the saved profit. Check the side, size, entry and exit.`);
+  if (contracts.length) parts.push(`${plural(contracts.length, 'contract')} (${list(contracts)}) ${contracts.length === 1 ? 'was' : 'were'} saved as shares. Set the instrument type and check the fills.`);
   const names = problem => splits.filter(item => item.problem === problem).map(item => item.name);
   const [unmatched, undated, tiny] = ['price', 'undated', 'too_small'].map(names);
   if (undated.length) parts.push(`${list(undated)} split, but the trade has no entry date. Add the date, quantity and price your broker shows.`);
@@ -241,14 +307,21 @@ async function review(user_id, { unresolved = [] } = {}) {
   const keep = items => items.filter(item => !skip.has(item.id));
   const { found: options, waiting } = await inTheMoney(user_id);
   const found = { sales, buys, splits: keep(await unclearSplits(user_id, unresolved)), options: keep(options) };
-  const flags = [...found.splits, ...found.options,
+  // One note per trade. An option that may have been exercised already has one.
+  [...found.splits, ...options].forEach(item => skip.add(item.id));
+  found.profits = keep(await unclearProfits(user_id));
+  const flags = [...found.splits, ...found.options, ...found.profits,
     ...sales.flatMap(row => row.ids.map(id => ({ id, warning: importNotes.sales(row.file_name) }))),
     ...buys.flatMap(row => row.ids.map(id => ({ id, warning: importNotes.buys(row.file_name) })))];
-  if (!flags.length) return { flagged: 0, waiting };
+  const updated = await updates(user_id);
+  if (!flags.length) {
+    if (updated) await inAppEvents.send(user_id, 'trades_updated', updated.key, updated.message, updated.extra);
+    return { flagged: 0, waiting, ...(updated && { message: updated.message, extra: updated.extra }) };
+  }
 
-  const message = `${await repaired(user_id)}${describe(found)}`;
+  const message = [updated?.message, describe(found)].filter(Boolean).join(' ');
   const extra = { count: flags.length, ...(flags.length === 1 && { trade_id: flags[0].id }),
-    ...(!found.splits.length && !found.options.length && { area: 'imports' }) };
+    ...(!found.splits.length && !found.options.length && !found.profits.length && { area: 'imports' }) };
   const { rowCount } = await db.query(`
     WITH noted AS (
       UPDATE trades t SET import_warnings = CASE WHEN jsonb_typeof(t.import_warnings) = 'array' THEN t.import_warnings ELSE '[]'::jsonb END || x.warning

@@ -70,3 +70,18 @@ describe('getFuturesPointValue', () => {
     expect(getFuturesPointValue(extractUnderlyingFromFuturesSymbol(symbol))).toBe(getFuturesPointValue(root));
   });
 });
+
+test.each([
+  ['E-MINI S&P 500 JUN 26', 'ES'], ['MICRO E-MINI S&P 500 JUN 26', 'MES'], ['E-MINI NASDAQ-100 JUN 26', 'NQ'],
+  ['Micro E-mini Nasdaq-100 Sep26', 'MNQ'], ['E-MINI RUSSELL 2000 DEC 26', 'RTY'], ['MICRO E-MINI DOW MAR 27', 'MYM']
+])('%s is read as %s', (symbol, root) => {
+  const { extractUnderlyingFromFuturesSymbol: read } = require('../../src/utils/futuresUtils');
+  const { parseInstrumentData } = require('../../src/utils/csv/shared');
+  expect(read(symbol)).toBe(root);
+  expect(parseInstrumentData(symbol)).toMatchObject({ instrumentType: 'future', underlyingAsset: root });
+});
+
+test('a name that is not a known contract stays as it was', () => {
+  const { contractCode } = require('../../src/utils/futuresUtils');
+  for (const symbol of ['E-MINI UTILITIES JUN 26', 'E-MINI S&P 500', 'NQ JUN26', 'AAPL']) expect(contractCode(symbol)).toBe(symbol);
+});

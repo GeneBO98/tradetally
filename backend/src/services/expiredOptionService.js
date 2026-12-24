@@ -11,11 +11,20 @@ const reasons = {
   scheduler: 'Option expired worthless (scheduler)'
 };
 
+// Some options trade until 16:15, and files without a time zone can put a fill
+// hours late. A fill within a day of expiration still came before it.
+function expires_at(trade, fills) {
+  const expiry = trade.expiry_time.getTime();
+  // Read times as the P&L engine does, so the expiry sorts after the fills.
+  const last = Math.max(...fills.flatMap(fill => [fill.datetime, fill.entry_time ?? fill.entryTime, fill.exit_time ?? fill.exitTime])
+    .map(value => Date.parse(value) || 0));
+  return new Date(last > expiry && last < expiry + 86400000 ? last : expiry).toISOString();
+}
+
 // Close only unexited contracts. Let the same engine used by imports and
 // manual fills allocate costs, match FIFO and stamp each realized exit.
 function calculate_expiration(trade) {
   const quantity = Number(trade.quantity);
-  const expiry = trade.expiry_time.toISOString();
   const side = trade.side;
   let executions = trade.executions ?? [];
   if (typeof executions === 'string') executions = JSON.parse(executions);
@@ -27,6 +36,7 @@ function calculate_expiration(trade) {
     executions = [{ entry_price: Number(trade.entry_price), entry_time: trade.entry_time, quantity }];
   }
 
+  const expiry = expires_at(trade, executions);
   if (hasGroupedShape(executions)) {
     executions = executions.map(leg => {
       if ((leg.exit_price ?? leg.exitPrice) != null) return leg;
@@ -55,7 +65,7 @@ function calculate_expiration(trade) {
     timezone: trade.timezone, tradeId: trade.id
   });
   if (!aggregate.is_fully_closed || aggregate.quantity !== quantity ||
-      Date.parse(aggregate.exit_time) !== trade.expiry_time.getTime()) {
+      Date.parse(aggregate.exit_time) !== Date.parse(expiry)) {
     throw new Error('Option execution history does not reconcile with open position');
   }
   return {
@@ -133,4 +143,4 @@ async function close_expired_options(source, user_id, dry_run = false) {
   return { closed: result.rows.map(({ user_id, ...trade }) => trade), needs_review };
 }
 
-module.exports = { close_expired_options, calculate_expiration };
+module.exports = { close_expired_options, calculate_expiration, expires_at };

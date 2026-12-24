@@ -26,10 +26,12 @@ const option = values => addTrade({ instrument_type: 'option', underlying_symbol
 const expired = { exit_price: 0, exit_time: '2026-06-19T20:00:00Z', auto_closed: true, notes: 'Auto-closed: Option expired worthless' };
 const load = async id => (await db.query('SELECT * FROM trades WHERE id = $1', [id])).rows[0];
 const count = async table => Number((await db.query(`SELECT COUNT(*) FROM ${table}`)).rows[0].count);
-const notices = async () => (await db.query("SELECT * FROM notifications WHERE user_id = $1 AND type = 'trade_review'", [user])).rows;
+const notices = async (type = 'trade_review') => (await db.query('SELECT * FROM notifications WHERE user_id = $1 AND type = $2', [user, type])).rows;
 
 beforeEach(async () => {
   await db.query('TRUNCATE users, stock_splits, stock_split_history, historical_prices, job_queue CASCADE');
+  // Profit repairs cover trades stored before this migration ran.
+  await db.query("UPDATE migrations SET applied_at = '2098-01-01' WHERE filename = '964_profit_repairs.sql'");
   user = await insert('users', { email: 'repair@example.test', username: 'repair', password_hash: 'x' });
   jest.spyOn(feed, 'getStockCandles').mockResolvedValue([]);
   jest.spyOn(yahoo, 'getCandlesInWindow').mockResolvedValue([]);
@@ -123,6 +125,100 @@ test('split rows stored as buys are taken out and earlier fills restated', async
   expect(Number(trade.quantity)).toBeCloseTo(100, 6);
   expect(Number(trade.pnl)).toBeCloseTo(100, 4);
   expect(trade.exit_time.toISOString()).toBe('2026-05-21T14:30:00.000Z');
+});
+
+describe('profits the fills do not support', () => {
+  const saved = async (id, field) => (await db.query(`SELECT original->>'${field}' AS value FROM trade_repair_log WHERE trade_id = $1`, [id])).rows.map(row => row.value);
+  const entry = (hour, more = {}) => fill('buy', 1, 1, `2026-06-19T${hour}:30:00Z`, more);
+
+  test('an option bought after 16:00 UTC on its last day is counted, and an old exit date is corrected', async () => {
+    const id = await option({ ...expired, exit_time: '2026-08-25T17:00:00Z', quantity: 2, entry_price: 1, pnl: -200, executions: [
+      entry(15, { realized_pnl: null }), entry(17, { realized_pnl: null }),
+      { ...fill('sell', 2, 0, '2026-06-19T16:00:00', { note: 'Option expired worthless', realized_pnl: -100, exit_date: '2026-06-19' }) }] });
+    expect(await repair.revalueExpired(user)).toBe(1);
+    const row = await load(id);
+    expect(Number(row.pnl)).toBe(-200);
+    expect(row.exit_time.toISOString()).toBe('2026-06-19T20:00:00.000Z');
+    expect(row.executions.at(-1)).toMatchObject({ realized_pnl: -200, exit_date: '2026-06-19' });
+    expect(await repair.revalueExpired(user)).toBe(0);
+  });
+
+  test('fills stamped hours after expiration still count', async () => {
+    const executions = [fill('buy', 5, 2, '2026-06-20T00:12:00Z'), fill('sell', 2, 3, '2026-06-20T01:12:00Z')];
+    const id = await option({ ...expired, quantity: 5, entry_price: 2, pnl: -1000, executions });
+    expect(await repair.revalueExpired(user)).toBe(1);
+    expect(Number((await load(id)).pnl)).toBe(-400);
+  });
+
+  test('contracts saved as shares are restored with a copy of the original', async () => {
+    const future = await addTrade({ symbol: 'NQ JUN26', quantity: 1, entry_price: 27000, exit_price: 27010, exit_time: '2026-05-01T15:00:00Z', pnl: 10,
+      executions: [{ side: 'long', quantity: 1, entryPrice: 27000, exitPrice: 27010, entryTime: '2026-05-01T14:30:00Z', exitTime: null, pnl: 196, commission: 4, fees: 0 }] });
+    const call = await addTrade({ symbol: 'ACME_2026-06-19_C100', quantity: 2, entry_price: 1, exit_price: 3, exit_time: '2026-05-01T15:00:00Z', pnl: 4,
+      executions: [fill('buy', 2, 1, '2026-05-01T14:30:00Z'), fill('sell', 2, 3, '2026-05-01T15:00:00Z')] });
+    expect(await repair.repair(user)).toMatchObject({ correctProfits: 1, restoreOptions: 1 });
+    const row = await load(future);
+    expect(row).toMatchObject({ instrument_type: 'future', underlying_asset: 'NQ', contract_month: '06', contract_year: 2026, mae: null });
+    expect([row.pnl, row.point_value, row.commission].map(Number)).toEqual([196, 20, 4]);
+    expect(row.exit_time.toISOString()).toBe('2026-05-01T15:00:00.000Z');
+    const contract = await load(call);
+    expect(contract).toMatchObject({ instrument_type: 'option', symbol: 'ACME', option_type: 'call' });
+    expect(Number(contract.pnl)).toBe(400);
+    expect((await saved(future, 'pnl')).map(Number)).toEqual([10]);
+    expect(await saved(call, 'symbol')).toEqual(['ACME_2026-06-19_C100']);
+  });
+
+  test('swapped shorts are corrected once, and trades imported later are left alone', async () => {
+    const values = { side: 'short', entry_price: 102, exit_price: 99, exit_time: '2026-05-01T15:00:00Z', pnl: 30, stop_loss: 101,
+      executions: [fill('sell', 10, 99, '2026-05-01T14:30:00Z'), fill('buy', 10, 102, '2026-05-01T15:00:00Z')] };
+    const id = await addTrade(values);
+    const later = await addTrade({ ...values, created_at: '2099-01-01T00:00:00Z' });
+    expect(await repair.correctProfits(user)).toBe(1);
+    const row = await load(id);
+    expect([row.entry_price, row.exit_price, row.pnl, row.r_value].map(Number)).toEqual([99, 102, -30, -1.5]);
+    expect(Number((await load(later)).pnl)).toBe(30);
+    expect(await repair.correctProfits(user)).toBe(0);
+  });
+
+  test('a sale saved apart from its purchase is joined with it, keeping the notes on both', async () => {
+    const closed = { broker: 'schwab', exit_price: 120, exit_time: '2026-05-01T15:00:00Z' };
+    const kept = await addTrade({ ...closed, pnl: 200, notes: 'Plan', executions: [fill('buy', 10, 100, '2026-05-01T14:30:00Z', { orderId: '1' }), fill('sell', 6, 120, '2026-05-01T15:00:00Z', { orderId: '2' })] });
+    const sale = await addTrade({ ...closed, entry_price: null, quantity: 4, pnl: 440, notes: 'Exit', executions: [fill('sell', 4, 110, '2026-05-01T04:00:00Z', { type: 'exit', orderId: '3' })] });
+    expect(await jobQueue.processPositionRepair(user)).toMatchObject({ settleSales: 2, flagged: 0 });
+    expect(await load(sale)).toBeUndefined();
+    const row = await load(kept);
+    expect(row).toMatchObject({ notes: 'Plan | Exit', side: 'long' });
+    expect([row.pnl, row.quantity, row.exit_price].map(Number)).toEqual([160, 10, 116]);
+    expect(await saved(sale, 'pnl')).toEqual(['440.000000']);
+  });
+
+  test('an owner with nothing to check is told once what was updated, and an unread notice stays in the inbox', async () => {
+    const executions = [fill('sell', 10, 99, '2026-05-01T14:30:00Z'), fill('buy', 10, 102, '2026-05-01T15:00:00Z')];
+    const id = await addTrade({ side: 'short', entry_price: 102, exit_price: 99, exit_time: '2026-05-01T15:00:00Z', pnl: 30, executions });
+    expect(await jobQueue.processPositionRepair(user)).toMatchObject({ correctProfits: 1, flagged: 0 });
+    await jobQueue.processPositionRepair(user);
+    await scheduler.closeResolved();
+    expect(await notices()).toEqual([]);
+    const sent = await notices('trades_updated');
+    expect(sent.map(row => row.data)).toEqual([expect.objectContaining({ title: 'Trades updated', trade_id: id,
+      message: 'We applied our latest import rules to your older trades: 1 trade (ACME) now takes its profit directly from the fills. Your profit totals reflect these updates.' })]);
+    expect(sent[0].data.resolved).toBeUndefined();
+    await db.query("UPDATE notifications SET created_at = NOW() - INTERVAL '26 days'");
+    await scheduler.renewUnread();
+    expect(Date.now() - (await notices('trades_updated'))[0].created_at).toBeLessThan(60000);
+  });
+
+  test('a sale without its purchase loses its profit, and the owner is asked once', async () => {
+    const closed = { broker: 'schwab', exit_price: 120, exit_time: '2026-05-01T15:00:00Z' };
+    const sale = await addTrade({ ...closed, entry_price: null, pnl: 1200, executions: [fill('sell', 10, 120, '2026-05-01T15:00:00Z', { type: 'exit' })] });
+    const partial = await addTrade({ ...closed, symbol: 'OTHER', pnl: 200, executions: [fill('buy', 10, 100, '2026-05-01T14:30:00Z'), fill('sell', 6, 120, '2026-05-01T15:00:00Z')] });
+    expect(await jobQueue.processPositionRepair(user)).toMatchObject({ settleSales: 1, flagged: 2 });
+    expect(await load(sale)).toMatchObject({ pnl: null, import_warnings: [{ code: 'profit_unclear', message: expect.stringContaining('Add your entry price') }] });
+    expect(await load(partial)).toMatchObject({ pnl: '200.000000', import_warnings: [{ code: 'profit_unclear', message: expect.stringContaining('10 shares bought and 6 sold') }] });
+    const [notice] = await notices();
+    expect(notice.data.message).toContain('ACME');
+    expect(notice.data.message).toContain('OTHER');
+    expect(await jobQueue.processPositionRepair(user)).toMatchObject({ settleSales: 0, flagged: 0 });
+  });
 });
 
 describe('splits', () => {

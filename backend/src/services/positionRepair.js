@@ -6,21 +6,25 @@
 //   - a split listed in the file as "close" and "open" was read as two buys
 //   - decimal commas were dropped from futures prices
 //   - an expired option was valued without its earlier partial closes
+//   - a profit does not follow from the trade's own fills (utils/profitRepair)
 // Every row it changes or removes is copied to trade_repair_log first.
 const db = require('../config/database');
 const AnalyticsCache = require('./analyticsCache');
 const { realTradeSql } = require('../utils/sampleDataSql');
 const { computeTradePnl, hasGroupedShape, deriveAction, isBuyAction, isSellAction } = require('./pnlEngine');
 const { parseExecutions, toEpochSeconds } = require('../utils/tradeFills');
+const { fillExitEvents, fillPnlGap } = require('../utils/executionPnlByDate');
 const { rawFill, rescaleFill, fillDate } = require('../utils/splitFills');
 const { addQuantity, normalizePositionQuantity } = require('../utils/tradeQuantity');
 const { getUserTimezone } = require('../utils/timezone');
+const { planFromCash, planContract, planUnknownCost, planJoined, isUnbalanced } = require('../utils/profitRepair');
 
 const AUTO_NOTE = 'Auto-closed: Option expired worthless';
 const isExpiry = fill => /^option expired worthless/i.test(String(fill?.note || ''));
 const realFills = trade => parseExecutions(trade.executions).filter(fill => fill && !isExpiry(fill));
 const time = fill => toEpochSeconds(fill.datetime ?? fill.time);
 const size = fill => Math.abs(normalizePositionQuantity(fill.quantity));
+const priceOf = fill => fill.price ?? fill.exitPrice ?? fill.exit_price ?? fill.entryPrice ?? fill.entry_price;
 const day = value => (value instanceof Date ? value.toISOString() : String(value || '')).slice(0, 10);
 const near = (a, b, tolerance = 0.02) => Math.abs(Number(a) - Number(b)) < tolerance;
 
@@ -85,7 +89,8 @@ async function absorb(client, kept, removed, reason) {
 }
 
 const FIELDS = ['side', 'quantity', 'entry_price', 'exit_price', 'entry_time', 'exit_time', 'commission', 'fees',
-  'pnl', 'pnl_percent', 'r_value', 'executions', 'auto_closed', 'auto_close_reason', 'split_adjusted'];
+  'pnl', 'pnl_percent', 'r_value', 'executions', 'auto_closed', 'auto_close_reason', 'split_adjusted',
+  'instrument_type', 'point_value', 'tick_size', 'underlying_asset', 'contract_month', 'contract_year'];
 
 async function save(client, trade, values) {
   const next = Object.fromEntries(FIELDS.map(field => [field, field in values ? values[field] : trade[field]]));
@@ -196,20 +201,26 @@ async function revalueExpired(user_id) {
     SELECT t.*, t.xmin::text AS version, u.timezone, t.expiration_date::text AS expiration_date,
       (t.expiration_date + TIME '16:00') AT TIME ZONE 'America/New_York' AS expiry_time
     FROM trades t JOIN users u ON u.id = t.user_id
-    WHERE t.user_id = $1 AND ${realTradeSql('t')} AND t.instrument_type = 'option' AND t.auto_closed AND t.exit_price = 0
+    WHERE t.user_id = $1 AND ${realTradeSql('t')} AND t.instrument_type = 'option' AND t.auto_closed
+      -- Contracts closed before expiry raise the average exit above zero.
+      AND (t.exit_price = 0 OR t.executions::text ILIKE '%"note": "Option expired worthless%')
       AND COALESCE(t.exchange_rate, 1) = 1 AND jsonb_typeof(t.executions) = 'array'`, [user_id]);
   const { calculate_expiration } = require('./expiredOptionService');
   let repaired = 0;
   for (const trade of rows) {
-    const fills = parseExecutions(trade.executions);
-    if (edited(trade) || fills.some(isExpiry) || hasGroupedShape(fills) || fills.some(fill => fill.price == null)) continue;
+    const fills = parseExecutions(trade.executions).filter(Boolean);
+    const past = realFills(trade);
+    if (edited(trade) || !past.length || hasGroupedShape(past) || past.some(fill => priceOf(fill) == null)) continue;
     let next;
     try {
-      next = calculate_expiration(trade);
+      next = calculate_expiration({ ...trade, executions: past });
     } catch {
       continue;
     }
-    if (near(next.pnl, trade.pnl, 1)) continue;
+    // An early run dated the exit on the day it ran, not the day of expiration.
+    const misdated = trade.exit_time - Date.parse(next.exit_time) > 86400000 ||
+      Math.abs(fillPnlGap(trade, fillExitEvents({ ...trade, executions: fills }, trade.timezone))) > 1;
+    if (near(next.pnl, trade.pnl, 1) && !misdated) continue;
     const { id, version, ...values } = next;
     await db.withTransaction(async client => {
       await log(client, [trade], trade.id, 'expired_value');
@@ -284,10 +295,9 @@ function joinLegs(legs, timezone) {
   let exit_time = new Date(last.leg.entry_time.getTime() + (time(last.fill) - Math.min(...last.leg.fills.map(time))) * 1000);
   if (rest !== 0) {
     if ((rest > 0) !== (side === 'long')) return null;
-    const expiry = legs.find(leg => leg.auto_closed);
-    exit_time = expiry.exit_time;
+    exit_time = require('./expiredOptionService').expires_at(first, executions);
     executions.push({ action: rest > 0 ? 'sell' : 'buy', price: 0, quantity: Math.abs(rest), fees: 0,
-      datetime: `${day(first.expiration_date)}T16:00:00`, note: 'Option expired worthless' });
+      datetime: exit_time, note: 'Option expired worthless' });
   }
   const sum = field => legs.reduce((total, leg) => total + Number(leg[field] || 0), 0);
   const { aggregate, annotatedExecutions } = computeTradePnl({
@@ -312,7 +322,8 @@ function joinLegs(legs, timezone) {
  */
 async function mergeLateCloses(user_id) {
   const { rows } = await db.query(`
-    SELECT t.*, t.xmin::text AS version, (${await pinnedSql()}) AS pinned FROM trades t
+    SELECT t.*, t.xmin::text AS version, (${await pinnedSql()}) AS pinned,
+      (t.expiration_date + TIME '16:00') AT TIME ZONE 'America/New_York' AS expiry_time FROM trades t
     WHERE t.user_id = $1 AND ${realTradeSql('t')} AND t.instrument_type = 'option' AND t.broker IS NOT NULL
       AND (t.exit_time IS NULL OR (t.auto_closed AND t.exit_price = 0))
       AND jsonb_typeof(t.executions) = 'array' AND COALESCE(t.exchange_rate, 1) = 1
@@ -458,6 +469,83 @@ async function restoreDecimals(user_id) {
   return repaired;
 }
 
+// These errors came from imports made before this release. What is imported
+// after it is read correctly and is left to the owner.
+const beforeProfitFix = `t.created_at < COALESCE((SELECT applied_at FROM migrations WHERE filename = '964_profit_repairs.sql'), NOW())`;
+
+/** Option contracts saved as shares of a stock with that name. */
+const restoreOptions = async user_id => (await require('./optionReclassification').reclassify(user_id)).updated;
+
+/** Closed trades, and contracts saved as shares, whose own fills show another result. */
+async function correctProfits(user_id) {
+  const { rows } = await db.query(`
+    SELECT t.*, t.xmin::text AS version FROM trades t
+    WHERE t.user_id = $1 AND ${realTradeSql('t')} AND ${beforeProfitFix}
+      AND COALESCE(t.instrument_type, 'stock') = 'stock' AND jsonb_typeof(t.executions) = 'array'
+      AND (t.symbol ~ '\\d' OR (t.exit_price IS NOT NULL AND t.entry_price IS NOT NULL AND t.pnl IS NOT NULL))`, [user_id]);
+  const timezone = await getUserTimezone(user_id);
+  let repaired = 0;
+  for (const trade of rows) {
+    if (edited(trade)) continue;
+    const contract = planContract(trade, timezone);
+    const values = contract || planFromCash(trade, timezone);
+    if (!values) continue;
+    const next = { ...trade, ...values };
+    await db.withTransaction(async client => {
+      await log(client, [trade], trade.id, contract ? 'contract_value' : 'fill_value');
+      await save(client, trade, { ...values, r_value: next.exit_price == null ? null : rValue(next, next) });
+    });
+    repaired++;
+  }
+  return repaired;
+}
+
+/**
+ * Early Schwab syncs saved a sale whose purchase was in another trade on its
+ * own and counted all of it as profit. Join them when the fills left over in
+ * that symbol cancel out exactly. Otherwise the profit is unknown, which is how
+ * such a sale is stored today.
+ */
+async function settleSales(user_id) {
+  const { rows } = await db.query(`
+    SELECT t.*, t.xmin::text AS version, (${await pinnedSql()}) AS pinned FROM trades t
+    WHERE t.user_id = $1 AND ${realTradeSql('t')} AND ${beforeProfitFix} AND t.broker = 'schwab'
+      AND t.exit_price IS NOT NULL AND t.pnl IS NOT NULL AND jsonb_typeof(t.executions) = 'array'
+    ORDER BY (t.entry_price IS NULL), t.entry_time, t.id`, [user_id]);
+  const groups = new Map();
+  for (const trade of rows) {
+    const cleared = planUnknownCost(trade);
+    if (edited(trade) || (!cleared && !isUnbalanced(trade))) continue;
+    const key = JSON.stringify([trade.broker_connection_id, trade.account_identifier, trade.instrument_type, trade.symbol, trade.expiration_date, trade.strike_price, trade.option_type]);
+    groups.set(key, [...(groups.get(key) || []), { trade, cleared }]);
+  }
+  const timezone = await getUserTimezone(user_id);
+  let repaired = 0;
+  for (const items of groups.values()) {
+    const sales = items.filter(item => item.cleared);
+    if (!sales.length) continue;
+    const [kept, ...others] = items.map(item => item.trade);
+    const joined = sales.length < items.length && !others.some(trade => trade.pinned) ? planJoined([kept, ...others], timezone) : null;
+    if (joined) {
+      await db.withTransaction(async client => {
+        await log(client, [kept], kept.id, 'matched_sale');
+        await save(client, kept, { ...joined, r_value: rValue(kept, joined) });
+        await absorb(client, kept, others, 'matched_sale');
+      });
+      repaired += items.length;
+      continue;
+    }
+    for (const { trade, cleared } of sales) {
+      await db.withTransaction(async client => {
+        await log(client, [trade], trade.id, 'unknown_cost');
+        await save(client, trade, cleared);
+      });
+      repaired++;
+    }
+  }
+  return repaired;
+}
+
 /** Rows left by rounding dust: no size, no cost and no profit. */
 async function removeEmpty(user_id) {
   return db.withTransaction(async client => {
@@ -495,7 +583,7 @@ async function afterImport(user_id) {
 
 async function repair(user_id) {
   const result = {};
-  const steps = { removeDuplicates, removeRepeatedImports, removeSuperseded, revalueExpired, mergeLateCloses, removeSplitRows, restoreDecimals, removeEmpty };
+  const steps = { removeDuplicates, removeRepeatedImports, removeSuperseded, revalueExpired, mergeLateCloses, removeSplitRows, restoreDecimals, restoreOptions, correctProfits, settleSales, removeEmpty };
   const failures = [];
   // Joining a late close can show that the whole position is stored twice, so
   // go round again until nothing changes.
@@ -516,5 +604,5 @@ async function repair(user_id) {
   return result;
 }
 
-module.exports = { repair, afterImport, mergeLateCloses, removeDuplicates, removeRepeatedImports, removeSuperseded,
-  revalueExpired, removeSplitRows, restoreDecimals, removeEmpty };
+module.exports = { beforeProfitFix, edited, repair, afterImport, mergeLateCloses, removeDuplicates, removeRepeatedImports, removeSuperseded,
+  revalueExpired, removeSplitRows, restoreDecimals, restoreOptions, correctProfits, settleSales, removeEmpty };
