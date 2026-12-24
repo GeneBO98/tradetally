@@ -976,13 +976,13 @@ describe('TradingView parser', () => {
       expect.objectContaining({ reason: 'Rejected order', count: 1 })
     ]));
 
-    const affectedSymbols = ['NASDAQ:WCT', 'NASDAQ:DEVS', 'NASDAQ:HUBC', 'AMEX:PMI'];
+    const affectedSymbols = ['WCT', 'DEVS', 'HUBC', 'PMI'];
     const affectedTrades = result.trades.filter(trade => affectedSymbols.includes(trade.symbol));
     expect(affectedTrades).toHaveLength(4);
     expect(affectedTrades.every(trade => trade.exitTime && trade.exitPrice != null)).toBe(true);
     expect(affectedTrades.some(trade => trade.side === 'short')).toBe(false);
 
-    const wct = affectedTrades.find(trade => trade.symbol === 'NASDAQ:WCT');
+    const wct = affectedTrades.find(trade => trade.symbol === 'WCT');
     expect(wct.quantity).toBeCloseTo(1706.16, 6);
     expect(wct.executionData.some(execution => execution.quantity === 284.36)).toBe(true);
   });
@@ -1019,7 +1019,7 @@ describe('TradingView parser', () => {
     expectValidResult(result);
     expect(result.trades).toHaveLength(1);
     expect(result.trades[0]).toEqual(expect.objectContaining({
-      symbol: 'NASDAQ:LASE',
+      symbol: 'LASE',
       side: 'short'
     }));
     expect(result.trades[0].exitTime).toBeNull();

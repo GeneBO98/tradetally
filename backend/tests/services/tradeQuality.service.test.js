@@ -337,7 +337,7 @@ describe('reapplyUserWeights', () => {
 describe('metric scoring with missing data', () => {
   it('returns null instead of neutral defaults when data is unavailable', () => {
     expect(tradeQualityService.scoreFloat(null)).toBeNull();
-    expect(tradeQualityService.scoreRelativeVolume(null, null)).toBeNull();
+    expect(tradeQualityService.scoreRelativeVolume(null)).toBeNull();
     expect(tradeQualityService.scoreGap(null)).toBeNull();
     expect(tradeQualityService.scoreNewsSentiment(null)).toBeNull();
     expect(tradeQualityService.scorePriceRange(null)).toBeNull();
@@ -424,20 +424,20 @@ describe('getQualityProfilesMeta', () => {
 
 describe('quality calculation versioning', () => {
   it('detects stale or incomplete stored quality metrics', () => {
-    expect(tradeQualityService.needsQualityBackfill(null, { calculationVersion: 2 })).toBe(true);
+    expect(tradeQualityService.needsQualityBackfill(null, { calculationVersion: 3 })).toBe(true);
     expect(tradeQualityService.needsQualityBackfill('A', null)).toBe(true);
     expect(tradeQualityService.needsQualityBackfill('A', { profile: 'option' })).toBe(true);
-    expect(tradeQualityService.needsQualityBackfill('A', { calculationVersion: 2 })).toBe(true);
-    expect(tradeQualityService.needsQualityBackfill('A', { calculationVersion: 3 })).toBe(false);
+    expect(tradeQualityService.needsQualityBackfill('A', { calculationVersion: 3 })).toBe(true);
+    expect(tradeQualityService.needsQualityBackfill('A', { calculationVersion: 4 })).toBe(false);
   });
 
   it('exposes the current calculation version and stale SQL condition', () => {
-    expect(tradeQualityService.getCalculationVersion()).toBe(3);
+    expect(tradeQualityService.getCalculationVersion()).toBe(4);
 
     const condition = tradeQualityService.getStaleQualityCondition('t');
     expect(condition).toContain('t.quality_grade IS NULL');
     expect(condition).toContain("t.quality_metrics->>'calculationVersion'");
-    expect(condition).toContain('< 3');
+    expect(condition).toContain('< 4');
   });
 });
 
@@ -632,13 +632,30 @@ describe('grading weights and market observations', () => {
     });
   });
 
-  test('trading volume in shares is compared with a ten-day average in millions', async () => {
-    jest.spyOn(tradeQualityService, 'getQuote').mockResolvedValue({ v: 2500000, previousClose: 10 });
-    jest.spyOn(tradeQualityService, 'getBasicFinancials').mockResolvedValue({ avgVolume10Day: 0.5 });
+  const day = (offset, volume) => ({
+    time: Date.UTC(2026, 0, 5 + offset) / 1000, open: 10, high: 11, low: 9, close: 10, volume
+  });
+
+  test('entry-day volume is compared with the ten sessions before it', async () => {
+    // Two older sessions and a later one must not count.
+    const bars = [day(0, 9e9), day(1, 9e9), ...Array.from({ length: 10 }, (_, i) => day(2 + i, 500000)), day(12, 2500000), day(13, 9e9)];
+    jest.spyOn(tradeQualityService.marketData, 'getStockCandles').mockResolvedValue(bars);
+    // The provider's current ten-day average, in millions, is not the average back then.
+    jest.spyOn(tradeQualityService.marketData, 'getBasicFinancials')
+      .mockResolvedValue({ metric: { '10DayAverageTradingVolume': 100, sharesOutstanding: 12 } });
     jest.spyOn(tradeQualityService, 'getStockProfile').mockResolvedValue({ shareOutstanding: 12 });
-    const result = await tradeQualityService.calculateQuality('XYZ', '2026-01-02', 11, 'long', null);
-    expect(result.metrics).toMatchObject({ relativeVolume: 5, gap: 10 });
-    expect(tradeQualityService.scoreRelativeVolume({ v: 2500000 }, 0.5)).toBe(1);
+    const result = await tradeQualityService.calculateQuality('XYZ', '2026-01-17', 11, 'long', null);
+    expect(result.metrics).toMatchObject({ relativeVolume: 5, relativeVolumeScore: 1, gap: 10 });
+  });
+
+  test('relative volume needs enough earlier sessions and a finished entry day', () => {
+    const bars = [...Array.from({ length: 6 }, (_, i) => day(i, 100)), day(6, 300)];
+    const later = new Date('2026-02-01T00:00:00Z');
+    expect(tradeQualityService.relativeVolume(bars, 6, later)).toBe(3);
+    expect(tradeQualityService.relativeVolume(bars.slice(3), 3, later)).toBeNull();
+    expect(tradeQualityService.relativeVolume([...bars.slice(0, 6), day(6, 0)], 6, later)).toBeNull();
+    expect(tradeQualityService.relativeVolume(bars, 6, new Date('2026-01-11T19:00:00Z'))).toBeNull(); // 14:00 ET
+    expect(tradeQualityService.relativeVolume(bars, 6, new Date('2026-01-11T21:30:00Z'))).toBe(3); // 16:30 ET
   });
 
   test('news uses up to ten items and counts neutral observations in the denominator', async () => {

@@ -235,7 +235,7 @@ test('957 regrades old setup quality page by page and keeps a grade when market 
   const metrics = (calculationVersion, missingMetrics = []) => JSON.stringify({ calculationVersion, missingMetrics });
   const old = await insert({ ...graded, symbol: 'OLD', quality_metrics: metrics(2) });
   const outage = await insert({ ...graded, symbol: 'OUT', trade_date: '2026-03-01', quality_metrics: metrics(2) });
-  const current = await insert({ ...graded, symbol: 'NEW', quality_metrics: metrics(3) });
+  const current = await insert({ ...graded, symbol: 'NEW', quality_metrics: metrics(4) });
   const ungraded = await insert({ symbol: 'NONE' });
   await insert({ ...future, ...graded, quality_metrics: metrics(2) });
   await twice(957);
@@ -244,8 +244,8 @@ test('957 regrades old setup quality page by page and keeps a grade when market 
 
   const quality = require('../../src/services/tradeQuality.service');
   const calculate = jest.spyOn(quality, 'calculateQuality').mockImplementation(async symbol => symbol === 'OUT'
-    ? { grade: 'D', score: 1, metrics: { calculationVersion: 3, missingMetrics: ['Gap'] } }
-    : { grade: 'A', score: 4.5, metrics: { calculationVersion: 3, missingMetrics: [] } });
+    ? { grade: 'D', score: 1, metrics: { calculationVersion: 4, missingMetrics: ['Gap'] } }
+    : { grade: 'A', score: 4.5, metrics: { calculationVersion: 4, missingMetrics: [] } });
   const queue = require('../../src/utils/jobQueue');
   await queue.processQualityBackfill(job.data);
   expect(calculate.mock.calls.map(([symbol]) => symbol)).toEqual(['OLD', 'OUT']);

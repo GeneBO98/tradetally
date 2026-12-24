@@ -5,6 +5,7 @@ const { brokerParsers } = require('./brokerParsers');
 const { localizeRecords, normalizeWholeLineQuotedCsvRows, detectCurrencyColumn, redactAccountId, detectAccountColumn, extractAccountFromRecord, extractIBKRActivityStatementSection, detectBrokerFormat, findLikelyDelimitedHeaderLine, getCsvHeaderLine, getCsvSampleRows, hasProjectXOrderHistoryHeaders } = require('./detect');
 const { buildGenericValidationReason, wrapResultWithDiagnostics, attachManualReviewDiagnostics, classifyNonTradeFile } = require('./diagnostics');
 const { applyTradeGrouping } = require('./grouping');
+const { stripUsListings } = require('../listingSymbol');
 const { parseFirstradeTransactions } = require('./parsers/firstrade');
 const { parseGenericTransactions } = require('./parsers/generic');
 const { hasDeltaOrderHistoryHeaders, parseDeltaOrderHistory } = require('./parsers/delta');
@@ -921,7 +922,7 @@ async function parseCSVForBroker(fileBuffer, broker = 'generic', context = {}) {
     // Normalize records for case-insensitive column access
     // This handles CSVs where headers differ in casing from what parsers expect
     if (records.length > 0 && !Array.isArray(records[0])) {
-      records = records.map(normalizeRecord);
+      records = records.map(record => normalizeRecord(stripUsListings(record)));
     }
 
     if (broker === 'generic' && !context.generic_date_order) {
