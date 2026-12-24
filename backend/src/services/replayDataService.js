@@ -359,13 +359,22 @@ async function loadBarsWithCache(cacheSymbol, session, fetchFn, sourceName) {
 /**
  * Load 1-min bars for an equity session from the configured stock provider.
  */
+// Share the cache lookup, provider call and cache write while the first
+// request is in flight. Usage limits and provider failures are user-specific.
+const loadingSessions = new Map();
+
 function loadSessionBars(symbol, session, userId) {
-  return loadBarsWithCache(
+  const key = JSON.stringify([userId, symbol, session.date, session.fromTs, session.toTs]);
+  const existing = loadingSessions.get(key);
+  if (existing) return existing;
+  const pending = loadBarsWithCache(
     symbol,
     session,
     () => fetchIntradayBars(symbol, session.fromTs, session.toTs, userId),
     marketData.providerName
-  );
+  ).finally(() => loadingSessions.delete(key));
+  loadingSessions.set(key, pending);
+  return pending;
 }
 
 /**
