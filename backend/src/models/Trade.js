@@ -170,8 +170,9 @@ class Trade {
       importWarnings, import_warnings
     } = tradeData;
 
-    // 'stock' is what callers send when they do not know.
-    const instrumentType = statedType === 'stock' ? settledInstrumentType(symbol) || 'stock' : statedType;
+    // 'stock' is what files and forms send when they do not know. A broker sync
+    // does know, and finds its open positions again by the type it stated.
+    const instrumentType = statedType === 'stock' && !brokerConnectionId ? settledInstrumentType(symbol) || 'stock' : statedType;
 
     // Use snake_case version if provided, fallback to camelCase for legacy support
     const finalAccountIdentifier = account_identifier || accountIdentifier;
@@ -475,9 +476,13 @@ class Trade {
       await this.ensureTagsExist(userId, tags);
     }
 
+    // Parsers and files use 0 for "none". Only a short option can have a target of zero.
+    const stated = value => (Number(value) > 0 ? value : null);
+    const statedStop = stated(stopLoss);
+
     // Apply default stop loss if none provided
-    let finalStopLoss = stopLoss;
-    let finalTakeProfit = takeProfit;
+    let finalStopLoss = statedStop;
+    let finalTakeProfit = instrumentType === 'option' && side === 'short' ? takeProfit : stated(takeProfit);
     let userSettings = null;
 
     // Debug logging for default stop loss/take profit application
@@ -503,7 +508,7 @@ class Trade {
           }, userSettings, userId);
         }
 
-        if (!stopLoss && finalStopLoss != null && !this.isValidStopForEntry(finalStopLoss, entryPrice, side)) {
+        if (!statedStop && finalStopLoss != null && !this.isValidStopForEntry(finalStopLoss, entryPrice, side)) {
           console.warn(`[STOP LOSS] Default stop for ${symbol} does not define a valid price and was omitted`);
           finalStopLoss = null;
         }
@@ -1331,7 +1336,7 @@ class Trade {
     // Convert empty strings to null for optional fields
     if (updates.exitTime === '') updates.exitTime = null;
     if (updates.exitPrice === '') updates.exitPrice = null;
-    if (updates.stopLoss === '') updates.stopLoss = null;
+    if (updates.stopLoss === '' || Number(updates.stopLoss) <= 0) updates.stopLoss = null;
     if (updates.takeProfit === '') updates.takeProfit = null;
     if (updates.underlyingSymbol !== undefined) {
       updates.underlyingSymbol = normalizeUnderlyingSymbol(updates.underlyingSymbol);

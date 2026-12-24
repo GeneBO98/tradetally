@@ -305,3 +305,14 @@ test('960 clears grades from futures only', async () => {
   expect(await read(contract)).toMatchObject({ quality_grade: null, quality_score: null, quality_metrics: null });
   expect((await read(stock)).quality_grade).toBe('D');
 });
+
+test('970 clears stops and targets of zero and queues the missing R values', async () => {
+  const empty = await insert({ stop_loss: 0, take_profit: 0, pnl: 10 });
+  const target = await insert({ ...option, side: 'short', entry_price: 2, exit_price: 0, stop_loss: 4, take_profit: 0, pnl: 200, commission: 0 });
+  await twice(970);
+  expect(await read(empty)).toMatchObject({ stop_loss: null, take_profit: null, r_value: null });
+  expect(Number((await read(target)).take_profit)).toBe(0);
+  expect((await jobs()).map(job => job.type)).toEqual(['r_value_backfill']);
+  await require('../../src/services/rValueBackfillService').runBatch(user.id);
+  expect((await read(target)).r_value).toBe(1);
+});

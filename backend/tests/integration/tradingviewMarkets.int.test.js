@@ -254,3 +254,11 @@ test('a repeated paper-trading file adds nothing to trades stored as stocks', as
   await uploadFile(file);
   expect(await trades()).toHaveLength(1);
 });
+
+test('a file with an empty stop column saves no stop', async () => {
+  await uploadFile(['Symbol,Side,Quantity,Entry Price,Exit Price,Entry Date,Exit Date,Stop Loss,Take Profit',
+    'AAPL,long,1,100,110,2026-09-01 09:30:00,2026-09-01 10:30:00,,',
+    'MSFT,long,1,100,110,2026-09-01 09:30:00,2026-09-01 10:30:00,95,120'], 'generic');
+  const { rows } = await db.query('SELECT symbol, stop_loss::float AS stop, take_profit::float AS target, r_value::float AS r FROM trades WHERE user_id = $1 ORDER BY symbol', [user.id]);
+  expect(rows).toEqual([{ symbol: 'AAPL', stop: null, target: null, r: null }, { symbol: 'MSFT', stop: 95, target: 120, r: 2 }]);
+});

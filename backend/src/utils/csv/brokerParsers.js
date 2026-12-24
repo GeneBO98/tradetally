@@ -210,12 +210,12 @@ const brokerParsers = {
     // Stop loss and take profit
     const stopLoss = parseNumeric(
       row['Stop Loss'] || row['Stop Loss Price'] || row.Stop || row.stop ||
-      row.SL || row.sl || row.stopLoss || row.stop_loss
+      row.SL || row.sl || row.stopLoss || row.stop_loss, null
     );
 
     const takeProfit = parseNumeric(
       row['Take Profit'] || row['Take Profit Price'] || row.Target || row.target ||
-      row.TP || row.tp || row.takeProfit || row.take_profit
+      row.TP || row.tp || row.takeProfit || row.take_profit, null
     );
 
     // Notes/description
