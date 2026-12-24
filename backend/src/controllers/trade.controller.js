@@ -2677,7 +2677,8 @@ const tradeController = {
               manual_review_count: parseDiagnostics.manual_review_count || manualReviewItems.length,
               manual_review_items: manualReviewItems,
               user_summary: parseDiagnostics.user_summary || null,
-              fee_status: parseDiagnostics.fee_status || null
+              fee_status: parseDiagnostics.fee_status || null,
+              order_levels: parseDiagnostics.order_levels || null
             } : null
           };
 

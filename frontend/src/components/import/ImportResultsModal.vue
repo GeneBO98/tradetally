@@ -187,6 +187,13 @@
             </div>
           </div>
 
+          <div v-if="orderLevelsText" class="mt-4 rounded-lg border border-gray-200 bg-gray-50 p-3 dark:border-gray-700 dark:bg-gray-900/40" data-testid="order-levels">
+            <p class="text-sm font-medium text-gray-900 dark:text-white">{{ orderLevelsText }}</p>
+            <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
+              They come from the orders you placed with the trade. If you moved a stop, your file may only show its last price, so check those trades before relying on their R-multiple.
+            </p>
+          </div>
+
           <!-- Warnings Section -->
           <div v-if="warnings && warnings.length > 0" class="mt-4">
             <div class="callout-warning">
@@ -547,6 +554,16 @@ const skippedReasons = computed(() => {
 const tradeWarnings = computed(() => {
   const list = props.diagnostics?.trade_warnings || props.diagnostics?.tradeWarnings || []
   return Array.isArray(list) ? list.filter(item => item && item.tradeId) : []
+})
+
+const orderLevelsText = computed(() => {
+  const found = props.diagnostics?.order_levels || props.diagnostics?.orderLevels
+  const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`
+  const parts = [
+    found?.stops > 0 && count(found.stops, 'stop'),
+    found?.targets > 0 && count(found.targets, 'target')
+  ].filter(Boolean)
+  return parts.length ? `Read ${parts.join(' and ')} from your order history` : ''
 })
 
 // File-level warnings, minus the ones already shown as linked trade warnings.
