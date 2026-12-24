@@ -36,33 +36,7 @@ async function notificationsTableExists() {
   return notificationsTableExistsMemo;
 }
 
-// Store active SSE connections with metadata
-const sseConnections = new Map();
-
-// Cleanup function to properly close an existing connection
-function cleanupConnection(userId, reason = 'unknown') {
-  const connectionData = sseConnections.get(userId);
-  if (connectionData) {
-    const { res, heartbeatInterval } = connectionData;
-
-    // Clear heartbeat interval
-    if (heartbeatInterval) {
-      clearInterval(heartbeatInterval);
-    }
-
-    // Try to end the response gracefully
-    if (res && !res.destroyed && !res.writableEnded) {
-      try {
-        res.end();
-      } catch (error) {
-        // Ignore errors during cleanup
-      }
-    }
-
-    sseConnections.delete(userId);
-    console.log(`User ${userId} connection cleaned up (reason: ${reason})`);
-  }
-}
+const streams = require('../services/notificationStreams');
 
 const notificationsController = {
   // SSE endpoint for real-time notifications
@@ -80,6 +54,8 @@ const notificationsController = {
         });
       }
 
+      if (streams.atCapacity(userId)) return res.status(204).end();
+
       // Set up SSE headers
       res.writeHead(200, {
         'Content-Type': 'text/event-stream',
@@ -92,41 +68,8 @@ const notificationsController = {
         'Transfer-Encoding': 'chunked'
       });
 
-      // Clean up any existing connection for this user (prevents orphaned heartbeats)
-      if (sseConnections.has(userId)) {
-        cleanupConnection(userId, 'new_connection_replacing');
-      }
-
-      // Send initial connection event
-      res.write(`data: ${JSON.stringify({
-        type: 'connected',
-        message: 'Connected to notifications stream',
-        timestamp: new Date().toISOString()
-      })}\n\n`);
-
-      // Send heartbeat every 45 seconds to keep connection alive
-      const heartbeatInterval = setInterval(() => {
-        const connectionData = sseConnections.get(userId);
-        if (connectionData && connectionData.res === res && !res.destroyed && !res.writableEnded) {
-          try {
-            res.write(`data: ${JSON.stringify({
-              type: 'heartbeat',
-              timestamp: new Date().toISOString()
-            })}\n\n`);
-          } catch (error) {
-            logger.logDebug(`Heartbeat error for user ${userId}:`, error);
-            cleanupConnection(userId, 'heartbeat_error');
-          }
-        } else {
-          // Connection was replaced or closed, stop this heartbeat
-          clearInterval(heartbeatInterval);
-        }
-      }, 45000);
-
-      // Store connection with heartbeat interval reference
-      sseConnections.set(userId, { res, heartbeatInterval });
-
-      console.log(`User ${userId} connected to notifications stream`);
+      const send = streams.subscribe(userId, req, res);
+      if (!send) return;
 
       // Send recent unread notifications
       try {
@@ -150,59 +93,11 @@ const notificationsController = {
         `, [userId]);
 
         if (recentNotifications.rows.length > 0) {
-          res.write(`data: ${JSON.stringify({
-            type: 'recent_notifications',
-            data: recentNotifications.rows,
-            timestamp: new Date().toISOString()
-          })}\n\n`);
+          send({ type: 'recent_notifications', data: recentNotifications.rows, timestamp: new Date().toISOString() });
         }
       } catch (error) {
         logger.logError('Error fetching recent notifications:', error);
       }
-
-      // Track if cleanup has already run for this connection
-      let cleanedUp = false;
-      const doCleanup = (reason) => {
-        if (cleanedUp) return;
-        // Only cleanup if this is still the active connection for this user
-        const connectionData = sseConnections.get(userId);
-        if (connectionData && connectionData.res === res) {
-          cleanedUp = true;
-          cleanupConnection(userId, reason);
-        }
-      };
-
-      // Handle client disconnect (normal close - user closed tab, navigated away)
-      req.on('close', () => {
-        doCleanup('client_closed');
-      });
-
-      // Handle request errors (distinguish normal vs abnormal)
-      req.on('error', (error) => {
-        // ECONNRESET is normal - client closed connection
-        if (error.code === 'ECONNRESET') {
-          doCleanup('connection_reset');
-        } else {
-          logger.logError(`[SSE] Request error for user ${userId}:`, error);
-          doCleanup('request_error');
-        }
-      });
-
-      // Handle response close
-      res.on('close', () => {
-        doCleanup('response_closed');
-      });
-
-      // Handle response errors
-      res.on('error', (error) => {
-        if (error.code === 'ECONNRESET' || error.code === 'EPIPE') {
-          doCleanup('pipe_reset');
-        } else {
-          logger.logError(`[SSE] Response error for user ${userId}:`, error);
-          doCleanup('response_error');
-        }
-      });
-
     } catch (error) {
       logger.logError('Error setting up SSE connection:', error);
       next(error);
@@ -246,31 +141,12 @@ const notificationsController = {
     }
   },
 
-  // Send notification to specific user
   async sendNotificationToUser(userId, notification) {
-    try {
-      const connectionData = sseConnections.get(userId);
-
-      if (connectionData && connectionData.res && !connectionData.res.destroyed && !connectionData.res.writableEnded) {
-        // If notification already has type and data structure, use it as is
-        const eventData = notification.type && notification.data ? notification : {
-          type: notification.type || 'price_alert',
-          data: notification,
-          timestamp: new Date().toISOString()
-        };
-
-        connectionData.res.write(`data: ${JSON.stringify(eventData)}\n\n`);
-        logger.logDebug(`Sent real-time notification to user ${userId}:`, eventData.type);
-        return true;
-      }
-
-      return false;
-    } catch (error) {
-      logger.logError(`Error sending notification to user ${userId}:`, error);
-      // Remove broken connection
-      cleanupConnection(userId, 'send_error');
-      return false;
-    }
+    return streams.sendEvent(userId, notification.type && notification.data ? notification : {
+      type: notification.type || 'price_alert',
+      data: notification,
+      timestamp: new Date().toISOString()
+    });
   },
 
   // Get all notifications for a user
@@ -730,86 +606,29 @@ const notificationsController = {
     }
   },
 
-  // Send enrichment status update to specific user
   async sendEnrichmentUpdateToUser(userId, enrichmentData) {
-    try {
-      const connectionData = sseConnections.get(userId);
-
-      if (connectionData && connectionData.res && !connectionData.res.destroyed && !connectionData.res.writableEnded) {
-        const eventData = {
-          type: 'enrichment_update',
-          data: enrichmentData,
-          timestamp: new Date().toISOString()
-        };
-
-        connectionData.res.write(`data: ${JSON.stringify(eventData)}\n\n`);
-        logger.logDebug(`Sent enrichment update to user ${userId}`);
-        return true;
-      }
-
-      return false;
-    } catch (error) {
-      logger.logError(`Error sending enrichment update to user ${userId}:`, error);
-      // Remove broken connection
-      cleanupConnection(userId, 'enrichment_send_error');
-      return false;
-    }
+    return streams.sendEvent(userId, {
+      type: 'enrichment_update', data: enrichmentData, timestamp: new Date().toISOString()
+    });
   },
 
-  // Broadcast notification to all connected users (for system announcements)
+  // Count users, even if an announcement reaches several of their tabs.
   async broadcastNotification(notification) {
-    try {
-      const eventData = {
-        type: 'system_announcement',
-        data: notification,
-        timestamp: new Date().toISOString()
-      };
-
-      let sentCount = 0;
-      const brokenConnections = [];
-
-      for (const [userId, connectionData] of sseConnections.entries()) {
-        try {
-          if (connectionData && connectionData.res && !connectionData.res.destroyed && !connectionData.res.writableEnded) {
-            connectionData.res.write(`data: ${JSON.stringify(eventData)}\n\n`);
-            sentCount++;
-          } else {
-            brokenConnections.push(userId);
-          }
-        } catch (error) {
-          logger.logError(`Error broadcasting to user ${userId}:`, error);
-          brokenConnections.push(userId);
-        }
-      }
-
-      // Clean up broken connections
-      brokenConnections.forEach(userId => {
-        cleanupConnection(userId, 'broadcast_error');
-      });
-
-      console.log(`Broadcast notification sent to ${sentCount} users`);
-      return sentCount;
-    } catch (error) {
-      logger.logError('Error broadcasting notification:', error);
-      return 0;
-    }
+    const event = { type: 'system_announcement', data: notification, timestamp: new Date().toISOString() };
+    return streams.broadcast(event);
   },
 
   // Get connection status
   async getConnectionStatus(req, res, next) {
     try {
       const userId = req.user.id;
-      const connectionData = sseConnections.get(userId);
-      const isConnected = connectionData &&
-        connectionData.res &&
-        !connectionData.res.destroyed &&
-        !connectionData.res.writableEnded;
+      const isConnected = streams.has(userId);
 
       res.json({
         success: true,
         data: {
           connected: isConnected,
-          total_connections: sseConnections.size,
+          total_connections: streams.size,
           user_id: userId
         }
       });
@@ -838,7 +657,7 @@ const notificationsController = {
         success: true,
         data: {
           notification_sent: sent,
-          connected: sseConnections.has(userId)
+          connected: streams.has(userId)
         }
       });
     } catch (error) {
@@ -1129,11 +948,6 @@ const notificationsController = {
       logger.logError('Error sending test push notification:', error);
       next(error);
     }
-  },
-
-  // Get the SSE connections map (for external services)
-  getConnections() {
-    return sseConnections;
   }
 };
 

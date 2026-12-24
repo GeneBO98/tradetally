@@ -1,3 +1,4 @@
+const streams = require('./notificationStreams');
 const db = require('../config/database');
 const NotificationPreferenceService = require('./notificationPreferenceService');
 
@@ -8,16 +9,6 @@ async function isProUser(userId) {
 }
 
 class NotificationService {
-  
-  // Get SSE connections from notifications controller
-  static getSSEConnections() {
-    try {
-      const notificationsController = require('../controllers/notifications.controller');
-      return notificationsController.getConnections ? notificationsController.getConnections() : new Map();
-    } catch (error) {
-      return new Map();
-    }
-  }
   
   // Send XP update notification (for progress/level animations)
   static async sendXPUpdateNotification(userId, xpData) {
@@ -184,13 +175,7 @@ class NotificationService {
   // Send SSE notification if user is connected
   static async sendSSENotification(userId, message) {
     try {
-      const connections = this.getSSEConnections();
-      const connectionData = connections.get(userId);
-
-      // Connection data now contains { res, heartbeatInterval }
-      if (connectionData && connectionData.res && !connectionData.res.destroyed && !connectionData.res.writableEnded) {
-        connectionData.res.write(`data: ${JSON.stringify(message)}\n\n`);
-      }
+      streams.sendEvent(userId, message);
     } catch (error) {
       console.error('Error sending SSE notification:', error);
     }
