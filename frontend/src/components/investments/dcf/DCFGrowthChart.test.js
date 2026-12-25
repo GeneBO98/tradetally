@@ -84,6 +84,15 @@ describe('DCFGrowthChart', () => {
     expect(charts[0].options.scales.x.max).toBeLessThan(20)
   })
 
+  it('draws past growth that the axis already covers', () => {
+    // 34% is over 15 points from 50%, but showing 35.5% widens the axis past it.
+    const wrapper = render(120, { revenue_growth_1yr: 0.34, revenue_growth_5yr: 0.355 }, {
+      projection_medium: { ...projection, growth_rate: 0.5 }
+    })
+    expect(wrapper.text()).toContain('34%')
+    expect(wrapper.text()).not.toContain('too far from the rest')
+  })
+
   it('asks the parent to change scenario for both charts', async () => {
     const wrapper = render(120)
     await wrapper.findAll('button').find(item => item.text() === 'Bull').trigger('click')

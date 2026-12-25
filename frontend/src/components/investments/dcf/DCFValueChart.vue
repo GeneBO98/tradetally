@@ -183,7 +183,7 @@ const cashFlowName = computed(() => describeCashFlow(projection.value?.methods))
 
 const valueCaption = computed(() => {
   if (isAdjusted.value) {
-    return `${changeText(discounted.value.total, entered.value.total, 'Up', 'Down')} from ${money(entered.value.total)} at your ${formatRate(enteredRate.value)}`
+    return `${changeText(discounted.value.total, entered.value.total, 'Up', 'Down')} ${money(entered.value.total)} at your ${formatRate(enteredRate.value)}`
   }
   const price = props.results.inputs?.current_price
   if (!price) return ''
@@ -205,9 +205,10 @@ function formatRate(value) {
 }
 
 function changeText(value, reference, higher, lower) {
-  const percent = Math.round((value / reference - 1) * 100)
+  const percent = Math.abs(Math.round((value / reference - 1) * 100))
+  if (percent === 0) return 'About the same as'
   const word = value >= reference ? higher : lower
-  return word === 'Up' || word === 'Down' ? `${word} ${Math.abs(percent)}%` : `${Math.abs(percent)}% ${word}`
+  return word === 'Up' || word === 'Down' ? `${word} ${percent}% from` : `${percent}% ${word}`
 }
 
 function chartData() {
@@ -332,7 +333,12 @@ function createChart() {
           ticks: {
             autoSkip: false,
             callback(value) {
-              return value % tickEvery === 0 ? this.getLabelForValue(value) : null
+              // Phones only have room for the ends and the middle.
+              const last = yearCount.value
+              const shown = this.chart.width < 480
+                ? [0, last / 2, last].includes(value)
+                : value % tickEvery === 0
+              return shown ? this.getLabelForValue(value) : null
             }
           }
         },

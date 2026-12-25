@@ -68,6 +68,11 @@ describe('DCFValueChart', () => {
     expect(button(wrapper, 'Bear').attributes('disabled')).toBeDefined()
   })
 
+  it('does not call a value that matches the price 0% above or below it', () => {
+    const wrapper = mount(DCFValueChart, { props: { results: results({ inputs: { current_price: 120.2 } }) } })
+    expect(text(wrapper, 'dcf-chart-caption')).toBe('About the same as the current price of EUR 120.20')
+  })
+
   it('re-discounts while the rate is dragged and goes back on reset', async () => {
     const wrapper = mount(DCFValueChart, { props: { results: results() } })
     await nextTick()

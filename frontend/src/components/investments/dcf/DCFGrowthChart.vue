@@ -34,6 +34,12 @@
       </div>
     </div>
 
+    <!-- Phones have no room for this label beside the chart. -->
+    <p class="mb-2 flex items-center gap-2 text-xs text-gray-600 dark:text-gray-400 sm:hidden">
+      <span class="w-4 border-t-2 border-dashed border-gray-500 dark:border-gray-400" aria-hidden="true"></span>
+      Today's price, {{ money(price) }}
+    </p>
+
     <div class="relative h-72 sm:h-80">
       <canvas ref="chartCanvas" role="img" :aria-label="`Fair value by yearly revenue growth. ${summary}`"></canvas>
     </div>
@@ -116,13 +122,11 @@ const range = computed(() => {
   if (needed.value === null) return null
   const core = [needed.value, projection.value.growth_rate]
   const reach = [Math.min(...core) - 0.15, Math.max(...core) + 0.15]
-  const drawn = history.value.filter(item => item.growth >= reach[0] && item.growth <= reach[1])
-  const all = [...core, ...drawn.map(item => item.growth)]
-  return {
-    drawn,
-    min: Math.max(-0.99, Math.floor((Math.min(...all) - 0.03) * 100) / 100),
-    max: Math.ceil((Math.max(...all) + 0.03) * 100) / 100
-  }
+  const past = history.value.map(item => item.growth)
+  const all = [...core, ...past.filter(growth => growth >= reach[0] && growth <= reach[1])]
+  const min = Math.max(-0.99, Math.floor((Math.min(...all) - 0.03) * 100) / 100)
+  const max = Math.ceil((Math.max(...all) + 0.03) * 100) / 100
+  return { min, max, drawn: history.value.filter(item => item.growth >= min && item.growth <= max) }
 })
 
 const offChart = computed(() => history.value
@@ -152,11 +156,16 @@ function haloText(ctx, text, x, y) {
   ctx.fillText(text, x, y)
 }
 
+// On a phone the side label, axis title and past growth would cover the curve.
+// All three are written out above the chart.
+const isNarrow = instance => instance.width < 480
+
 // Draws the price line, past growth and the two marked rates over the curve.
 const annotations = {
   id: 'dcfGrowthAnnotations',
   afterDatasetsDraw(instance) {
     const { ctx, chartArea, scales } = instance
+    const narrow = isNarrow(instance)
     const position = growth => ({
       x: scales.x.getPixelForValue(growth * 100),
       y: scales.y.getPixelForValue(fairValueAtGrowth(projection.value, growth))
@@ -170,7 +179,7 @@ const annotations = {
     const pastLabels = []
     ctx.font = font(12)
     ctx.lineWidth = 1
-    for (const item of [...range.value.drawn].sort((a, b) => a.growth - b.growth)) {
+    for (const item of narrow ? [] : [...range.value.drawn].sort((a, b) => a.growth - b.growth)) {
       const { x, y } = position(item.growth)
       const label = `Past ${item.label}`
       const width = ctx.measureText(label).width
@@ -198,12 +207,14 @@ const annotations = {
     ctx.lineTo(chartArea.right, priceY)
     ctx.stroke()
     ctx.setLineDash([])
-    ctx.fillStyle = ink()
-    ctx.font = font(15, 600)
-    ctx.fillText(money(price.value), chartArea.right + 10, priceY - 7)
-    ctx.fillStyle = muted()
-    ctx.font = font(12)
-    ctx.fillText("today's price", chartArea.right + 10, priceY + 10)
+    if (!narrow) {
+      ctx.fillStyle = ink()
+      ctx.font = font(15, 600)
+      ctx.fillText(money(price.value), chartArea.right + 10, priceY - 7)
+      ctx.fillStyle = muted()
+      ctx.font = font(12)
+      ctx.fillText("today's price", chartArea.right + 10, priceY + 10)
+    }
 
     // The curve always rises, so the space above-left of the higher point and
     // below-right of the lower one is free: the two labels cannot meet.
@@ -223,8 +234,10 @@ const annotations = {
       ctx.strokeStyle = surface()
       ctx.stroke()
       ctx.fillStyle = ink()
-      ctx.textAlign = index === 0 ? 'left' : 'right'
-      haloText(ctx, mark.label, index === 0 ? x + 10 : x - 10, index === 0 ? y + 15 : y - 15)
+      const width = ctx.measureText(mark.label).width
+      const start = index === 0 ? x + 10 : x - 10 - width
+      const lastStart = chartArea.right - width
+      haloText(ctx, mark.label, Math.max(chartArea.left + 4, Math.min(start, lastStart)), index === 0 ? y + 15 : y - 15)
     })
     ctx.restore()
   }
@@ -265,7 +278,7 @@ function createChart() {
       maintainAspectRatio: false,
       animation: false,
       interaction: { mode: 'nearest', axis: 'x', intersect: false },
-      layout: { padding: { left: 0, right: priceWidth, top: 16, bottom: 0 } },
+      layout: { padding: ({ chart: instance }) => ({ left: 0, right: isNarrow(instance) ? 12 : priceWidth, top: 16, bottom: 0 }) },
       plugins: {
         legend: { display: false },
         tooltip: {
@@ -287,7 +300,7 @@ function createChart() {
         },
         y: {
           beginAtZero: true,
-          title: { display: true, text: 'Fair value per share' },
+          title: { display: ({ chart: instance }) => !isNarrow(instance), text: 'Fair value per share' },
           ticks: { maxTicksLimit: 6, callback: moneyAxisTick(money) }
         }
       }
