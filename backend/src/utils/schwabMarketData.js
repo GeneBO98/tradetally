@@ -107,6 +107,7 @@ class SchwabMarketData {
           refresh_token: connection.schwabRefreshToken
         }),
         {
+          timeout: 10000,
           auth: {
             username: process.env.SCHWAB_CLIENT_ID,
             password: process.env.SCHWAB_CLIENT_SECRET
@@ -175,6 +176,7 @@ class SchwabMarketData {
       const response = await axios.get(
         `${SCHWAB_MARKET_DATA_BASE}/quotes`,
         {
+          timeout: 10000,
           params: {
             symbols: symbol.toUpperCase(),
             fields: 'quote'
@@ -259,6 +261,7 @@ class SchwabMarketData {
       const response = await axios.get(
         `${SCHWAB_MARKET_DATA_BASE}/quotes`,
         {
+          timeout: 10000,
           params: {
             symbols: symbolList,
             fields: 'quote'
@@ -358,6 +361,7 @@ class SchwabMarketData {
       const response = await axios.get(
         `${SCHWAB_MARKET_DATA_BASE}/pricehistory`,
         {
+          timeout: 10000,
           params: {
             symbol: symbol.toUpperCase(),
             periodType: periodType,
@@ -420,6 +424,7 @@ class SchwabMarketData {
       const response = await axios.get(
         `${SCHWAB_MARKET_DATA_BASE}/pricehistory`,
         {
+          timeout: 10000,
           params: {
             symbol: symbol.toUpperCase(),
             periodType: 'day',
