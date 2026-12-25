@@ -802,6 +802,49 @@ describe('DashboardView loading and advanced filter wiring', () => {
       expect(getUrls('/analytics/recommendations')).toHaveLength(0)
     })
 
+    it('keeps facts visible until enrichment is ready and cancels refreshes on unmount', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      try {
+        useAuthStore().user = { id: 1, tier: 'pro', billingEnabled: true }
+        let refreshes = 0
+        apiMock.get.mockImplementation(url => {
+          if (!url.startsWith('/analytics/recommendations')) return defaultGetImplementation(url)
+          const refresh = url.includes('refreshSummary=stamp')
+          if (refresh) refreshes++
+          return Promise.resolve({ data: {
+            analysisDate: 'stamp', summary: { body: refresh ? 'updated' : 'facts' },
+            enrichmentPending: !refresh
+          } })
+        })
+        wrapper = await mountDashboard()
+        expect(wrapper.vm.aiInsights[0].body).toBe('facts')
+        expect(wrapper.vm.aiInsightLoading).toBe(false)
+        await vi.advanceTimersByTimeAsync(5000)
+        expect(refreshes).toBe(1)
+        expect(wrapper.vm.aiInsights[0].body).toBe('updated')
+        await wrapper.vm.fetchAiInsight()
+        wrapper.unmount()
+        wrapper = null
+        await vi.advanceTimersByTimeAsync(10000)
+        expect(refreshes).toBe(1)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('ignores a late result after the dashboard filter changes', async () => {
+      useAuthStore().user = { id: 1, tier: 'pro', billingEnabled: true }
+      wrapper = await mountDashboard()
+      let resolveEarlier
+      apiMock.get.mockImplementationOnce(() => new Promise(resolve => { resolveEarlier = resolve }))
+      const earlier = wrapper.vm.fetchAiInsight()
+      apiMock.get.mockResolvedValueOnce({ data: { summary: { body: 'current' } } })
+      await wrapper.vm.fetchAiInsight()
+      resolveEarlier({ data: { summary: { body: 'obsolete' } } })
+      await earlier
+      expect(wrapper.vm.aiInsights[0].body).toBe('current')
+    })
+
     it('Pro users: AI insight fetched and advanced filter params sent', async () => {
       useAuthStore().user = { id: 1, tier: 'pro', billingEnabled: true, role: 'user' }
       wrapper = await mountDashboard()

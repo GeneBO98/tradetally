@@ -2185,37 +2185,53 @@ const aiInsights = ref([])
 const aiInsightLoading = ref(false)
 const aiInsightError = ref(null)
 
+let insightVersion = 0
+let insightTimer
+
+function cancelInsightRefresh() {
+  clearTimeout(insightTimer)
+  insightVersion++
+}
+
 async function fetchAiInsight() {
-  // AI insights are a Pro feature; free users see an upgrade prompt instead.
-  if (!isProUser.value) {
-    aiInsights.value = []
-    aiInsightLoading.value = false
-    return
-  }
-  aiInsightLoading.value = true
+  cancelInsightRefresh()
+  const version = insightVersion
+  const user = authStore.user?.id
+  const current = () => version === insightVersion && user === authStore.user?.id && isProUser.value
+  aiInsights.value = []
   aiInsightError.value = null
-  try {
-    const params = new URLSearchParams({ summary: 'true' })
-    const dateRange = getDateRange(filters.value.timeRange)
-    if (dateRange.startDate) params.append('startDate', dateRange.startDate)
-    if (dateRange.endDate) params.append('endDate', dateRange.endDate)
-    if (selectedAccount.value) params.append('accounts', selectedAccount.value)
-    appendAdvancedFilterParams(params)
-    const response = await api.get(`/analytics/recommendations?${params}`)
-    const payload = response.data || {}
-    if (Array.isArray(payload.summaries) && payload.summaries.length > 0) {
-      aiInsights.value = payload.summaries
-    } else if (payload.summary) {
-      aiInsights.value = [payload.summary]
-    } else {
-      aiInsights.value = []
+  aiInsightLoading.value = isProUser.value
+  if (!isProUser.value) return
+
+  const params = new URLSearchParams({ summary: 'true' })
+  const dateRange = getDateRange(filters.value.timeRange)
+  if (dateRange.startDate) params.append('startDate', dateRange.startDate)
+  if (dateRange.endDate) params.append('endDate', dateRange.endDate)
+  if (selectedAccount.value) params.append('accounts', selectedAccount.value)
+  appendAdvancedFilterParams(params)
+
+  // Keep the computed card visible. The server only reads the matching cache
+  // generation on follow-ups, which never initiate a new AI request.
+  const delays = [5000, 10000, 15000, 30000]
+  async function load(attempt) {
+    if (!current()) return
+    try {
+      const { data } = await api.get(`/analytics/recommendations?${params}`)
+      if (!current() || data?.expired) return
+      if (!attempt || !data?.enrichmentPending) {
+        aiInsights.value = data?.summaries?.length ? data.summaries : data?.summary ? [data.summary] : []
+      }
+      if (data?.enrichmentPending && data.analysisDate && attempt < delays.length) {
+        params.set('refreshSummary', data.analysisDate)
+        insightTimer = setTimeout(() => load(attempt + 1), delays[attempt])
+      }
+    } catch (err) {
+      if (!attempt && current()) aiInsightError.value = err?.response?.data?.error || err?.message || 'unavailable'
+    } finally {
+      if (current()) aiInsightLoading.value = false
     }
-  } catch (err) {
-    console.warn('[DASHBOARD] AI insight summary failed:', err?.message)
-    aiInsightError.value = err?.response?.data?.error || err?.message || 'unavailable'
-  } finally {
-    aiInsightLoading.value = false
   }
+  await load(0)
 }
 
 // Behavioral alerts summary (Pro-tier; gracefully degrades for free users).
@@ -3466,7 +3482,7 @@ function navigateToTradesByPnLType(type) {
 // Watch for changes to timeRange and save immediately
 // Tier can resolve after mount (slow /auth/me); load the Pro AI insight then.
 watch(isProUser, (is_pro, was_pro) => {
-  if (is_pro && !was_pro) fetchAiInsight()
+  if (is_pro !== was_pro) fetchAiInsight()
 })
 
 watch(() => filters.value.timeRange, (newRange) => {
@@ -3791,6 +3807,7 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  cancelInsightRefresh()
   console.log('Dashboard: Component unmounting - cleaning up all intervals...')
 
   document.removeEventListener('click', handleClickOutside)
