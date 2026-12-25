@@ -8,6 +8,7 @@ const tradeMultiplierSql = require('../utils/tradeMultiplierSql');
 const db = require('../config/database');
 const { normalizeBrokerName } = require('../services/brokerFeeApplicationService');
 const { fxUsd } = require('../utils/tradeFx');
+const { notSimulated, queryRealTrades } = require('../utils/realTradeQuery');
 
 // Trade-level commission is a round-trip total when no per-side amount is
 // recorded. Use the same allocation in cashflow totals and the daily detail.
@@ -32,6 +33,7 @@ const futuresGrossPnlSql = `COALESCE(
 // shown in: USD (whatever currency the row was stored in) times the display
 // rate in $rateParam. Read it under the alias "trades" so the shared
 // expressions above apply unchanged. Expects $1 = user and $2 = account.
+// Run it with queryRealTrades: many installs have no is_simulated column.
 const ACCOUNT_TRADE_AMOUNTS = ['entry_price', 'exit_price', 'commission', 'entry_commission', 'exit_commission', 'fees', 'pnl'];
 const accountTradesCte = (rateParam) => `account_trades AS (
         SELECT t.id, t.symbol, t.side, COALESCE(t.instrument_type, 'stock') AS instrument_type, t.quantity,
@@ -40,7 +42,7 @@ const accountTradesCte = (rateParam) => `account_trades AS (
           `)}
         FROM trades t
         WHERE t.user_id = $1
-          AND COALESCE(t.is_simulated, false) = false
+          AND ${notSimulated}
           AND (
             ($2::varchar IS NOT NULL AND t.account_identifier = $2)
             OR ($2::varchar IS NULL AND (t.account_identifier IS NULL OR t.account_identifier = ''))
@@ -795,7 +797,7 @@ class Account {
       ORDER BY ad.date ASC
     `;
 
-    const result = await db.query(query, [
+    const result = await queryRealTrades(query, [
       userId,
       account.account_identifier,
       effectiveStartDate,
@@ -945,7 +947,7 @@ class Account {
     `;
 
     const [tradesResult, transactionsResult] = await Promise.all([
-      db.query(tradesQuery, [userId, account.account_identifier, date, tradeRate]),
+      queryRealTrades(tradesQuery, [userId, account.account_identifier, date, tradeRate]),
       db.query(transactionsQuery, [userId, accountId, date])
     ]);
 

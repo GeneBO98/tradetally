@@ -260,4 +260,19 @@ describe('account cashflow (real PostgreSQL, temporary fixtures)', () => {
     expect((await cashflow()).summary.currentBalance).toBe(998);
     expect((await activity('2026-10-12')).trades).toHaveLength(1);
   });
+
+  // No migration creates is_simulated, so a standard install does not have it.
+  // Keep this last: it changes the fixture table.
+  test('totals and details work without the optional simulation column', async () => {
+    await trade({ instrument_type: 'stock', side: 'long', entry_price: 10, exit_price: 12,
+      quantity: 10, commission: 2, pnl: 18, exit_time: '2026-10-13 12:00:00+00' });
+    const expected = [await cashflow(), await activity('2026-10-13')];
+
+    await client.query('BEGIN READ WRITE');
+    await client.query('ALTER TABLE pg_temp.trades DROP COLUMN is_simulated');
+    await client.query('COMMIT');
+
+    expect([await cashflow(), await activity('2026-10-13')]).toEqual(expected);
+    expect(expected[0].summary.currentBalance).toBe(1018);
+  });
 });
