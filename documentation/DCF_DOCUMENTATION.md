@@ -230,3 +230,30 @@ If only one method produces valid results, that method's value is used.
 - No auto-correction (user's values are respected)
 - Properly applied (discounts all cash flows and terminal value)
 - Profit margin and FCF margin assumptions directly affect projected earnings and FCF when entered
+
+---
+
+## Yearly Projection (Chart Data)
+
+`POST /api/investments/dcf/:symbol/calculate` also returns `projection_low`, `projection_medium` and
+`projection_high`, or `null` for a scenario with no valid method. All amounts are per share and in the
+same currency as the fair values.
+
+| Field | Meaning |
+|-------|---------|
+| `methods` | Methods behind the fair value: `pe`, `pfcf` or both (amounts are then averaged) |
+| `growth_rate` | Yearly growth used, as a decimal (a blank entry counts as 0) |
+| `discount_rate` | Rate used, as a decimal |
+| `base_cash_flow` | Earnings or free cash flow per share today, before growth |
+| `years[]` | `year`, `cash_flow` and `present_value` for each projected year |
+| `cash_flow_present_value` | Sum of the yearly present values |
+| `terminal_price` | Projected share price in the last year |
+| `terminal_present_value` | That share price discounted to today |
+
+`cash_flow_present_value + terminal_present_value` always equals the scenario's fair value.
+
+The first chart uses these fields to work out the growth rate at which the fair value equals the current
+price. It changes growth only and keeps the scenario's margin, exit multiple, years and required return.
+
+The second chart re-discounts these amounts in the browser when the user drags the rate. That does not change
+the fair values or the saved valuation.

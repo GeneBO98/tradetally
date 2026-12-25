@@ -61,7 +61,7 @@
 </template>
 
 <script setup>
-import { ref, computed, watch, onMounted } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { useInvestmentsStore } from '@/stores/investments'
 import { useNotification } from '@/composables/useNotification'
 import HistoricalMetricsTable from './HistoricalMetricsTable.vue'
@@ -138,9 +138,10 @@ async function handleSave(data) {
 }
 
 function handleLoadValuation(valuation) {
-  if (calculatorRef.value) {
-    calculatorRef.value.loadValuation(valuation)
-  }
+  if (!calculatorRef.value) return
+  // The results on screen belong to the assumptions being replaced.
+  store.setDCFResults(null)
+  calculatorRef.value.loadValuation(valuation)
 }
 
 async function handleDeleteValuation(id) {
@@ -160,8 +161,6 @@ watch(() => props.symbol, () => {
   }
 })
 
-// Clean up on unmount
-onMounted(() => {
-  // Don't auto-expand, let user click to expand
-})
+// The store outlives this page, so it can still hold the last stock viewed.
+store.clearDCFData()
 </script>

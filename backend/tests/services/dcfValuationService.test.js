@@ -76,6 +76,57 @@ describe('DCFValuationService calculation rules', () => {
     }
   });
 
+  test.each([
+    ['both methods', {}],
+    ['P/FCF left blank', { pfcf_low: null, pfcf_medium: null, pfcf_high: null }],
+    ['a method missing in one scenario', { pfcf_low: null }],
+    ['no method shared by every scenario', { pfcf_low: null, pe_medium: null }],
+    ['margins entered and shrinking revenue', {
+      profit_margin_low: 0.08, profit_margin_medium: 0.12, profit_margin_high: 0.2,
+      fcf_margin_low: 0.05, fcf_margin_medium: 0.1, fcf_margin_high: 0.15,
+      revenue_growth_low: -0.05
+    }],
+    ['growth equal to the discount rate', { revenue_growth_medium: 0.12 }],
+    ['growth left blank', { revenue_growth_medium: null }],
+    ['a zero and a negative return', { desired_return_medium: 0, desired_return_high: -0.05 }],
+    ['a single year', { projection_years: 1 }]
+  ])('yearly projection adds up to the fair value: %s', (_name, overrides) => {
+    const params = { ...baseParams, ...overrides };
+    const result = DCFValuationService.calculateDCF(params);
+
+    for (const key of ['low', 'medium', 'high']) {
+      const projection = result[`projection_${key}`];
+      const streamValue = projection.years.reduce((sum, item) => sum + item.present_value, 0);
+
+      expect(projection.years).toHaveLength(params.projection_years);
+      expect(projection.growth_rate).toBe(params[`revenue_growth_${key}`] ?? 0);
+      expect(projection.cash_flow_present_value).toBeCloseTo(streamValue, 10);
+      expect(streamValue + projection.terminal_present_value).toBeCloseTo(result[`fair_value_${key}`], 8);
+      expect(projection.terminal_price).toBeCloseTo(result[`future_price_${key}`], 8);
+    }
+  });
+
+  test('a scenario without a valid method has no projection', () => {
+    const result = DCFValuationService.calculateDCF({ ...baseParams, pe_low: null, pfcf_low: null });
+
+    expect(result.fair_value_low).toBeNull();
+    expect(result.projection_low).toBeNull();
+    expect(result.projection_medium).not.toBeNull();
+  });
+
+  test('converting a projection scales every amount but not the rate', () => {
+    const result = DCFValuationService.calculateDCF(baseParams);
+    const original = JSON.parse(JSON.stringify(result.projection_medium));
+    const scaled = DCFValuationService.scaleProjection(result.projection_medium, 0.9);
+
+    expect(scaled.discount_rate).toBe(original.discount_rate);
+    expect(scaled.base_cash_flow).toBeCloseTo(original.base_cash_flow * 0.9, 10);
+    expect(scaled.years[4].cash_flow).toBeCloseTo(original.years[4].cash_flow * 0.9, 10);
+    expect(scaled.cash_flow_present_value + scaled.terminal_present_value)
+      .toBeCloseTo(result.fair_value_medium * 0.9, 8);
+    expect(DCFValuationService.scaleProjection(null, 0.9)).toBeNull();
+  });
+
   test('current price return is an output based on projected future price', () => {
     const result = DCFValuationService.calculateDCF({
       ...baseParams,

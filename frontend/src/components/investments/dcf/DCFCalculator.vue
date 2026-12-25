@@ -278,6 +278,11 @@
       />
     </div>
 
+    <template v-if="results">
+      <DCFGrowthChart v-model:scenario="chartScenario" :results="results" :metrics="metrics" />
+      <DCFValueChart v-model:scenario="chartScenario" :results="results" />
+    </template>
+
     <!-- Disclaimer (shown below results) -->
     <div
       v-if="results"
@@ -313,6 +318,8 @@
 <script setup>
 import { ref, computed, watch } from 'vue'
 import DCFResultCard from './DCFResultCard.vue'
+import DCFGrowthChart from './DCFGrowthChart.vue'
+import DCFValueChart from './DCFValueChart.vue'
 import BaseSelect from '@/components/common/BaseSelect.vue'
 import { useCurrencyFormatter } from '@/composables/useCurrencyFormatter'
 import { formatPercent as formatPercentBase, formatDecimal } from '@/utils/formatters'
@@ -371,6 +378,7 @@ const inputs = ref({
 })
 
 const notes = ref('')
+const chartScenario = ref('medium')
 const saving = ref(false)
 const awaitingAutoSave = ref(false)
 

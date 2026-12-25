@@ -9,8 +9,8 @@
 // Inventory of chart usage across the app (keep in sync when adding charts):
 //   line     - RPerformanceChart, AdminLineChart, BalanceEquityCurve,
 //              PerformanceChart, PortfolioPerformanceChart,
-//              MonthlyPerformanceView, AnalyticsView (drawdown),
-//              DashboardView (P&L + equity curve; also mixed line datasets
+//              MonthlyPerformanceView, AnalyticsView (drawdown), DCFValueChart,
+//              DCFGrowthChart, DashboardView (P&L + equity curve; also mixed line datasets
 //              inside the win-rate bar chart)
 //   bar      - IncomeAnalytics, MaeMfeAnalysis (histogram),
 //              MonthlyPerformanceView, AnalyticsView (x7), DashboardView

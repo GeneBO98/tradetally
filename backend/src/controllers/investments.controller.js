@@ -1865,6 +1865,9 @@ const calculateDCF = async (req, res) => {
       if (rateMap[tradingCurrency]) {
         outRate = rateMap[tradingCurrency];
         scaleMoneyFields(results, outRate, DCF_RESULT_MONEY_KEYS);
+        for (const key of ['projection_low', 'projection_medium', 'projection_high']) {
+          DCFValuationService.scaleProjection(results[key], outRate);
+        }
         if (results.inputs) {
           scaleMoneyFields(results.inputs, outRate, DCF_INPUT_MONEY_KEYS);
         }

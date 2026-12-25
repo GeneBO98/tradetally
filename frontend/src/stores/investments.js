@@ -724,35 +724,45 @@ export const useInvestmentsStore = defineStore('investments', () => {
   // DCF VALUATION
   // ========================================
 
+  // Raised whenever the DCF data is cleared for another stock. A response that
+  // started before then belongs to the previous stock and is ignored.
+  let dcfGeneration = 0
+
   async function fetchDCFMetrics(symbol) {
+    const generation = dcfGeneration
     dcfLoading.value = true
     error.value = null
 
     try {
       const response = await api.get(`/investments/dcf/${symbol}`)
+      if (generation !== dcfGeneration) return null
       dcfMetrics.value = response.data
       return response.data
     } catch (err) {
+      if (generation !== dcfGeneration) return null
       error.value = err.response?.data?.error || 'Failed to fetch DCF metrics'
       throw err
     } finally {
-      dcfLoading.value = false
+      if (generation === dcfGeneration) dcfLoading.value = false
     }
   }
 
   async function calculateDCF(symbol, inputs) {
+    const generation = dcfGeneration
     dcfLoading.value = true
     error.value = null
 
     try {
       const response = await api.post(`/investments/dcf/${symbol}/calculate`, inputs)
+      if (generation !== dcfGeneration) return null
       dcfResults.value = response.data
       return response.data
     } catch (err) {
+      if (generation !== dcfGeneration) return null
       error.value = err.response?.data?.error || 'Failed to calculate DCF'
       throw err
     } finally {
-      dcfLoading.value = false
+      if (generation === dcfGeneration) dcfLoading.value = false
     }
   }
 
@@ -801,8 +811,10 @@ export const useInvestmentsStore = defineStore('investments', () => {
   }
 
   function clearDCFData() {
+    dcfGeneration++
     dcfMetrics.value = null
     dcfResults.value = null
+    dcfLoading.value = false
   }
 
   function setDCFResults(results) {
@@ -843,10 +855,8 @@ export const useInvestmentsStore = defineStore('investments', () => {
     holdingsLoading.value = false
     portfolioLoading.value = false
     // DCF reset
-    dcfMetrics.value = null
-    dcfResults.value = null
+    clearDCFData()
     savedValuations.value = []
-    dcfLoading.value = false
   }
 
   return {

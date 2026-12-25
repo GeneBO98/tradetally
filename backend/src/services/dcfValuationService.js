@@ -1093,6 +1093,9 @@ class DCFValuationService {
       margin_of_safety_low: marginOfSafetyLow,
       margin_of_safety_medium: marginOfSafetyMedium,
       margin_of_safety_high: marginOfSafetyHigh,
+      projection_low: this.buildProjection(bearValuation, methodsUsed(bearValuation)),
+      projection_medium: this.buildProjection(baseValuation, methodsUsed(baseValuation)),
+      projection_high: this.buildProjection(bullValuation, methodsUsed(bullValuation)),
       inputs: {
         current_fcf,
         current_revenue,
@@ -1169,6 +1172,56 @@ class DCFValuationService {
       fairValue: validMethods.reduce((sum, method) => sum + method.fairValue, 0) / validMethods.length,
       futurePrice: validMethods.reduce((sum, method) => sum + method.futurePrice, 0) / validMethods.length
     };
+  }
+
+  /**
+   * Year-by-year view of a scenario's fair value, for charting. Built from the
+   * same per-share bases, exit prices and (clamped) rates that produced the
+   * fair value, so the yearly present values plus the discounted exit price
+   * always add up to it. All amounts are per share.
+   */
+  static buildProjection(valuation, methods) {
+    const usedMethods = methods.filter(method => valuation.methodValues[method]);
+    if (usedMethods.length === 0) return null;
+
+    const { growth, discount, projYears } = valuation;
+    const average = (key) => usedMethods
+      .reduce((sum, method) => sum + valuation.methodValues[method][key], 0) / usedMethods.length;
+    const basePerShare = average('basePerShare');
+    const terminalPrice = average('futurePrice');
+
+    const years = Array.from({ length: projYears }, (_, index) => {
+      const year = index + 1;
+      const cashFlow = basePerShare * Math.pow(1 + growth, year);
+      return {
+        year,
+        cash_flow: cashFlow,
+        present_value: cashFlow / Math.pow(1 + discount, year)
+      };
+    });
+
+    return {
+      methods: usedMethods,
+      growth_rate: growth,
+      discount_rate: discount,
+      base_cash_flow: basePerShare,
+      years,
+      cash_flow_present_value: years.reduce((sum, item) => sum + item.present_value, 0),
+      terminal_price: terminalPrice,
+      terminal_present_value: terminalPrice / Math.pow(1 + discount, projYears)
+    };
+  }
+
+  /**
+   * Convert a projection's money amounts to another currency in place.
+   */
+  static scaleProjection(projection, rate) {
+    if (!projection) return projection;
+    scaleMoneyFields(projection, rate, [
+      'base_cash_flow', 'cash_flow_present_value', 'terminal_price', 'terminal_present_value'
+    ]);
+    projection.years.forEach(item => scaleMoneyFields(item, rate, ['cash_flow', 'present_value']));
+    return projection;
   }
 
   static formatValuationMethod(method) {
@@ -1297,7 +1350,8 @@ class DCFValuationService {
         futurePrices.push(futurePriceFCF);
         methodValues.pfcf = {
           fairValue: fairValueFCF,
-          futurePrice: futurePriceFCF
+          futurePrice: futurePriceFCF,
+          basePerShare: baseFCFPerShare
         };
       } else {
         warnings.push('P/FCF method excluded because projected free cash flow is not positive.');
@@ -1329,7 +1383,8 @@ class DCFValuationService {
         futurePrices.push(futurePricePE);
         methodValues.pe = {
           fairValue: fairValuePE,
-          futurePrice: futurePricePE
+          futurePrice: futurePricePE,
+          basePerShare: baseEPS
         };
       } else {
         warnings.push('P/E method excluded because projected earnings are not positive.');
@@ -1340,7 +1395,7 @@ class DCFValuationService {
     // Average all valid methods
     if (methods.length === 0) {
       console.log(`[DCF] No valid methods - returning null`);
-      return { fairValue: null, futurePrice: null, methodValues, warnings };
+      return { fairValue: null, futurePrice: null, methodValues, warnings, growth, discount, projYears };
     }
     
     const avgValue = methods.reduce((sum, v) => sum + v, 0) / methods.length;
@@ -1348,7 +1403,7 @@ class DCFValuationService {
       ? futurePrices.reduce((sum, v) => sum + v, 0) / futurePrices.length
       : null;
     console.log(`[DCF] Average of ${methods.length} methods: $${avgValue.toFixed(2)}`);
-    return { fairValue: avgValue, futurePrice: avgFuturePrice, methodValues, warnings };
+    return { fairValue: avgValue, futurePrice: avgFuturePrice, methodValues, warnings, growth, discount, projYears };
   }
 
   /**
