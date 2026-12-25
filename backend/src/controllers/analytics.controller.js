@@ -3053,11 +3053,14 @@ const analyticsController = {
         return pending && !req.insightWarmup ? { ...rotated, enrichmentPending: true } : rotated;
       };
 
-      const cached = cache.get(summaryCacheKey);
-      if (refresh !== undefined && (!cached || cached.analysisDate !== refresh)) {
-        // A follow-up may only read the generation the dashboard saw.
-        return res.json({ expired: true });
+      // A refresh can reach a different worker. Only the shared entry can
+      // confirm that this generation is still current and whether it is ready.
+      if (refresh !== undefined) {
+        const shared = await AnalyticsCache.get(req.user.id, summaryCacheKey);
+        if (!shared || shared.analysisDate !== refresh) return res.json({ expired: true });
+        return res.json(await rotate(shared));
       }
+      const cached = cache.get(summaryCacheKey);
       if (cached) return res.json(await rotate(cached));
 
       const response = await coalesceInFlight(summaryCacheKey, async () => {
@@ -3066,7 +3069,9 @@ const analyticsController = {
         // cache read, not one per waiter.
         const persisted = await AnalyticsCache.get(req.user.id, summaryCacheKey);
         if (persisted) {
-          cache.set(summaryCacheKey, persisted, 60 * 60 * 1000);
+          // A different worker owns the rewrite. Do not pin preliminary
+          // facts in this worker's memory after the shared entry changes.
+          if (!persisted.enrichmentPending) cache.set(summaryCacheKey, persisted, 60 * 60 * 1000);
           return persisted;
         }
 
@@ -3167,8 +3172,10 @@ const analyticsController = {
         // A cold dashboard can show the calculated facts before the optional
         // rewrite completes. All waiters share this compute and its one rewrite.
         cache.set(summaryCacheKey, response, 60 * 60 * 1000);
-        const saved = AnalyticsCache.set(userId, summaryCacheKey, response, 60);
-        if (useAI && summaries.length && cache.get(summaryCacheKey) === response) {
+        const shouldRewrite = useAI && summaries.length && cache.get(summaryCacheKey) === response;
+        const shared = shouldRewrite ? { ...response, enrichmentPending: true } : response;
+        const saved = AnalyticsCache.set(userId, summaryCacheKey, shared, 60);
+        if (shouldRewrite) {
           InsightEnrichment.start(userId, summaryCacheKey, response, async items => {
             await saved;
             if (cache.get(summaryCacheKey) !== response) return items;

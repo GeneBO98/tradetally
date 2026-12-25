@@ -17,12 +17,24 @@ async function request(query = {}, id = 'owner', insightWarmup = false) {
   return payload;
 }
 
-let finish, reject;
+let finish, reject, shared;
 beforeEach(() => {
   cache.flush();
-  db.query.mockReset().mockImplementation(async sql => ({
-    rows: sql.includes('AS total_trades') ? [{ total_trades: 10 }] : []
-  }));
+  shared = new Map();
+  db.query.mockReset().mockImplementation(async (sql, params = []) => {
+    if (sql.includes('INSERT INTO analytics_cache')) shared.set(params[2], JSON.parse(params[3]));
+    if (sql.includes('SELECT data, expires_at')) {
+      const data = shared.get(params[1]);
+      return { rows: data ? [{ data: structuredClone(data) }] : [] };
+    }
+    if (sql.includes('DELETE FROM analytics_cache')) shared.clear();
+    if (sql.includes('UPDATE analytics_cache')) {
+      if (shared.get(params[1])?.analysisDate !== params[3]) return { rowCount: 0 };
+      shared.set(params[1], JSON.parse(params[2]));
+      return { rowCount: 1 };
+    }
+    return { rows: sql.includes('AS total_trades') ? [{ total_trades: 10 }] : [] };
+  });
   jest.spyOn(controller, 'loadEdgeWindow').mockResolvedValue({});
   jest.spyOn(controller, 'buildEdgeInsights').mockReturnValue([{ type: 'edge', body: 'facts' }]);
   jest.spyOn(controller, 'computeDossierInsights').mockResolvedValue([]);
@@ -85,4 +97,47 @@ test('warmer waits for the rewrite without recording an impression', async () =>
   finish([{ body: 'ready' }]);
   expect((await warming).summary.body).toBe('ready');
   expect(rotation.applyToSummary).toHaveBeenLastCalledWith('owner', expect.anything(), { record: false });
+});
+
+test('a second worker sees pending and ready states without caching preliminary facts', async () => {
+  const first = await request();
+  const refresh = { refreshSummary: first.analysisDate };
+  const origin = cache.data;
+  // Switch only the memory cache. PostgreSQL holds serialized copies, so
+  // the second worker has neither the original object nor its WeakMap entry.
+  cache.data = {};
+  try {
+    expect(await request(refresh)).toMatchObject({ enrichmentPending: true });
+    expect(await request()).toMatchObject({ enrichmentPending: true });
+    expect(Object.keys(cache.data)).toHaveLength(0);
+    cache.data = origin;
+    finish([{ body: 'published' }]);
+    await tick();
+    cache.data = {};
+    expect((await request(refresh)).summary.body).toBe('published');
+    expect((await request()).summary.body).toBe('published');
+    expect(controller.enrichInsightsWithAI).toHaveBeenCalledTimes(1);
+  } finally {
+    cache.data = origin;
+  }
+});
+
+test('a newer shared generation supersedes a local hit and blocks a late rewrite', async () => {
+  const first = await request();
+  const [key] = shared.keys();
+  shared.set(key, { analysisDate: 'newer', summary: { body: 'new' } });
+  expect(await request({ refreshSummary: first.analysisDate })).toEqual({ expired: true });
+  finish([{ body: 'obsolete' }]);
+  await tick();
+  expect((await request()).summary.body).toBe('new');
+  expect(controller.enrichInsightsWithAI).toHaveBeenCalledTimes(1);
+});
+
+test('an unchanged rewrite clears the shared pending flag', async () => {
+  const first = await request();
+  finish(first.summaries);
+  await tick();
+  const result = await request({ refreshSummary: first.analysisDate });
+  expect(result.enrichmentPending).toBeUndefined();
+  expect(result.summary.body).toBe('facts');
 });
