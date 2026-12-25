@@ -150,6 +150,26 @@ describe('priceMonitoringService real-time stream', () => {
     expect(db.query).not.toHaveBeenCalled();
   });
 
+  test('overlapping REST ticks share a poll and release it after success or failure', async () => {
+    let finish;
+    const getSymbols = jest.spyOn(service, 'getMonitoredSymbols')
+      .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+      .mockRejectedValueOnce(new Error('temporary database failure'))
+      .mockResolvedValue([]);
+    try {
+      const first = service.monitorPrices();
+      const second = service.monitorPrices();
+      expect(getSymbols).toHaveBeenCalledTimes(1);
+      finish([]);
+      await Promise.all([first, second]);
+      await service.monitorPrices();
+      await service.monitorPrices();
+      expect(getSymbols).toHaveBeenCalledTimes(3);
+    } finally {
+      getSymbols.mockRestore();
+    }
+  });
+
   test('the REST cycle subscribes streamable symbols and polls everything not covered', async () => {
     jest.spyOn(service, 'getMonitoredSymbols').mockResolvedValue(['AAPL', 'MSFT', 'BTC', 'NVDA']);
     jest.spyOn(service, 'filterOffHoursSymbols').mockImplementation(async symbols => symbols);
