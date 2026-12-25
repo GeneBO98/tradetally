@@ -16,4 +16,4 @@ async function queryRealTrades(sql, values) {
   }
 }
 
-module.exports = { realTrades, queryRealTrades };
+module.exports = { notSimulated: simulated, realTrades, queryRealTrades };
