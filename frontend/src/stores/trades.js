@@ -32,6 +32,13 @@ export const useTradesStore = defineStore('trades', () => {
   const initialLoading = ref(true)
   const analyticsLoading = ref(false)
   const error = ref(null)
+  const sorting = ref({ sortBy: null, sortOrder: 'asc' })
+  function setSort(sortBy, sortOrder = 'asc') {
+    if (sortBy !== null && !['pnl', 'grossPnl'].includes(sortBy)) return
+    sorting.value = { sortBy, sortOrder: sortOrder === 'desc' ? 'desc' : 'asc' }
+    pagination.value.page = 1
+  }
+
   const pagination = ref({
     page: 1,
     limit: 50,
@@ -67,9 +74,10 @@ export const useTradesStore = defineStore('trades', () => {
   // Currency the server returned monetary values in (user's display
   // currency; 'USD' when the user hasn't changed it or no rate is known)
   const tradesCurrency = ref('USD')
-  // Incremented for every list request so a slower analytics response from a
-  // superseded filter cannot replace the current summary.
+  // Sorting and pagination replace rows without invalidating the full-query
+  // aggregates. Filter changes invalidate both generations.
   let fetchGeneration = 0
+  let rowsGeneration = 0
 
   function getSummaryMetric(key) {
     if (!analytics.value?.summary) return undefined
@@ -238,12 +246,17 @@ export const useTradesStore = defineStore('trades', () => {
   }
 
   async function fetchTrades(params = {}) {
+    const rowGeneration = ++rowsGeneration
     loading.value = true
-    const requestGeneration = ++fetchGeneration
     const suppressAnalytics = params.suppressAnalytics === true
+    // A sort or page change keeps the same aggregate data and count.
+    // Let an in-flight summary finish even if the user sorts immediately.
+    const requestGeneration = suppressAnalytics && params.skipCountFetch ? fetchGeneration : ++fetchGeneration
     const skipCountFetch = params.skipCountFetch === true
     if (!suppressAnalytics) {
       analyticsLoading.value = true
+    } else if (!skipCountFetch) {
+      analyticsLoading.value = false
     }
     error.value = null
 
@@ -255,20 +268,48 @@ export const useTradesStore = defineStore('trades', () => {
         skipCount
       })
 
+      if (sorting.value.sortBy) Object.assign(requestParams, sorting.value)
+
       // Analytics is independent of the current page. Start it at the same
       // time as the row request (unless suppressed, e.g. on pagination), and
       // do not make the user wait for aggregate SQL before the first page paints.
-      const analyticsPromise = suppressAnalytics
-        ? null
-        : requestManager.request('fetchTradesAnalytics', (cancelToken) =>
-            api.get('/trades/analytics', {
-              params: buildRequestParams(params),
-              cancelToken
-            })
-          ).catch(err => {
-            console.warn('Failed to fetch analytics:', err)
-            return null
+      const aggregateParams = buildRequestParams(params)
+      if (!suppressAnalytics) {
+        requestManager.request('fetchTradesAnalytics', (cancelToken) =>
+          api.get('/trades/analytics', {
+            params: aggregateParams,
+            cancelToken
           })
+        ).then(analyticsResponse => {
+          if (requestGeneration !== fetchGeneration) return
+          analytics.value = analyticsResponse?.data || null
+          if (analyticsResponse?.data?.display_currency) {
+            tradesCurrency.value = analyticsResponse.data.display_currency
+          }
+        }).catch(err => {
+          if (requestGeneration !== fetchGeneration) return
+          analytics.value = null
+          console.warn('Failed to fetch analytics:', err)
+        }).finally(() => {
+          if (requestGeneration === fetchGeneration) analyticsLoading.value = false
+        })
+      }
+
+      // Count belongs to the filtered query, not its first page. Start it now
+      // so replacing or failing that page cannot strand the pagination total.
+      if (skipCount && !skipCountFetch) {
+        requestManager.request('fetchTradesCount', (cancelToken) => api.get('/trades/count', {
+          params: aggregateParams,
+          cancelToken
+        })).then(response => {
+          if (requestGeneration !== fetchGeneration || !response) return
+          pagination.value.total = response.data.total
+          pagination.value.totalPages = response.data.totalPages
+        }).catch(err => {
+          if (requestGeneration !== fetchGeneration) return
+          console.warn('Failed to fetch trade count:', err)
+        })
+      }
 
       // Fetch trades with request cancellation support
       const tradesResponsePromise = requestManager.request('fetchTrades', (cancelToken) =>
@@ -280,11 +321,8 @@ export const useTradesStore = defineStore('trades', () => {
 
       const tradesResponse = await tradesResponsePromise
 
-      // If request was cancelled, return early
-      if (!tradesResponse) {
-        loading.value = false
-        return
-      }
+      // A cancelled or superseded row request must not publish list state.
+      if (!tradesResponse || rowGeneration !== rowsGeneration) return
 
       // Always use the trades data from the trades API
       if (tradesResponse && tradesResponse.data) {
@@ -304,48 +342,19 @@ export const useTradesStore = defineStore('trades', () => {
         pagination.value.totalPages = Math.ceil(tradesResponse.data.total / pagination.value.limit)
       }
 
-      // Rows are useful immediately. Finish the aggregate request in the
-      // background and only publish it if this request is still current.
-      loading.value = false
-      initialLoading.value = false
-      if (analyticsPromise) {
-        analyticsPromise.then((analyticsResponse) => {
-          if (requestGeneration !== fetchGeneration) return
-          analytics.value = analyticsResponse?.data || null
-          if (analyticsResponse?.data?.display_currency) {
-            tradesCurrency.value = analyticsResponse.data.display_currency
-          }
-        }).finally(() => {
-          if (requestGeneration === fetchGeneration) {
-            analyticsLoading.value = false
-          }
-        })
-      }
-
-      // Fetch count if it wasn't included (skipped on pagination flips where total is already known)
-      if (skipCount && !skipCountFetch && tradesResponse.data.total === null) {
-        requestManager.request('fetchTradesCount', (cancelToken) => api.get('/trades/count', {
-          params: buildRequestParams(params),
-          cancelToken
-        })).then(response => {
-          if (requestGeneration !== fetchGeneration || !response) return
-          pagination.value.total = response.data.total
-          pagination.value.totalPages = response.data.totalPages
-        }).catch(err => {
-          if (requestGeneration !== fetchGeneration) return
-          console.warn('Failed to fetch trade count:', err)
-        })
-      }
-
       return tradesResponse.data
     } catch (err) {
-      error.value = err.response?.data?.error || 'Failed to fetch trades'
+      if (rowGeneration === rowsGeneration) {
+        error.value = err.response?.data?.error || 'Failed to fetch trades'
+      }
       throw err
     } finally {
       // The row request controls the list spinner. Analytics has its own
       // indicator and may continue after this function returns.
-      loading.value = false
-      initialLoading.value = false
+      if (rowGeneration === rowsGeneration) {
+        loading.value = false
+        initialLoading.value = false
+      }
     }
   }
 
@@ -762,6 +771,8 @@ export const useTradesStore = defineStore('trades', () => {
     error,
     filters,
     pagination,
+    sorting,
+    setSort,
     analytics,
     tradesCurrency,
     totalPnL,

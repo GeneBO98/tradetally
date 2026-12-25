@@ -467,7 +467,17 @@ class TradeQueries {
     if (needsSectorOuterJoin) {
       subquery += ` LEFT JOIN symbol_categories sc ON t.symbol = sc.symbol`;
     }
-    subquery += ` ${whereClause} ORDER BY t.entry_time DESC NULLS LAST, t.id DESC`;
+    // Rank the entire filtered set before pagination, then preserve that
+    // order after the enrichment joins. Only fixed SQL fragments are used.
+    let order = 't.entry_time DESC NULLS LAST, t.id DESC';
+    if (filters.sortBy === 'pnl' || filters.sortBy === 'grossPnl') {
+      const direction = filters.sortOrder === 'desc' ? 'DESC' : 'ASC';
+      const amount = filters.sortBy === 'grossPnl'
+        ? `${fxUsd('pnl')} + COALESCE(${fxUsd('commission')},0) + COALESCE(${fxUsd('fees')},0)`
+        : fxUsd('pnl');
+      order = `CASE WHEN t.exit_time IS NOT NULL OR t.exit_price IS NOT NULL THEN ${amount} END ${direction} NULLS LAST, ${order}`;
+    }
+    subquery += ` ${whereClause} ORDER BY ${order}`;
 
     if (filters.limit) {
       subquery += ` LIMIT $${paramCount}`;
@@ -502,7 +512,7 @@ class TradeQueries {
       LEFT JOIN symbol_categories sc ON t.symbol = sc.symbol
       LEFT JOIN trade_position_groups tpg ON t.position_group_id = tpg.id
       GROUP BY t.id, pm.current_price, pm.last_updated, sc.finnhub_industry, sc.company_name, tpg.detected_strategy, tpg.leg_count
-      ORDER BY t.entry_time DESC NULLS LAST, t.id DESC
+      ORDER BY ${order}
     `;
 
     const queryStartTime = Date.now();

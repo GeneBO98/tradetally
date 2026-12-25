@@ -4,6 +4,7 @@
 // dropped) or [''] (matches nothing).
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
+import { flushPromises } from '@vue/test-utils'
 
 const { api } = vi.hoisted(() => ({
   api: {
@@ -32,6 +33,33 @@ describe('trades store request params', () => {
     localStorage.clear()
   })
 
+  it('sorts the complete result set through API params while retaining filters and pagination', async () => {
+    const store = await loadStore()
+    store.setFilters({ symbol: 'AAPL', tags: ['earnings'] })
+    store.setPage(3)
+    store.setSort('pnl', 'asc')
+    expect(store.pagination.page).toBe(1)
+    api.get.mockResolvedValue({ data: { trades: [], total: 100 } })
+    await store.fetchTrades({ suppressAnalytics: true, skipCountFetch: true })
+    expect(api.get.mock.calls.find(([url]) => url === '/trades')[1].params).toMatchObject({
+      symbol: 'AAPL',
+      tags: 'earnings',
+      sortBy: 'pnl',
+      sortOrder: 'asc',
+      offset: 0
+    })
+    api.get.mockClear()
+    store.setPage(2)
+    await store.fetchTrades({ suppressAnalytics: true, skipCountFetch: true })
+    expect(api.get.mock.calls.find(([url]) => url === '/trades')[1].params).toMatchObject({
+      sortBy: 'pnl',
+      sortOrder: 'asc',
+      offset: 50
+    })
+    api.get.mockClear()
+    await store.fetchAnalytics()
+    expect(api.get.mock.calls[0][1].params.sortBy).toBeUndefined()
+  })
   it('serializes array filters as comma-separated strings', async () => {
     const store = await loadStore()
     store.setFilters({
@@ -206,5 +234,143 @@ describe('trades store request params', () => {
     expect(formData.get('strategy_mode')).toBe('preserve')
     expect(formData.get('include_notes')).toBe('false')
     expect(formData.get('source_timezone')).toBe('America/New_York')
+  })
+})
+
+function deferred() {
+  let resolve, reject
+  const promise = new Promise((done, fail) => { resolve = done; reject = fail })
+  return { promise, resolve, reject }
+}
+
+describe('trades store independent query requests', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    api.get.mockReset()
+    localStorage.clear()
+  })
+
+  it.each(['sort', 'page'])('finishes analytics and count when %s replaces pending first rows', async action => {
+    const store = await loadStore()
+    const rows = deferred(), sortedRows = deferred(), summary = deferred(), count = deferred()
+    let rowCalls = 0
+    api.get.mockImplementation((url, config) => {
+      if (url === '/trades/analytics') return summary.promise
+      if (url === '/trades/count') return count.promise
+      if (++rowCalls === 1) {
+        // Match axios cancellation: the replaced first-page request returns null
+        // through requestManager before the aggregate requests complete.
+        config.cancelToken.promise.then(rows.reject)
+        return rows.promise
+      }
+      return sortedRows.promise
+    })
+    store.setFilters({ symbol: 'AAPL' })
+    const first = store.fetchTrades()
+    if (action === 'sort') store.setSort('pnl', 'desc')
+    else store.setPage(2)
+    const replacement = store.fetchTrades({ suppressAnalytics: true, skipCountFetch: true })
+    await first
+    expect(store.loading).toBe(true)
+    expect(store.analyticsLoading).toBe(true)
+    summary.resolve({ data: { summary: { totalPnL: 123 } } })
+    count.resolve({ data: { total: 101, totalPages: 3 } })
+    await flushPromises()
+    expect(store.analytics.summary.totalPnL).toBe(123)
+    expect(store.pagination.total).toBe(101)
+    expect(store.pagination.totalPages).toBe(3)
+    expect(store.analyticsLoading).toBe(false)
+    expect(store.loading).toBe(true)
+    sortedRows.resolve({ data: { trades: [{ id: 'sorted' }], total: null } })
+    await replacement
+    expect(store.trades).toEqual([{ id: 'sorted' }])
+    expect(store.loading).toBe(false)
+    expect(store.error).toBeNull()
+    for (const endpoint of ['/trades/analytics', '/trades/count']) {
+      const calls = api.get.mock.calls.filter(([url]) => url === endpoint)
+      expect(calls).toHaveLength(1)
+      expect(calls[0][1].params).toMatchObject({ symbol: 'AAPL' })
+      expect(calls[0][1].params.sortBy).toBeUndefined()
+      expect(calls[0][1].params.offset).toBeUndefined()
+    }
+  })
+
+  it('ignores stale rows, analytics and count after a new filtered query', async () => {
+    const store = await loadStore()
+    const oldRows = deferred(), oldSummary = deferred(), oldCount = deferred()
+    const newSummary = deferred()
+    api.get.mockImplementation((url, config) => {
+      if (config.params.symbol === 'OLD') {
+        return ({ '/trades': oldRows, '/trades/analytics': oldSummary, '/trades/count': oldCount })[url].promise
+      }
+      if (url === '/trades/analytics') return newSummary.promise
+      return Promise.resolve({ data: url === '/trades/count'
+        ? { total: 2, totalPages: 1 }
+        : { trades: [{ id: 'new' }], total: null } })
+    })
+    store.setFilters({ symbol: 'OLD' })
+    const old = store.fetchTrades()
+    store.setFilters({ symbol: 'NEW' })
+    await store.fetchTrades()
+    oldRows.resolve({ data: { trades: [{ id: 'old' }], total: 99 } })
+    oldSummary.resolve({ data: { summary: { totalPnL: 999 } } })
+    oldCount.resolve({ data: { total: 99, totalPages: 2 } })
+    await old
+    await flushPromises()
+    expect(store.trades).toEqual([{ id: 'new' }])
+    expect(store.pagination.total).toBe(2)
+    expect(store.analytics).toBeNull()
+    expect(store.analyticsLoading).toBe(true)
+    newSummary.resolve({ data: { summary: { totalPnL: 12 } } })
+    await flushPromises()
+    expect(store.analytics.summary.totalPnL).toBe(12)
+    expect(store.analyticsLoading).toBe(false)
+  })
+
+  it('keeps analytics and rows usable when the count request fails', async () => {
+    const store = await loadStore()
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    api.get.mockImplementation(url => {
+      if (url === '/trades/count') return Promise.reject(new Error('count unavailable'))
+      return Promise.resolve({ data: url === '/trades/analytics'
+        ? { summary: { totalPnL: 12 } }
+        : { trades: [{ id: 'current' }], total: null } })
+    })
+    try {
+      await store.fetchTrades()
+      await flushPromises()
+      expect(store.analytics.summary.totalPnL).toBe(12)
+      expect(store.analyticsLoading).toBe(false)
+      expect(store.trades).toEqual([{ id: 'current' }])
+      expect(store.error).toBeNull()
+      expect(warn).toHaveBeenCalledWith('Failed to fetch trade count:', expect.any(Error))
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  it('finishes aggregate work after row errors and clears the analytics indicator on failure', async () => {
+    const store = await loadStore()
+    const summary = deferred(), count = deferred()
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    api.get.mockImplementation(url => {
+      if (url === '/trades/analytics') return summary.promise
+      if (url === '/trades/count') return count.promise
+      return Promise.reject(new Error('rows unavailable'))
+    })
+    try {
+      await expect(store.fetchTrades()).rejects.toThrow('rows unavailable')
+      expect(store.error).toBe('Failed to fetch trades')
+      expect(store.loading).toBe(false)
+      expect(store.analyticsLoading).toBe(true)
+      count.resolve({ data: { total: 8, totalPages: 1 } })
+      summary.reject(new Error('analytics unavailable'))
+      await flushPromises()
+      expect(store.pagination.total).toBe(8)
+      expect(store.analyticsLoading).toBe(false)
+      expect(warn).toHaveBeenCalledWith('Failed to fetch analytics:', expect.any(Error))
+    } finally {
+      warn.mockRestore()
+    }
   })
 })

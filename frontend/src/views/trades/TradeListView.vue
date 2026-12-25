@@ -27,7 +27,7 @@
     
     <!-- Back link: only for drill-downs (e.g. dashboard cards linking here
          with query filters). Trades is a primary nav destination otherwise. -->
-    <div v-if="Object.keys($route.query).length > 0" class="mb-4">
+    <div v-if="hasUrlFilters" class="mb-4">
       <button
         @click="goBack"
         class="btn-ghost btn-sm"
@@ -242,12 +242,16 @@
           </div>
         </div>
 
-        <div class="flex justify-end mb-4">
+        <div class="flex flex-wrap items-center justify-end gap-3 mb-4">
+          <button v-if="currentSort.sortBy" type="button" class="btn-ghost btn-sm" @click="sortPnl(null)">Newest first</button>
           <ExcursionUnitSelect />
         </div>
 
         <!-- Mobile Column Customizer -->
-        <div class="block md:hidden mb-4 flex justify-end">
+        <div class="md:hidden mb-4 flex items-center justify-between">
+          <button type="button" class="btn-ghost btn-sm" @click="sortPnl('pnl')">
+            Net P&amp;L {{ sortIcon('pnl') }}
+          </button>
           <ColumnCustomizer
             :columns="tableColumns"
             @update:columns="handleColumnsUpdate"
@@ -442,8 +446,9 @@
               <th v-for="column in visibleDataColumns"
                   :key="column.key"
                   :data-column-key="column.key"
+                  :aria-sort="ariaSort(column.key)"
                   draggable="true"
-                  title="Drag to reorder"
+                  :title="pnlSortColumns.has(column.key) ? 'Click to sort, drag to reorder' : 'Drag to reorder'"
                   @dragstart="startHeaderDrag(column.key, $event)"
                   @dragover.prevent="overHeaderDrag(column.key, $event)"
                   @drop.prevent="dropHeaderDrag(column.key)"
@@ -455,7 +460,14 @@
                     draggedHeaderKey === column.key ? 'opacity-50' : '',
                     headerDropKey === column.key && draggedHeaderKey && draggedHeaderKey !== column.key ? 'bg-primary-50 dark:bg-primary-900/30' : ''
                   ]">
-                <span class="block truncate">{{ column.label }}</span>
+                <button v-if="pnlSortColumns.has(column.key)" type="button"
+                  class="flex w-full items-center justify-end gap-1 truncate rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500"
+                  :aria-label="`Sort ${column.label} ${currentSort.sortBy === column.key && currentSort.sortOrder === 'asc' ? 'highest first' : 'lowest first'}`"
+                  @click.stop="sortPnl(column.key)">
+                  <span class="truncate">{{ column.label }}</span>
+                  <span aria-hidden="true" class="text-xs" :class="currentSort.sortBy === column.key ? 'text-primary-700 dark:text-primary-400' : 'text-gray-400'">{{ sortIcon(column.key) }}</span>
+                </button>
+                <span v-else class="block truncate">{{ column.label }}</span>
                 <span
                   class="absolute inset-y-0 right-0 z-10 flex w-2 cursor-col-resize touch-none items-stretch justify-end focus-inset"
                   role="separator"
@@ -1190,6 +1202,44 @@ const { formatTradePrice } = useTradePriceFormatter()
 const { formatTime: formatTimeTz, userTimezone } = useUserTimezone()
 const route = useRoute()
 const router = useRouter()
+const pnlSortColumns = new Set(['pnl', 'grossPnl'])
+const currentSort = computed(() => tradesStore.sorting || {})
+const hasUrlFilters = computed(() => Object.keys(buildFiltersFromQuery(route.query)).length > 0)
+
+function ariaSort(key) {
+  if (!pnlSortColumns.has(key)) return undefined
+  if (currentSort.value.sortBy !== key) return 'none'
+  return currentSort.value.sortOrder === 'asc' ? 'ascending' : 'descending'
+}
+
+function sortIcon(key) {
+  return { ascending: '↑', descending: '↓', none: '↕' }[ariaSort(key)]
+}
+
+function updateSort(key, direction, fetchRows) {
+  if (currentSort.value.sortBy === key && currentSort.value.sortOrder === direction) return
+  const previousPage = tradesStore.pagination.page
+  tradesStore.setSort(key, direction)
+  // Returning from a later page already triggers the page watcher.
+  if (fetchRows && previousPage === 1) {
+    tradesStore.fetchTrades({ suppressAnalytics: true, skipCountFetch: true })
+  }
+}
+
+function sortPnl(key) {
+  const direction = key && ariaSort(key) === 'ascending' ? 'desc' : 'asc'
+  updateSort(key, direction, true)
+  router.replace({ query: { ...route.query, sortBy: key || undefined, sortOrder: key ? direction : undefined } })
+}
+
+function applyQuerySort(fetchRows) {
+  const { sortBy, sortOrder } = route.query
+  const key = pnlSortColumns.has(sortBy) ? sortBy : null
+  if (!key && !currentSort.value.sortBy) return
+  updateSort(key, key && sortOrder === 'desc' ? 'desc' : 'asc', fetchRows)
+}
+
+watch([() => route.query.sortBy, () => route.query.sortOrder], () => applyQuerySort(true))
 
 function getTradeCurrency(trade) {
   // Amounts are USD-normalized at import; the server converts responses to
@@ -1591,15 +1641,6 @@ const isAllSelected = computed(() => {
   return tradesStore.trades.length > 0 && selectedTrades.value.length === tradesStore.trades.length
 })
 
-// Watch for pagination changes and refetch trades only
-// Analytics and total count don't need to be refetched on pagination since they represent totals across ALL filtered data
-watch(
-  () => tradesStore.pagination.page,
-  () => {
-    tradesStore.fetchTrades({ suppressAnalytics: true, skipCountFetch: true })
-  }
-)
-
 // React to the global account selector here in the view. TradeFilters has its
 // own watch on selectedAccount, but it lives inside the filters modal
 // (mounted only while open) which is unmounted on page load — so its watcher is
@@ -1998,6 +2039,7 @@ onMounted(() => {
   // closed on page load, so it never mounts to parse the URL — which left deep
   // links (e.g. holdings "View Trades" -> /trades?status=open&symbol=X) stuck on
   // the loading spinner forever. The view owns the initial fetch instead.
+  applyQuerySort(false)
   const urlFilters = buildFiltersFromQuery(route.query)
   if (Object.keys(urlFilters).length > 0) {
     hasActiveFilters.value = Object.entries(urlFilters).some(([key, value]) => isMeaningfulFilter(key, value))
@@ -2019,6 +2061,12 @@ onMounted(() => {
       tradesStore.setFilters({ ...tradesStore.filters, accounts: globalAccount, includeArchived: false })
     }
   }
+  // Reconcile the initial sort and filters before observing page changes.
+  // A page reset during mount must not cancel the full fetch below.
+  watch(
+    () => tradesStore.pagination.page,
+    () => tradesStore.fetchTrades({ suppressAnalytics: true, skipCountFetch: true })
+  )
   tradesStore.fetchTrades() // fetchTrades now includes analytics in parallel
 
   // Initialize table scroll width after component is mounted

@@ -63,6 +63,30 @@ describe('TradeQueries.findByUser characterization', () => {
     });
   });
 
+  test.each([
+    ['pnl', 'asc'],
+    ['pnl', 'desc'],
+    ['grossPnl', 'asc']
+  ])('sorts %s %s before and after paging', async (sortBy, sortOrder) => {
+    await TradeQueries.findByUser('user-1', { sortBy, sortOrder, limit: 10, offset: 10 });
+    const { sql, values } = captureQuery();
+    const prefix =
+      'ORDER BY CASE WHEN t.exit_time IS NOT NULL OR t.exit_price IS NOT NULL THEN trade_amount_usd(t.pnl';
+    expect(sql.split(prefix)).toHaveLength(3);
+    expect(sql.indexOf(prefix)).toBeLessThan(sql.indexOf('LIMIT $2'));
+    expect(
+      sql.split('END ' + sortOrder.toUpperCase() + ' NULLS LAST, t.entry_time DESC NULLS LAST, t.id DESC')
+    ).toHaveLength(3);
+    expect(sql.includes('trade_amount_usd(t.commission')).toBe(sortBy === 'grossPnl');
+    expect(values).toEqual(['user-1', 10, 10]);
+  });
+  test('never interpolates unknown sort options', async () => {
+    await TradeQueries.findByUser('user-1', { sortBy: 'bogus', sortOrder: 'unsupported' });
+    const { sql } = captureQuery();
+    expect(sql).not.toMatch(/bogus|unsupported/);
+    expect(sql.split('ORDER BY t.entry_time DESC NULLS LAST, t.id DESC')).toHaveLength(3);
+  });
+
   describe('baseline', () => {
     test('no filters: only user_id binding, sample trades treated as normal', async () => {
       await TradeQueries.findByUser('user-1', {});
