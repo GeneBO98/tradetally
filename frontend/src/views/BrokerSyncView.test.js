@@ -141,4 +141,77 @@ describe('BrokerSyncView sync outcomes', () => {
     expect(wrapper.text()).not.toContain('Choose a broker below')
   })
 
+  describe('TradeZero', () => {
+    beforeEach(() => {
+      Object.assign(mocks.brokerStore, {
+        isConnectionSyncing: () => false,
+        addCredentialConnection: vi.fn(),
+        credentialProviders: [{
+          brokerType: 'tradezero', displayName: 'TradeZero', defaultAutoSync: false,
+          environments: [{ value: 'live', label: 'Live' }],
+          credentialFields: [
+            { key: 'keyId', label: 'API Key ID (Public Key)', type: 'password', required: true },
+            { key: 'secretKey', label: 'API Secret Key', type: 'password', required: true },
+            { key: 'accountId', label: 'Account ID (optional)', type: 'text' }
+          ]
+        }]
+      })
+    })
+
+    async function render() {
+      const wrapper = shallowMount(BrokerSyncView, {
+        global: { stubs: { CredentialBrokerConnectionModal: false, BrokerConnectionCard: false } }
+      })
+      await flushPromises()
+      return wrapper
+    }
+
+    async function enterKeys(wrapper) {
+      const inputs = wrapper.findAll('input[type="password"]')
+      expect(inputs).toHaveLength(2)
+      expect(inputs.map(input => input.element.value)).toEqual(['', ''])
+      expect(wrapper.get('button.btn-primary').element.disabled).toBe(true)
+      await inputs[0].setValue('test-public')
+      await inputs[1].setValue('test-secret')
+      await wrapper.get('form').trigger('submit')
+      await flushPromises()
+    }
+
+    it('opens the generic form and defaults to a manual first sync on Live', async () => {
+      const wrapper = await render()
+      await wrapper.get('[data-tour="broker-card-tradezero"]').trigger('click')
+      expect(wrapper.get('[role="dialog"]').text()).toContain('Last 360 Days')
+      expect(wrapper.get('[role="switch"]').attributes('aria-checked')).toBe('false')
+      await wrapper.get('#credential-broker-tradezero-accountId').setValue('SIM12345')
+      await enterKeys(wrapper.get('[role="dialog"]'))
+      expect(mocks.brokerStore.addCredentialConnection).toHaveBeenCalledWith('tradezero', expect.objectContaining({
+        credentials: { keyId: 'test-public', secretKey: 'test-secret', accountId: 'SIM12345' },
+        broker_environment: 'live', auto_sync_enabled: false, sync_frequency: 'manual', sync_start_date: null
+      }))
+      expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+      expect(wrapper.text()).toContain('Select Sync Now')
+      wrapper.unmount()
+    })
+
+    it('reconnects the same account with new keys and preserves its schedule and range', async () => {
+      mocks.brokerStore.hasConnections = true
+      mocks.brokerStore.connections = [{
+        id: 'test', brokerType: 'tradezero', connectionStatus: 'expired', externalAccountId: 'EXAMPLE12345',
+        accountLabel: 'Stocks', brokerEnvironment: 'live', autoSyncEnabled: true, syncFrequency: 'hourly',
+        syncTime: '15:30:00', syncStartDate: '2025-11-01'
+      }]
+      const wrapper = await render()
+      expect(wrapper.text()).toContain('TradeZero Live')
+      await wrapper.findAll('button').find(button => button.text() === 'Reconnect').trigger('click')
+      const dialog = wrapper.get('[role="dialog"]')
+      expect(dialog.find('#credential-broker-tradezero-accountId').exists()).toBe(false)
+      await enterKeys(dialog)
+      expect(mocks.brokerStore.addCredentialConnection).toHaveBeenCalledWith('tradezero', {
+        credentials: { keyId: 'test-public', secretKey: 'test-secret', accountId: 'EXAMPLE12345' },
+        account_label: 'Stocks', broker_environment: 'live', auto_sync_enabled: true, sync_frequency: 'hourly',
+        sync_time: '15:30:00', sync_start_date: '2025-11-01'
+      })
+      wrapper.unmount()
+    })
+  })
 })

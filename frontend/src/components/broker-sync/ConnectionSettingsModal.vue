@@ -169,7 +169,7 @@
                                 @click="applySyncRangePreset(preset.id)"
                                 :class="[ 'px-3 py-1 text-sm rounded-full border transition-colors', activePreset === preset.id ? 'bg-primary-700 border-primary-600 text-white' : 'bg-white dark:bg-gray-700 border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-600', ]"
                             >
-                                {{ preset.label }}
+                                {{ syncRangeLabel(preset, connection.brokerType) }}
                             </button>
                         </div>
                         <BaseDatePicker
@@ -179,6 +179,9 @@
                         <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
                             <template v-if="connection.brokerType === 'ibkr'">
                                 Only sync trades on or after this date. "All Time" imports up to the latest 10 years in paced 365-day windows.
+                            </template>
+                            <template v-else-if="connection.brokerType === 'tradezero'">
+                                Choose Custom for older history. Include opening fills for positions that closed in this range.
                             </template>
                             <template v-else>
                                 Only sync trades on or after this date. "All Time" pulls the full history available from the broker.
@@ -350,7 +353,7 @@ import { validConfirmationInterval } from '@/utils/ibkrConfirmationInterval'
 import { ref, computed, watch } from "vue";
 import BaseSelect from "@/components/common/BaseSelect.vue";
 import { useUserTimezone } from "@/composables/useUserTimezone";
-import { syncRangePresets, applyPresetToForm, resolveActivePreset, todayIso } from "@/utils/syncRangePresets";
+import { syncRangePresets, syncRangeLabel, applyPresetToForm, resolveActivePreset, todayIso } from "@/utils/syncRangePresets";
 
 const props = defineProps({
     connection: {
@@ -448,6 +451,12 @@ const brokerStyles = computed(() => {
             return {
                 name: props.connection.brokerEnvironment === "practice" ? "OANDA Practice" : "OANDA Live",
                 abbrev: "OA", bgClass: "bg-primary-100 dark:bg-primary-900/30",
+                textClass: "text-primary-700 dark:text-primary-400",
+            };
+        case "tradezero":
+            return {
+                name: props.connection.brokerEnvironment === "paper" ? "TradeZero Paper" : "TradeZero Live",
+                abbrev: "TZ", bgClass: "bg-primary-100 dark:bg-primary-900/30",
                 textClass: "text-primary-700 dark:text-primary-400",
             };
         case "trading212":

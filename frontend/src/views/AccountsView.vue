@@ -497,6 +497,7 @@ const brokerLabels = {
   tradovate: 'Tradovate',
   tradestation: 'TradeStation',
   tastytrade: 'Tastytrade',
+  tradezero: 'TradeZero',
   fidelity: 'Fidelity',
   sierrachart: 'Sierra Chart',
   ninjatrader: 'NinjaTrader',

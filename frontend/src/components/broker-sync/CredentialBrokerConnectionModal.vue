@@ -5,7 +5,7 @@
 
       <div role="dialog" aria-modal="true" :aria-labelledby="titleId" class="modal-panel w-full max-w-lg">
         <div class="flex items-center justify-between border-b border-gray-200 p-6 dark:border-gray-700">
-          <h3 :id="titleId" class="modal-title">Connect {{ provider.displayName }}</h3>
+          <h3 :id="titleId" class="modal-title">{{ reconnecting ? 'Reconnect' : 'Connect' }} {{ provider.displayName }}</h3>
           <button type="button" class="btn-ghost btn-sm" aria-label="Close" @click="emit('close')">
             <svg class="h-6 w-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
@@ -35,17 +35,17 @@
           </div>
 
           <form class="space-y-4" @submit.prevent="handleSubmit">
-            <div v-if="provider.environments?.length > 1">
+            <div v-if="!reconnecting && provider.environments?.length > 1">
               <label :for="fieldId('environment')" class="label">Environment</label>
               <BaseSelect :id="fieldId('environment')" v-model="form.broker_environment" :options="provider.environments" :searchable="false" />
             </div>
 
-            <div>
+            <div v-if="!reconnecting">
               <label :for="fieldId('label')" class="label">Account label</label>
               <input :id="fieldId('label')" v-model="form.account_label" type="text" class="input" maxlength="100" />
             </div>
 
-            <div v-for="field in provider.credentialFields" :key="field.key">
+            <div v-for="field in visibleFields" :key="field.key">
               <label :for="fieldId(field.key)" class="label">{{ field.label }}</label>
               <BaseSelect
                 v-if="field.type === 'select'"
@@ -81,7 +81,7 @@
               Credentials are checked with {{ provider.displayName }} and encrypted before they are stored. Use read-only keys where the provider offers them.
             </p>
 
-            <div class="flex items-center justify-between rounded-lg bg-gray-50 p-4 dark:bg-gray-700/50">
+            <div v-if="!reconnecting" class="flex items-center justify-between rounded-lg bg-gray-50 p-4 dark:bg-gray-700/50">
               <div>
                 <span class="block text-sm font-medium text-gray-900 dark:text-white">Auto-sync</span>
                 <span class="text-sm text-gray-500 dark:text-gray-400">Retrieve new trades every day</span>
@@ -98,12 +98,12 @@
               </button>
             </div>
 
-            <div v-if="form.auto_sync_enabled">
+            <div v-if="!reconnecting && form.auto_sync_enabled">
               <label :for="fieldId('sync-time')" class="label">Sync time</label>
               <BaseTimePicker :id="fieldId('sync-time')" v-model="form.sync_time" />
             </div>
 
-            <div>
+            <div v-if="!reconnecting">
               <label class="label">Sync trades from</label>
               <div class="mb-2 flex flex-wrap gap-2">
                 <button
@@ -113,7 +113,7 @@
                   :class="[ 'rounded-full border px-3 py-1 text-sm transition-colors', activePreset === preset.id ? 'border-primary-600 bg-primary-700 text-white' : 'border-gray-300 bg-white text-gray-700 hover:bg-gray-50 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-200 dark:hover:bg-gray-600' ]"
                   @click="applySyncRangePreset(preset.id)"
                 >
-                  {{ preset.label }}
+                  {{ syncRangeLabel(preset, provider.brokerType) }}
                 </button>
               </div>
               <BaseDatePicker v-if="activePreset === 'custom'" v-model="form.syncStartDate" :max="todayIso" />
@@ -128,7 +128,7 @@
               <span class="spinner spinner-xs spinner-light mr-2"></span>
               Connecting...
             </span>
-            <span v-else>Connect</span>
+            <span v-else>{{ reconnecting ? 'Reconnect' : 'Connect' }}</span>
           </button>
         </div>
       </div>
@@ -141,10 +141,11 @@ import BaseDatePicker from '@/components/common/BaseDatePicker.vue'
 import BaseTimePicker from '@/components/common/BaseTimePicker.vue'
 import BaseSelect from '@/components/common/BaseSelect.vue'
 import { computed, ref } from 'vue'
-import { syncRangePresets, applyPresetToForm, todayIso } from '@/utils/syncRangePresets'
+import { syncRangePresets, syncRangeLabel, applyPresetToForm, todayIso } from '@/utils/syncRangePresets'
 
 const props = defineProps({
   provider: { type: Object, required: true },
+  reconnecting: { type: Object, default: null },
   loading: { type: Boolean, default: false },
   error: { type: String, default: '' }
 })
@@ -152,6 +153,9 @@ const props = defineProps({
 const emit = defineEmits(['close', 'save'])
 
 const provider = computed(() => props.provider)
+const visibleFields = computed(() => props.provider.credentialFields.filter(field =>
+  !props.reconnecting || field.key !== 'accountId'
+))
 const titleId = computed(() => `credential-broker-${props.provider.brokerType}-title`)
 
 function fieldId(key) {
@@ -163,17 +167,18 @@ function initialCredentials() {
   for (const field of props.provider.credentialFields || []) {
     values[field.key] = field.type === 'select' ? (field.options?.[0]?.value ?? '') : ''
   }
+  if (props.reconnecting) values.accountId = props.reconnecting.externalAccountId
   return values
 }
 
 const form = ref({
-  broker_environment: props.provider.environments?.[0]?.value || 'live',
-  account_label: '',
+  broker_environment: props.reconnecting?.brokerEnvironment || props.provider.environments?.[0]?.value || 'live',
+  account_label: props.reconnecting?.accountLabel || '',
   credentials: initialCredentials(),
-  auto_sync_enabled: true,
-  sync_frequency: 'daily',
-  sync_time: '06:00',
-  syncStartDate: null
+  auto_sync_enabled: props.reconnecting?.autoSyncEnabled ?? props.provider.defaultAutoSync ?? true,
+  sync_frequency: props.reconnecting?.syncFrequency || 'daily',
+  sync_time: props.reconnecting?.syncTime?.slice(0, 5) || '06:00',
+  syncStartDate: props.reconnecting?.syncStartDate || null
 })
 const activePreset = ref('all')
 
@@ -195,7 +200,7 @@ function handleSubmit() {
     account_label: form.value.account_label,
     credentials: { ...form.value.credentials },
     auto_sync_enabled: form.value.auto_sync_enabled,
-    sync_frequency: form.value.auto_sync_enabled ? form.value.sync_frequency : 'manual',
+    sync_frequency: props.reconnecting || form.value.auto_sync_enabled ? form.value.sync_frequency : 'manual',
     sync_time: `${form.value.sync_time}:00`,
     sync_start_date: form.value.syncStartDate
   })

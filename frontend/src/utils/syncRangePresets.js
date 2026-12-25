@@ -31,6 +31,11 @@ export const syncRangePresets = [
   { id: 'custom', label: 'Custom' }
 ]
 
+// A null start date requests the provider's default history window.
+export function syncRangeLabel(preset, brokerType) {
+  return brokerType === 'tradezero' && preset.id === 'all' ? 'Last 360 Days' : preset.label
+}
+
 export const todayIso = toIsoDate(new Date())
 
 export function applyPresetToForm(form, presetId) {
