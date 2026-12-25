@@ -14,9 +14,9 @@
  * broker can see.
  */
 
-const db = require('../../config/database');
 const { getUserTimezone } = require('../../utils/timezone');
 const { tradeBaseCurrency } = require('../../utils/tradeFx');
+const { realTrades, queryRealTrades } = require('../../utils/realTradeQuery');
 const { buildTradeLots } = require('./taxLots');
 const { applyWashSales } = require('./washSales');
 const { isSection1256 } = require('./section1256');
@@ -204,11 +204,11 @@ function buildTaxReport(trades, { year, timezone = 'UTC', accounts = null } = {}
 
 class TaxReportService {
   static async loadTrades(userId) {
-    const result = await db.query(
+    const result = await queryRealTrades(
       `SELECT ${TRADE_COLUMNS}
-       FROM trades
-       WHERE user_id = $1 AND COALESCE(is_simulated, false) = false
-       ORDER BY entry_time ASC NULLS LAST, id ASC`,
+       FROM trades t
+       WHERE t.user_id = $1 AND ${realTrades}
+       ORDER BY t.entry_time ASC NULLS LAST, t.id ASC`,
       [userId]
     );
     return result.rows;
