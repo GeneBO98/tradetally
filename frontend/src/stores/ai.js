@@ -1,11 +1,17 @@
 import { resolveMonthlyFilterParams } from '@/utils/datePresets'
 import { defineStore } from 'pinia'
-import { ref, computed } from 'vue'
+import { computed, reactive, ref } from 'vue'
 import api from '@/services/api'
 import { useGlobalAccountFilter } from '@/composables/useGlobalAccountFilter'
 
-const AI_SESSION_RECOVERY_TIMEOUT_MS = 10 * 60 * 1000
-const AI_SESSION_RECOVERY_POLL_MS = 3000
+// Quick at first, then slower: local models can take many minutes, and the API
+// limits how often one browser may ask.
+export const pollDelay = attempt => Math.min(3000 * 1.3 ** attempt, 15000)
+// How long to keep trying when the server cannot be reached at all. Work the
+// server reports as running is waited for as long as it takes.
+const REQUEST_CONTACT_TIMEOUT_MS = 10 * 60 * 1000
+// The request may never have arrived if the connection dropped while sending.
+const REQUEST_MAX_MISSES = 5
 
 function createRequestId() {
   if (globalThis.crypto?.randomUUID) {
@@ -26,27 +32,71 @@ function isRecoverableGatewayError(err) {
 }
 
 function analysisErrorMessage(err) {
+  if (err.isRequestOutcome) return err.message
   const status = err.response?.status
-  if ([400, 401, 402, 403, 404, 410, 429].includes(status)) {
+  if ([400, 401, 402, 403, 404, 409, 410, 429].includes(status)) {
     return err.response?.data?.message || 'Unable to complete this AI request. Please try again.'
   }
   return 'AI analysis is temporarily unavailable. Please try again shortly.'
 }
 
+function requestOutcomeError(message) {
+  return Object.assign(new Error(message), { isRequestOutcome: true })
+}
+
+function newConversation({ open = false } = {}) {
+  return reactive({
+    session: null,
+    messages: [],
+    loading: false,
+    generating: false,
+    error: null,
+    draft: '',
+    // Memory note the assistant proposed from the last message; saved only on confirm.
+    pendingMemoryNote: null,
+    // Request whose outcome is here but has not been on screen yet.
+    unseen: null,
+    // Whether the panel showing this conversation was left open.
+    open,
+    // Replaced by another conversation: stop following its request.
+    abandoned: false
+  })
+}
+
+function isBlank(conversation) {
+  return !conversation.session && !conversation.messages.length && !conversation.error &&
+    !conversation.loading && !conversation.generating
+}
+
 /**
  * AI Store
- * Manages AI conversation sessions, messages, and credits
+ *
+ * Each place that shows AI has its own conversation: 'chat' for the AI Chat
+ * page, 'performance' for the Analytics panel and 'trade:<id>' for each trade.
+ * They outlive the page, and an answer always lands in the conversation that
+ * asked for it. The server also records running work (/ai/requests), which is
+ * what brings it back after a reload or on another device.
  */
 export const useAIStore = defineStore('ai', () => {
-  // Session state
-  const currentSession = ref(null)
-  const messages = ref([])
-  const loading = ref(false)
-  const generating = ref(false)
-  // Memory note the assistant proposed from the last message; saved only on confirm.
-  const pendingMemoryNote = ref(null)
+  const places = reactive({ chat: newConversation() })
+  const place = ref('chat')
+  const visible = ref(false)
+  const conversation = computed(() => places[place.value])
+
+  const currentSession = computed(() => conversation.value.session)
+  const messages = computed(() => conversation.value.messages)
+  const loading = computed(() => conversation.value.loading)
+  const generating = computed(() => conversation.value.generating)
+  const error = computed(() => conversation.value.error)
+  const pendingMemoryNote = computed(() => conversation.value.pendingMemoryNote)
+  const draft = computed({
+    get: () => conversation.value.draft,
+    set: value => { conversation.value.draft = value }
+  })
   const savingMemoryNote = ref(false)
-  const error = ref(null)
+
+  // Work still running, and outcomes not seen yet, across all places.
+  const requests = ref([])
 
   // Credit state
   const credits = ref({
@@ -129,122 +179,281 @@ export const useAIStore = defineStore('ai', () => {
     }
   }
 
+  function applyCredits(data) {
+    if (data.credits_remaining === undefined || data.credits_remaining === null) return
+    credits.value.remaining = data.credits_remaining
+    credits.value.used = credits.value.allocated - data.credits_remaining
+  }
+
+  /** Show the conversation belonging to a place, keeping what is already there. */
+  function enter(name) {
+    if (!places[name]) places[name] = newConversation()
+    place.value = name
+  }
+
+  /** The current conversation is on screen, so its outcome counts as seen. */
+  function show(name) {
+    enter(name)
+    visible.value = true
+    markSeen()
+  }
+
+  // The next page can be set up before the previous one is torn down.
+  function leave(name) {
+    if (place.value === name) visible.value = false
+  }
+
+  function setPanelOpen(open) {
+    conversation.value.open = open
+  }
+
+  function markSeen() {
+    const request_id = conversation.value.unseen
+    if (!visible.value || !request_id) return
+    conversation.value.unseen = null
+    requests.value = requests.value.filter(request => request.request_id !== request_id)
+    api.delete(`/ai/requests/${request_id}`).catch(err => {
+      console.warn('[AI_STORE] Could not mark the AI request as seen:', err.message)
+    })
+  }
+
+  function settle(target, request_id) {
+    target.unseen = request_id
+    if (target === conversation.value) markSeen()
+  }
+
+  function replaceConversation() {
+    const previous = conversation.value
+    previous.abandoned = true
+    places[place.value] = newConversation({ open: previous.open })
+    return conversation.value
+  }
+
+  async function fetchRequests() {
+    const response = await api.get('/ai/requests')
+    requests.value = response.data.requests || []
+    return requests.value
+  }
+
+  async function loadInto(target, sessionId) {
+    const response = await api.get(`/ai/sessions/${sessionId}`)
+    const session = response.data.session
+    target.session = {
+      id: session.id,
+      status: session.status,
+      followup_count: session.followup_count,
+      max_followups: session.max_followups,
+      trade_summary: session.trade_summary,
+      ai_metadata: session.ai_metadata || session.trade_summary?.ai_metadata || null,
+      expires_at: session.expires_at,
+      created_at: session.created_at
+    }
+    target.messages = session.messages || []
+    return session
+  }
+
+  /** Load a finished answer, with the extras that are not stored as messages. */
+  async function loadAnswer(target, request) {
+    const session = await loadInto(target, request.session_id)
+    const answer = target.messages.at(-1)
+    if (answer?.role === 'assistant' && request.result?.trade_query) answer.trade_query = request.result.trade_query
+    target.pendingMemoryNote = request.result?.suggested_memory_note || null
+    return session
+  }
+
+  function fail(target, message, question) {
+    target.error = message
+    target.messages = target.messages.filter(item => !item.pending)
+    if (question && !target.draft) target.draft = question
+  }
+
+  /**
+   * Wait for work whose original connection is gone. Resolves with the loaded
+   * session, or null when the conversation was replaced meanwhile.
+   */
+  async function waitForRequest(target, request_id) {
+    let attempt = 0
+    let misses = 0
+    let lastContact = Date.now()
+
+    while (!target.abandoned) {
+      try {
+        const { request } = (await api.get(`/ai/requests/${request_id}`)).data
+        misses = 0
+        lastContact = Date.now()
+        if (request.status === 'failed') throw requestOutcomeError(request.error)
+        if (request.status === 'done') {
+          const session = await loadAnswer(target, request)
+          fetchCredits().catch(() => {})
+          return session
+        }
+      } catch (err) {
+        if (err.isRequestOutcome || [401, 403].includes(err.response?.status)) throw err
+        if (err.response?.status === 404) misses += 1
+        if (misses >= REQUEST_MAX_MISSES || Date.now() - lastContact > REQUEST_CONTACT_TIMEOUT_MS) {
+          throw requestOutcomeError('The connection was lost before this finished. Please try again.')
+        }
+      }
+      await delay(pollDelay(attempt++))
+    }
+    return null
+  }
+
+  /** Put a recorded request on screen: still running, answered or failed. */
+  async function showRequest(target, request) {
+    if (request.status === 'done') {
+      await loadAnswer(target, request)
+      settle(target, request.request_id)
+      return
+    }
+    if (request.status === 'failed') {
+      fail(target, request.error, request.message)
+      settle(target, request.request_id)
+      return
+    }
+
+    if (request.message) {
+      target.messages.push({ role: 'user', content: request.message, created_at: request.created_at, pending: true })
+    }
+    target.generating = true
+    target.loading = request.kind === 'analysis'
+    // Not awaited: the page shows it as running and updates when it ends.
+    waitForRequest(target, request.request_id)
+      .catch(err => fail(target, analysisErrorMessage(err), request.message))
+      .finally(() => {
+        target.generating = false
+        target.loading = false
+        if (!target.abandoned) settle(target, request.request_id)
+      })
+  }
+
+  async function openRequest(request) {
+    const target = replaceConversation()
+    try {
+      if (request.session_id && request.status !== 'done') {
+        target.loading = true
+        await loadInto(target, request.session_id)
+        target.loading = false
+      }
+      await showRequest(target, request)
+    } catch (err) {
+      target.loading = false
+      target.error = err.response?.data?.message || 'Failed to load session'
+      throw err
+    }
+  }
+
+  function belongsHere(request) {
+    if (place.value.startsWith('trade:')) {
+      return request.session_type === 'single_trade' && `trade:${request.trade_id}` === place.value
+    }
+    return request.session_type === place.value
+  }
+
+  /**
+   * Pick up what was left here. Uses the conversation still in memory, else the
+   * newest running or unseen request for this place.
+   * @returns {Promise<boolean>} whether a closed panel should reopen for it
+   */
+  async function resume() {
+    const target = conversation.value
+    if (!isBlank(target)) return target.open || target.generating || !!target.unseen
+
+    try {
+      await fetchRequests()
+      // The user may have started something, or left, while this loaded.
+      if (target !== conversation.value || !isBlank(target)) return false
+      const request = requests.value.find(belongsHere)
+      if (!request) return false
+      const { draft: typed } = target
+      await openRequest(request)
+      if (!conversation.value.draft) conversation.value.draft = typed
+      return true
+    } catch (err) {
+      console.warn('[AI_STORE] Could not check for unfinished AI requests:', err.message)
+      return false
+    }
+  }
+
+  /**
+   * Send work to the server and put the outcome in `target`, also when the
+   * connection ends before the work does.
+   * @param {Function} onResponse - Applies a direct response to the conversation
+   */
+  async function runRequest(target, { url, body, question }, onResponse) {
+    const request_id = createRequestId()
+    target.generating = true
+    target.error = null
+
+    try {
+      let data
+      try {
+        data = (await api.post(url, { ...body, request_id })).data
+        onResponse(data)
+        applyCredits(data)
+      } catch (err) {
+        if (!isRecoverableGatewayError(err)) throw err
+        console.warn('[AI_STORE] AI connection ended before completion; waiting for the backend', {
+          request_id,
+          status: err.response?.status,
+          code: err.code
+        })
+        const session = await waitForRequest(target, request_id)
+        if (!session) return null
+        data = {
+          session_id: session.id,
+          request_id,
+          trade_summary: session.trade_summary,
+          followup_count: session.followup_count,
+          max_followups: session.max_followups,
+          expires_at: session.expires_at,
+          recovered: true
+        }
+      }
+      return data
+    } catch (err) {
+      fail(target, analysisErrorMessage(err), question)
+      throw err
+    } finally {
+      target.loading = false
+      target.generating = false
+      if (!target.abandoned) settle(target, request_id)
+    }
+  }
+
+  function sessionFromResponse(data) {
+    return {
+      id: data.session_id,
+      status: 'active',
+      followup_count: 0,
+      max_followups: data.max_followups,
+      trade_summary: data.trade_summary,
+      ai_metadata: data.ai_metadata || data.trade_summary?.ai_metadata || null,
+      expires_at: data.expires_at,
+      created_at: data.created_at
+    }
+  }
+
   /**
    * Create a new AI analysis session
    * @param {Object} filters - Optional filters to apply
    * @param {Object} options - Optional context options such as { tradeId }
    */
   async function createSession(filters = {}, options = {}) {
-    loading.value = true
-    generating.value = true
-    error.value = null
-    const request_id = createRequestId()
-    const recoveryDeadline = Date.now() + AI_SESSION_RECOVERY_TIMEOUT_MS
+    const target = replaceConversation()
+    target.loading = true
 
-    try {
-      console.log('[AI_STORE] Creating new session with filters:', filters, 'options:', options)
-      const response = await api.post('/ai/sessions', { filters: resolveMonthlyFilterParams(filters), ...options, request_id })
-
-      currentSession.value = {
-        id: response.data.session_id,
-        status: 'active',
-        followup_count: 0,
-        max_followups: response.data.max_followups,
-        trade_summary: response.data.trade_summary,
-        ai_metadata: response.data.ai_metadata || response.data.trade_summary?.ai_metadata || null,
-        expires_at: response.data.expires_at
-      }
-
-      // Store initial analysis as assistant message
-      messages.value = [{
+    return runRequest(target, {
+      url: '/ai/sessions',
+      body: { filters: resolveMonthlyFilterParams(filters), ...options }
+    }, data => {
+      target.session = sessionFromResponse(data)
+      target.messages = [{
         role: 'assistant',
-        content: response.data.initial_analysis,
+        content: data.initial_analysis,
         created_at: new Date().toISOString()
       }]
-
-      // Update credits
-      if (response.data.credits_remaining !== undefined && response.data.credits_remaining !== null) {
-        credits.value.remaining = response.data.credits_remaining
-        credits.value.used = credits.value.allocated - response.data.credits_remaining
-      }
-
-      return response.data
-    } catch (err) {
-      if (isRecoverableGatewayError(err)) {
-        console.warn('[AI_STORE] AI session connection ended before completion; waiting for the backend session', {
-          request_id,
-          status: err.response?.status,
-          code: err.code
-        })
-
-        try {
-          return await recoverCreatedSession(request_id, recoveryDeadline)
-        } catch (recoveryError) {
-          error.value = recoveryError.message
-          throw recoveryError
-        }
-      }
-
-      error.value = analysisErrorMessage(err)
-      throw err
-    } finally {
-      loading.value = false
-      generating.value = false
-    }
-  }
-
-  async function recoverCreatedSession(request_id, deadline) {
-    while (Date.now() < deadline) {
-      try {
-        const sessionsResponse = await api.get('/ai/sessions', { params: { limit: 20 } })
-        const recoveredSession = sessionsResponse.data.sessions?.find(session => session.request_id === request_id)
-
-        if (recoveredSession) {
-          const sessionResponse = await api.get(`/ai/sessions/${recoveredSession.id}`)
-          const session = sessionResponse.data.session
-
-          currentSession.value = {
-            id: session.id,
-            status: session.status,
-            followup_count: session.followup_count,
-            max_followups: session.max_followups,
-            trade_summary: session.trade_summary,
-            ai_metadata: session.ai_metadata || session.trade_summary?.ai_metadata || null,
-            expires_at: session.expires_at,
-            created_at: session.created_at
-          }
-          messages.value = session.messages || []
-
-          try {
-            await fetchCredits()
-          } catch (creditError) {
-            console.warn('[AI_STORE] Session recovered but credits could not be refreshed:', creditError)
-          }
-
-          console.log('[AI_STORE] Recovered completed AI session:', session.id)
-          return {
-            session_id: session.id,
-            request_id,
-            initial_analysis: messages.value.find(message => message.role === 'assistant')?.content || '',
-            trade_summary: session.trade_summary,
-            ai_metadata: session.ai_metadata || session.trade_summary?.ai_metadata || null,
-            followup_count: session.followup_count,
-            max_followups: session.max_followups,
-            expires_at: session.expires_at,
-            recovered: true
-          }
-        }
-      } catch (pollError) {
-        if (pollError.response?.status === 401 || pollError.response?.status === 403) {
-          throw pollError
-        }
-        console.warn('[AI_STORE] Waiting for AI session recovery:', pollError.message)
-      }
-
-      await delay(Math.min(AI_SESSION_RECOVERY_POLL_MS, Math.max(0, deadline - Date.now())))
-    }
-
-    throw new Error('The AI analysis did not finish within 10 minutes. It may still appear in your recent sessions once it finishes.')
+    })
   }
 
   // The global account filter scopes chat context; [] means all accounts.
@@ -254,74 +463,33 @@ export const useAIStore = defineStore('ai', () => {
     return selectedAccount.value ? [selectedAccount.value] : []
   }
 
+  function addReply(target, data) {
+    target.messages.forEach(item => { delete item.pending })
+    target.messages.push({
+      role: 'assistant',
+      content: data.response,
+      trade_query: data.trade_query || null,
+      created_at: new Date().toISOString()
+    })
+    target.pendingMemoryNote = data.suggested_memory_note || null
+  }
+
   /**
    * Start a free-form chat that uses the whole journal as context
    * @param {string} message - The first message
    */
   async function createChatSession(message) {
-    generating.value = true
-    error.value = null
-    const request_id = createRequestId()
-    const recoveryDeadline = Date.now() + AI_SESSION_RECOVERY_TIMEOUT_MS
+    const target = replaceConversation()
+    target.messages = [{ role: 'user', content: message, created_at: new Date().toISOString(), pending: true }]
 
-    currentSession.value = null
-    messages.value = [{
-      role: 'user',
-      content: message,
-      created_at: new Date().toISOString()
-    }]
-
-    try {
-      const response = await api.post('/ai/chat', { message, request_id, accounts: chatAccountScope() })
-
-      currentSession.value = {
-        id: response.data.session_id,
-        status: 'active',
-        followup_count: 0,
-        max_followups: response.data.max_followups,
-        trade_summary: response.data.trade_summary,
-        ai_metadata: response.data.ai_metadata || null,
-        expires_at: response.data.expires_at,
-        created_at: response.data.created_at
-      }
-
-      messages.value.push({
-        role: 'assistant',
-        content: response.data.response,
-        trade_query: response.data.trade_query || null,
-        created_at: new Date().toISOString()
-      })
-      pendingMemoryNote.value = response.data.suggested_memory_note || null
-
-      if (response.data.credits_remaining !== undefined && response.data.credits_remaining !== null) {
-        credits.value.remaining = response.data.credits_remaining
-        credits.value.used = credits.value.allocated - response.data.credits_remaining
-      }
-
-      return response.data
-    } catch (err) {
-      if (isRecoverableGatewayError(err)) {
-        console.warn('[AI_STORE] AI chat connection ended before completion; waiting for the backend session', {
-          request_id,
-          status: err.response?.status,
-          code: err.code
-        })
-
-        try {
-          return await recoverCreatedSession(request_id, recoveryDeadline)
-        } catch (recoveryError) {
-          messages.value = []
-          error.value = recoveryError.message
-          throw recoveryError
-        }
-      }
-
-      messages.value = []
-      error.value = analysisErrorMessage(err)
-      throw err
-    } finally {
-      generating.value = false
-    }
+    return runRequest(target, {
+      url: '/ai/chat',
+      body: { message, accounts: chatAccountScope() },
+      question: message
+    }, data => {
+      target.session = sessionFromResponse(data)
+      addReply(target, data)
+    })
   }
 
   /**
@@ -329,136 +497,38 @@ export const useAIStore = defineStore('ai', () => {
    * @param {string} message - The follow-up question
    */
   async function sendFollowup(message) {
-    if (!currentSession.value) {
+    const target = conversation.value
+    if (!target.session) {
       throw new Error('No active session')
     }
 
-    const sessionId = currentSession.value.id
-    const startingFollowupCount = currentSession.value.followup_count
-    const recoveryDeadline = Date.now() + AI_SESSION_RECOVERY_TIMEOUT_MS
-    generating.value = true
-    error.value = null
-
     // Add user message immediately for responsiveness
-    messages.value.push({
-      role: 'user',
-      content: message,
-      created_at: new Date().toISOString()
+    target.messages.push({ role: 'user', content: message, created_at: new Date().toISOString(), pending: true })
+
+    return runRequest(target, {
+      url: `/ai/sessions/${target.session.id}/followup`,
+      body: { message, accounts: chatAccountScope() },
+      question: message
+    }, data => {
+      addReply(target, data)
+      target.session.status = 'active'
+      target.session.followup_count = data.followup_count
+      if (data.max_followups) target.session.max_followups = data.max_followups
+      if (data.image_context) target.session.image_context = data.image_context
     })
-
-    try {
-      const response = await api.post(`/ai/sessions/${sessionId}/followup`, {
-        message,
-        accounts: chatAccountScope()
-      })
-
-      // Add assistant response
-      messages.value.push({
-        role: 'assistant',
-        content: response.data.response,
-        trade_query: response.data.trade_query || null,
-        created_at: new Date().toISOString()
-      })
-      pendingMemoryNote.value = response.data.suggested_memory_note || null
-
-      // Update session state
-      currentSession.value.status = 'active'
-      currentSession.value.followup_count = response.data.followup_count
-      if (response.data.max_followups) currentSession.value.max_followups = response.data.max_followups
-      if (response.data.image_context) currentSession.value.image_context = response.data.image_context
-
-      // Update credits
-      if (response.data.credits_remaining !== undefined && response.data.credits_remaining !== null) {
-        credits.value.remaining = response.data.credits_remaining
-        credits.value.used = credits.value.allocated - response.data.credits_remaining
-      }
-
-      return response.data
-    } catch (err) {
-      if (isRecoverableGatewayError(err)) {
-        console.warn('[AI_STORE] AI follow-up connection ended before completion; waiting for the backend response', {
-          session_id: sessionId,
-          status: err.response?.status,
-          code: err.code
-        })
-
-        try {
-          return await recoverFollowup(sessionId, startingFollowupCount, recoveryDeadline)
-        } catch (recoveryError) {
-          messages.value.pop()
-          error.value = recoveryError.message
-          throw recoveryError
-        }
-      }
-
-      // Remove the user message if the request failed
-      messages.value.pop()
-      error.value = analysisErrorMessage(err)
-      throw err
-    } finally {
-      generating.value = false
-    }
   }
 
-  async function recoverFollowup(sessionId, startingFollowupCount, deadline) {
-    while (Date.now() < deadline) {
-      try {
-        const sessionResponse = await api.get(`/ai/sessions/${sessionId}`)
-        const session = sessionResponse.data.session
-
-        if (session.followup_count > startingFollowupCount) {
-          currentSession.value = {
-            ...currentSession.value,
-            status: session.status,
-            followup_count: session.followup_count,
-            max_followups: session.max_followups,
-            expires_at: session.expires_at
-          }
-          messages.value = session.messages || []
-
-          try {
-            await fetchCredits()
-          } catch (creditError) {
-            console.warn('[AI_STORE] Follow-up recovered but credits could not be refreshed:', creditError)
-          }
-
-          const assistantMessages = messages.value.filter(item => item.role === 'assistant')
-          const response = assistantMessages.at(-1)?.content || ''
-          console.log('[AI_STORE] Recovered completed AI follow-up for session:', sessionId)
-          return {
-            response,
-            followup_count: session.followup_count,
-            max_followups: session.max_followups,
-            recovered: true
-          }
-        }
-      } catch (pollError) {
-        if (pollError.response?.status === 401 || pollError.response?.status === 403 || pollError.response?.status === 404) {
-          throw pollError
-        }
-        console.warn('[AI_STORE] Waiting for AI follow-up recovery:', pollError.message)
-      }
-
-      await delay(Math.min(AI_SESSION_RECOVERY_POLL_MS, Math.max(0, deadline - Date.now())))
-    }
-
-    throw new Error('The AI follow-up did not finish within 10 minutes. Please check the session again later.')
-  }
-
-  /**
-   * Load an existing session
-   * @param {string} sessionId - Session ID to load
-   */
   /**
    * Persist the memory note the assistant proposed. Every later AI prompt
    * (chat, analysis, insights) carries it via the trader dossier.
    */
   async function saveMemoryNote(note = pendingMemoryNote.value) {
     if (!note) return null
+    const target = conversation.value
     savingMemoryNote.value = true
     try {
       const response = await api.post('/ai/memory-notes', { note })
-      pendingMemoryNote.value = null
+      target.pendingMemoryNote = null
       return response.data
     } finally {
       savingMemoryNote.value = false
@@ -466,36 +536,33 @@ export const useAIStore = defineStore('ai', () => {
   }
 
   function dismissMemoryNote() {
-    pendingMemoryNote.value = null
+    conversation.value.pendingMemoryNote = null
   }
 
+  /**
+   * Load an existing session, including a question it is still answering
+   * @param {string} sessionId - Session ID to load
+   */
   async function loadSession(sessionId) {
-    loading.value = true
-    error.value = null
+    const target = replaceConversation()
+    target.loading = true
 
     try {
-      const response = await api.get(`/ai/sessions/${sessionId}`)
-      const session = response.data.session
-
-      currentSession.value = {
-        id: session.id,
-        status: session.status,
-        followup_count: session.followup_count,
-        max_followups: session.max_followups,
-        trade_summary: session.trade_summary,
-        ai_metadata: session.ai_metadata || session.trade_summary?.ai_metadata || null,
-        expires_at: session.expires_at,
-        created_at: session.created_at
-      }
-
-      messages.value = session.messages || []
-
+      const [session] = await Promise.all([
+        loadInto(target, sessionId),
+        fetchRequests().catch(err => {
+          console.warn('[AI_STORE] Could not check for unfinished AI requests:', err.message)
+        })
+      ])
+      target.loading = false
+      const request = requests.value.find(item => item.session_id === sessionId)
+      if (request) await showRequest(target, request)
       return session
     } catch (err) {
-      error.value = err.response?.data?.message || 'Failed to load session'
+      target.error = err.response?.data?.message || 'Failed to load session'
       throw err
     } finally {
-      loading.value = false
+      if (!target.generating) target.loading = false
     }
   }
 
@@ -531,35 +598,42 @@ export const useAIStore = defineStore('ai', () => {
    * Close current session
    */
   async function closeSession() {
-    if (!currentSession.value) return
+    const { session } = conversation.value
+    if (!session) return
 
     try {
-      await api.post(`/ai/sessions/${currentSession.value.id}/close`)
-      currentSession.value.status = 'closed'
+      await api.post(`/ai/sessions/${session.id}/close`)
+      session.status = 'closed'
     } catch (err) {
       console.error('[AI_STORE] Error closing session:', err)
       // Don't throw - session might already be closed
     }
   }
 
-  /**
-   * Reset store state (start fresh)
-   */
+  /** Start fresh in this place. Work already sent keeps running on the server. */
   function reset() {
-    pendingMemoryNote.value = null
-    savingMemoryNote.value = false
-    currentSession.value = null
-    messages.value = []
-    error.value = null
-    loading.value = false
-    generating.value = false
+    replaceConversation()
+  }
+
+  /** Forget everything, so the next account on this browser sees none of it. */
+  function clearAll() {
+    for (const name of Object.keys(places)) {
+      places[name].abandoned = true
+      if (name !== 'chat') delete places[name]
+    }
+    places.chat = newConversation()
+    place.value = 'chat'
+    visible.value = false
+    requests.value = []
+    recentSessions.value = []
+    credits.value = { allocated: null, used: 0, remaining: null, period_end: null, unlimited: false }
   }
 
   /**
    * Clear error state
    */
   function clearError() {
-    error.value = null
+    conversation.value.error = null
   }
 
   return {
@@ -576,6 +650,8 @@ export const useAIStore = defineStore('ai', () => {
     credits,
     creditCosts,
     recentSessions,
+    requests,
+    draft,
 
     // Computed
     hasActiveSession,
@@ -589,6 +665,14 @@ export const useAIStore = defineStore('ai', () => {
     followupCost,
 
     // Actions
+    enter,
+    show,
+    leave,
+    setPanelOpen,
+    resume,
+    fetchRequests,
+    openRequest,
+    clearAll,
     fetchCredits,
     createSession,
     createChatSession,

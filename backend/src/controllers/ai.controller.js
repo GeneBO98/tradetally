@@ -1,7 +1,12 @@
 const AISessionService = require('../services/aiSessionService');
 const AICreditService = require('../services/aiCreditService');
+const AIRequestService = require('../services/aiRequestService');
 const AITraderContext = require('../services/aiTraderContext');
 const { sendAIUnavailable } = require('../utils/aiErrorResponse');
+
+function sendConflict(res, error) {
+  return res.status(409).json({ success: false, code: error.code, error: 'Already in progress', message: error.message });
+}
 
 /**
  * AI Controller
@@ -20,16 +25,20 @@ const aiController = {
 
       const { filters, tradeId, analysisType, request_id } = req.body || {};
 
-      const result = await AISessionService.createSession(
+      const result = await AIRequestService.run(
         req.user.id,
-        filters,
-        {
-          apiKey: req.body.apiKey,
-          modelName: req.body.modelName,
-          tradeId,
-          analysisType,
-          request_id
-        }
+        { request_id, kind: 'analysis', trade_id: tradeId },
+        () => AISessionService.createSession(
+          req.user.id,
+          filters,
+          {
+            apiKey: req.body.apiKey,
+            modelName: req.body.modelName,
+            tradeId,
+            analysisType,
+            request_id
+          }
+        )
       );
 
       res.status(201).json({
@@ -37,6 +46,7 @@ const aiController = {
         ...result
       });
     } catch (error) {
+      if (error.code === 'AI_REQUEST_CONFLICT') return sendConflict(res, error);
       if (error.code === 'AI_IMAGE_INPUT_REJECTED') return res.status(400).json({ error: error.code, message: error.message });
       console.error('[AI_CONTROLLER] Error creating session:', error.message);
 
@@ -125,15 +135,21 @@ const aiController = {
     try {
       console.log('[AI_CONTROLLER] Creating chat session for user', req.user.id);
 
-      const result = await AISessionService.createChatSession(
+      const message = req.body.message.trim();
+      const { request_id } = req.body;
+      const result = await AIRequestService.run(
         req.user.id,
-        req.body.message.trim(),
-        {
-          apiKey: req.body.apiKey,
-          modelName: req.body.modelName,
-          request_id: req.body.request_id,
-          accounts: req.body.accounts
-        }
+        { request_id, kind: 'chat', message },
+        () => AISessionService.createChatSession(
+          req.user.id,
+          message,
+          {
+            apiKey: req.body.apiKey,
+            modelName: req.body.modelName,
+            request_id,
+            accounts: req.body.accounts
+          }
+        )
       );
 
       res.status(201).json({
@@ -141,6 +157,7 @@ const aiController = {
         ...result
       });
     } catch (error) {
+      if (error.code === 'AI_REQUEST_CONFLICT') return sendConflict(res, error);
       console.error('[AI_CONTROLLER] Error creating chat session:', error.message);
 
       if (error.message.includes('Insufficient credits')) {
@@ -192,15 +209,19 @@ const aiController = {
 
       console.log('[AI_CONTROLLER] Processing follow-up for session', sessionId);
 
-      const result = await AISessionService.sendFollowup(
-        sessionId,
+      const result = await AIRequestService.run(
         req.user.id,
-        message.trim(),
-        {
-          apiKey: req.body.apiKey,
-          modelName: req.body.modelName,
-          accounts: req.body.accounts
-        }
+        { request_id: req.body.request_id, kind: 'followup', session_id: sessionId, message: message.trim() },
+        () => AISessionService.sendFollowup(
+          sessionId,
+          req.user.id,
+          message.trim(),
+          {
+            apiKey: req.body.apiKey,
+            modelName: req.body.modelName,
+            accounts: req.body.accounts
+          }
+        )
       );
 
       res.json({
@@ -208,6 +229,7 @@ const aiController = {
         ...result
       });
     } catch (error) {
+      if (error.code === 'AI_REQUEST_CONFLICT') return sendConflict(res, error);
       if (error.code === 'AI_IMAGE_INPUT_REJECTED') return res.status(400).json({ error: error.code, message: error.message });
       console.error('[AI_CONTROLLER] Error processing follow-up:', error.message);
 
@@ -256,6 +278,39 @@ const aiController = {
       }
 
       return sendAIUnavailable(res);
+    }
+  },
+
+  /**
+   * AI work that is still running, or whose outcome this user has not seen
+   * GET /api/ai/requests
+   */
+  async getRequests(req, res, next) {
+    try {
+      res.json({ success: true, requests: await AIRequestService.list(req.user.id) });
+    } catch (error) {
+      next(error);
+    }
+  },
+
+  /** GET /api/ai/requests/:requestId */
+  async getRequest(req, res, next) {
+    try {
+      const request = await AIRequestService.get(req.user.id, req.params.requestId);
+      if (!request) return res.status(404).json({ success: false, error: 'Request not found' });
+      res.json({ success: true, request });
+    } catch (error) {
+      next(error);
+    }
+  },
+
+  /** The user has seen how it ended. DELETE /api/ai/requests/:requestId */
+  async acknowledgeRequest(req, res, next) {
+    try {
+      await AIRequestService.acknowledge(req.user.id, req.params.requestId);
+      res.json({ success: true });
+    } catch (error) {
+      next(error);
     }
   },
 

@@ -76,11 +76,11 @@
             @click="startAnalysis"
             :disabled="!startDate || !endDate"
             class="btn-primary flex items-center"
-            :class="{ 'opacity-50 cursor-not-allowed': !startDate || !endDate }" > <SparklesIcon class="w-4 h-4 mr-2" /> Start Analysis </button> </div> </div> </div> <!-- Loading State --> <div v-if="analyzing" class="text-center py-8"> <div class="spinner spinner-lg mx-auto mb-4"></div> <h3 class="heading-card mb-2">Analyzing Your Journal</h3> <p class="text-gray-600 dark:text-gray-400"> AI is reviewing your entries from {{ startDate }} to {{ endDate }}... </p> <div class="mt-4 text-sm text-gray-500 dark:text-gray-400"> Complex analyses can take several minutes. You can keep this page open while it finishes. </div> </div> <!-- Analysis Results --> <div v-if="analysis && !analyzing" class="space-y-6"> <!-- Analysis Header --> <div class="flex items-center justify-between"> <div> <h4 class="heading-card"> Analysis Results </h4> <p class="text-sm text-gray-600 dark:text-gray-400"> Period: {{ formatDate(startDate) }} - {{ formatDate(endDate) }} ({{ entriesAnalyzed }} entries analyzed) </p> </div> <button @click="startNewAnalysis" class="btn-secondary" > New Analysis </button> </div> <!-- Analysis Content --> <AIReportRenderer :content="analysis" /> <!-- Actions --> <div class="flex justify-end space-x-3 pt-4 border-t border-gray-200 dark:border-gray-600"> <button @click="shareAnalysis" class="btn-secondary flex items-center" > <ShareIcon class="w-4 h-4 mr-2" /> Share </button> <button @click="saveAnalysis" class="btn-primary flex items-center" > <BookmarkIcon class="w-4 h-4 mr-2" /> Save Analysis </button> </div> </div> <!-- Error State --> <div v-if="error" class="callout-danger"> <div class="flex items-start"> <ExclamationTriangleIcon class="w-5 h-5 text-red-600 dark:text-red-400 mt-0.5 mr-3 flex-shrink-0" /> <div> <h3 class="heading-sub text-red-600 dark:text-red-200"> Analysis Failed </h3> <p class="text-sm text-red-600 dark:text-red-400 mt-1"> {{ error }} </p> <button @click="clearError" class="text-sm text-red-600 dark:text-red-400 underline mt-2" > Try Again </button> </div> </div> </div> </div> </template> <script setup> 
+            :class="{ 'opacity-50 cursor-not-allowed': !startDate || !endDate }" > <SparklesIcon class="w-4 h-4 mr-2" /> Start Analysis </button> </div> </div> </div> <!-- Loading State --> <div v-if="analyzing" class="text-center py-8"> <div class="spinner spinner-lg mx-auto mb-4"></div> <h3 class="heading-card mb-2">Analyzing Your Journal</h3> <p class="text-gray-600 dark:text-gray-400"> AI is reviewing your entries from {{ startDate }} to {{ endDate }}... </p> <div class="mt-4 text-sm text-gray-500 dark:text-gray-400"> Complex analyses can take several minutes. You can leave this page and come back to it. </div> </div> <!-- Analysis Results --> <div v-if="analysis && !analyzing" class="space-y-6"> <!-- Analysis Header --> <div class="flex items-center justify-between"> <div> <h4 class="heading-card"> Analysis Results </h4> <p class="text-sm text-gray-600 dark:text-gray-400"> Period: {{ formatDate(startDate) }} - {{ formatDate(endDate) }} ({{ entriesAnalyzed }} entries analyzed) </p> </div> <button @click="startNewAnalysis" class="btn-secondary" > New Analysis </button> </div> <!-- Analysis Content --> <AIReportRenderer :content="analysis" /> <!-- Actions --> <div class="flex justify-end space-x-3 pt-4 border-t border-gray-200 dark:border-gray-600"> <button @click="shareAnalysis" class="btn-secondary flex items-center" > <ShareIcon class="w-4 h-4 mr-2" /> Share </button> <button @click="saveAnalysis" class="btn-primary flex items-center" > <BookmarkIcon class="w-4 h-4 mr-2" /> Save Analysis </button> </div> </div> <!-- Error State --> <div v-if="error" class="callout-danger"> <div class="flex items-start"> <ExclamationTriangleIcon class="w-5 h-5 text-red-600 dark:text-red-400 mt-0.5 mr-3 flex-shrink-0" /> <div> <h3 class="heading-sub text-red-600 dark:text-red-200"> Analysis Failed </h3> <p class="text-sm text-red-600 dark:text-red-400 mt-1"> {{ error }} </p> <button @click="clearError" class="text-sm text-red-600 dark:text-red-400 underline mt-2" > Try Again </button> </div> </div> </div> </div> </template> <script setup> 
 import BaseDatePicker from '@/components/common/BaseDatePicker.vue'
 import { resolveDatePreset, monthPresetOptions } from'@/utils/datePresets'
 import { formatLocalDate } from '@/utils/date'
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import { subDays, subWeeks, startOfWeek } from 'date-fns'
 import { formatTradeDate } from '@/utils/date'
 import { useDiaryStore } from '@/stores/diary'
@@ -96,10 +96,10 @@ const diaryStore = useDiaryStore()
 
 // Component state
 const showAnalysisForm = ref(false)
-const analyzing = ref(false)
-const analysis = ref(null)
-const error = ref(null)
-const entriesAnalyzed = ref(0)
+const analyzing = computed(() => diaryStore.journalAnalysis?.status === 'processing')
+const analysis = computed(() => diaryStore.journalAnalysis?.analysis || null)
+const error = computed(() => diaryStore.journalAnalysis?.error || null)
+const entriesAnalyzed = computed(() => diaryStore.journalAnalysis?.entriesAnalyzed || 0)
 
 // Date range
 const today = resolveDatePreset('today').end_date
@@ -142,20 +142,8 @@ const selectDatePreset = (preset) => {
 
 const startAnalysis = async () => {
   if (selected_preset.value) selectDatePreset({ value: selected_preset.value })
-  analyzing.value = true
-  error.value = null
-  
-  try {
-    const result = await diaryStore.analyzeEntries(startDate.value, endDate.value)
-    
-    analysis.value = result.analysis
-    entriesAnalyzed.value = result.entriesAnalyzed
-    showAnalysisForm.value = false
-  } catch (err) {
-    error.value = err.response?.data?.error || err.message || 'Failed to analyze journal entries'
-  } finally {
-    analyzing.value = false
-  }
+  showAnalysisForm.value = false
+  await diaryStore.startJournalAnalysis(startDate.value, endDate.value)
 }
 
 const cancelAnalysis = () => {
@@ -165,13 +153,12 @@ const cancelAnalysis = () => {
 }
 
 const clearError = () => {
-  error.value = null
+  diaryStore.dismissJournalAnalysis()
   showAnalysisForm.value = true
 }
 
 const startNewAnalysis = () => {
-  analysis.value = null
-  entriesAnalyzed.value = 0
+  diaryStore.dismissJournalAnalysis()
   showAnalysisForm.value = true
 }
 
@@ -213,4 +200,13 @@ const saveAnalysis = () => {
 
 // Initialize with last week as default
 selectDatePreset(datePresets.value[0])
+
+// An analysis started earlier shows the period it was run for.
+watch(() => diaryStore.journalAnalysis, current => {
+  if (!current) return
+  startDate.value = current.startDate
+  endDate.value = current.endDate
+}, { immediate: true })
+
+onMounted(() => diaryStore.resumeJournalAnalysis())
 </script>

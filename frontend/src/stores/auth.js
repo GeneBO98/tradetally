@@ -4,6 +4,8 @@ import api from '@/services/api'
 import { setLoggedOut, setSessionAuthToken } from '@/services/api'
 import router from '@/router'
 import { useUiPreferencesStore } from '@/stores/uiPreferences'
+import { useAIStore } from '@/stores/ai'
+import { useDiaryStore } from '@/stores/diary'
 import { registrationErrorMessage } from '@/utils/registrationError'
 import { getBrowserTimezone } from '@/utils/browserTimezone'
 
@@ -196,6 +198,9 @@ export const useAuthStore = defineStore('auth', () => {
       } catch (_) {
         // store may not exist yet (e.g. logout before login) — ignore.
       }
+      // Conversations stay in memory between pages, so they must not outlive the account.
+      useAIStore().clearAll()
+      useDiaryStore().clearJournalAnalysis()
       router.push({ name: 'login' })
     }
   }

@@ -109,3 +109,43 @@ describe('diary store multiple same-day entries', () => {
     expect(store.hasTodaysEntry).toBe(true)
   })
 })
+
+describe('journal analysis across pages', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    api.get.mockReset()
+  })
+  const latest = fields => ({ data: { latest: {
+    request_id: 'journal-1', dateRange: { startDate: '2026-07-01', endDate: '2026-07-31' }, entriesAnalyzed: 4, ...fields
+  } } })
+
+  it('keeps the result for a page that was left', async () => {
+    api.get.mockResolvedValueOnce({ data: { status: 'completed', analysis: 'Patient.', entriesAnalyzed: 4 } })
+    const store = useDiaryStore()
+    const run = store.startJournalAnalysis('2026-07-01', '2026-07-31')
+    expect(store.journalAnalysis.status).toBe('processing')
+    await store.resumeJournalAnalysis()
+    await run
+    expect(store.journalAnalysis).toMatchObject({ status: 'completed', analysis: 'Patient.', startDate: '2026-07-01' })
+    expect(api.get).toHaveBeenCalledTimes(1)
+  })
+
+  it('waits for one still running after a reload', async () => {
+    api.get.mockResolvedValueOnce(latest({ status: 'processing' }))
+      .mockResolvedValueOnce({ data: { status: 'completed', analysis: 'Patient.', entriesAnalyzed: 4 } })
+    const store = useDiaryStore()
+    await store.resumeJournalAnalysis()
+    expect(api.get).toHaveBeenLastCalledWith('/diary/analyze/journal-1')
+    expect(store.journalAnalysis).toMatchObject({ status: 'completed', analysis: 'Patient.' })
+  })
+
+  it('does not bring back one the user cleared', async () => {
+    api.get.mockResolvedValueOnce(latest({ status: 'completed', analysis: 'Patient.' }))
+    const store = useDiaryStore()
+    await store.resumeJournalAnalysis()
+    expect(store.journalAnalysis.analysis).toBe('Patient.')
+    store.dismissJournalAnalysis()
+    await store.resumeJournalAnalysis()
+    expect(store.journalAnalysis).toBeNull()
+  })
+})

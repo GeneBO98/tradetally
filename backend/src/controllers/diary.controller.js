@@ -659,6 +659,7 @@ const analyzeEntries = async (req, res) => {
   const userId = req.user.id;
   const { startDate, endDate, request_id: requestId } = req.query;
   let trackingStarted = false;
+  let heartbeat = null;
 
   try {
     // Validate date range
@@ -700,6 +701,16 @@ const analyzeEntries = async (req, res) => {
 
         throw new Error('Could not initialize journal analysis tracking');
       }
+
+      // Tells a page that comes back whether this is still being worked on.
+      heartbeat = setInterval(() => {
+        db.query(
+          `UPDATE diary_ai_analyses SET updated_at = CURRENT_TIMESTAMP
+           WHERE user_id = $1 AND request_id = $2 AND status = 'processing'`,
+          [userId, requestId]
+        ).catch(error => console.warn('[AI] Journal analysis heartbeat failed:', error.message));
+      }, 20 * 1000);
+      heartbeat.unref?.();
     }
 
     // Fetch entries for the specified date range
@@ -789,6 +800,8 @@ const analyzeEntries = async (req, res) => {
     }
 
     return sendAIUnavailable(res);
+  } finally {
+    clearInterval(heartbeat);
   }
 };
 
@@ -809,6 +822,27 @@ const getAnalysisStatus = async (req, res) => {
   } catch (error) {
     console.error('Error fetching diary analysis status:', error);
     return res.status(500).json({ error: 'Failed to fetch journal analysis status' });
+  }
+};
+
+// The newest analysis of the last day, so the journal page can pick up one that
+// was left running or finished while the user was elsewhere.
+const getLatestAnalysis = async (req, res) => {
+  try {
+    const result = await db.query(
+      `SELECT request_id, start_date::text AS start_date, end_date::text AS end_date, status, analysis,
+              entries_analyzed, error, created_at, completed_at
+       FROM diary_ai_analyses
+       WHERE user_id = $1 AND created_at > NOW() - INTERVAL '24 hours'
+         AND (status <> 'processing' OR updated_at > NOW() - INTERVAL '90 seconds')
+       ORDER BY created_at DESC
+       LIMIT 1`,
+      [req.user.id]
+    );
+    return res.json({ latest: result.rows[0] ? formatTrackedJournalAnalysis(result.rows[0]) : null });
+  } catch (error) {
+    console.error('Error fetching latest diary analysis:', error);
+    return res.status(500).json({ error: 'Failed to fetch the latest journal analysis' });
   }
 };
 
@@ -1139,6 +1173,7 @@ module.exports = {
   searchEntries,
   analyzeEntries,
   getAnalysisStatus,
+  getLatestAnalysis,
   getGeneralNotes,
   createGeneralNote,
   updateGeneralNote,

@@ -106,6 +106,13 @@ router.post('/sessions', authenticate, aiLimiter, validate(schemas.aiCreateSessi
 router.post('/chat', authenticate, aiLimiter, validate(schemas.aiCreateChat), aiController.createChat);
 
 /**
+ * AI work in progress, and outcomes the user has not seen yet
+ */
+router.get('/requests', authenticate, aiController.getRequests);
+router.get('/requests/:requestId', authenticate, aiController.getRequest);
+router.delete('/requests/:requestId', authenticate, aiController.acknowledgeRequest);
+
+/**
  * @swagger
  * /api/ai/sessions:
  *   get:
