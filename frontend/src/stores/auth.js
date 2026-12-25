@@ -1,3 +1,4 @@
+import { useNotification } from '@/composables/useNotification'
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import api from '@/services/api'
@@ -63,6 +64,7 @@ export const useAuthStore = defineStore('auth', () => {
   function clearAuthState() {
     signupSession.value = false
     pendingOnboarding.value = false
+    delete api.defaults.headers.common['X-Expected-User-Id']
     user.value = null
     token.value = null
     setSessionAuthToken(null)
@@ -185,24 +187,28 @@ export const useAuthStore = defineStore('auth', () => {
     try {
       await api.post('/auth/logout')
     } catch (err) {
-      console.error('Logout error:', err)
-    } finally {
-      clearAuthState()
-      localStorage.removeItem('calendar_year')
-      localStorage.removeItem('calendar_expanded_month')
-      localStorage.removeItem('calendar_expanded_year')
-      // Drop synced UI preferences so the next user on this device starts clean
-      // and re-hydrates from their own server values on login.
-      try {
-        useUiPreferencesStore().reset()
-      } catch (_) {
-        // store may not exist yet (e.g. logout before login) — ignore.
+      if (err.response?.status !== 401) {
+        setLoggedOut(false)
+        useNotification().showCriticalError('Sign-out could not be confirmed', 'Please retry before leaving this device.')
+        return
       }
-      // Conversations stay in memory between pages, so they must not outlive the account.
-      useAIStore().clearAll()
-      useDiaryStore().clearJournalAnalysis()
-      router.push({ name: 'login' })
     }
+    clearAuthState()
+    localStorage.removeItem('calendar_year')
+    localStorage.removeItem('calendar_expanded_month')
+    localStorage.removeItem('calendar_expanded_year')
+    // Drop synced UI preferences so the next user on this device starts clean
+    // and re-hydrates from their own server values on login.
+    try {
+      useUiPreferencesStore().reset()
+    } catch (_) {
+      // store may not exist yet (e.g. logout before login) — ignore.
+    }
+    // Conversations stay in memory between pages, so they must not outlive the account.
+    useAIStore().clearAll()
+    useDiaryStore().clearJournalAnalysis()
+    // Discard all account-specific stores, including pending requests.
+    window.location.replace('/login')
   }
 
   async function fetchUser(options = {}) {
@@ -218,7 +224,10 @@ export const useAuthStore = defineStore('auth', () => {
       const u = response.data.user || {}
       // A session may expire without logout. Claim storage before any
       // component can read the previous account's synced keys.
-      if (u.id != null) useUiPreferencesStore().claimAccount(u.id)
+      if (u.id != null) {
+        api.defaults.headers.common['X-Expected-User-Id'] = String(u.id)
+        useUiPreferencesStore().claimAccount(u.id)
+      }
       user.value = {
         ...u,
         onboarding_completed: u.onboarding_completed ?? false,

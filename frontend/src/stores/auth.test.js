@@ -236,6 +236,23 @@ describe('auth store', () => {
     expect(store.isAuthenticated).toBe(false)
     expect(store.user).toBe(null)
   })
+  it('warns instead of claiming sign-out when the server is unreachable', async () => {
+    const { useAuthStore } = await import('./auth')
+    const store = useAuthStore()
+    store.user = { id: 'first' }
+    api.post.mockRejectedValueOnce(new Error('offline'))
+    const { useNotification } = await import('@/composables/useNotification')
+    const { modalAlert, clearModalAlert } = useNotification()
+    try {
+      await store.logout()
+      expect(modalAlert.value.title).toContain('Sign-out')
+      expect(store.user.id).toBe('first')
+      expect(setLoggedOut).toHaveBeenLastCalledWith(false)
+    } finally {
+      clearModalAlert()
+    }
+  })
+
   it('marks the session ended before calling logout so its 401 cannot hard-redirect', async () => {
     // Deleting an account ends the session first, so /auth/logout answers 401.
     api.post.mockImplementationOnce(() => {
@@ -246,10 +263,16 @@ describe('auth store', () => {
     const { useAuthStore } = await import('./auth')
     const store = useAuthStore()
 
-    await store.logout()
+    const replace = vi.fn()
+    vi.stubGlobal('location', { replace })
+    try {
+      await store.logout()
+    } finally {
+      vi.unstubAllGlobals()
+    }
 
     expect(api.post).toHaveBeenCalledWith('/auth/logout')
-    expect(router.push).toHaveBeenCalledWith({ name: 'login' })
+    expect(replace).toHaveBeenCalledWith('/login')
   })
 
   it('clears the logged-out mark when a session starts again', async () => {
