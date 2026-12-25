@@ -62,6 +62,7 @@ const {
 const TradeQueries = require('../services/tradeQueries');
 const AnalyticsCache = require('../services/analyticsCache');
 const InsightRotation = require('../services/insightRotation');
+const InsightEnrichment = require('../services/insightEnrichment');
 
 // Helper function to create a short but collision-resistant hash for cache keys
 function createFilterHash(filters) {
@@ -3040,12 +3041,27 @@ const analyticsController = {
       // The cached payload holds every candidate insight; which ones lead is
       // decided per request so stale observations rotate out on schedule.
       // Cache warmers pass insightWarmup so they do not count as views.
-      const rotate = payload => InsightRotation.applyToSummary(req.user.id, payload, { record: !req.insightWarmup });
+      const refresh = req.query.refreshSummary;
+      const rotate = async payload => {
+        const pending = InsightEnrichment.pendingFor(payload);
+        // Preserve the warmer's concurrency limit and avoid counting a refresh
+        // of a visible card as a second impression.
+        if (req.insightWarmup && pending) await pending;
+        const rotated = await InsightRotation.applyToSummary(req.user.id, payload, {
+          record: !req.insightWarmup && refresh === undefined
+        });
+        return pending && !req.insightWarmup ? { ...rotated, enrichmentPending: true } : rotated;
+      };
 
-      const cached = cache.get(summaryCacheKey);
-      if (cached) {
-        return res.json(await rotate(cached));
+      // A refresh can reach a different worker. Only the shared entry can
+      // confirm that this generation is still current and whether it is ready.
+      if (refresh !== undefined) {
+        const shared = await AnalyticsCache.get(req.user.id, summaryCacheKey);
+        if (!shared || shared.analysisDate !== refresh) return res.json({ expired: true });
+        return res.json(await rotate(shared));
       }
+      const cached = cache.get(summaryCacheKey);
+      if (cached) return res.json(await rotate(cached));
 
       const response = await coalesceInFlight(summaryCacheKey, async () => {
         // Keep the persistent lookup inside the single-flight section so a
@@ -3053,7 +3069,9 @@ const analyticsController = {
         // cache read, not one per waiter.
         const persisted = await AnalyticsCache.get(req.user.id, summaryCacheKey);
         if (persisted) {
-          cache.set(summaryCacheKey, persisted, 60 * 60 * 1000);
+          // A different worker owns the rewrite. Do not pin preliminary
+          // facts in this worker's memory after the shared entry changes.
+          if (!persisted.enrichmentPending) cache.set(summaryCacheKey, persisted, 60 * 60 * 1000);
           return persisted;
         }
 
@@ -3126,40 +3144,21 @@ const analyticsController = {
           }
         });
 
-        // -- Open-position context: earnings + news insights --
-        const contextInsights = await analyticsController
-          .computeOpenPositionInsights(req.user.id)
-          .catch(err => {
-            console.warn('[AI] open-position insights failed:', err.message);
+        const userId = req.user.id;
+        const [contextInsights, dossierInsights, useAI] = await Promise.all([
+          analyticsController.computeOpenPositionInsights(userId).catch(() => {
+            console.warn('[AI] Open-position insights unavailable');
             return [];
-          });
-
-        // -- Trader-dossier insights: tendencies, streaks, discipline --
-        const dossierInsights = await analyticsController
-          .computeDossierInsights(req.user.id)
-          .catch(err => {
-            console.warn('[AI] dossier insights failed:', err.message);
+          }),
+          analyticsController.computeDossierInsights(userId).catch(() => {
+            console.warn('[AI] Trader profile insights unavailable');
             return [];
-          });
-
-        // Final insights list, sorted by priority desc (higher = more urgent /
-        // more time-sensitive). Caller can render top-N or paginate.
-        let summaries = [...contextInsights, ...dossierInsights, ...edgeInsights].sort(
+          }),
+          analyticsController.shouldUseAIEnrichment(userId).catch(() => false)
+        ]);
+        const summaries = [...contextInsights, ...dossierInsights, ...edgeInsights].sort(
           (a, b) => (b.priority || 0) - (a.priority || 0)
         );
-
-        // Optionally enrich with AI if (a) user has an AI provider configured
-        // AND (b) billing is disabled OR they're on the Pro tier. The
-        // deterministic insights remain the floor; AI just rewrites the
-        // recommendation bodies with deeper, context-aware analysis.
-        try {
-          const useAI = await analyticsController.shouldUseAIEnrichment(req.user.id);
-          if (useAI) {
-            summaries = await analyticsController.enrichInsightsWithAI(req.user.id, summaries, ai_analysis_instructions);
-          }
-        } catch (aiErr) {
-          console.warn('[AI] enrichment failed, returning deterministic insights:', aiErr.message);
-        }
 
         const response = {
           // Keep `summary` for backward compat (current frontend reads the
@@ -3170,12 +3169,20 @@ const analyticsController = {
           tradesAnalyzed: totalTrades
         };
 
-        // 1h cache: earnings and news shift more frequently than pure analytics.
-        // The whole payload (incl. the deterministic edge insight) is cheap to
-        // recompute, so a shorter TTL keeps the dashboard timely without
-        // hammering Finnhub.
+        // A cold dashboard can show the calculated facts before the optional
+        // rewrite completes. All waiters share this compute and its one rewrite.
         cache.set(summaryCacheKey, response, 60 * 60 * 1000);
-        await AnalyticsCache.set(req.user.id, summaryCacheKey, response, 60);
+        const shouldRewrite = useAI && summaries.length && cache.get(summaryCacheKey) === response;
+        const shared = shouldRewrite ? { ...response, enrichmentPending: true } : response;
+        const saved = AnalyticsCache.set(userId, summaryCacheKey, shared, 60);
+        if (shouldRewrite) {
+          InsightEnrichment.start(userId, summaryCacheKey, response, async items => {
+            await saved;
+            if (cache.get(summaryCacheKey) !== response) return items;
+            return analyticsController.enrichInsightsWithAI(userId, items, ai_analysis_instructions);
+          });
+        }
+        await saved;
         return response;
       });
 
