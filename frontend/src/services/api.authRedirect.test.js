@@ -51,3 +51,45 @@ describe('api 401 redirect', () => {
     expect(window.location.href).toBe('https://tradetally.io/profile')
   })
 })
+
+describe('account changes', () => {
+  const header = 'X-Expected-User-Id'
+  beforeEach(() => {
+    visit('https://tradetally.io/trades')
+    window.location.replace = path => { window.location.href = path }
+    api.defaults.headers.common[header] = 'first'
+  })
+
+  afterEach(() => {
+    delete api.defaults.headers.common[header]
+    localStorage.clear()
+    Object.defineProperty(window, 'location', { configurable: true, value: originalLocation })
+  })
+
+  it('discards delayed data after an account switch', async () => {
+    const pending = api.get('/trades', {
+      adapter: async config => {
+        expect(config.headers.get(header)).toBe('first')
+        api.defaults.headers.common[header] = 'second'
+        return { config, status: 200, data: ['private'] }
+      }
+    })
+    await expect(pending).rejects.toMatchObject({ code: 'ERR_CANCELED' })
+  })
+
+  it('leaves a stale document when the server reports an account change', async () => {
+    const conflict = { response: { status: 409, data: { code: 'ACCOUNT_CHANGED' } } }
+    await expect(rejected(conflict)).rejects.toBe(conflict)
+    expect(window.location.href).toBe('/')
+  })
+
+  it('leaves the page after another tab signs out', () => {
+    const event = new StorageEvent('storage', { key: 'ui_preferences_owner' })
+    localStorage.setItem('ui_preferences_owner', 'first')
+    window.dispatchEvent(event)
+    expect(window.location.href).toBe('https://tradetally.io/trades')
+    localStorage.removeItem('ui_preferences_owner')
+    window.dispatchEvent(event)
+    expect(window.location.href).toBe('/')
+  })
+})

@@ -42,6 +42,25 @@ describe('cookie auth with csrf integration', () => {
     });
   });
 
+  test.each([['get', '/whoami'], ['post', '/protected']])(
+    'rejects stale account context on %s without clearing the current session',
+    async (method, path) => {
+      const app = buildApp();
+      const csrf = generateCsrfToken();
+      const token = generateToken({ id: 'user-1' });
+      const send = expected => request(app)[method](path)
+        .set('Cookie', [`token=${token}`, `csrf_token=${csrf}`])
+        .set(CSRF_HEADER_NAME, csrf)
+        .set('X-Expected-User-Id', expected);
+
+      const stale = await send('user-2');
+      expect(stale.status).toBe(409);
+      expect(stale.body.code).toBe('ACCOUNT_CHANGED');
+      expect(stale.headers['set-cookie']).toBeUndefined();
+      expect((await send('user-1')).body.userId).toBe('user-1');
+    }
+  );
+
   test('allows cookie-authenticated write with matching csrf token', async () => {
     const app = buildApp();
     const token = generateToken({

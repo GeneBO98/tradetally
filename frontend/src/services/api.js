@@ -39,6 +39,29 @@ const api = axios.create({
   // Don't set default Content-Type - let each request set its own
 })
 
+// Discard the old document when another tab signs out or switches accounts.
+// Read the current owner because several storage events can arrive together.
+function checkAccount() {
+  const expected = api.defaults.headers.common['X-Expected-User-Id']
+  if (expected && localStorage.getItem('ui_preferences_owner') !== expected) {
+    window.location.replace('/')
+  }
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', event => {
+    if (!event.key || event.key === 'ui_preferences_owner') checkAccount()
+  })
+  window.addEventListener('pageshow', event => {
+    if (event.persisted) checkAccount()
+  })
+}
+
+function staleResponse(config) {
+  const expected = config?.headers?.['X-Expected-User-Id']
+  return expected && expected !== api.defaults.headers.common['X-Expected-User-Id']
+}
+
 api.interceptors.request.use(
   config => {
     const method = (config.method || 'get').toUpperCase()
@@ -73,11 +96,17 @@ let rateLimitState = {
 
 api.interceptors.response.use(
   response => {
+    if (staleResponse(response.config)) throw new axios.CanceledError('Account changed')
     // Clear rate limit state on successful response
     rateLimitState.isLimited = false
     return response
   },
   async error => {
+    if (staleResponse(error.config)) throw new axios.CanceledError('Account changed')
+    if (error.response?.status === 409 && error.response.data?.code === 'ACCOUNT_CHANGED') {
+      window.location.replace('/')
+      throw error
+    }
     // Handle 429 Too Many Requests
     if (error.response?.status === 429) {
       const retryAfter = parseInt(error.response.headers['retry-after']) || 60

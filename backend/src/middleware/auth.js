@@ -160,6 +160,13 @@ const authenticate = async (req, res, next) => {
       throw new UnauthenticatedError('Session has been revoked');
     }
 
+    // A tab can outlive its cookie session. This optional assertion may
+    // reject a request but must never select the authenticated principal.
+    const expected = req.headers['x-expected-user-id'];
+    if (expected !== undefined && expected !== String(user.id)) {
+      return res.status(409).json({ code: 'ACCOUNT_CHANGED', error: 'Account changed. Reload the page.' });
+    }
+
     // Add device tracking headers to request
     req.user = user;
     req.token = token;
