@@ -148,7 +148,7 @@ describe('BrokerSyncView sync outcomes', () => {
         addCredentialConnection: vi.fn(),
         credentialProviders: [{
           brokerType: 'tradezero', displayName: 'TradeZero', defaultAutoSync: false,
-          environments: [{ value: 'paper', label: 'Paper' }, { value: 'live', label: 'Live' }],
+          environments: [{ value: 'live', label: 'Live' }],
           credentialFields: [
             { key: 'keyId', label: 'API Key ID (Public Key)', type: 'password', required: true },
             { key: 'secretKey', label: 'API Secret Key', type: 'password', required: true },
@@ -177,7 +177,7 @@ describe('BrokerSyncView sync outcomes', () => {
       await flushPromises()
     }
 
-    it('opens the generic form and defaults to a manual first sync on paper', async () => {
+    it('opens the generic form and defaults to a manual first sync on Live', async () => {
       const wrapper = await render()
       await wrapper.get('[data-tour="broker-card-tradezero"]').trigger('click')
       expect(wrapper.get('[role="dialog"]').text()).toContain('Last 360 Days')
@@ -186,7 +186,7 @@ describe('BrokerSyncView sync outcomes', () => {
       await enterKeys(wrapper.get('[role="dialog"]'))
       expect(mocks.brokerStore.addCredentialConnection).toHaveBeenCalledWith('tradezero', expect.objectContaining({
         credentials: { keyId: 'test-public', secretKey: 'test-secret', accountId: 'SIM12345' },
-        broker_environment: 'paper', auto_sync_enabled: false, sync_frequency: 'manual', sync_start_date: null
+        broker_environment: 'live', auto_sync_enabled: false, sync_frequency: 'manual', sync_start_date: null
       }))
       expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
       expect(wrapper.text()).toContain('Select Sync Now')

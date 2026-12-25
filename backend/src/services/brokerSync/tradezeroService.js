@@ -43,13 +43,13 @@ const WINDOW_STEP_DAYS = MAX_WINDOW_DAYS - 1;
 const DEFAULT_LOOKBACK_DAYS = 360;
 // TradeZero has no history before this; bounds the window count for a typo.
 const MIN_START_DATE = '2015-01-01';
-const PAGE_CONCURRENCY = 4;
+const HISTORY_INTERVAL_MS = 1000;
 // Bounds a runaway offset loop (100,000 fills per account window).
 const MAX_PAGES_PER_WINDOW = 1000;
 const ACCOUNT_ATTEMPTS = 3;
 const ACCOUNT_RETRY_DELAYS_MS = [1000, 2000];
-const MAX_RATE_LIMIT_RETRIES = 3;
-const MAX_RETRY_AFTER_MS = 30000;
+const MAX_RATE_LIMIT_RETRIES = 6;
+const MAX_RETRY_AFTER_MS = 60000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 const STOCK_TYPES = new Set(['stock', 'equity', 'etf']);
@@ -174,13 +174,16 @@ class TradeZeroService extends OAuthBrokerBase {
     // hooks without storing it on this shared, per-process instance.
     this.runsByExecutions = new WeakMap();
     this.runsByFills = new WeakMap();
+    // The singleton shares the history limit across windows and concurrent syncs.
+    this.historyQueue = Promise.resolve();
+    this.lastHistoryEnd = 0;
     this.descriptor = {
       brokerType: 'tradezero',
       displayName: 'TradeZero',
       category: 'stocks',
       abbrev: 'TZ',
       docsUrl: 'https://developer.tradezero.com/docs/documentation/api-keys',
-      environments: [{ value: 'paper', label: 'Paper' }, { value: 'live', label: 'Live' }],
+      environments: [{ value: 'live', label: 'Live' }],
       defaultAutoSync: false,
       credentialFields: [
         { key: 'keyId', label: 'API Key ID (Public Key)', type: 'password', required: true },
@@ -195,7 +198,7 @@ class TradeZeroService extends OAuthBrokerBase {
       ],
       setupSteps: [
         'For your own account on a private server. Keys have full trading permissions. TradeTally only reads accounts and trade history.',
-        'Enable API Trading in the TradeZero Portal and sign the agreements. Open API Keys → API Key Management.',
+        'Paper accounts have no order history. Enable API Trading for your Live account in the TradeZero Portal and sign the agreements. Open API Keys → API Key Management.',
         'Use your existing Public Key and Secret if available. Regenerating the secret immediately breaks other apps using it.',
         'Choose a start date that includes opening fills. After connecting, select Sync Now and review Sync History.'
       ]
@@ -247,8 +250,8 @@ class TradeZeroService extends OAuthBrokerBase {
       }
       if (status === 429 && attempt < MAX_RATE_LIMIT_RETRIES) {
         const retryAfter = Number(error.response?.headers?.['retry-after']);
-        const backoff = 1000 * (2 ** attempt);
-        await this.sleep(Math.min(MAX_RETRY_AFTER_MS, Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : backoff));
+        const backoff = 2000 * (2 ** attempt);
+        await this.sleep(Math.min(MAX_RETRY_AFTER_MS, Number.isFinite(retryAfter) ? Math.max(backoff, retryAfter * 1000) : backoff));
         return this.get(credentials, path, params, attempt + 1);
       }
       const transient = !status || status === 408 || status === 429 || status >= 500;
@@ -288,9 +291,8 @@ class TradeZeroService extends OAuthBrokerBase {
         if (!selected.accountType) {
           throw safeError('TradeZero did not report the account type. Retry the connection.', { transient: true });
         }
-        const actual = selected.accountType === 'Paper' ? 'paper' : 'live';
-        if (environment !== actual) {
-          throw safeError('The key does not match the selected TradeZero environment. Check Paper or Live.');
+        if (environment !== 'live' || String(selected.accountType).trim().toLowerCase() === 'paper') {
+          throw safeError('TradeZero Paper accounts have no order history. Connect a Live account.');
         }
         const accountId = selected.account.trim();
         // Trade.create truncates account_identifier to 50 characters. A
@@ -323,10 +325,25 @@ class TradeZeroService extends OAuthBrokerBase {
     }
   }
 
-  /** One window of one account: first page, then the rest with bounded concurrency. */
+  // TradeZero allows one history request per second with no burst. Keep
+  // retries inside the queue and release the next caller even after failure.
+  historyPage(credentials, path, params) {
+    const page = this.historyQueue.then(async () => {
+      const elapsed = Math.max(0, Date.now() - this.lastHistoryEnd);
+      if (elapsed < HISTORY_INTERVAL_MS) await this.sleep(HISTORY_INTERVAL_MS - elapsed);
+      try {
+        return await this.get(credentials, path, params);
+      } finally {
+        this.lastHistoryEnd = Date.now();
+      }
+    });
+    this.historyQueue = page.then(() => {}, () => {});
+    return page;
+  }
+
   async fetchWindow(credentials, accountId, window) {
     const path = `/v1/api/accounts/${encodeURIComponent(accountId)}/orders-with-pagination/start-date/${window.startDate}`;
-    const page = offset => this.get(credentials, path, { numberOfDays: window.days, limit: PAGE_LIMIT, offset });
+    const page = offset => this.historyPage(credentials, path, { numberOfDays: window.days, limit: PAGE_LIMIT, offset });
     const rowsOf = data => {
       if (!Array.isArray(data.tradingHistory) || data.tradingHistory.length > PAGE_LIMIT) {
         throw safeError('TradeZero returned an invalid history page.', { transient: true });
@@ -345,18 +362,9 @@ class TradeZeroService extends OAuthBrokerBase {
         throw safeError('TradeZero returned an invalid history count.', { transient: true });
       }
       if (total > MAX_PAGES_PER_WINDOW * PAGE_LIMIT) throw tooMany();
-      const offsets = [];
-      for (let offset = PAGE_LIMIT; offset < total; offset += PAGE_LIMIT) offsets.push(offset);
-      const pages = new Array(offsets.length);
-      let next = 0;
-      const worker = async () => {
-        while (next < offsets.length) {
-          const index = next++;
-          pages[index] = rowsOf(await page(offsets[index]));
-        }
-      };
-      await Promise.all(Array.from({ length: Math.min(PAGE_CONCURRENCY, offsets.length) }, worker));
-      pages.forEach(batch => rows.push(...batch));
+      for (let offset = PAGE_LIMIT; offset < total; offset += PAGE_LIMIT) {
+        rows.push(...rowsOf(await page(offset)));
+      }
       if (rows.length !== total) {
         throw safeError('TradeZero returned incomplete history. Retry the sync.', { transient: true });
       }

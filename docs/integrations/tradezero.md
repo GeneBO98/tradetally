@@ -8,23 +8,20 @@ TradeZero directs products connecting other people's accounts to [Connect Trade 
 
 ## Enable the adapter
 
-1. Use a TradeTally build containing the TradeZero provider and migration `963_add_tradezero_broker_type.sql`. Back up your database and existing broker encryption key before upgrading. The normal migration runner adds TradeZero to the list of accepted brokers.
+1. Use a TradeTally build containing the TradeZero provider and migration `964_add_tradezero_broker_type.sql`. Back up your database and existing broker encryption key before upgrading. The normal migration runner adds TradeZero to the list of accepted brokers.
 2. On the backend set `ENABLE_TRADEZERO_PERSONAL_SYNC=true`. Keep your existing `BROKER_ENCRYPTION_KEY`. On a new installation, generate at least 32 random bytes with a password manager and store them as a hex string in the server's protected environment. Keep a separate secure backup. Changing this key prevents decryption of existing connections.
 3. Allow outbound HTTPS to `webapi.tradezero.com`. Use HTTPS for the journal. If you use the supplied Compose file with an updated image and a running database, apply the environment with `docker compose up -d --no-deps app`. Confirm that the app is healthy and **Broker Sync → Add Broker Connection → TradeZero** appears.
 4. For scheduled imports, keep `ENABLE_BROKER_SYNC_SCHEDULER=true`. You can still start with manual imports.
 
 ## Get the right key pair
 
-Sign in to the [TradeZero Portal](https://portal.tradezero.com/login) yourself. Start with **Paper** if available. Paper and live accounts use separate keys. The key pair determines which environment TradeZero serves.
-
-- **Paper** — select your paper account and choose **Enable API Trading** or **API Keys**.
-- **Live** — open **Trade → Platform Selection**, select an eligible platform bundle and enable **API Trading**.
+Sign in to the [TradeZero Portal](https://portal.tradezero.com/login) yourself. Use a **Live** account. [Paper accounts have no order history](https://developer.tradezero.com/docs/TradeZeroAPI/get-v-1-api-accounts-account-id-orders-with-pagination-start-date-start-date). Open **Trade → Platform Selection**, select an eligible platform bundle and enable **API Trading**.
 
 Review and sign the required agreements yourself. Once all are signed, open **API Keys → API Key Management**. If the account has no existing pair, choose **Generate API Keys**. Store the one-time **Secret** in a password manager before leaving the page. See [TradeZero's authentication guide](https://developer.tradezero.com/docs/documentation/api-keys) for current eligibility and rotation rules.
 
 ## Connect and verify
 
-1. In **Broker Sync → Add Broker Connection**, select **TradeZero**. Choose **Paper** or **Live** and give the connection a recognizable label.
+1. In **Broker Sync → Add Broker Connection**, select **TradeZero**. **Live** is the only supported environment. Give the connection a recognizable label.
 2. Enter the portal values in the connection dialog.
 
    | TradeTally field | Value |
@@ -43,10 +40,10 @@ Review and sign the required agreements yourself. Once all are signed, open **AP
 | Symptom | Action |
 | --- | --- |
 | Missing TradeZero tile | Check the installed version, server flag, encryption key and Broker Sync access. Recreate the app after changing its environment. |
-| Key rejected or account unavailable | Check the key pair, account ID and Paper/Live selection. TradeZero may return 404 on authentication failure. Avoid rotating a shared key just to test it. |
+| Key rejected or account unavailable | Check the key pair, account ID and Live account access. TradeZero may return 404 on authentication failure. Avoid rotating a shared key just to test it. |
 | Nothing imported today | Wait until TradeZero publishes the fills in trading history. The adapter never infers fills from open orders. |
 | Missing opening fills, unexpected shorts or overlap warnings | Pause automatic sync, compare the affected symbols with statements and check the date range. Keep existing rows until reconciled. |
-| Incomplete history or rate limit | Retry later. The adapter rejects incomplete pages before importing. If a date range is too large, review the requested start date and opening lots. |
+| Incomplete history or rate limit | The adapter requests one page per second at most, including across date windows. It retries HTTP 429 after 2, 4, 8, 16, 32 and 60 seconds and rejects incomplete history before importing. Retry later if the limit persists. If a date range is too large, review the requested start date and opening lots. |
 | Unsupported instruments | Stocks, ETFs and options with a recognizable OCC contract symbol are supported. Review skipped rows in Sync History. |
 
 **Reconnect** on an expired card, or choose **Reconnect** in its menu to replace credentials. Enter the current pair for the same account and environment. The connection keeps its label, schedule and start date. Run **Test Connection** and **Sync Now** again. Update other applications separately after any key rotation.

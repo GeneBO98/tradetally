@@ -161,7 +161,7 @@ describe('tradezero registration', () => {
       docsUrl: 'https://developer.tradezero.com/docs/documentation/api-keys',
       defaultAutoSync: false
     });
-    expect(descriptor.environments.map(e => e.value)).toEqual(['paper', 'live']);
+    expect(descriptor.environments.map(e => e.value)).toEqual(['live']);
     expect(descriptor.credentialFields.map(field => [field.key, field.type, field.required])).toEqual([
       ['keyId', 'password', true],
       ['secretKey', 'password', true],
@@ -177,12 +177,12 @@ describe('tradezero registration', () => {
     expect(missing).toEqual(['API Secret Key']);
   });
 
-  test('migration 963 extends the broker_type constraint with tradezero', () => {
+  test('migration 964 extends the broker_type constraint with tradezero', () => {
     const fs = require('fs');
     const path = require('path');
     const dir = path.join(__dirname, '../../migrations');
     const original = fs.readFileSync(path.join(dir, '923_add_credential_broker_connections.sql'), 'utf8');
-    const migration = fs.readFileSync(path.join(dir, '963_add_tradezero_broker_type.sql'), 'utf8');
+    const migration = fs.readFileSync(path.join(dir, '964_add_tradezero_broker_type.sql'), 'utf8');
     const listOf = sql => [...sql.match(/CHECK \(broker_type IN \(([\s\S]*?)\)\)/)[1].matchAll(/'([a-z0-9]+)'/g)].map(match => match[1]);
     expect(listOf(migration)).toEqual([...listOf(original), 'tradezero']);
     expect(migration).toMatch(/DROP CONSTRAINT IF EXISTS broker_connections_broker_type_check/);
@@ -219,7 +219,11 @@ describe('tradezero accounts and credentials', () => {
   test('checks the environment against accountType, never the ID prefix', async () => {
     axios.get.mockResolvedValue({ data: { accounts: [{ account: 'SIM12345', accountType: 'Paper' }] } });
     expect((await tradezero.validateCredentials(credentials(), 'live')).valid).toBe(false);
-    expect((await tradezero.validateCredentials(credentials(), 'paper')).valid).toBe(true);
+    expect(await tradezero.validateCredentials(credentials(), 'paper')).toMatchObject({
+      valid: false, message: expect.stringMatching(/Paper accounts have no order history/)
+    });
+    await expect(tradezero.fetchExecutions(credentials())).rejects.toThrow(/Connect a Live account/);
+    expect(axios.get.mock.calls.every(([url]) => url.endsWith('/accounts'))).toBe(true);
     axios.get.mockResolvedValue({ data: { accounts: [{ account: 'SIM12345' }] } });
     expect((await tradezero.validateCredentials(credentials(), 'paper')).valid).toBe(false);
   });
@@ -271,7 +275,7 @@ describe('tradezero accounts and credentials', () => {
     expect(result.message).toBe('TradeZero could not be reached. Please try syncing again.');
   });
 
-  test('429 is retried with exponential backoff, at most three times', async () => {
+  test('429 is retried with exponential backoff, capped at 60 seconds and six retries', async () => {
     let attempts = 0;
     axios.get.mockImplementation(async () => {
       attempts++;
@@ -279,15 +283,15 @@ describe('tradezero accounts and credentials', () => {
       return { data: { accounts: [{ account: ACCOUNT, accountType: 'Cash' }] } };
     });
     expect((await tradezero.validateCredentials(credentials(), 'live')).valid).toBe(true);
-    expect(tradezero.sleep.mock.calls.map(call => call[0])).toEqual([1000, 2000]);
+    expect(tradezero.sleep.mock.calls.map(call => call[0])).toEqual([2000, 4000]);
 
     tradezero.sleep.mockClear();
     axios.get.mockReset();
     axios.get.mockImplementation(async () => { throw httpError(429); });
     const result = await tradezero.validateCredentials(credentials(), 'live');
     expect(result.valid).toBe(false);
-    expect(axios.get).toHaveBeenCalledTimes(4);
-    expect(tradezero.sleep.mock.calls.map(call => call[0])).toEqual([1000, 2000, 4000]);
+    expect(axios.get).toHaveBeenCalledTimes(7);
+    expect(tradezero.sleep.mock.calls.map(call => call[0])).toEqual([2000, 4000, 8000, 16000, 32000, 60000]);
   });
 });
 
@@ -358,18 +362,40 @@ describe('tradezero pagination', () => {
     expect(Trade.create).not.toHaveBeenCalled();
   });
 
-  test('reads 100 per page and fetches the remaining pages with at most four in flight', async () => {
-    const all = Array.from({ length: 1050 }, (_, index) => row({ tradeId: 5000 + index, tradeDate: `2026-12-1${index % 5}T15:00:00Z` }));
-    const api = mockApi({ rows: { [ACCOUNT]: all } });
-    const { executions } = await tradezero.fetchExecutions(credentials(), { startDate: '2026-12-01' });
+  test('paces 25 pages and the next date window at one request per second without bursts', async () => {
+    tradezero.sleep.mockImplementation(async ms => jest.setSystemTime(Date.now() + ms));
+    const all = Array.from({ length: 2500 }, (_, index) => row({ tradeId: 5000 + index }));
+    let last = -Infinity;
+    const api = mockApi({ rows: (_, start) => {
+      if (Date.now() - last < 1000) throw httpError(429);
+      last = Date.now();
+      return start === '2025-12-01' ? all : [all[0]];
+    } });
+    const { executions } = await tradezero.fetchExecutions(credentials(), { startDate: '2025-12-01' });
 
-    const offsets = api.orderCalls().map(call => call.params.offset).sort((a, b) => a - b);
-    expect(offsets).toEqual(Array.from({ length: 11 }, (_, index) => index * 100));
+    expect(api.orderCalls().map(call => call.params.offset)).toEqual([
+      ...Array.from({ length: 25 }, (_, index) => index * 100), 0
+    ]);
     expect(api.orderCalls().every(call => call.params.limit === 100)).toBe(true);
-    expect(api.maxInFlight()).toBeGreaterThan(1);
-    expect(api.maxInFlight()).toBeLessThanOrEqual(4);
-    expect(executions).toHaveLength(1050);
-    expect(new Set(executions.map(execution => execution.tradeId)).size).toBe(1050);
+    expect(api.maxInFlight()).toBe(1);
+    expect(executions).toHaveLength(2500);
+    expect(new Set(executions.map(execution => execution.tradeId)).size).toBe(2500);
+  });
+
+  test('concurrent windows share the limit and a failed page releases the queue', async () => {
+    tradezero.sleep.mockImplementation(async ms => jest.setSystemTime(Date.now() + ms));
+    const times = [];
+    const api = mockApi({ rows: () => {
+      times.push(Date.now());
+      if (times.length === 1) throw httpError(500);
+      return [];
+    } });
+    const request = () => tradezero.fetchWindow(credentials(), ACCOUNT, { startDate: '2026-12-01', days: 1 });
+    const [first, second] = await Promise.allSettled([request(), request()]);
+    expect(first.status).toBe('rejected');
+    expect(second).toEqual({ status: 'fulfilled', value: [] });
+    expect(times[1] - times[0]).toBeGreaterThanOrEqual(1000);
+    expect(api.maxInFlight()).toBe(1);
   });
 
   test('without a reported total it reads until a short page', async () => {
