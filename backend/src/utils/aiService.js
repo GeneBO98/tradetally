@@ -423,7 +423,8 @@ Your response:`;
 
     try {
       // LM Studio uses OpenAI-compatible API at /v1/chat/completions
-      const response = await fetchAiProviderUrl('lmstudio', `${validatedApiUrl.toString().replace(/\/$/, '')}/v1/chat/completions`, {
+      const url = AIProvider.buildOpenAIChatCompletionsUrl(validatedApiUrl, 'lmstudio');
+      const response = await fetchAiProviderUrl('lmstudio', url, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

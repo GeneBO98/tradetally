@@ -923,7 +923,7 @@ class FinnhubClient {
         console.log('[LMSTUDIO] Using LM Studio for system AI at:', validatedApiUrl.toString());
         
         try {
-          const response = await fetchAiProviderUrl('lmstudio', `${validatedApiUrl.toString().replace(/\/$/, '')}/v1/chat/completions`, {
+          const response = await fetchAiProviderUrl('lmstudio', AIProvider.buildOpenAIChatCompletionsUrl(validatedApiUrl, 'lmstudio'), {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
