@@ -949,7 +949,7 @@ const settingsController = {
               `SELECT wi.* FROM watchlist_items wi
                INNER JOIN watchlists w ON wi.watchlist_id = w.id
                WHERE w.user_id = $1
-               ORDER BY wi.created_at`,
+               ORDER BY wi.added_at`,
               [userId]
             );
             return result.rows;
@@ -1212,7 +1212,9 @@ const settingsController = {
       // ============================================
       // Dynamic insert helper for v3.0+
       // Converts camelCase keys to snake_case, filters against actual DB columns,
-      // handles JSONB serialization, and builds INSERT dynamically
+      // handles JSONB serialization, and builds INSERT dynamically.
+      // Returns nothing when the row already exists. A unique violation would
+      // abort the transaction and lose the whole import.
       // ============================================
       const dynamicInsert = async (dbClient, tableName, record, overrides = {}) => {
         const tableColumns = await getTableColumns(dbClient, tableName);
@@ -1258,7 +1260,8 @@ const settingsController = {
         if (columns.length === 0) return null;
 
         const result = await dbClient.query(
-          `INSERT INTO ${tableName} (${columns.join(', ')}) VALUES (${placeholders.join(', ')}) RETURNING id`,
+          `INSERT INTO ${tableName} (${columns.join(', ')}) VALUES (${placeholders.join(', ')})
+           ON CONFLICT DO NOTHING RETURNING id`,
           values
         );
         return result.rows[0];
@@ -1420,7 +1423,8 @@ const settingsController = {
                 if (trade.originalId && newId) {
                   tradeIdMap.set(trade.originalId, newId);
                 }
-                tradesAdded++;
+                if (newId) tradesAdded++;
+                else tradesSkipped++;
               } else {
                 // Map existing trade ID for diary entry linking
                 if (trade.originalId) {
@@ -2096,10 +2100,9 @@ const settingsController = {
                 const oldWatchlistId = item.watchlistId ?? item.watchlist_id;
                 const newWatchlistId = watchlistIdMap.get(oldWatchlistId);
                 if (!newWatchlistId) continue;
-                await dynamicInsert(client, 'watchlist_items', item, { watchlist_id: newWatchlistId });
-                added++;
+                if (await dynamicInsert(client, 'watchlist_items', item, { watchlist_id: newWatchlistId })) added++;
               } catch (error) {
-                // Likely duplicate, skip
+                console.error('[IMPORT] Error processing watchlist item:', error.message);
               }
             }
             additionalTablesImported.watchlistItems = added;
@@ -2122,10 +2125,9 @@ const settingsController = {
               console.log(`[IMPORT] Processing ${importData[key].length} ${table} records...`);
               for (const record of importData[key]) {
                 try {
-                  await dynamicInsert(client, table, record, { user_id: userId });
-                  added++;
+                  if (await dynamicInsert(client, table, record, { user_id: userId })) added++;
                 } catch (error) {
-                  // Likely duplicate or constraint violation, skip
+                  console.error(`[IMPORT] Error processing ${table}:`, error.message);
                 }
               }
               additionalTablesImported[key] = added;
@@ -2134,7 +2136,11 @@ const settingsController = {
           }
         }
 
-        await client.query('COMMIT');
+        // After a failed statement, PostgreSQL answers COMMIT with a rollback.
+        const commit = await client.query('COMMIT');
+        if (commit.command === 'ROLLBACK') {
+          throw Object.assign(new Error('Nothing was imported because part of the file could not be saved.'), { expose: true });
+        }
         console.log('[IMPORT] Transaction committed successfully');
         settingsCache.invalidate(userId);
 
@@ -2182,7 +2188,7 @@ const settingsController = {
     } catch (error) {
       console.error('[IMPORT] Import error:', error);
       console.error('[IMPORT] Stack trace:', error.stack);
-      res.status(error.status || 500).json({ error: 'Import failed', message: error.message });
+      res.status(error.status || 500).json({ error: error.expose ? error.message : 'Import failed', message: error.message });
     }
   },
 
