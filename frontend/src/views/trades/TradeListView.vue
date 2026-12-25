@@ -422,7 +422,7 @@
           <thead class="table-head">
             <tr ref="headerRow">
               <!-- Checkbox Column -->
-              <th v-if="isCheckboxColumnVisible" class="table-th" :class="[getCheckboxPadding, 'text-left']">
+              <th v-if="isCheckboxColumnVisible" class="table-th control-cell" :class="[getCheckboxPadding, 'text-left']">
                 <input
                   type="checkbox"
                   :checked="isAllSelected"
@@ -431,7 +431,7 @@
                 />
               </th>
               <!-- Column Customizer immediately after checkbox -->
-              <th class="pl-0 pr-2 text-center relative table-th py-2">
+              <th class="control-cell pl-0 pr-2 text-center relative table-th py-2">
                 <ColumnCustomizer
                   :columns="tableColumns"
                   @update:columns="handleColumnsUpdate"
@@ -457,7 +457,7 @@
                   ]">
                 <span class="block truncate">{{ column.label }}</span>
                 <span
-                  class="absolute inset-y-0 right-0 z-10 flex w-2 cursor-col-resize touch-none items-stretch justify-end focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
+                  class="absolute inset-y-0 right-0 z-10 flex w-2 cursor-col-resize touch-none items-stretch justify-end focus-inset"
                   role="separator"
                   aria-orientation="vertical"
                   tabindex="0"
@@ -482,7 +482,7 @@
             <tr v-for="trade in tradesStore.trades" :key="trade.id"
                 class="hover:bg-gray-50 dark:hover:bg-gray-800">
               <!-- Checkbox Column -->
-              <td v-if="isCheckboxColumnVisible" :class="[getCheckboxPadding, 'whitespace-nowrap']">
+              <td v-if="isCheckboxColumnVisible" :class="[getCheckboxPadding, 'control-cell whitespace-nowrap']">
                 <input
                   type="checkbox"
                   :value="trade.id"
@@ -2037,6 +2037,11 @@ onUnmounted(() => {
 .trade-list-table td {
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* Narrow cells that only hold a control; clipping would cut its focus ring. */
+.trade-list-table .control-cell {
+  overflow: visible;
 }
 
 .trade-list-table td > * {

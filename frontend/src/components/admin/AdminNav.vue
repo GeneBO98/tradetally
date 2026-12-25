@@ -4,7 +4,7 @@
       <li v-for="tab in tabs" :key="tab.route">
         <router-link
           :to="tab.to"
-          class="admin-tab group"
+          class="admin-tab focus-inset group"
           :class="$route.name === tab.route ? 'admin-tab--active' : ''"
           role="tab"
           :aria-current="$route.name === tab.route ? 'page' : undefined"

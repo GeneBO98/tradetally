@@ -65,12 +65,12 @@
             >
               <div class="flex items-start justify-between">
                 <div class="flex-1 min-w-0">
-                  <h5 class="text-sm font-medium text-gray-900 dark:text-white line-clamp-2 mb-1">
+                  <h5 class="text-sm font-medium text-gray-900 dark:text-white mb-1">
                     <a
                       :href="item.url"
                       target="_blank"
                       rel="noopener noreferrer"
-                      class="hover:text-primary-800 dark:hover:text-primary-400"
+                      class="line-clamp-2 hover:text-primary-800 dark:hover:text-primary-400"
                     >
                       {{ item.headline }}
                     </a>

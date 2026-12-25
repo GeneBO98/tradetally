@@ -61,12 +61,12 @@
           <form @submit.prevent="loadSessionData" class="flex flex-wrap items-end gap-3">
             <div>
               <label class="label">Instrument</label>
-              <div class="flex h-11 rounded-lg border border-gray-300 dark:border-gray-600 overflow-hidden">
+              <div class="segmented h-11 border-gray-300 dark:border-gray-600">
                 <button
                   type="button"
                   @click="form.instrument = 'stock'"
-                  class="h-full px-3 py-0 text-sm font-medium"
-                  :class="form.instrument === 'stock' ? 'bg-primary-700 text-white' : 'bg-white text-gray-700 hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700'"
+                  class="segment h-full px-3 text-sm"
+                  :class="form.instrument === 'stock' ? 'segment-active' : ''"
                 >
                   Stocks
                 </button>
@@ -74,8 +74,8 @@
                   type="button"
                   @click="futuresAvailable && (form.instrument = 'future')"
                   :disabled="!futuresAvailable"
-                  class="h-full px-3 py-0 text-sm font-medium border-l border-gray-300 dark:border-gray-600"
-                  :class="form.instrument === 'future' ? 'bg-primary-700 text-white' : 'bg-white text-gray-700 hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700 disabled:opacity-50 disabled:cursor-not-allowed'"
+                  class="segment h-full px-3 text-sm disabled:cursor-not-allowed disabled:opacity-40"
+                  :class="form.instrument === 'future' ? 'segment-active' : ''"
                   :title="futuresAvailable ? '' : 'Requires a Databento API key on the server (DATABENTO_API_KEY)'"
                 >
                   Futures

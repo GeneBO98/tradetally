@@ -27,7 +27,7 @@
         v-for="trade in trades"
         :key="trade.id"
         @click="selectTrade(trade)"
-        :class="[ 'w-full px-6 py-4 flex items-center justify-between hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors text-left', selectedTradeId === trade.id ? 'bg-primary-50 dark:bg-primary-900/20' : '' ]"
+        :class="[ 'focus-inset w-full px-6 py-4 flex items-center justify-between hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors text-left', selectedTradeId === trade.id ? 'bg-primary-50 dark:bg-primary-900/20' : '' ]"
       >
         <div class="flex items-center space-x-4">
           <!-- Trade Number (matches R-Performance chart) -->

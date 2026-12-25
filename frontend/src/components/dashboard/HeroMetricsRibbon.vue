@@ -25,7 +25,7 @@
             <div class="flex items-center gap-2 min-w-0">
               <span class="text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap truncate">{{ rangeLabel }}</span>
               <!-- $ / R toggle: lets the ribbon be shared without dollar values -->
-              <div class="inline-flex shrink-0 rounded-md border border-gray-200 dark:border-gray-700 overflow-hidden text-xs font-medium" role="group" aria-label="Display values in dollars or R-multiples">
+              <div class="segmented shrink-0" role="group" aria-label="Display values in dollars or R-multiples">
                 <button
                   type="button"
                   class="segment"

@@ -33,7 +33,7 @@
           v-for="tab in tabs"
           :key="tab.id"
           @click="activeTab = tab.id"
-          :class="[ 'py-4 px-4 text-sm font-medium border-b-2 whitespace-nowrap', activeTab === tab.id ? 'tab-active' : 'tab-inactive' ]"
+          :class="[ 'tab px-4', activeTab === tab.id ? 'tab-active' : 'tab-inactive' ]"
         >
           {{ tab.name }}
         </button>

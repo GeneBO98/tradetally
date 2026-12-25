@@ -25,7 +25,7 @@
         </div>
         <div class="flex items-center gap-2 flex-wrap justify-end">
           <span class="text-xs text-gray-500 dark:text-gray-400">Display in</span>
-          <div class="inline-flex rounded-lg border border-gray-200 dark:border-gray-700 overflow-hidden">
+          <div class="segmented">
             <button
               type="button"
               class="segment"
@@ -36,8 +36,8 @@
             </button>
             <button
               type="button"
-              class="px-3 py-1.5 text-xs font-medium border-l border-gray-200 dark:border-gray-700 transition-colors"
-              :class="displayMode === 'points' && canUsePoints ? 'bg-primary-700 text-white' : canUsePoints ? 'bg-white text-gray-600 hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700' : 'bg-gray-100 text-gray-400 cursor-not-allowed dark:bg-gray-800 dark:text-gray-500'"
+              class="segment disabled:cursor-not-allowed disabled:opacity-40"
+              :class="displayMode === 'points' && canUsePoints ? 'segment-active' : ''"
               :disabled="!canUsePoints"
               :title="canUsePoints ? 'Switch to futures points view' : 'Points view is available when all displayed trades are futures with quantity and point value set'"
               @click="canUsePoints ? (displayMode = 'points') : null"
@@ -46,8 +46,8 @@
             </button>
             <button
               type="button"
-              class="px-3 py-1.5 text-xs font-medium border-l border-gray-200 dark:border-gray-700 transition-colors"
-              :class="displayMode === 'r' && hasRValues ? 'bg-primary-700 text-white' : hasRValues ? 'bg-white text-gray-600 hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700' : 'bg-gray-100 text-gray-400 cursor-not-allowed dark:bg-gray-800 dark:text-gray-500'"
+              class="segment disabled:cursor-not-allowed disabled:opacity-40"
+              :class="displayMode === 'r' && hasRValues ? 'segment-active' : ''"
               :disabled="!hasRValues"
               :title="hasRValues ? 'Switch to R-multiple view' : 'R-multiples require a stop loss set on trades'"
               @click="hasRValues ? (displayMode = 'r') : null"
@@ -58,7 +58,7 @@
           <span v-if="!hasRValues || !canUsePoints" class="text-xs text-gray-500 dark:text-gray-400">
             {{ !hasRValues && !canUsePoints ? 'R needs stop loss. Points need futures-only trades with qty and point value.' : !hasRValues ? 'R needs stop loss.' : 'Points need futures-only trades with qty and point value.' }}
           </span>
-          <div class="inline-flex rounded-lg border border-gray-200 dark:border-gray-700 overflow-hidden">
+          <div class="segmented">
             <button
               type="button"
               class="segment"
@@ -71,8 +71,8 @@
             </button>
             <button
               type="button"
-              class="px-3 py-1.5 text-xs font-medium border-l border-gray-200 dark:border-gray-700 transition-colors"
-              :class="chartOptions.logScale ? 'bg-primary-700 text-white' : 'bg-white text-gray-600 hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700'"
+              class="segment"
+              :class="chartOptions.logScale ? 'segment-active' : ''"
               :aria-pressed="chartOptions.logScale"
               title="Use a logarithmic scale so small and very large moves are both readable"
               @click="setChartOption('logScale', !chartOptions.logScale)"
