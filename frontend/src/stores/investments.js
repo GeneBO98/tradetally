@@ -1,6 +1,9 @@
 import { defineStore } from 'pinia'
-import { ref, computed } from 'vue'
+import { ref, computed, toRaw } from 'vue'
 import api from '@/services/api'
+
+// About ten minutes of failed requests before giving up on a running check.
+const THESIS_WAIT_ATTEMPTS = 45
 
 export const useInvestmentsStore = defineStore('investments', () => {
   // State
@@ -14,6 +17,12 @@ export const useInvestmentsStore = defineStore('investments', () => {
   const portfolioAlertSummary = ref(null)
   const portfolioPreferences = ref(null)
   const dcaReminder = ref(null)
+  // Why the user bought each open position, with the latest AI check of it.
+  const positionTheses = ref([])
+  const positionThesesLoaded = ref(false)
+  const thesisAi = ref(null)
+  const thesisChecks = ref({}) // key -> true while this page waits for a check
+  const thesisErrors = ref({}) // key -> why the last check here failed
   const dcaReminderLoading = ref(false)
   const searchHistory = ref([])
   // Starter lists for the screener landing state (lowest P/E, most pillars, earnings)
@@ -479,6 +488,89 @@ export const useInvestmentsStore = defineStore('investments', () => {
     }
   }
 
+  const thesisKey = (symbol, is_contract = false) => `${symbol}|${Boolean(is_contract)}`
+
+  function getPositionThesis(symbol, is_contract = false) {
+    const thesis = positionTheses.value.find(item => thesisKey(item.symbol, item.is_contract) === thesisKey(symbol, is_contract))
+    return thesis || null
+  }
+
+  function putPositionThesis(symbol, is_contract, thesis) {
+    const others = positionTheses.value.filter(item => thesisKey(item.symbol, item.is_contract) !== thesisKey(symbol, is_contract))
+    positionTheses.value = thesis ? [...others, thesis] : others
+  }
+
+  const isThesisChecking = (symbol, is_contract = false) =>
+    Boolean(thesisChecks.value[thesisKey(symbol, is_contract)] || getPositionThesis(symbol, is_contract)?.checking)
+
+  async function fetchPositionTheses() {
+    const response = await api.get('/investments/portfolio/theses')
+    positionTheses.value = response.data.theses
+    thesisAi.value = response.data.ai
+    positionThesesLoaded.value = true
+    // Started before a reload, or on another device
+    for (const { symbol, is_contract, checking } of response.data.theses) {
+      if (checking) waitForThesisCheck(symbol, is_contract)
+    }
+  }
+
+  /** Follow a check the server is running until its result is in the store. */
+  async function waitForThesisCheck(symbol, is_contract = false, checkedBefore = getPositionThesis(symbol, is_contract)?.checked_at) {
+    const key = thesisKey(symbol, is_contract)
+    if (thesisChecks.value[key]) return
+    const wait = {}
+    thesisChecks.value = { ...thesisChecks.value, [key]: wait }
+    const current = () => toRaw(thesisChecks.value[key]) === wait
+    let thesis = null
+    for (let attempt = 0; current(); attempt++) {
+      await new Promise(resolve => setTimeout(resolve, Math.min(3000 * 1.3 ** attempt, 15000)))
+      try {
+        const { theses } = (await api.get('/investments/portfolio/theses')).data
+        thesis = theses.find(item => thesisKey(item.symbol, item.is_contract) === key) || null
+        if (!thesis?.checking) break
+      } catch (err) {
+        if ([401, 403].includes(err.response?.status) || attempt >= THESIS_WAIT_ATTEMPTS) break
+      }
+    }
+    if (!current()) return
+    if (thesis && !thesis.checking) putPositionThesis(symbol, is_contract, thesis)
+    if (thesis && (thesis.checking || (thesis.checked_at ?? null) === (checkedBefore ?? null))) {
+      thesisErrors.value[key] = 'The check did not finish. Try again in a moment.'
+    }
+    delete thesisChecks.value[key]
+  }
+
+  async function savePositionThesis({ symbol, is_contract = false, reason }) {
+    const response = await api.put('/investments/portfolio/theses', { symbol, is_contract, reason })
+    putPositionThesis(symbol, is_contract, response.data.thesis)
+    delete thesisErrors.value[thesisKey(symbol, is_contract)]
+    return response.data.thesis
+  }
+
+  // Runs apart from saving, because a local model can take a minute. The result
+  // lands in the store, so it shows up even after the dialog is closed.
+  async function checkPositionThesis({ symbol, is_contract = false }) {
+    const key = thesisKey(symbol, is_contract)
+    if (thesisChecks.value[key]) return
+    const checkedBefore = getPositionThesis(symbol, is_contract)?.checked_at
+    let lostContact = false
+    thesisChecks.value[key] = true
+    delete thesisErrors.value[key]
+    try {
+      const response = await api.post('/investments/portfolio/theses/check', { symbol, is_contract }, { timeout: 180000 })
+      putPositionThesis(symbol, is_contract, response.data.thesis)
+    } catch (err) {
+      // Without an answer from the app, the check may well still be running.
+      lostContact = !err.response?.data?.code
+      if (!lostContact) thesisErrors.value[key] = err.response.data.error
+    } finally {
+      delete thesisChecks.value[key]
+    }
+    if (lostContact) await waitForThesisCheck(symbol, is_contract, checkedBefore)
+  }
+
+  const getThesisError = (symbol, is_contract = false) => thesisErrors.value[thesisKey(symbol, is_contract)] || null
+
   async function fetchDcaReminder() {
     dcaReminderLoading.value = true
     error.value = null
@@ -735,6 +827,11 @@ export const useInvestmentsStore = defineStore('investments', () => {
     portfolioRebalance.value = null
     portfolioAlertSummary.value = null
     portfolioPreferences.value = null
+    positionTheses.value = []
+    positionThesesLoaded.value = false
+    thesisAi.value = null
+    thesisErrors.value = {}
+    thesisChecks.value = {}
     dcaReminder.value = null
     dcaReminderLoading.value = false
     searchHistory.value = []
@@ -762,6 +859,9 @@ export const useInvestmentsStore = defineStore('investments', () => {
     portfolioPerformance,
     portfolioRebalance,
     portfolioAlertSummary,
+    positionTheses,
+    positionThesesLoaded,
+    thesisAi,
     portfolioPreferences,
     dcaReminder,
     dcaReminderLoading,
@@ -821,6 +921,12 @@ export const useInvestmentsStore = defineStore('investments', () => {
     fetchPortfolioAlerts,
     fetchPortfolioPreferences,
     updatePortfolioPreferences,
+    getPositionThesis,
+    isThesisChecking,
+    getThesisError,
+    fetchPositionTheses,
+    savePositionThesis,
+    checkPositionThesis,
     fetchDcaReminder,
     saveDcaReminder,
     completeDcaReminder,

@@ -169,6 +169,10 @@
                 </div>
             </div>
 
+            <div class="card card-body mb-6">
+                <PositionThesisPanel :symbol="holding.symbol" />
+            </div>
+
             <!-- Tabs -->
             <div class="border-b border-gray-200 dark:border-gray-700 mb-6">
                 <nav class="-mb-px flex space-x-8">
@@ -518,7 +522,7 @@
                         <textarea
                             v-model="notes"
                             rows="6"
-                            placeholder="Add notes about your investment thesis, target prices, etc..."
+                            placeholder="Add notes about target prices, plans, etc..."
                             class="input"
                         ></textarea>
                         <div class="mt-4 flex justify-end">
@@ -601,6 +605,7 @@ import { format, parseISO } from "date-fns";
 import EightPillarsCard from "@/components/investments/EightPillarsCard.vue";
 import AddLotModal from "@/components/investments/AddLotModal.vue";
 import RecordDividendModal from "@/components/investments/RecordDividendModal.vue";
+import PositionThesisPanel from "@/components/investments/PositionThesisPanel.vue";
 import StockLogo from "@/components/common/StockLogo.vue";
 
 const route = useRoute();

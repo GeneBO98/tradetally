@@ -286,7 +286,10 @@ class AIProvider {
           }
         ],
         ...tokenParam,
-        ...(supportsTemperature && { temperature: options.temperature ?? 0.7 })
+        ...(supportsTemperature && { temperature: options.temperature ?? 0.7 }),
+        // Local thinking models can spend the whole token limit before they
+        // answer. LM Studio ignores this for models without the setting.
+        ...(options.provider === 'lmstudio' && options.reasoningEffort && { reasoning_effort: options.reasoningEffort })
       };
 
       const response = await fetchAiProviderUrl(options.provider || 'openai', url, {

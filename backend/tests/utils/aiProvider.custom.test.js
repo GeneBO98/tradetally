@@ -87,6 +87,18 @@ describe('Custom OpenAI-compatible provider', () => {
     expect(body).not.toHaveProperty('max_tokens');
   });
 
+  test.each([
+    ['lmstudio', 'low'],
+    ['custom', undefined],
+    ['ollama', undefined]
+  ])('limits thinking only where it is known to be accepted: %s', async (provider, expected) => {
+    await AIProvider.generateResponse('Check this reason', {
+      provider, apiKey: '', apiUrl: 'http://localhost:1234/v1', modelName: 'local-model'
+    }, { reasoningEffort: 'low' });
+
+    expect(JSON.parse(fetchAiProviderUrl.mock.calls[0][2].body).reasoning_effort).toBe(expected);
+  });
+
   test('uses the Ollama v1 chat completions endpoint for a bare server URL', async () => {
     const result = await AIProvider.generateResponse('Analyze these journal entries', {
       provider: 'ollama',

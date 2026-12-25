@@ -996,6 +996,17 @@ const schemas = {
     sector: nullableString(100)
   }).min(1),
 
+  positionThesisSave: Joi.object({
+    symbol: Joi.string().trim().max(30).required(),
+    is_contract: Joi.boolean().default(false),
+    reason: nullableString(2000).required()
+  }),
+
+  positionThesisCheck: Joi.object({
+    symbol: Joi.string().trim().max(30).required(),
+    is_contract: Joi.boolean().default(false)
+  }),
+
   investmentLotCreate: Joi.object({
     shares: Joi.number().positive().required(),
     costPerShare: Joi.number().positive().required(),

@@ -87,6 +87,7 @@ const dashboardCacheWarmer = require('./services/dashboardCacheWarmer');
 const earningsScheduler = require('./services/earningsScheduler');
 const symbolCategoryScheduler = require('./services/symbolCategoryScheduler');
 const portfolioSnapshotScheduler = require('./services/portfolioSnapshotScheduler');
+const positionThesisScheduler = require('./services/positionThesisScheduler');
 const webMentionScheduler = require('./services/webMentionScheduler');
 const webhookEventBridge = require('./services/webhookEventBridge');
 const calendarFeedEarningsScheduler = require('./services/calendarFeedEarningsScheduler');
@@ -765,6 +766,12 @@ function scheduleBackgroundServices(backgroundJobsDisabled) {
     console.log('Portfolio snapshot scheduler disabled (ENABLE_PORTFOLIO_SNAPSHOT_SCHEDULER=false)');
   }
 
+  if (!backgroundJobsDisabled && process.env.ENABLE_THESIS_CHECK_SCHEDULER !== 'false') {
+    defer('position-thesis-scheduler', () => positionThesisScheduler.start());
+  } else {
+    console.log('Position thesis scheduler disabled');
+  }
+
   if (backgroundJobsDisabled) {
     console.log('Web mention scheduler disabled (DISABLE_BACKGROUND_JOBS=true)');
   } else if (process.env.ENABLE_WEB_MENTION_SCHEDULER !== 'false') {
@@ -1028,6 +1035,7 @@ process.on('SIGTERM', async () => {
   if (mcpMaintenanceTimer) clearInterval(mcpMaintenanceTimer);
   symbolCategoryScheduler.stop();
   portfolioSnapshotScheduler.stop();
+  positionThesisScheduler.stop();
   webMentionScheduler.stop();
   edgeReportScheduler.stop();
   if (typeof GamificationScheduler.stopScheduler === 'function') GamificationScheduler.stopScheduler();
@@ -1064,6 +1072,7 @@ process.on('SIGINT', async () => {
   if (mcpMaintenanceTimer) clearInterval(mcpMaintenanceTimer);
   symbolCategoryScheduler.stop();
   portfolioSnapshotScheduler.stop();
+  positionThesisScheduler.stop();
   webMentionScheduler.stop();
   edgeReportScheduler.stop();
   if (typeof GamificationScheduler.stopScheduler === 'function') GamificationScheduler.stopScheduler();

@@ -16,7 +16,8 @@ class AICreditService {
     CSV_MAPPING_SUGGEST: 1, // One AI column match for an unrecognised CSV export
     STRATEGY_DRAFT: 1,
     JOURNAL_TAG_SUGGEST: 1, // Evidence-based journal tag suggestions for one note
-    SIMULATOR_SUMMARY: 2 // One AI summary of the What-If simulator's supported patterns
+    SIMULATOR_SUMMARY: 2, // One AI summary of the What-If simulator's supported patterns
+    THESIS_CHECK: 1 // One check of why a position was bought against news and fundamentals
   };
 
   // Default monthly allocation for Pro users

@@ -99,7 +99,7 @@
                     class="h-5 w-5 text-yellow-500"
                   />
                   <ArrowTrendingUpIcon
-                    v-else-if="notification.type === 'level_up' || notification.type === 'portfolio_alert'"
+                    v-else-if="notification.type === 'level_up' || (notification.type === 'portfolio_alert' && notification.metadata?.category !== 'thesis')"
                     class="h-5 w-5 text-green-700 dark:text-green-400"
                   />
                   <BellIcon

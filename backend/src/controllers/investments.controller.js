@@ -3,6 +3,7 @@
  * Handles 8 Pillars analysis, holdings management, and investment screener
  */
 
+const PositionThesisService = require('../services/positionThesisService');
 const EightPillarsService = require('../services/eightPillarsService');
 const FundamentalDataService = require('../services/fundamentalDataService');
 const HoldingsService = require('../services/holdingsService');
@@ -969,6 +970,53 @@ const recordDividend = async (req, res) => {
   } catch (error) {
     console.error('[INVESTMENTS] Record dividend error:', error);
     res.status(error.status || 500).json({ error: error.message || 'Failed to record dividend' });
+  }
+};
+
+// The thesis endpoints share one error shape: a message for the user and a code
+// for the page. Unexpected errors keep their details in the log.
+function sendThesisError(res, error, action) {
+  if (!error.code || !error.status) console.error(`[INVESTMENTS] ${action} error:`, error);
+  const known = Boolean(error.code && error.status);
+  res.status(known ? error.status : 500).json({
+    error: known ? error.message : `Failed to ${action}`,
+    code: known ? error.code : 'THESIS_ERROR'
+  });
+}
+
+/**
+ * Why the user bought each position, with the latest AI check
+ * GET /api/investments/portfolio/theses
+ */
+const getPositionTheses = async (req, res) => {
+  try {
+    res.json(await PositionThesisService.list(req.user.id));
+  } catch (error) {
+    sendThesisError(res, error, 'load position reasons');
+  }
+};
+
+/**
+ * Save, change or clear why an open position was bought
+ * PUT /api/investments/portfolio/theses
+ */
+const savePositionThesis = async (req, res) => {
+  try {
+    res.json({ thesis: await PositionThesisService.save(req.user.id, req.body) });
+  } catch (error) {
+    sendThesisError(res, error, 'save position reason');
+  }
+};
+
+/**
+ * Check a saved reason against recent news and fundamentals
+ * POST /api/investments/portfolio/theses/check
+ */
+const checkPositionThesis = async (req, res) => {
+  try {
+    res.json({ thesis: await PositionThesisService.check(req.user.id, req.body) });
+  } catch (error) {
+    sendThesisError(res, error, 'check position reason');
   }
 };
 
@@ -1975,6 +2023,9 @@ module.exports = {
   // Dividends
   getDividends,
   recordDividend,
+  getPositionTheses,
+  savePositionThesis,
+  checkPositionThesis,
 
   // Income analytics
   getInvestmentIncome,
