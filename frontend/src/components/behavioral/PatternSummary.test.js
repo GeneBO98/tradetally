@@ -5,7 +5,7 @@ import PatternSummary from './PatternSummary.vue'
 
 const track = vi.hoisted(() => vi.fn())
 vi.mock('@/composables/useAnalytics', () => ({ useAnalytics: () => ({ track }) }))
-vi.mock('@/services/api', () => ({ default: { post: vi.fn() } }))
+vi.mock('@/services/api', () => ({ default: { get: vi.fn(), post: vi.fn(), delete: vi.fn() } }))
 
 const offer = { key: 'k1', findings: 2, available: true, reason: null, cost: 2, items: null }
 const items = [
@@ -17,7 +17,11 @@ const render = summary => mount(PatternSummary, { props: { summary, filters } })
 const refusal = code => ({ response: { data: { code } } })
 
 describe('PatternSummary', () => {
-  beforeEach(() => vi.clearAllMocks())
+  beforeEach(() => {
+    vi.clearAllMocks()
+    api.get.mockResolvedValue({ data: { task: null } })
+    api.delete.mockResolvedValue({})
+  })
 
   it('offers the summary with its price and writes it only on a click', async () => {
     let finish
@@ -31,7 +35,7 @@ describe('PatternSummary', () => {
     finish({ data: { data: { key: 'k1', items, cached: false, credits_used: 2 } } })
     await flushPromises()
     // Only the date and account filters are sent; the server works out the patterns.
-    expect(api.post).toHaveBeenCalledWith('/behavioral-analytics/discipline-simulator/summary', filters)
+    expect(api.post).toHaveBeenCalledWith('/behavioral-analytics/discipline-simulator/summary', filters, { params: { background: true, subject: 'k1' } })
     const rows = wrapper.findAll('[data-summary-items] li')
     expect(rows).toHaveLength(2)
     expect(rows[0].text()).toContain('Open profit given back')
@@ -41,6 +45,25 @@ describe('PatternSummary', () => {
     expect(wrapper.text()).toContain('Written by AI from 2 patterns below that passed the evidence check. The numbers come from your trades.')
     expect(wrapper.find('[data-summary-write]').exists()).toBe(false)
     expect(track).toHaveBeenCalledWith('simulator_ai_summary_written', { patterns: 2, cached: false })
+  })
+
+  it('is still writing when the user comes back to the same patterns, and offers no second run', async () => {
+    api.get.mockResolvedValue({ data: { task: { run_id: 'r1', status: 'running' } } })
+    const wrapper = render(offer)
+    await flushPromises()
+    expect(api.get).toHaveBeenCalledWith('/background-tasks/pattern_summary', { params: { subject: 'k1' } })
+    expect(wrapper.get('[data-summary-write]').text()).toBe('Writing…')
+    expect(wrapper.get('[data-summary-write]').attributes('disabled')).toBeDefined()
+    expect(wrapper.text()).toContain('You can leave this page.')
+    wrapper.unmount()
+  })
+
+  it('says why a summary failed while the user was away', async () => {
+    api.get.mockResolvedValue({ data: { task: { run_id: 'r1', status: 'failed', response_status: 422, response_body: { code: 'NO_SUMMARY' } } } })
+    const wrapper = render(offer)
+    await flushPromises()
+    expect(wrapper.get('[data-summary-notice]').text()).toContain('Nothing was charged.')
+    expect(wrapper.get('[data-summary-write]').text()).toBe('Try again')
   })
 
   it('names no price when the summary costs nothing', () => {

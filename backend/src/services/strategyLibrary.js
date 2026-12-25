@@ -36,6 +36,7 @@ function valid(spec) {
 async function draft(userId, text) {
   const sessions = require('./aiSessionService');
   const provider = require('../utils/aiProvider');
+  const { withThinkingRoom } = require('../utils/localModel');
   const settings = await sessions.getAISettings(userId);
   const cost = sessions.creditCost('STRATEGY_DRAFT', settings);
   const credits = await sessions.checkCredits(userId, cost, 'Insufficient AI credits');
@@ -49,8 +50,9 @@ Keys in order ${signals.join(', ')} mean EMA9 above/below EMA21, RSI14 below 30/
 close above/below VWAP, MACD(12,26,9) above/below signal. No crossovers.
 Use stop_loss_percent and take_profit_percent together (1 means 1%, 0.01 to under 100) for paired exits,
 without stop caps or include_mae_stopouts. For standalone stops use one stop cap.`;
+  const model = sessions.buildClassifierSettings(settings);
   const raw = await provider.generateResponse(JSON.stringify({ description: text }),
-    sessions.buildClassifierSettings(settings), { system, maxTokens: 600, temperature: 0, sensitive: true });
+    model, withThinkingRoom({ system, maxTokens: 600, temperature: 0, sensitive: true }, model.provider));
   let spec;
   try { spec = JSON.parse(String(raw).trim().replace(/^```(?:json)?\s*|\s*```$/gi, '')); }
   catch { return null; }

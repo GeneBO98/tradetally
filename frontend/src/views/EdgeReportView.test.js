@@ -2,10 +2,10 @@ import { shallowMount, flushPromises } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
 import EdgeReportView from './EdgeReportView.vue'
 
-const { get } = vi.hoisted(() => ({ get: vi.fn() }))
-vi.mock('@/services/api', () => ({ default: { get, post: vi.fn() } }))
+const { get, showSuccess } = vi.hoisted(() => ({ get: vi.fn(), showSuccess: vi.fn() }))
+vi.mock('@/services/api', () => ({ default: { get, post: vi.fn(), delete: vi.fn().mockResolvedValue({}) } }))
 vi.mock('@/composables/useNotification', () => ({
-  useNotification: () => ({ showSuccess: vi.fn(), showError: vi.fn() })
+  useNotification: () => ({ showSuccess, showError: vi.fn() })
 }))
 // The hosted build adds a Pro tour to this view; these keep the test shared.
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ user: { tier: 'pro' }, proOnboardingStep: null }) }))
@@ -60,5 +60,45 @@ describe('Edge Report profit factor', () => {
     await flushPromises()
     const label = wrapper.findAll('.text-label').find(node => node.text() === 'Profit Factor')
     expect(label.element.nextElementSibling.textContent.trim()).toBe(shown)
+  })
+})
+
+describe('Edge Report comparison with the prior week', () => {
+  it('shows the change in win rate', async () => {
+    const row = report(null)
+    row.report.deltas = { win_rate: -4.25, total_pnl: -291, total_trades: 2, profit_factor: -0.58 }
+    get.mockResolvedValue({ data: { reports: [row] } })
+    const wrapper = shallowMount(EdgeReportView)
+    await flushPromises()
+    expect(wrapper.text()).toMatch(/-4\.\dpp vs prior week/)
+  })
+})
+
+describe('Edge Report generation after leaving the page', () => {
+  const visit = async task => {
+    get.mockImplementation(async url => ({ data: url.startsWith('/background-tasks/') ? { task } : { reports: [report(null), { ...report(null), id: 'r2' }] } }))
+    const wrapper = shallowMount(EdgeReportView)
+    await flushPromises()
+    return wrapper
+  }
+
+  it('is still generating, without offering a second run', async () => {
+    const wrapper = await visit({ run_id: 't1', status: 'running' })
+    const button = wrapper.get('button.btn-primary')
+    expect(button.text()).toBe('Generating...')
+    expect(button.attributes('disabled')).toBeDefined()
+    wrapper.unmount()
+  })
+
+  it('announces a report that finished meanwhile', async () => {
+    showSuccess.mockClear()
+    const wrapper = await visit({ run_id: 't1', status: 'done', response_status: 201, response_body: { report: { id: 'r2' } } })
+    expect(showSuccess).toHaveBeenCalledExactlyOnceWith('Edge report ready', expect.any(String))
+    expect(wrapper.get('button.btn-primary').text()).toBe('Generate latest report')
+  })
+
+  it('explains when there was nothing to report on', async () => {
+    const wrapper = await visit({ run_id: 't1', status: 'done', response_status: 200, response_body: { report: null, message: 'No completed trades here' } })
+    expect(wrapper.text()).toContain('No completed trades here')
   })
 })

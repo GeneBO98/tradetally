@@ -286,6 +286,7 @@ import { useGlobalAccountFilter } from '@/composables/useGlobalAccountFilter'
 import { useCurrencyFormatter } from '@/composables/useCurrencyFormatter'
 import { formatDecimal, formatPercent } from '@/utils/formatters'
 import api from '@/services/api'
+import { useBackgroundTask } from '@/composables/useBackgroundTask'
 import HealthCorrelationChart from '@/components/health/HealthCorrelationChart.vue'
 
 const authStore = useAuthStore()
@@ -306,7 +307,6 @@ const healthSummary = ref({
 
 const healthConditions = ref([])
 const healthInsights = ref([])
-const loadingInsights = ref(false)
 const loadingCorrelation = ref(false)
 
 function getTradeHealthValue(trade, field) {
@@ -575,22 +575,19 @@ async function correlateHealthWithTrades() {
   }
 }
 
-async function refreshInsights() {
-  loadingInsights.value = true
-  try {
-    // Trigger analysis
-    await api.post('/health/analyze', {
-      startDate: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
-      endDate: new Date().toISOString().split('T')[0]
-    })
-
-    // Reload insights
-    await loadHealthInsights()
-  } catch (error) {
+const { running: loadingInsights, start: startInsights, resume: resumeInsights } = useBackgroundTask('health_insights', {
+  onDone: loadHealthInsights,
+  onFailed(error) {
     console.error('Error refreshing insights:', error)
-  } finally {
-    loadingInsights.value = false
+    showCriticalError('Refresh Failed', 'Failed to refresh your health insights. Please try again.')
   }
+})
+
+function refreshInsights() {
+  return startInsights('/health/analyze', {
+    startDate: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
+    endDate: new Date().toISOString().split('T')[0]
+  })
 }
 
 // Confidence is set from how the comparison was graded on the server:
@@ -632,6 +629,7 @@ async function loadWearablesAvailability() {
 onMounted(() => {
   loadHealthSummary()
   loadHealthInsights()
+  resumeInsights()
   loadWearablesAvailability()
 })
 </script>

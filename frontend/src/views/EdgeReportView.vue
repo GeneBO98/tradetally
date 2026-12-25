@@ -196,8 +196,9 @@
 import { ref, computed, onMounted } from 'vue'
 import { DocumentChartBarIcon } from '@heroicons/vue/24/outline'
 import api from '@/services/api'
+import { useBackgroundTask } from '@/composables/useBackgroundTask'
 import { formatTradeDate } from '@/utils/date'
-import { formatPercent as formatPercentBase, formatProfitFactor, profitFactorTitle } from '@/utils/formatters'
+import { formatDecimal, formatPercent as formatPercentBase, formatProfitFactor, profitFactorTitle } from '@/utils/formatters'
 import { useNotification } from '@/composables/useNotification'
 
 const { showError, showSuccess } = useNotification()
@@ -206,7 +207,6 @@ const reports = ref([])
 const selectedId = ref(null)
 const loading = ref(true)
 const initialLoading = ref(true)
-const generating = ref(false)
 const generateMessage = ref('')
 
 const selected = computed(() => reports.value.find(r => r.id === selectedId.value) || reports.value[0] || null)
@@ -276,25 +276,29 @@ async function fetchReports() {
   }
 }
 
-async function generateNow() {
-  generating.value = true
-  generateMessage.value = ''
-  try {
-    const response = await api.post('/edge-reports/generate')
-    if (response.data.report) {
-      showSuccess('Edge report ready', 'Generated for the most recent completed week.')
-      await fetchReports()
-      selectedId.value = response.data.report.id || selectedId.value
-    } else {
-      generateMessage.value = response.data.message || 'No completed trades in the report period.'
+const { running: generating, start: startReport, resume: resumeReport } = useBackgroundTask('edge_report', {
+  async onDone({ report, message }) {
+    if (!report) {
+      generateMessage.value = message || 'No completed trades in the report period.'
+      return
     }
-  } catch (error) {
+    showSuccess('Edge report ready', 'Generated for the most recent completed week.')
+    await fetchReports()
+    selectedId.value = report.id || selectedId.value
+  },
+  onFailed(error) {
     console.error('[EDGE-REPORT] Generate failed:', error)
     showError('Error', error.response?.data?.error || 'Failed to generate the report')
-  } finally {
-    generating.value = false
   }
+})
+
+function generateNow() {
+  generateMessage.value = ''
+  return startReport('/edge-reports/generate')
 }
 
-onMounted(fetchReports)
+onMounted(async () => {
+  await fetchReports()
+  resumeReport()
+})
 </script>

@@ -3,6 +3,11 @@ const logger = require('../utils/logger');
 const { uuidv4 } = require('../utils/uuid');
 const memoryCache = require('../utils/cache');
 
+// Text written by AI and stored under a hash of the exact facts it describes.
+// Changed trades lead to a different key, so clearing the cache would only
+// throw away a result the user may have paid credits for.
+const KEPT_KEY_PREFIX = 'simulator_pattern_summary:';
+
 // Prefixes used by the in-memory analytics cache. Keys matching any of these
 // (with the user_id appended) are cleared on invalidate.
 const IN_MEMORY_KEY_PREFIXES = [
@@ -82,7 +87,7 @@ class AnalyticsCache {
   /**
    * Delete cached data
    * @param {string} userId - User ID
-   * @param {string} cacheKey - Cache key identifier (optional, deletes all user data if not provided)
+   * @param {string} cacheKey - Cache key identifier (optional, clears everything derived from trades if not provided)
    */
   static async delete(userId, cacheKey = null) {
     try {
@@ -92,8 +97,8 @@ class AnalyticsCache {
         query = 'DELETE FROM analytics_cache WHERE user_id = $1 AND cache_key = $2';
         params = [userId, cacheKey];
       } else {
-        query = 'DELETE FROM analytics_cache WHERE user_id = $1';
-        params = [userId];
+        query = 'DELETE FROM analytics_cache WHERE user_id = $1 AND NOT starts_with(cache_key, $2)';
+        params = [userId, KEPT_KEY_PREFIX];
       }
       
       const result = await db.query(query, params);

@@ -4,6 +4,7 @@ const edgeReportController = require('../controllers/edgeReport.controller');
 const { authenticate } = require('../middleware/auth');
 const { requiresTier } = require('../middleware/tierAuth');
 const { createRateLimiter } = require('../utils/rateLimit');
+const { runInBackground } = require('../middleware/background');
 
 // On-demand generation hits analytics queries and (optionally) the user's AI
 // provider, so keep it tightly limited.
@@ -26,6 +27,6 @@ router.get('/', edgeReportController.listReports);
 router.get('/latest', edgeReportController.getLatestReport);
 
 // Generate a report on demand for the current report week
-router.post('/generate', generateLimiter, edgeReportController.generateReport);
+router.post('/generate', generateLimiter, runInBackground('edge_report', edgeReportController.generateReport));
 
 module.exports = router;

@@ -57,7 +57,7 @@ Short holds are up to five minutes among rows with valid holding times (timed). 
 ${JSON.stringify(data)}
 Return only JSON {"name":"short title","description":"one specific observed count and its limitation","requireStopLoss":false,"rules":["I ...","I ..."]}.
 Include 3-5 observable yes/no process checks under 200 characters each. No market predictions, trade recommendations, performance promises or inferred motives. requireStopLoss means require a documented stop for grading. Do not claim missing data proves a mistake.`;
-  const result = await ai.generateResponse(userId, prompt, { maxTokens: 650 });
+  const result = await ai.generateResponse(userId, prompt, { maxTokens: 650, thinkingRoom: true });
   try {
     return { draft: parseDraft(result), days: data.length };
   } catch {

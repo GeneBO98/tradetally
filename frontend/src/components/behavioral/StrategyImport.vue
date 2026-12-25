@@ -9,12 +9,12 @@
     <p v-if="error" role="alert" class="mb-2 break-words text-red-600 dark:text-red-400">{{ error }}</p>
     <div v-show="active === 'Builder'">
       <div class="mb-3 flex flex-wrap gap-2">
-        <button type="button" class="btn-secondary btn-sm" @click="review({ name: '' })">New strategy</button>
+        <button type="button" class="btn-secondary btn-sm" @click="releaseDraft(); review({ name: '' })">New strategy</button>
         <button v-if="current" type="button" class="btn-secondary btn-sm" @click="review(current)">Edit active rules</button>
       </div>
       <p v-if="message" role="status" class="mb-2 text-data-secondary">{{ message }}</p>
       <fieldset :disabled="busy">
-        <StrategyBuilder :key="revision" :initial="initial" @error="error = $event" @apply="run" @save="save" @json="showJson" />
+        <StrategyBuilder :key="revision" :initial="initial" @error="error = $event" @apply="releaseDraft(); run($event)" @save="save" @json="showJson" />
       </fieldset>
     </div>
     <StrategyLibrary v-if="active === 'Library'" @review="review" />
@@ -24,7 +24,8 @@
           placeholder="Long trades with EMA 9 above EMA 21 on the one-minute chart, 1% stop and 2% target"></textarea>
       </label>
       <p class="text-data-secondary">Only this text goes to your configured AI provider. Leave out personal information. A valid draft uses one AI credit where applicable. Review the rules before running them.</p>
-      <button type="button" class="btn-primary btn-sm" :disabled="busy || !description.trim()" @click="generate">{{ busy ? 'Drafting…' : 'Send description to AI' }}</button>
+      <button type="button" class="btn-primary btn-sm" :disabled="busy || !description.trim()" @click="generate">{{ drafting ? 'Drafting…' : 'Send description to AI' }}</button>
+      <p v-if="drafting" role="status" class="text-data-secondary">You can leave this page. The draft will be here when you come back.</p>
     </div>
     <form v-show="active === 'Import JSON'" class="mt-3 grid gap-4 md:grid-cols-2" @submit.prevent="apply(false)">
       <div class="space-y-3">
@@ -54,8 +55,9 @@
 </template>
 
 <script setup>
-import { ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import api from '@/services/api'
+import { useBackgroundTask } from '@/composables/useBackgroundTask'
 import StrategyBuilder from './StrategyBuilder.vue'
 import StrategyLibrary from './StrategyLibrary.vue'
 import paired from './paired-exits.json?raw'
@@ -67,7 +69,10 @@ const tabs = ['Builder', 'Import JSON', 'AI draft', 'Library']
 const active = ref('Builder')
 const initial = ref({ name: '' })
 const revision = ref(0)
-const busy = ref(false)
+const saving = ref(false)
+const busy = computed(() => saving.value || drafting.value)
+// The builder holds the AI draft, which is kept until it is used or discarded.
+const holdsDraft = ref(false)
 const message = ref('')
 const description = ref('')
 const path = '/behavioral-analytics/strategies'
@@ -103,7 +108,13 @@ function run(spec) {
   panel.value.open = false
 }
 
-function review(spec, note = '') {
+function releaseDraft() {
+  if (holdsDraft.value) clear()
+  holdsDraft.value = false
+}
+
+function review(spec, note = '', draft = false) {
+  holdsDraft.value = draft
   initial.value = spec
   revision.value++
   message.value = note
@@ -118,24 +129,45 @@ function showJson(spec) {
 }
 
 async function save(rules) {
-  busy.value = true
+  saving.value = true
   error.value = ''
   try {
     await api.post(path, { rules })
+    releaseDraft()
     active.value = 'Library'
   } catch { error.value = 'Could not save the strategy. Your draft is still here.' }
-  finally { busy.value = false }
+  finally { saving.value = false }
 }
 
-async function generate() {
-  busy.value = true
-  error.value = ''
-  try {
-    const { data } = await api.post(path + '/draft', { text: description.value, consent: true })
-    review(parseStrategy(JSON.stringify(data.rules)), 'AI draft. Check each rule against your description before applying.')
-  } catch (err) {
+const { running: drafting, input: draftingFrom, start, resume, clear } = useBackgroundTask('strategy_draft', {
+  // A draft is not saved anywhere until the user saves it, so it waits here.
+  keep: true,
+  onDone(data, { resumed, input }) {
+    if (resumed) returnTo(input)
+    try {
+      review(parseStrategy(JSON.stringify(data.rules)), 'AI draft. Check each rule against your description before applying.', true)
+    } catch (err) {
+      clear()
+      error.value = err.message
+    }
+  },
+  onFailed(err, { resumed, input }) {
+    if (resumed) returnTo(input)
     error.value = err.response?.data?.error || 'Could not draft a strategy. Check your AI settings or enter rules manually.'
-  } finally { busy.value = false }
+  }
+})
+// The page was left while a draft was being written: open on it again.
+function returnTo(input) {
+  description.value = input || description.value
+  active.value = 'AI draft'
+  panel.value.open = true
+}
+watch(draftingFrom, input => { if (input && drafting.value) returnTo(input) })
+onMounted(() => resume())
+
+function generate() {
+  error.value = ''
+  start(path + '/draft', { text: description.value, consent: true })
 }
 
 function apply(edit) {

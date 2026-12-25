@@ -167,6 +167,16 @@
                     </div>
                 </div>
 
+                <!-- Shown without a selected file too: the page may have been left -->
+                <p
+                    v-if="importLoading"
+                    role="status"
+                    class="flex items-center text-sm text-gray-600 dark:text-gray-400"
+                >
+                    <span class="spinner spinner-xs spinner-current mr-2"></span>
+                    Importing your data. You can go to other pages while it finishes.
+                </p>
+
                 <!-- Selected File and Import Button -->
                 <div
                     v-if="selectedFile"

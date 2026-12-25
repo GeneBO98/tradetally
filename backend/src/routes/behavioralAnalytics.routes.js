@@ -3,6 +3,7 @@ const router = express.Router();
 const behavioralAnalyticsController = require('../controllers/behavioralAnalytics.controller');
 const { authenticate } = require('../middleware/auth');
 const { attachTierInfo, requiresTier } = require('../middleware/tierAuth');
+const { runInBackground } = require('../middleware/background');
 
 // Apply authentication and tier info to all routes
 router.use(authenticate);
@@ -19,7 +20,7 @@ router.use(requiresTier('pro'));
 
 router.use('/strategies', require('./strategyLibrary.routes'));
 router.get('/discipline-simulator', behavioralAnalyticsController.getDisciplineSimulator);
-router.post('/discipline-simulator/summary', behavioralAnalyticsController.createDisciplineSimulatorSummary);
+router.post('/discipline-simulator/summary', runInBackground('pattern_summary', behavioralAnalyticsController.createDisciplineSimulatorSummary));
 
 // Get behavioral analytics overview
 router.get('/overview', behavioralAnalyticsController.getOverview);

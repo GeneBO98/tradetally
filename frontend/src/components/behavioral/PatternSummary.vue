@@ -12,6 +12,7 @@
         {{ writing ? 'Writing…' : failed ? 'Try again' : 'Summarize with AI' }}
       </button>
     </div>
+    <p v-if="writing" class="text-data-secondary mt-2">You can leave this page. The summary will be here when you come back.</p>
     <ul v-if="items" class="mt-3 space-y-3" data-summary-items>
       <li v-for="item in items" :key="item.key" class="border-t border-gray-100 pt-3 text-sm dark:border-gray-700">
         <p class="font-medium text-gray-900 dark:text-white">{{ item.title }}</p>
@@ -26,8 +27,8 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { SparklesIcon } from '@heroicons/vue/20/solid'
-import api from '@/services/api'
 import { useAnalytics } from '@/composables/useAnalytics'
+import { useBackgroundTask } from '@/composables/useBackgroundTask'
 
 // The AI summary of the simulator's supported patterns. The server decides
 // which patterns qualify and checks what the model wrote; this block only
@@ -41,20 +42,10 @@ const props = defineProps({
 const { track } = useAnalytics()
 
 const items = ref(null)
-const writing = ref(false)
 const failed = ref(false)
 // Set when asking again cannot help: out of credits, or nothing to summarize.
 const blocked = ref(false)
 const notice = ref('')
-
-watch(() => props.summary, summary => {
-  items.value = summary?.items?.length ? summary.items : null
-  failed.value = false
-  blocked.value = false
-  notice.value = summary?.reason === 'credits' && !items.value
-    ? "You're out of AI credits this month. Credits reset at the start of each month."
-    : ''
-}, { immediate: true })
 
 const patterns = n => `${n} ${n === 1 ? 'pattern' : 'patterns'}`
 // Nothing to offer without a supported pattern, or without a way to run AI.
@@ -80,27 +71,36 @@ const MESSAGES = {
   NO_FINDINGS: 'No pattern in these trades stands apart from chance yet, so there is nothing to summarize.'
 }
 
-async function write() {
-  if (writing.value) return
-  const asked = props.summary?.key
-  writing.value = true
-  failed.value = false
-  notice.value = ''
-  try {
-    const response = await api.post('/behavioral-analytics/discipline-simulator/summary', props.filters)
-    const result = response.data?.data
-    // The filters changed while AI was writing: this summary describes other trades.
-    if (props.summary?.key !== asked) return
+const { running: writing, start, resume } = useBackgroundTask('pattern_summary', {
+  onDone(body) {
+    const result = body?.data
     items.value = result?.items?.length ? result.items : null
     track('simulator_ai_summary_written', { patterns: result?.items?.length || 0, cached: Boolean(result?.cached) })
-  } catch (error) {
-    if (props.summary?.key !== asked) return
+  },
+  onFailed(error) {
     const code = error.response?.data?.code
     failed.value = true
     blocked.value = ['INSUFFICIENT_CREDITS', 'PRO_REQUIRED', 'NO_FINDINGS'].includes(code)
     notice.value = MESSAGES[code] || 'The AI summary is unavailable right now. Try again in a moment.'
-  } finally {
-    writing.value = false
   }
+})
+
+function write() {
+  if (writing.value) return
+  failed.value = false
+  notice.value = ''
+  // The key names these exact patterns. Changing the filters while AI writes
+  // moves this block to the new key, and the summary waits under the old one.
+  start('/behavioral-analytics/discipline-simulator/summary', props.filters, { subject: props.summary.key })
 }
+
+watch(() => props.summary, summary => {
+  items.value = summary?.items?.length ? summary.items : null
+  failed.value = false
+  blocked.value = false
+  notice.value = summary?.reason === 'credits' && !items.value
+    ? "You're out of AI credits this month. Credits reset at the start of each month."
+    : ''
+  if (summary?.key) resume(summary.key)
+}, { immediate: true })
 </script>
