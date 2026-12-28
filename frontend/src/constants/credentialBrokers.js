@@ -9,5 +9,6 @@ export const CREDENTIAL_BROKER_NAMES = Object.freeze({
   kraken: 'Kraken',
   hyperliquid: 'Hyperliquid',
   tastytrade: 'tastytrade',
-  etrade: 'E*TRADE'
+  etrade: 'E*TRADE',
+  tradezero: 'TradeZero'
 })

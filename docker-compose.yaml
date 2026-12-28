@@ -191,6 +191,7 @@ services:
       WHOOP_REDIRECT_URI: ${WHOOP_REDIRECT_URI:-}
       # Broker token encryption key (generate with: openssl rand -hex 32)
       BROKER_ENCRYPTION_KEY: ${BROKER_ENCRYPTION_KEY:-}
+      ENABLE_TRADEZERO_PERSONAL_SYNC: ${ENABLE_TRADEZERO_PERSONAL_SYNC:-false}
       # Push notifications
       ENABLE_PUSH_NOTIFICATIONS: ${ENABLE_PUSH_NOTIFICATIONS:-false}
       APNS_KEY_ID: ${APNS_KEY_ID:-}

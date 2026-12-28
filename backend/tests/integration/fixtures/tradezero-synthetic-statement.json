@@ -1,0 +1,21 @@
+{
+  "source": "Synthetic test data only. No broker statement or account data.",
+  "currency": "USD",
+  "trades": [
+    {
+      "symbol": "SYNAA", "side": "long", "commission": 1.50, "fees": 0.25, "netPnl": 14.25,
+      "executions": [
+        ["buy",  "2026-03-06T14:30:01.000Z", 10, 100, 0.50, 0.05],
+        ["sell", "2026-03-09T13:45:02.000Z",  4, 101, 0.50, 0.08],
+        ["sell", "2026-03-09T14:00:03.000Z",  6, 102, 0.50, 0.12]
+      ]
+    },
+    {
+      "symbol": "SYNBB", "side": "short", "commission": 1.00, "fees": 0.15, "netPnl": -6.15,
+      "executions": [
+        ["sell", "2026-03-09T15:00:04.000Z", 5, 50, 0.50, 0.10],
+        ["buy",  "2026-03-09T15:15:05.000Z", 5, 51, 0.50, 0.05]
+      ]
+    }
+  ]
+}

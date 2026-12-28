@@ -442,6 +442,7 @@
     <CredentialBrokerConnectionModal
       v-if="credentialProvider"
       :provider="credentialProvider"
+      :reconnecting="reconnectingCredential"
       :loading="store.loading"
       :error="store.error || ''"
       @close="closeCredentialModal"
@@ -804,12 +805,16 @@ function openTrading212Modal() {
 
 const credentialProvider = ref(null)
 
-function openCredentialModal(provider) {
+const reconnectingCredential = ref(null)
+
+function openCredentialModal(provider, connection = null) {
+  reconnectingCredential.value = connection
   store.clearError()
   credentialProvider.value = provider
 }
 
 function closeCredentialModal() {
+  reconnectingCredential.value = null
   store.clearError()
   credentialProvider.value = null
 }
@@ -819,8 +824,8 @@ async function handleCredentialSave(connection) {
   if (!provider) return
   try {
     await store.addCredentialConnection(provider.brokerType, connection)
-    credentialProvider.value = null
-    scheduleSuccessMessage(`${provider.displayName} connection added successfully. Ready to sync trades.`)
+    closeCredentialModal()
+    scheduleSuccessMessage(`${provider.displayName} connected. Select Sync Now to import trades.`)
   } catch (error) {
     // Error is handled by store
   }
@@ -907,6 +912,12 @@ async function handleSchwabConnect() {
 const OAUTH_RECONNECT_BROKERS = ['tradestation', 'tradovate', 'alpaca', 'webull']
 
 async function handleReconnect(connection) {
+  if (connection.brokerType === 'tradezero') {
+    const provider = store.credentialProviders.find(item => item.brokerType === connection.brokerType)
+    if (provider) openCredentialModal(provider, connection)
+    else store.error = 'TradeZero is unavailable. Check your server configuration.'
+    return
+  }
   if (connection.brokerType === 'oanda') {
     reconnecting_oanda.value = connection
     show_oanda_modal.value = true

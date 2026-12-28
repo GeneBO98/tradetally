@@ -8,6 +8,7 @@ describe('logSanitizer', () => {
   test('redacts nested sensitive object fields', () => {
     const sanitized = sanitizeForLogging({
       apiKey: 'secret-key',
+      credentials: { keyId: 'test-id', secretKey: 'test-secret', accountId: 'test-account' },
       nested: {
         password: 'hunter2',
         token: 'abc123'
@@ -17,6 +18,7 @@ describe('logSanitizer', () => {
 
     expect(sanitized).toEqual({
       apiKey: '[REDACTED]',
+      credentials: '[REDACTED]',
       nested: {
         password: '[REDACTED]',
         token: '[REDACTED]'

@@ -1167,7 +1167,12 @@ const brokerSyncController = {
         } else if (!connection.apiCredentials) {
           testResult = { valid: false, message: 'Stored credentials could not be read. Please reconnect.' };
         } else {
-          testResult = await provider.validateCredentials(connection.apiCredentials, connection.brokerEnvironment || 'live');
+          // A single TradeZero account can be selected implicitly at setup.
+          // Recheck the same account even if the key later sees others.
+          const credentials = connection.brokerType === 'tradezero' && connection.externalAccountId
+            ? { ...connection.apiCredentials, accountId: connection.externalAccountId }
+            : connection.apiCredentials;
+          testResult = await provider.validateCredentials(credentials, connection.brokerEnvironment || 'live');
           if (testResult?.valid && testResult.credentials) {
             await BrokerConnection.updateApiCredentials(connection.id, testResult.credentials);
           }

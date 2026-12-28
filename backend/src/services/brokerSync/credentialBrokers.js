@@ -41,7 +41,8 @@ const PROVIDER_MODULES = {
   kraken: './krakenService',
   hyperliquid: './hyperliquidService',
   tastytrade: './tastytradeService',
-  etrade: './etradeService'
+  etrade: './etradeService',
+  tradezero: './tradezeroService'
 };
 
 const loaded = new Map();

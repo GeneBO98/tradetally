@@ -25,7 +25,7 @@ A comprehensive trading journal and analytics platform built with Vue.js fronten
 ## Major Features
 
 ### Trading Journal & Analysis
-- **Multi-Broker Support** - Import trades from Lightspeed, Charles Schwab, ThinkorSwim, IBKR, E*TRADE, ProjectX
+- **Multi-Broker Support** - Import trades from Lightspeed, Charles Schwab, ThinkorSwim, IBKR, E*TRADE, ProjectX and [TradeZero on a personal server](docs/integrations/tradezero.md)
 - **Options & Futures Trading** - Full support for options and futures contracts with specialized analytics
 - **Real-time Market Data** - Live stock quotes and unrealized P&L tracking
 - **Trade Visualization** - Interactive candlestick charts with entry/exit markers

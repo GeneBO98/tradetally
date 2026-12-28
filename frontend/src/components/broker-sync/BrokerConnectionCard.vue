@@ -57,7 +57,7 @@
               Settings
             </button>
             <button
-              v-if="(['schwab', 'ibkr', 'tradestation', 'tradovate', 'alpaca', 'webull'].includes(connection.brokerType) && connection.connectionStatus === 'expired') || connection.brokerType === 'oanda'"
+              v-if="(['schwab', 'ibkr', 'tradestation', 'tradovate', 'alpaca', 'webull'].includes(connection.brokerType) && connection.connectionStatus === 'expired') || ['oanda', 'tradezero'].includes(connection.brokerType)"
               @click="emit('reconnect', connection); showMenu = false"
               class="menu-item"
             >
@@ -214,6 +214,13 @@ const brokerStyles = computed(() => {
       return {
         name: props.connection.brokerEnvironment === 'practice' ? 'OANDA Practice' : 'OANDA Live',
         abbrev: 'OA', bgClass: 'bg-primary-100 dark:bg-primary-900/30',
+        textClass: 'text-primary-700 dark:text-primary-400'
+      }
+    case 'tradezero':
+      return {
+        name: props.connection.brokerEnvironment === 'paper' ? 'TradeZero Paper' : 'TradeZero Live',
+        abbrev: 'TZ',
+        bgClass: 'bg-primary-100 dark:bg-primary-900/30',
         textClass: 'text-primary-700 dark:text-primary-400'
       }
     case 'trading212':
