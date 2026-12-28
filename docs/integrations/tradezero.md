@@ -8,7 +8,7 @@ TradeZero directs products connecting other people's accounts to [Connect Trade 
 
 ## Enable the adapter
 
-1. Use a TradeTally build containing the TradeZero provider and migration `964_add_tradezero_broker_type.sql`. Back up your database and existing broker encryption key before upgrading. The normal migration runner adds TradeZero to the list of accepted brokers.
+1. Use a TradeTally build containing the TradeZero provider and migration `974_add_tradezero_broker_type.sql`. Back up your database and existing broker encryption key before upgrading. The normal migration runner adds TradeZero to the list of accepted brokers.
 2. On the backend set `ENABLE_TRADEZERO_PERSONAL_SYNC=true`. Keep your existing `BROKER_ENCRYPTION_KEY`. On a new installation, generate at least 32 random bytes with a password manager and store them as a hex string in the server's protected environment. Keep a separate secure backup. Changing this key prevents decryption of existing connections.
 3. Allow outbound HTTPS to `webapi.tradezero.com`. Use HTTPS for the journal. If you use the supplied Compose file with an updated image and a running database, apply the environment with `docker compose up -d --no-deps app`. Confirm that the app is healthy and **Broker Sync → Add Broker Connection → TradeZero** appears.
 4. For scheduled imports, keep `ENABLE_BROKER_SYNC_SCHEDULER=true`. You can still start with manual imports.
@@ -32,7 +32,7 @@ Review and sign the required agreements yourself. Once all are signed, open **AP
 
 3. Leave **Auto-sync** off for the first run. **Last 360 Days** is the default. Choose **Custom** for earlier history. Include opening fills for any positions closed during the period. If you already imported a statement, check the last covered date and any open lots before choosing an overlapping range. A sale without its opening buy can look like a short.
 4. Choose **Connect**. TradeTally checks the account and environment, then encrypts the credentials. TradeTally stores the full account ID with imported trades so accounts with identical last four characters stay separate. Test Connection and scheduled sync keep using the selected account even if your key gains access to others. Connecting alone imports no trades. Verify the environment and label under **Connected Brokers**. The card menu also offers **Test Connection**.
-5. Choose **Sync Now**. Review **Sync History** for warnings. Compare one completed trade, its quantity, direction, fees, time and net P&L with TradeZero. Check open positions separately. Several fills can form one journal trade.
+5. Choose **Sync Now**. Review **Sync History** for warnings. Compare one completed trade, its quantity, direction, fees, time and net P&L with TradeZero. Check open positions separately. Several fills can form one journal trade. TradeZero reports commission separately from `totalFees`. For a fully closed stock trade, add the signed `netProceeds` for the matched fills and compare the result with journal net P&L. Those proceeds already include both costs.
 6. Repeat **Sync Now** with unchanged history. Expect no new copies. For automatic updates open **Settings**, enable **Auto-sync**, select a frequency such as **Daily**, choose your local time and save changes. Use one connection per account.
 
 ## Troubleshooting

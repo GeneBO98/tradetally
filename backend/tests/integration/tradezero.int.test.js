@@ -139,6 +139,8 @@ test('synthetic statement matches persisted fills, costs and net P&L across DST 
     ['SYNBB', 'BuyToCover', '2026-03-09', '11:15:05',  5,  51, 0.05]
   ].map(([symbol, side, tradeDate, execTime, qty, price, totalFees], i) => ({
     tradeId: i + 1, symbol, side, tradeDate, execTime, qty, price, totalFees,
+    // Fixed signed cash flows, deliberately independent of the importer's fee calculation.
+    netProceeds: [-1000.55, 403.42, 611.38, 249.40, -255.55][i],
     commission: 0.50, securityType: 'Stock', currency: 'USD'
   }));
   jest.spyOn(axios, 'get').mockImplementation(async url => {
@@ -164,6 +166,11 @@ test('synthetic statement matches persisted fills, costs and net P&L across DST 
       netPnl: Number(t.pnl),
       executions: t.executions.map(e => [e.action, e.datetime, e.quantity, e.price, e.commission, e.fees])
     }))).toEqual(statement.trades);
+    for (const trade of rows) {
+      const netCash = history.filter(fill => fill.symbol === trade.symbol)
+        .reduce((sum, fill) => sum + fill.netProceeds, 0);
+      expect(Number(trade.pnl)).toBeCloseTo(netCash, 6);
+    }
   } finally {
     jest.restoreAllMocks();
     await db.query('DELETE FROM users WHERE id = $1', [userId]);

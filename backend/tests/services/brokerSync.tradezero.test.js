@@ -177,12 +177,12 @@ describe('tradezero registration', () => {
     expect(missing).toEqual(['API Secret Key']);
   });
 
-  test('migration 964 extends the broker_type constraint with tradezero', () => {
+  test('migration 974 extends the broker_type constraint with tradezero', () => {
     const fs = require('fs');
     const path = require('path');
     const dir = path.join(__dirname, '../../migrations');
     const original = fs.readFileSync(path.join(dir, '923_add_credential_broker_connections.sql'), 'utf8');
-    const migration = fs.readFileSync(path.join(dir, '964_add_tradezero_broker_type.sql'), 'utf8');
+    const migration = fs.readFileSync(path.join(dir, '974_add_tradezero_broker_type.sql'), 'utf8');
     const listOf = sql => [...sql.match(/CHECK \(broker_type IN \(([\s\S]*?)\)\)/)[1].matchAll(/'([a-z0-9]+)'/g)].map(match => match[1]);
     expect(listOf(migration)).toEqual([...listOf(original), 'tradezero']);
     expect(migration).toMatch(/DROP CONSTRAINT IF EXISTS broker_connections_broker_type_check/);
