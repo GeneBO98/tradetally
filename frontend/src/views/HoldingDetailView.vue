@@ -28,28 +28,8 @@
                 </div>
             </div>
             <!-- Header -->
-            <div class="mb-6">
-                <button
-                    @click="$router.push('/analysis')"
-                    class="flex items-center text-sm text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 mb-4"
-                >
-                    <svg
-                        class="w-4 h-4 mr-1"
-                        fill="none"
-                        stroke="currentColor"
-                        viewBox="0 0 24 24"
-                    >
-                        <path
-                            stroke-linecap="round"
-                            stroke-linejoin="round"
-                            stroke-width="2"
-                            d="M15 19l-7-7 7-7"
-                        ></path>
-                    </svg>
-                    Back to Holdings
-                </button>
-
-                <div class="flex items-start justify-between">
+            <PageBack to="/analysis" label="Investments" />
+                <div class="page-header">
                     <div class="flex items-center">
                         <StockLogo
                             :symbol="holding.symbol"
@@ -62,7 +42,7 @@
                             <h1 class="heading-page">{{ holding.symbol }}</h1>
                             <p
                                 v-if="profile?.name"
-                                class="text-gray-500 dark:text-gray-400"
+                                class="page-subtitle"
                             >
                                 {{ profile.name }}
                             </p>
@@ -102,7 +82,6 @@
                         </button>
                     </div>
                 </div>
-            </div>
 
             <!-- Overview Cards -->
             <div
@@ -154,7 +133,7 @@
                     </p>
                     <p
                         :class="[
-                            'text-2xl font-bold',
+                            'stat-value',
                             pnlClass(holding.unrealizedPnl),
                         ]"
                     >
@@ -175,7 +154,7 @@
 
             <!-- Tabs -->
             <div class="border-b border-gray-200 dark:border-gray-700 mb-6">
-                <nav class="-mb-px flex space-x-8">
+                <nav class="-mb-px flex space-x-8 overflow-x-auto">
                     <button
                         v-for="tab in tabs"
                         :key="tab.id"
@@ -199,7 +178,7 @@
                 <div v-if="activeTab === 'lots'">
                     <div
                         v-if="holding.hasPlaidLots && holding.hasManualLots"
-                        class="mb-4 rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 px-4 py-3 text-sm text-gray-600 dark:text-gray-400"
+                        class="mb-4 well px-4 py-3 text-sm text-gray-600 dark:text-gray-400"
                     >
                         This holding has both manually entered lots and lots
                         synced from Plaid. Shares may be double-counted if your
@@ -209,7 +188,7 @@
                         class="card overflow-hidden"
                     >
                         <table
-                            class="min-w-full divide-y divide-gray-200 dark:divide-gray-700"
+                            class="card-table min-w-full divide-y divide-gray-200 dark:divide-gray-700"
                         >
                             <thead class="table-head">
                                 <tr>
@@ -312,22 +291,10 @@
                                         <button
                                             v-if="lot.source !== 'plaid'"
                                             @click="deleteLot(lot.id)"
-                                            class="text-red-600 dark:text-red-400 hover:text-red-800"
+                                            class="btn-link-danger"
                                             title="Delete lot"
                                         >
-                                            <svg
-                                                class="w-4 h-4"
-                                                fill="none"
-                                                stroke="currentColor"
-                                                viewBox="0 0 24 24"
-                                            >
-                                                <path
-                                                    stroke-linecap="round"
-                                                    stroke-linejoin="round"
-                                                    stroke-width="2"
-                                                    d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"
-                                                ></path>
-                                            </svg>
+                                            <TrashIcon class="w-4 h-4" />
                                         </button>
                                     </td>
                                 </tr>
@@ -352,7 +319,7 @@
                     >
                         <!-- Summary -->
                         <div
-                            class="px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-700"
+                            class="px-card py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900/40"
                         >
                             <div class="flex items-center justify-between">
                                 <div>
@@ -361,7 +328,7 @@
                                     >
                                         Total Dividends Received
                                     </p>
-                                    <p class="text-xl font-bold text-green-700 dark:text-green-400">
+                                    <p class="stat-value stat-value-sm text-green-700 dark:text-green-400">
                                         {{ formatCurrency(totalDividends) }}
                                     </p>
                                 </div>
@@ -372,7 +339,7 @@
                                         Yield on Cost
                                     </p>
                                     <p
-                                        class="text-xl font-bold text-gray-900 dark:text-white"
+                                        class="stat-value stat-value-sm text-gray-900 dark:text-white"
                                     >
                                         {{
                                             formatPercent(
@@ -388,7 +355,7 @@
                         </div>
 
                         <table
-                            class="min-w-full divide-y divide-gray-200 dark:divide-gray-700"
+                            class="card-table min-w-full divide-y divide-gray-200 dark:divide-gray-700"
                         >
                             <thead class="table-head">
                                 <tr>
@@ -562,7 +529,7 @@
             class="modal-overlay flex items-center justify-center"
         >
             <div role="dialog" aria-modal="true"
-                class="modal-panel max-w-md w-full mx-4 p-6"
+                class="modal-panel max-w-md w-full mx-4 modal-body"
             >
                 <h3
                     class="modal-title mb-4"
@@ -594,6 +561,8 @@
 </template>
 
 <script setup>
+import { TrashIcon } from "@heroicons/vue/24/outline";
+import PageBack from '@/components/common/PageBack.vue'
 import { pnlClass } from '@/utils/metricTone'
 import { ref, computed, onMounted, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";

@@ -18,12 +18,12 @@
   <!-- Sidebar -->
   <aside
     ref="sidebarRef"
-    class="sidebar fixed inset-y-0 left-0 z-40 flex w-64 flex-col border-r border-gray-200/80 bg-white shadow-xl transform transition-all duration-300 ease-out lg:translate-x-0 lg:shadow-none dark:border-gray-800/60 dark:bg-gray-900"
+    class="sidebar fixed inset-y-0 left-0 z-40 flex w-64 flex-col border-r border-gray-200 bg-white shadow-xl transform transition-all duration-300 ease-out lg:translate-x-0 lg:shadow-none dark:border-gray-800 dark:bg-gray-900"
     :class="[ collapsed ? 'lg:w-16' : 'lg:w-64', drawerOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0' ]"
   >
     <!-- Brand header -->
     <div
-      class="flex items-center gap-3 border-b border-gray-200/80 py-3.5 dark:border-gray-800/60"
+      class="flex items-center gap-3 border-b border-gray-200 py-3.5 dark:border-gray-800"
       :class="isCollapsed ? 'justify-center px-2' : 'px-4'"
     >
       <router-link
@@ -50,7 +50,7 @@
     </div>
 
     <!-- Global account selector (hidden when collapsed) -->
-    <div v-if="!isCollapsed" class="border-b border-gray-200/60 px-3 py-2.5 dark:border-gray-800/60">
+    <div v-if="!isCollapsed" class="border-b border-gray-200 px-3 py-2.5 dark:border-gray-800">
       <GlobalAccountSelector />
     </div>
 
@@ -131,7 +131,7 @@
                     :style="{ animationDelay: `${subIdx * 25}ms` }"
                   >
                     <span class="flex-1 truncate">{{ sub.name }}</span>
-                    <ArrowTopRightOnSquareIcon class="h-3 w-3 shrink-0 text-gray-400 dark:text-gray-500" />
+                    <ArrowTopRightOnSquareIcon class="h-4 w-4 shrink-0 text-gray-400 dark:text-gray-500" />
                   </a>
                   <router-link
                     v-else
@@ -180,7 +180,7 @@
               </div>
             </div>
             <div class="shrink-0 rounded-md bg-white/60 p-1 ring-1 ring-primary-200 dark:bg-gray-900/40 dark:ring-primary-900/40">
-              <ArrowUpRightIcon class="h-3.5 w-3.5 text-primary-700 transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5 dark:text-primary-400" />
+              <ArrowUpRightIcon class="h-4 w-4 text-primary-700 transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5 dark:text-primary-400" />
             </div>
           </div>
           <div class="mt-3 flex w-full items-center justify-center gap-1.5 rounded-md bg-primary-700 px-2.5 py-1.5 text-xs font-semibold text-white shadow-sm transition-colors group-hover:bg-primary-800">
@@ -191,7 +191,7 @@
     </div>
 
     <!-- User block -->
-    <div class="relative border-t border-gray-200/80 dark:border-gray-800/60" ref="userBlockRef">
+    <div class="relative border-t border-gray-200 dark:border-gray-800" ref="userBlockRef">
       <button
         @click.stop="toggleUserMenu"
         class="group flex w-full items-center text-left transition-colors hover:bg-gray-50 dark:hover:bg-gray-800/50"
@@ -337,7 +337,7 @@
             </router-link>
           </div>
 
-          <div class="border-t border-gray-200/80 py-1.5 dark:border-gray-700/60">
+          <div class="border-t border-gray-200 py-1.5 dark:border-gray-700">
             <button
               @click="handleLogout"
               class="popover-item focus-inset popover-item--danger group/item w-full"
@@ -359,7 +359,7 @@
       @click="closeDrawer"
       @mouseenter="prefetchRoute('/settings')"
       @focus="prefetchRoute('/settings')"
-      class="nav-item group/nav border-t border-gray-200/80 dark:border-gray-800/60"
+      class="nav-item group/nav border-t border-gray-200 dark:border-gray-800"
       :class="[ isCollapsed ? 'justify-center px-0' : '', $route.name === 'settings' ? 'nav-item--active' : '' ]"
       :title="isCollapsed ? 'Settings' : ''"
     >
@@ -384,7 +384,7 @@
       />
       <template v-if="!isCollapsed">
         <span class="flex-1">API Docs</span>
-        <ArrowTopRightOnSquareIcon class="h-3.5 w-3.5 shrink-0 text-gray-400 dark:text-gray-500" />
+        <ArrowTopRightOnSquareIcon class="h-4 w-4 shrink-0 text-gray-400 dark:text-gray-500" />
       </template>
     </a>
 
@@ -405,7 +405,7 @@
 
     <!-- Footer icon row -->
     <div
-      class="border-t border-gray-200/80 dark:border-gray-800/60"
+      class="border-t border-gray-200 dark:border-gray-800"
       :class="isCollapsed ? 'flex flex-col items-center gap-1 py-1.5' : 'flex items-center justify-between px-2 py-1.5'"
     >
       <NotificationBell placement="top-left" />

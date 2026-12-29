@@ -12,7 +12,7 @@
                 @click="handleOverlayClick"
             >
             <div ref="panel" role="dialog" aria-modal="true"
-                class="modal-panel w-full max-w-md p-6"
+                class="modal-panel w-full max-w-md modal-body"
             >
                 <div class="mt-3">
                     <!-- Icon -->

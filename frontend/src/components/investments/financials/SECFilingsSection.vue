@@ -1,7 +1,7 @@
 <template>
   <div>
     <!-- SEC EDGAR Quick Links -->
-    <div class="mb-4 p-4 bg-gray-50 dark:bg-gray-700/50 rounded-lg">
+    <div class="mb-4 p-4 well">
       <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h4 class="heading-sub">SEC EDGAR Filings</h4>
@@ -18,9 +18,7 @@
             class="btn-primary"
           >
             View 10-K Filings
-            <svg class="ml-1 w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
-            </svg>
+            <ArrowTopRightOnSquareIcon class="ml-1 w-4 h-4" />
           </a>
           <a
             v-if="secEdgar10QUrl"
@@ -30,9 +28,7 @@
             class="inline-flex items-center px-3 py-2 text-sm font-medium text-primary-700 dark:text-primary-400 bg-primary-50 dark:bg-primary-900/20 rounded-md hover:bg-primary-100 dark:hover:bg-primary-900/30"
           >
             View 10-Q Filings
-            <svg class="ml-1 w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
-            </svg>
+            <ArrowTopRightOnSquareIcon class="ml-1 w-4 h-4" />
           </a>
           <a
             v-if="secEdgarCompanyUrl"
@@ -42,9 +38,7 @@
             class="inline-flex items-center px-3 py-2 text-sm font-medium text-gray-600 dark:text-gray-400 bg-gray-100 dark:bg-gray-700 rounded-md hover:bg-gray-200 dark:hover:bg-gray-600"
           >
             All Filings
-            <svg class="ml-1 w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
-            </svg>
+            <ArrowTopRightOnSquareIcon class="ml-1 w-4 h-4" />
           </a>
         </div>
       </div>
@@ -55,7 +49,7 @@
       <div
         v-for="filing in filings"
         :key="`${filing.formType}-${filing.fiscalYear}-${filing.fiscalPeriod}`"
-        class="border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden"
+        class="panel overflow-hidden"
       >
         <!-- Filing Header -->
         <div
@@ -93,27 +87,18 @@
               class="text-primary-700 dark:text-primary-400 hover:text-primary-800 dark:hover:text-primary-300"
               title="View on SEC EDGAR"
             >
-              <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
-              </svg>
+              <ArrowTopRightOnSquareIcon class="w-5 h-5" />
             </a>
 
             <!-- Expand Icon -->
-            <svg
-              :class="['w-5 h-5 text-gray-400 transition-transform', isExpanded(filing) ? 'rotate-180' : '']"
-              fill="none"
-              stroke="currentColor"
-              viewBox="0 0 24 24"
-            >
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
-            </svg>
+            <ChevronDownIcon :class="['w-5 h-5 text-gray-400 transition-transform', isExpanded(filing) ? 'rotate-180' : '']" />
           </div>
         </div>
 
         <!-- Expanded Content -->
         <div
           v-if="isExpanded(filing)"
-          class="px-4 py-4 bg-gray-50 dark:bg-gray-700/30 border-t border-gray-200 dark:border-gray-700"
+          class="px-4 py-4 bg-gray-50 dark:bg-gray-900/40 border-t border-gray-200 dark:border-gray-700"
         >
           <h5 class="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase mb-3">Key Financial Highlights</h5>
           <div class="grid grid-cols-2 md:grid-cols-5 gap-4">
@@ -154,7 +139,7 @@
           </div>
 
           <!-- Direct Link to Full Filing -->
-          <div v-if="filing.secEdgarUrl" class="mt-4 pt-3 border-t border-gray-200 dark:border-gray-600">
+          <div v-if="filing.secEdgarUrl" class="mt-4 pt-3 border-t border-gray-200 dark:border-gray-700">
             <a
               :href="filing.secEdgarUrl"
               target="_blank"
@@ -162,9 +147,7 @@
               class="text-sm text-primary-700 dark:text-primary-400 hover:underline inline-flex items-center"
             >
               View full {{ filing.formType }} filing on SEC EDGAR
-              <svg class="ml-1 w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
-              </svg>
+              <ArrowTopRightOnSquareIcon class="ml-1 w-4 h-4" />
             </a>
           </div>
         </div>
@@ -173,15 +156,14 @@
 
     <!-- No Filings State -->
     <div v-else class="text-center py-8 text-gray-500 dark:text-gray-400">
-      <svg class="mx-auto h-12 w-12 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-      </svg>
+      <DocumentTextIcon class="mx-auto h-6 w-6 text-gray-400" />
       <p class="mt-2">No SEC filings available</p>
     </div>
   </div>
 </template>
 
 <script setup>
+import { ArrowTopRightOnSquareIcon, ChevronDownIcon, DocumentTextIcon } from '@heroicons/vue/24/outline'
 import { ref } from 'vue'
 import { format } from 'date-fns'
 

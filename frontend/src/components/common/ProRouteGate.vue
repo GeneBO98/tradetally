@@ -7,7 +7,7 @@
   <div v-else-if="showLock" class="content-wrapper py-5" data-testid="pro-route-gate">
     <div class="mb-4">
       <h1 class="heading-page">{{ gate.title }}</h1>
-      <p v-if="gate.summary" class="mt-1 text-sm text-gray-600 dark:text-gray-400">
+      <p v-if="gate.summary" class="page-subtitle">
         {{ gate.summary }}
       </p>
     </div>

@@ -61,7 +61,7 @@
           </div>
 
           <div v-else-if="notifications.length === 0" class="p-8 text-center">
-            <BellSlashIcon class="h-12 w-12 text-gray-400 mx-auto mb-3" />
+            <BellSlashIcon class="h-6 w-6 text-gray-400 mx-auto mb-3" />
             <p class="text-gray-500 dark:text-gray-400">No unread notifications</p>
             <router-link
               :to="allNotificationsLink"
@@ -80,37 +80,13 @@
             <div
               v-for="notification in notifications"
               :key="notification.id"
-              class="px-4 py-3 border-b border-gray-100 dark:border-gray-700 last:border-b-0 hover:bg-gray-50 dark:hover:bg-gray-700 cursor-pointer"
+              class="px-4 py-3 border-b border-gray-200 dark:border-gray-700 last:border-b-0 hover:bg-gray-50 dark:hover:bg-gray-700 cursor-pointer"
               @click="handleNotificationClick(notification)"
             >
               <div class="flex items-start space-x-3">
                 <!-- Icon based on notification type -->
                 <div class="flex-shrink-0 mt-0.5">
-                  <BellIcon
-                    v-if="notification.type === 'price_alert'"
-                    class="h-5 w-5 text-yellow-500"
-                  />
-                  <ChatBubbleLeftRightIcon
-                    v-else-if="notification.type === 'trade_comment'"
-                    class="h-5 w-5 text-primary-700 dark:text-primary-400"
-                  />
-                  <TrophyIcon
-                    v-else-if="notification.type === 'achievement_earned'"
-                    class="h-5 w-5 text-yellow-500"
-                  />
-                  <ArrowTrendingUpIcon
-                    v-else-if="notification.type === 'level_up' || (notification.type === 'portfolio_alert' && notification.metadata?.category !== 'thesis')"
-                    class="h-5 w-5 text-green-700 dark:text-green-400"
-                  />
-                  <BellIcon
-                    v-else-if="notification.type === 'web_mention_alert'"
-                    class="h-5 w-5 text-primary-700 dark:text-primary-400"
-                  />
-                  <ArrowPathIcon
-                    v-else-if="['broker_reauth_expiring', 'broker_reauth_required'].includes(notification.type)"
-                    class="h-5 w-5 text-yellow-500"
-                  />
-                  <BellIcon v-else class="h-5 w-5 text-gray-400" />
+                  <component :is="notificationIcon(notification).icon" class="h-5 w-5" :class="notificationIcon(notification).color" />
                 </div>
 
                 <div class="flex-1 min-w-0">
@@ -182,12 +158,9 @@ import { useRouter } from 'vue-router'
 import {
   BellIcon,
   BellSlashIcon,
-  ChatBubbleLeftRightIcon,
-  TrophyIcon,
-  ArrowTrendingUpIcon,
-  ArrowPathIcon,
   XMarkIcon
 } from '@heroicons/vue/24/outline'
+import { notificationIcon } from '@/utils/notificationIcon'
 import api from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 

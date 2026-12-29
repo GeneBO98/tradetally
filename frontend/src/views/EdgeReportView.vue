@@ -1,10 +1,10 @@
 <template>
   <div class="content-wrapper py-8">
     <!-- Header -->
-    <div class="mb-8 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+    <div class="page-header">
       <div>
         <h1 class="heading-page">Edge Report</h1>
-        <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
+        <p class="page-subtitle">
           A weekly read on what's working and what's costing you.
         </p>
       </div>
@@ -20,7 +20,7 @@
 
     <!-- Empty state -->
     <div v-else-if="reports.length === 0" class="text-center py-16">
-      <DocumentChartBarIcon class="mx-auto h-12 w-12 text-gray-400" />
+      <DocumentChartBarIcon class="mx-auto h-6 w-6 text-gray-400" />
       <h3 class="heading-sub mt-2">No edge reports yet</h3>
       <p class="mt-1 mx-auto max-w-md text-sm text-gray-500 dark:text-gray-400">
         Reports are generated every Monday for the prior week when enabled in
@@ -66,7 +66,7 @@
             <div class="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-4">
               <div>
                 <div class="text-label">Net P&L</div>
-                <div class="mt-1 text-xl font-semibold" :class="pnlClass(week.total_pnl)">
+                <div class="stat-value stat-value-sm mt-1" :class="pnlClass(week.total_pnl)">
                   {{ formatSignedMoney(week.total_pnl) }}
                 </div>
                 <div v-if="deltas" class="text-xs text-gray-500 dark:text-gray-400">
@@ -75,7 +75,7 @@
               </div>
               <div>
                 <div class="text-label">Win Rate</div>
-                <div class="mt-1 text-xl font-semibold text-gray-900 dark:text-white">
+                <div class="stat-value stat-value-sm mt-1 text-gray-900 dark:text-white">
                   {{ formatPercent(week.win_rate) }}
                 </div>
                 <div v-if="deltas" class="text-xs text-gray-500 dark:text-gray-400">
@@ -84,7 +84,7 @@
               </div>
               <div>
                 <div class="text-label">Trades</div>
-                <div class="mt-1 text-xl font-semibold text-gray-900 dark:text-white">
+                <div class="stat-value stat-value-sm mt-1 text-gray-900 dark:text-white">
                   {{ week.total_trades }}
                 </div>
                 <div class="text-xs text-gray-500 dark:text-gray-400">
@@ -93,7 +93,7 @@
               </div>
               <div>
                 <div class="text-label">Profit Factor</div>
-                <div class="mt-1 text-xl font-semibold text-gray-900 dark:text-white" :title="profitFactorTitle(week.profit_factor)">
+                <div class="stat-value stat-value-sm mt-1 text-gray-900 dark:text-white" :title="profitFactorTitle(week.profit_factor)">
                   {{ formatProfitFactor(week.profit_factor) }}
                 </div>
               </div>
@@ -105,9 +105,9 @@
         <div class="grid gap-6 lg:grid-cols-2">
           <div class="card">
             <div class="card-body">
-              <h3 class="heading-sub uppercase tracking-wider text-success">Best this week</h3>
+              <h3 class="heading-sub uppercase tracking-wider text-green-700 dark:text-green-400">Best this week</h3>
               <template v-if="report.edge">
-                <p class="mt-2 text-lg font-semibold text-gray-900 dark:text-white">
+                <p class="stat-value stat-value-sm mt-2 text-gray-900 dark:text-white">
                   {{ edgeLabel(report.edge) }}
                 </p>
                 <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
@@ -126,9 +126,9 @@
 
           <div class="card">
             <div class="card-body">
-              <h3 class="heading-sub uppercase tracking-wider text-danger">Biggest drag this week</h3>
+              <h3 class="heading-sub uppercase tracking-wider text-red-600 dark:text-red-400">Biggest drag this week</h3>
               <template v-if="report.leak">
-                <p class="mt-2 text-lg font-semibold text-gray-900 dark:text-white">
+                <p class="stat-value stat-value-sm mt-2 text-gray-900 dark:text-white">
                   {{ leakLabel(report.leak) }}
                 </p>
                 <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
@@ -168,19 +168,19 @@
             <div class="mt-3 grid grid-cols-2 gap-4 sm:grid-cols-4">
               <div>
                 <div class="text-xs text-gray-500 dark:text-gray-400">Reviewed trades</div>
-                <div class="mt-0.5 text-lg font-semibold text-gray-900 dark:text-white">{{ report.playbook.reviewed_trade_count }}</div>
+                <div class="stat-value stat-value-sm mt-0.5 text-gray-900 dark:text-white">{{ report.playbook.reviewed_trade_count }}</div>
               </div>
               <div>
                 <div class="text-xs text-gray-500 dark:text-gray-400">Followed plan</div>
-                <div class="mt-0.5 text-lg font-semibold text-success">{{ report.playbook.followed_trade_count }}</div>
+                <div class="stat-value stat-value-sm mt-0.5 text-green-700 dark:text-green-400">{{ report.playbook.followed_trade_count }}</div>
               </div>
               <div>
                 <div class="text-xs text-gray-500 dark:text-gray-400">Broke plan</div>
-                <div class="mt-0.5 text-lg font-semibold text-danger">{{ report.playbook.broken_trade_count }}</div>
+                <div class="stat-value stat-value-sm mt-0.5 text-red-600 dark:text-red-400">{{ report.playbook.broken_trade_count }}</div>
               </div>
               <div>
                 <div class="text-xs text-gray-500 dark:text-gray-400">Avg adherence</div>
-                <div class="mt-0.5 text-lg font-semibold text-gray-900 dark:text-white">{{ report.playbook.adherence_average }}</div>
+                <div class="stat-value stat-value-sm mt-0.5 text-gray-900 dark:text-white">{{ report.playbook.adherence_average }}</div>
               </div>
             </div>
           </div>
@@ -217,7 +217,7 @@ const deltas = computed(() => report.value.deltas || null)
 function pnlClass(value) {
   const parsed = parseFloat(value)
   if (!Number.isFinite(parsed) || parsed === 0) return 'text-gray-900 dark:text-white'
-  return parsed > 0 ? 'text-success' : 'text-danger'
+  return parsed > 0 ? 'text-green-700 dark:text-green-400' : 'text-red-600 dark:text-red-400'
 }
 
 function formatSignedMoney(value) {

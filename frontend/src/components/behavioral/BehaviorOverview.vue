@@ -7,7 +7,7 @@
     <p class="card-body text-sm text-gray-700 dark:text-gray-300">No closed trades in this period.</p>
   </div>
 
-  <div v-else class="space-y-4" :aria-busy="loading" :class="{ 'opacity-60': loading }">
+  <div v-else class="space-y-6" :aria-busy="loading" :class="{ 'opacity-60': loading }">
     <section class="card" aria-labelledby="big-losses-title">
       <div class="card-body">
         <h2 id="big-losses-title" class="heading-card">After a big loss</h2>

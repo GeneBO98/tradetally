@@ -1,7 +1,7 @@
 <template>
     <div v-if="isOpen" class="fixed inset-0 z-50 overflow-y-auto">
         <div
-            class="flex items-center justify-center min-h-screen pt-4 px-4 pb-20 text-center "
+            class="flex min-h-screen items-center justify-center p-4"
         >
             <!-- Background overlay -->
             <div
@@ -11,10 +11,10 @@
 
             <!-- Modal -->
             <div role="dialog" aria-modal="true"
-                class="modal-panel w-full p-6 max-w-6xl"
+                class="modal-panel w-full max-w-6xl"
             >
                 <!-- Header -->
-                <div class="px-4 pt-5 pb-4 sm:p-6">
+                <div class="modal-body">
                     <div class="flex items-center justify-between">
                         <div>
                             <h3
@@ -41,7 +41,7 @@
 
                 <!-- Filters -->
                 <div
-                    class="px-4 sm:px-6 pb-4 border-b border-gray-200 dark:border-gray-700"
+                    class="px-card pb-4 border-b border-gray-200 dark:border-gray-700"
                 >
                     <div class="flex flex-wrap items-center gap-4">
                         <div class="flex-1 min-w-48">
@@ -92,7 +92,7 @@
                 </div>
 
                 <!-- Content -->
-                <div class="px-4 sm:px-6 pb-4">
+                <div class="px-card pb-4">
                     <!-- Loading State -->
                     <div
                         v-if="initialLoading"
@@ -112,7 +112,7 @@
                         class="text-center py-12"
                     >
                         <DocumentMagnifyingGlassIcon
-                            class="h-16 w-16 text-gray-400 mx-auto mb-4"
+                            class="h-6 w-6 text-gray-400 mx-auto mb-4"
                         />
                         <h3
                             class="heading-card mb-2"
@@ -318,7 +318,7 @@
                                                             mapping.cusip,
                                                         )
                                                     "
-                                                    class="text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
+                                                    class="btn-link-danger"
                                                     title="Delete user override"
                                                 >
                                                     <TrashIcon
@@ -383,7 +383,7 @@
 
                 <!-- Footer -->
                 <div
-                    class="bg-gray-50 dark:bg-gray-700 px-4 py-3 sm:px-6 sm:flex sm:flex-row-reverse"
+                    class="card-footer sm:flex sm:flex-row-reverse"
                 >
                     <button
                         @click="$emit('close')"

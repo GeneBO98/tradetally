@@ -8,7 +8,7 @@
         </p>
 
         <div
-          class="text-6xl sm:text-8xl font-black tabular-nums leading-none wr-glow"
+          class="text-6xl sm:text-8xl font-bold tabular-nums leading-none wr-glow"
           :class="(data.rMetrics?.totalR || 0) >= 0 ? 'text-green-400' : 'text-red-400'"
         >
           <AnimatedNumber :value="Number(data.rMetrics?.totalR) || 0" :decimals="1" :duration="1800" :delay="200" :format="formatR" />

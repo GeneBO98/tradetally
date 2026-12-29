@@ -6,7 +6,7 @@
           <img src="/favicon.svg?v=2" alt="TradeTally Logo" class="h-10 w-10 sm:h-12 sm:w-12 flex-shrink-0" />
           <span class="brand-tagline">DOMINATE WITH DATA</span>
         </div>
-        <h2 class="mt-6 text-center text-3xl font-extrabold text-gray-900 dark:text-white">
+        <h2 class="mt-6 text-center text-3xl font-bold text-gray-900 dark:text-white">
           Unlock your account
         </h2>
       </div>

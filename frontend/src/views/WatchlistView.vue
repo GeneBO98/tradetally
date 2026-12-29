@@ -2,11 +2,11 @@
     <div class="content-wrapper py-8">
         <!-- Header -->
         <div
-            class="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-8"
+            class="page-header"
         >
             <div>
-                <h1 class="heading-page mb-2">Stock Watchlists</h1>
-                <p class="text-gray-600 dark:text-gray-400">
+                <h1 class="heading-page">Stock Watchlists</h1>
+                <p class="page-subtitle">
                     Track your favorite stocks and set price alerts
                 </p>
             </div>
@@ -15,19 +15,7 @@
                 @click="showCreateWatchlistModal = true"
                 class="mt-4 sm:mt-0 btn-primary"
             >
-                <svg
-                    class="w-4 h-4 mr-2"
-                    fill="none"
-                    stroke="currentColor"
-                    viewBox="0 0 24 24"
-                >
-                    <path
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        stroke-width="2"
-                        d="M12 4v16m8-8H4"
-                    ></path>
-                </svg>
+                <PlusIcon class="w-4 h-4 mr-2" />
                 Create Watchlist
             </button>
         </div>
@@ -64,11 +52,11 @@
             <div
                 v-for="watchlist in watchlists"
                 :key="watchlist.id"
-                class="card transition-shadow cursor-pointer"
+                class="card card-interactive"
                 @click="selectWatchlist(watchlist)"
             >
-                <div class="p-6">
-                    <div class="flex items-center justify-between mb-3">
+                <div class="card-body">
+                    <div class="flex items-center justify-between mb-4">
                         <h3 class="heading-card">{{ watchlist.name }}</h3>
                         <span
                             v-if="watchlist.is_default"
@@ -113,19 +101,7 @@
             v-else-if="!authLoading && isProUser && !initialLoading"
             class="text-center py-12"
         >
-            <svg
-                class="mx-auto h-12 w-12 text-gray-400"
-                fill="none"
-                viewBox="0 0 24 24"
-                stroke="currentColor"
-            >
-                <path
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    stroke-width="2"
-                    d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"
-                ></path>
-            </svg>
+            <ChartBarIcon class="mx-auto h-6 w-6 text-gray-400" />
             <h3 class="heading-sub mt-2">
                 No watchlists
             </h3>
@@ -148,7 +124,7 @@
             class="modal-overlay flex items-center justify-center overflow-y-auto p-4"
         >
             <div role="dialog" aria-modal="true"
-                class="modal-panel p-6 w-full max-w-md"
+                class="modal-panel modal-body w-full max-w-md"
             >
                 <div class="mt-3">
                     <h3
@@ -233,6 +209,7 @@
 </template>
 
 <script>
+import { ChartBarIcon, PlusIcon } from "@heroicons/vue/24/outline";
 import { ref, onMounted, computed, watch } from "vue";
 import { useRouter } from "vue-router";
 import { useNotification } from "@/composables/useNotification";
@@ -243,6 +220,8 @@ import ProUpgradePrompt from "@/components/ProUpgradePrompt.vue";
 export default {
     name: "WatchlistView",
     components: {
+        ChartBarIcon,
+        PlusIcon,
         ProUpgradePrompt,
     },
     setup() {

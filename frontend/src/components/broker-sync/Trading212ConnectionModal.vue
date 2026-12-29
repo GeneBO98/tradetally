@@ -4,7 +4,7 @@
       <div class="modal-backdrop" @click="emit('close')"></div>
 
       <div role="dialog" aria-modal="true" class="modal-panel w-full max-w-lg">
-        <div class="flex items-center justify-between border-b border-gray-200 p-6 dark:border-gray-700">
+        <div class="flex items-center justify-between modal-header">
           <h3 class="modal-title">Connect Trading 212</h3>
           <button
             type="button"
@@ -12,13 +12,11 @@
             aria-label="Close"
             @click="emit('close')"
           >
-            <svg class="h-6 w-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
-            </svg>
+            <XMarkIcon class="h-6 w-6" />
           </button>
         </div>
 
-        <div class="p-6">
+        <div class="modal-body">
           <div class="callout-info mb-6">
             <h4 class="heading-sub mb-2 text-primary-800 dark:text-primary-300">Setup instructions</h4>
             <ol class="list-inside list-decimal space-y-2 text-sm text-primary-700 dark:text-primary-400">
@@ -88,7 +86,7 @@
               </p>
             </div>
 
-            <div class="flex items-center justify-between rounded-lg bg-gray-50 p-4 dark:bg-gray-700/50">
+            <div class="flex items-center justify-between panel p-4">
               <div>
                 <span class="block text-sm font-medium text-gray-900 dark:text-white">Auto-sync</span>
                 <span class="text-sm text-gray-500 dark:text-gray-400">Automatically retrieve new order history</span>
@@ -133,13 +131,13 @@
               </p>
             </div>
 
-            <p class="rounded-lg border border-gray-200 p-3 text-xs text-gray-600 dark:border-gray-700 dark:text-gray-400">
+            <p class="panel p-3 text-xs text-gray-600 dark:text-gray-400">
               Trading 212 API access currently supports Invest and Stocks ISA accounts. CFD accounts are not available through this integration.
             </p>
           </form>
         </div>
 
-        <div class="flex items-center justify-end space-x-3 border-t border-gray-200 p-6 dark:border-gray-700">
+        <div class="flex items-center justify-end space-x-3 card-footer">
           <button type="button" class="btn-secondary" @click="emit('close')">Cancel</button>
           <button type="button" class="btn-primary" :disabled="props.loading || !isValid" @click="handleSubmit">
             <span v-if="props.loading" class="flex items-center">
@@ -155,6 +153,7 @@
 </template>
 
 <script setup>
+import { XMarkIcon } from '@heroicons/vue/24/outline'
 import BaseDatePicker from '@/components/common/BaseDatePicker.vue'
 import BaseTimePicker from '@/components/common/BaseTimePicker.vue'
 import BaseSelect from '@/components/common/BaseSelect.vue'

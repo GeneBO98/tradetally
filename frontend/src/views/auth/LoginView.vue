@@ -7,13 +7,9 @@
       :title="isDark ? 'Switch to light mode' : 'Switch to dark mode'"
     >
       <!-- Sun icon (shown in dark mode) -->
-      <svg v-if="isDark" xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z" />
-      </svg>
+      <SunIcon v-if="isDark" class="h-5 w-5" />
       <!-- Moon icon (shown in light mode) -->
-      <svg v-else xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z" />
-      </svg>
+      <MoonIcon v-else class="h-5 w-5" />
     </button>
 
     <div class="max-w-md w-full space-y-8">
@@ -22,7 +18,7 @@
           <img src="/favicon.svg?v=2" alt="TradeTally Logo" class="h-10 w-10 sm:h-12 sm:w-12 flex-shrink-0" />
           <span class="brand-tagline">DOMINATE WITH DATA</span>
         </div>
-        <h2 class="mt-6 text-center text-3xl font-extrabold text-gray-900 dark:text-white">
+        <h2 class="mt-6 text-center text-3xl font-bold text-gray-900 dark:text-white">
           Sign in to your account
         </h2>
         <p v-if="allowRegistration" class="mt-2 text-center text-sm text-gray-600 dark:text-gray-400">
@@ -134,9 +130,7 @@
             @click="handlePasskeyLogin"
             class="btn-secondary group relative w-full flex dark:text-gray-200"
           >
-            <svg class="w-5 h-5 mr-2 text-gray-500 dark:text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z" />
-            </svg>
+            <KeyIcon class="w-5 h-5 mr-2 text-gray-500 dark:text-gray-400" />
             <span v-if="passkeyLoading">Verifying passkey...</span>
             <span v-else>Sign in with passkey</span>
           </button>
@@ -153,6 +147,7 @@
 </template>
 
 <script setup>
+import { KeyIcon, MoonIcon, SunIcon } from '@heroicons/vue/24/outline'
 import { ref, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'

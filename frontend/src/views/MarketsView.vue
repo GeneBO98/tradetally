@@ -1,9 +1,9 @@
 <template>
     <div class="content-wrapper py-8">
         <!-- Header -->
-        <div class="mb-8">
-            <h1 class="heading-page mb-2">Watchlists</h1>
-            <p class="text-gray-600 dark:text-gray-400">
+        <div class="page-header">
+            <h1 class="heading-page">Watchlists</h1>
+            <p class="page-subtitle">
                 Track stocks, monitor market data, and create price alerts
             </p>
         </div>
@@ -32,35 +32,19 @@
         <div v-else-if="!authLoading && isProUser">
             <!-- Tab Navigation -->
             <div class="border-b border-gray-200 dark:border-gray-700 mb-6">
-                <nav class="-mb-px flex space-x-8">
+                <nav class="-mb-px flex space-x-8 overflow-x-auto">
                     <button class="btn-link"
                         @click="activeTab = 'watchlists'"
                         :class="[ activeTab === 'watchlists' ? 'tab-active' : 'border-transparent text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300 hover:border-gray-300 dark:hover:border-gray-600', 'whitespace-nowrap py-4 px-1 border-b-2 font-medium text-sm', ]"
                     >
-                        <svg
-                            class="w-5 h-5 inline mr-2"
-                            fill="none"
-                            stroke="currentColor"
-                            viewBox="0 0 24 24"
-                        >
-                            <path
-                                stroke-linecap="round"
-                                stroke-linejoin="round"
-                                stroke-width="2"
-                                d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"
-                            ></path>
-                        </svg>
+                        <ChartBarIcon class="w-5 h-5 inline mr-2" />
                         Watchlists
                     </button>
                     <button class="btn-link"
                         @click="activeTab = 'alerts'"
                         :class="[ activeTab === 'alerts' ? 'tab-active' : 'border-transparent text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300 hover:border-gray-300 dark:hover:border-gray-600', 'whitespace-nowrap py-4 px-1 border-b-2 font-medium text-sm', ]"
                     >
-                        <MdiIcon
-                            :icon="mdiBell"
-                            :size="20"
-                            classes="inline mr-2"
-                        />
+                        <BellIcon class="h-5 w-5 inline mr-2" />
                         Price Alerts
                     </button>
                 </nav>
@@ -74,19 +58,7 @@
                         @click="showCreateWatchlistModal = true"
                         class="btn-primary"
                     >
-                        <svg
-                            class="w-4 h-4 mr-2"
-                            fill="none"
-                            stroke="currentColor"
-                            viewBox="0 0 24 24"
-                        >
-                            <path
-                                stroke-linecap="round"
-                                stroke-linejoin="round"
-                                stroke-width="2"
-                                d="M12 4v16m8-8H4"
-                            ></path>
-                        </svg>
+                        <PlusIcon class="w-4 h-4 mr-2" />
                         Create Watchlist
                     </button>
                 </div>
@@ -109,11 +81,11 @@
                     <div
                         v-for="watchlist in watchlists"
                         :key="watchlist.id"
-                        class="card transition-shadow cursor-pointer"
+                        class="card card-interactive"
                         @click="selectWatchlist(watchlist)"
                     >
-                        <div class="p-6">
-                            <div class="flex items-center justify-between mb-3">
+                        <div class="card-body">
+                            <div class="flex items-center justify-between mb-4">
                                 <h3 class="heading-card">
                                     {{ watchlist.name }}
                                 </h3>
@@ -157,19 +129,7 @@
 
                 <!-- Empty State for Watchlists -->
                 <div v-else class="text-center py-12">
-                    <svg
-                        class="mx-auto h-12 w-12 text-gray-400"
-                        fill="none"
-                        viewBox="0 0 24 24"
-                        stroke="currentColor"
-                    >
-                        <path
-                            stroke-linecap="round"
-                            stroke-linejoin="round"
-                            stroke-width="2"
-                            d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"
-                        ></path>
-                    </svg>
+                    <ChartBarIcon class="mx-auto h-6 w-6 text-gray-400" />
                     <h3
                         class="heading-sub mt-2"
                     >
@@ -211,7 +171,7 @@
                             @click="showCreateAlertModal = true"
                             class="btn-primary"
                         >
-                            <MdiIcon :icon="mdiBell" :size="16" classes="mr-2" />
+                            <BellIcon class="h-4 w-4 mr-2" />
                             Create Alert
                         </button>
                     </div>
@@ -344,9 +304,9 @@
                     v-else-if="alerts.length > 0"
                     class="card overflow-hidden"
                 >
-                    <div class="overflow-x-auto">
+                    <div class="h-scroll-fade">
                         <table
-                            class="min-w-full divide-y divide-gray-200 dark:divide-gray-700"
+                            class="card-table min-w-full divide-y divide-gray-200 dark:divide-gray-700"
                         >
                             <thead class="table-head">
                                 <tr>
@@ -393,7 +353,7 @@
                                 </tr>
                             </thead>
                             <tbody
-                                class="bg-white dark:bg-gray-800 divide-y divide-gray-200 dark:divide-gray-700"
+                                class="divide-y divide-gray-200 dark:divide-gray-700"
                             >
                                 <tr
                                     v-for="alert in filteredAlerts"
@@ -471,27 +431,9 @@
                                         class="whitespace-nowrap text-sm text-gray-500 dark:text-gray-400 px-4 py-3"
                                     >
                                         <div class="flex space-x-1">
-                                            <MdiIcon
-                                                v-if="alert.email_enabled"
-                                                title="Email enabled"
-                                                :icon="mdiEmailOutline"
-                                                :size="16"
-                                                class="text-primary-700 dark:text-primary-400"
-                                                />
-                                            <MdiIcon
-                                                v-if="alert.browser_enabled"
-                                                :icon="mdiBell"
-                                                :size="16"
-                                                title="Browser enabled"
-                                                classes="text-green-700 dark:text-green-400"
-                                            />
-                                            <MdiIcon
-                                                v-if="alert.repeat_enabled"
-                                                :icon="mdiRepeat"
-                                                :size="16"
-                                                title="Repeat enabled"
-                                                classes="text-primary-500"
-                                            />
+                                            <EnvelopeIcon v-if="alert.email_enabled" class="h-4 w-4 text-primary-700 dark:text-primary-400" title="Email enabled" />
+                                            <BellIcon v-if="alert.browser_enabled" class="h-4 w-4 text-green-700 dark:text-green-400" title="Browser enabled" />
+                                            <ArrowPathIcon v-if="alert.repeat_enabled" class="h-4 w-4 text-primary-500" title="Repeat enabled" />
                                         </div>
                                     </td>
                                     <td
@@ -500,23 +442,23 @@
                                         {{ formatDate(alert.created_at) }}
                                     </td>
                                     <td
-                                        class="whitespace-nowrap text-sm font-medium space-x-2 px-4 py-3"
+                                        class="whitespace-nowrap text-sm font-medium space-x-4 px-4 py-3"
                                     >
                                         <button
                                             @click="editAlert(alert)"
-                                            class="btn-ghost btn-sm"
+                                            class="btn-link"
                                         >
                                             Edit
                                         </button>
                                         <button
                                             @click="testAlert(alert)"
-                                            class="text-green-700 hover:text-green-800 dark:text-green-500 dark:hover:text-green-400"
+                                            class="btn-link"
                                         >
                                             Test
                                         </button>
                                         <button
                                             @click="deleteAlert(alert)"
-                                            class="text-red-600 dark:text-red-400 hover:text-red-900"
+                                            class="btn-link-danger"
                                         >
                                             Delete
                                         </button>
@@ -529,19 +471,7 @@
 
                 <!-- Empty State for Alerts -->
                 <div v-else class="text-center py-12">
-                    <svg
-                        class="mx-auto h-12 w-12 text-gray-400 dark:text-gray-500"
-                        fill="none"
-                        viewBox="0 0 24 24"
-                        stroke="currentColor"
-                    >
-                        <path
-                            stroke-linecap="round"
-                            stroke-linejoin="round"
-                            stroke-width="2"
-                            d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"
-                        />
-                    </svg>
+                    <BellIcon class="mx-auto h-6 w-6 text-gray-400 dark:text-gray-500" />
                     <h3
                         class="heading-sub mt-2"
                     >
@@ -571,7 +501,7 @@
             @click.self="cancelEditWatchlist"
         >
             <div
-                class="modal-panel top-20 mx-4 sm:mx-auto p-6 w-full max-w-sm"
+                class="modal-panel top-20 mx-4 sm:mx-auto modal-body w-full max-w-sm"
             >
                 <div class="mt-3">
                     <h3
@@ -662,7 +592,7 @@
             @click.self="cancelEditAlert"
         >
             <div
-                class="modal-panel top-20 mx-4 sm:mx-auto p-6 w-full max-w-lg"
+                class="modal-panel top-20 mx-4 sm:mx-auto modal-body w-full max-w-lg"
             >
                 <div class="mt-3">
                     <h3
@@ -823,6 +753,7 @@
 </template>
 
 <script setup>
+import { BellIcon, ChartBarIcon, PlusIcon, ArrowPathIcon, EnvelopeIcon } from "@heroicons/vue/24/outline";
 import { ref, computed, onMounted, onBeforeUnmount, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useAuthStore } from "@/stores/auth";
@@ -832,9 +763,7 @@ import { useNotification } from "@/composables/useNotification";
 import { usePriceAlertNotifications } from "@/composables/usePriceAlertNotifications";
 import api from "@/services/api";
 import ProUpgradePrompt from "@/components/ProUpgradePrompt.vue";
-import MdiIcon from "@/components/MdiIcon.vue";
 import PriceAlertWebhookManager from "@/components/price-alerts/PriceAlertWebhookManager.vue";
-import { mdiBell, mdiRepeat, mdiEmailOutline } from "@mdi/js";
 import { getMarketStatus } from "@/utils/marketStatus";
 import SymbolAutocomplete from "@/components/common/SymbolAutocomplete.vue";
 import SymbolCurrentPrice from "@/components/price-alerts/SymbolCurrentPrice.vue";

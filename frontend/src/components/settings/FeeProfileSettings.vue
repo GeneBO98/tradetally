@@ -16,7 +16,7 @@
         <article
           v-for="profile in profiles"
           :key="profile.id"
-          class="rounded-lg border border-gray-200 bg-gray-50/70 p-5 dark:border-gray-700 dark:bg-gray-800/60"
+          class="panel p-4"
         >
           <div class="flex items-start justify-between gap-4">
             <div class="min-w-0">
@@ -50,7 +50,7 @@
                   <th class="px-3 py-2 text-right table-th">Fees</th>
                 </tr>
               </thead>
-              <tbody class="divide-y divide-gray-100 dark:divide-gray-800">
+              <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
                 <tr v-for="rate in profile.rates" :key="rate.id || `${rate.broker}-${rate.instrument}`">
                   <td class="whitespace-nowrap px-3 py-2 text-gray-800 dark:text-gray-200">{{ brokerLabel(rate.broker) }}</td>
                   <td class="whitespace-nowrap px-3 py-2 text-gray-600 dark:text-gray-400">{{ rate.instrument || 'All instruments' }}</td>
@@ -95,7 +95,7 @@
         </article>
       </div>
 
-      <div v-else class="mt-6 rounded-lg border border-dashed border-gray-300 px-5 py-8 text-center dark:border-gray-600">
+      <div v-else class="mt-6 slot px-5 py-8 text-center">
         <h4 class="heading-card">No fee profiles yet</h4>
         <p class="mx-auto mt-1 max-w-xl text-sm text-gray-600 dark:text-gray-400">Create a profile for a broker schedule or a zero-fee simulated account. Accounts without a profile continue using the legacy broker defaults during the transition.</p>
       </div>
@@ -137,7 +137,7 @@
             <button type="button" class="btn-link" @click="addRate">Add rate row</button>
           </div>
 
-          <div v-for="(rate, index) in form.rates" :key="rate.key" class="rounded-lg border border-gray-200 p-4 dark:border-gray-700">
+          <div v-for="(rate, index) in form.rates" :key="rate.key" class="panel p-4">
             <div class="grid gap-3 md:grid-cols-2 lg:grid-cols-4">
               <div>
                 <label :for="`rate-broker-${index}`" class="label">Broker</label>

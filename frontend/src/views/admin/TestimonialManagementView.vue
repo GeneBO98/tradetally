@@ -1,10 +1,10 @@
 <template>
   <div class="content-wrapper py-8">
     <AdminNav />
-    <div class="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between mb-6">
+    <div class="page-header">
       <div>
         <h1 class="heading-page">Testimonial Management</h1>
-        <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
+        <p class="page-subtitle">
           {{ testimonials.length }} total &middot; {{ approvedCount }} approved &middot; {{ pendingCount }} pending
         </p>
       </div>

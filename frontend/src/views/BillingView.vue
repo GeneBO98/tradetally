@@ -1,8 +1,8 @@
 <template>
     <div class="content-wrapper py-8">
-        <div class="mb-8">
+        <div class="page-header">
             <h1 class="heading-page">Billing & Subscription</h1>
-            <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
+            <p class="page-subtitle">
                 Manage your subscription and billing details.
             </p>
         </div>
@@ -11,19 +11,7 @@
         <div v-if="!billingStatus.billing_available" class="card">
             <div class="card-body text-center">
                 <div class="text-gray-500 dark:text-gray-400 mb-4">
-                    <svg
-                        class="w-16 h-16 mx-auto"
-                        fill="none"
-                        stroke="currentColor"
-                        viewBox="0 0 24 24"
-                    >
-                        <path
-                            stroke-linecap="round"
-                            stroke-linejoin="round"
-                            stroke-width="2"
-                            d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"
-                        />
-                    </svg>
+                    <CheckCircleIcon class="w-6 h-6 mx-auto" />
                 </div>
                 <h3
                     class="heading-card mb-2"
@@ -50,11 +38,11 @@
         </div>
 
         <!-- Billing Content -->
-        <div v-else class="space-y-8">
+        <div v-else class="space-y-6">
             <!-- Current Subscription -->
             <div class="card">
                 <div class="card-body">
-                    <div class="flex items-center justify-between mb-6">
+                    <div class="flex items-center justify-between mb-4">
                         <h3 class="heading-card">Current Plan</h3>
                         <span
                             v-if="subscription.subscription"
@@ -145,19 +133,7 @@
                     <!-- No Subscription -->
                     <div v-else class="text-center py-8">
                         <div class="text-gray-500 dark:text-gray-400 mb-4">
-                            <svg
-                                class="w-12 h-12 mx-auto"
-                                fill="none"
-                                stroke="currentColor"
-                                viewBox="0 0 24 24"
-                            >
-                                <path
-                                    stroke-linecap="round"
-                                    stroke-linejoin="round"
-                                    stroke-width="2"
-                                    d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z"
-                                />
-                            </svg>
+                            <CreditCardIcon class="w-6 h-6 mx-auto" />
                         </div>
                         <h4
                             class="heading-card mb-2"
@@ -179,7 +155,7 @@
             <div v-if="subscription.subscription" class="card">
                 <div class="card-body">
                     <h3
-                        class="heading-card mb-6"
+                        class="heading-card mb-4"
                     >
                         Manage Subscription
                     </h3>
@@ -262,9 +238,7 @@
             >
                 <div class="card-body">
                     <div class="flex items-start">
-                        <svg class="w-6 h-6 text-yellow-500 mr-3 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.964-.833-2.732 0L4.082 16.5c-.77.833.192 2.5 1.732 2.5z" />
-                        </svg>
+                        <ExclamationTriangleIcon class="w-6 h-6 text-yellow-500 mr-3 flex-shrink-0 mt-0.5" />
                         <div>
                             <h4 class="heading-sub text-yellow-800 dark:text-yellow-200">
                                 Payment Verification
@@ -285,19 +259,7 @@
                 <div class="card-body">
                     <div class="flex items-center">
                         <div class="text-green-700 dark:text-green-400 mr-3">
-                            <svg
-                                class="w-6 h-6"
-                                fill="none"
-                                stroke="currentColor"
-                                viewBox="0 0 24 24"
-                            >
-                                <path
-                                    stroke-linecap="round"
-                                    stroke-linejoin="round"
-                                    stroke-width="2"
-                                    d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"
-                                />
-                            </svg>
+                            <CheckCircleIcon class="w-6 h-6" />
                         </div>
                         <div>
                             <h4
@@ -327,7 +289,7 @@
             class="modal-overlay flex items-center justify-center"
             @click.self="closeCancelModal"
         >
-            <div role="dialog" aria-modal="true" class="modal-panel max-w-md w-full mx-4 p-6">
+            <div role="dialog" aria-modal="true" class="modal-panel max-w-md w-full mx-4 modal-body">
                 <h3 class="modal-title mb-2">
                     Cancel Subscription
                 </h3>
@@ -407,6 +369,7 @@
 </template>
 
 <script>
+import { CheckCircleIcon, CreditCardIcon, ExclamationTriangleIcon } from "@heroicons/vue/24/outline";
 import { ref, onMounted } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useAnalytics } from "@/composables/useAnalytics";
@@ -425,6 +388,7 @@ const cancellationReasonOptions = [
 ];
 
 export default {
+  components: { CheckCircleIcon, CreditCardIcon, ExclamationTriangleIcon },
     name: "BillingView",
     setup() {
         const route = useRoute();

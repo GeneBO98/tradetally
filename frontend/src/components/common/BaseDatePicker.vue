@@ -32,9 +32,7 @@
       @mousedown.prevent
       @click="toggleFromIcon"
     >
-      <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
-      </svg>
+      <CalendarDaysIcon class="h-4 w-4" />
     </button>
 
     <!-- Teleported so a modal's overflow never clips it. -->
@@ -59,7 +57,7 @@
             :disabled="!canStep(-1)"
             @click="step(-1)"
           >
-            <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7" /></svg>
+            <ChevronLeftIcon class="h-4 w-4" />
           </button>
           <button
             :id="titleId"
@@ -80,7 +78,7 @@
             :disabled="!canStep(1)"
             @click="step(1)"
           >
-            <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" /></svg>
+            <ChevronRightIcon class="h-4 w-4" />
           </button>
         </div>
 
@@ -162,6 +160,7 @@
 </template>
 
 <script setup>
+import { CalendarDaysIcon, ChevronLeftIcon, ChevronRightIcon } from '@heroicons/vue/24/outline'
 import { computed, nextTick, ref, useAttrs, watch } from 'vue'
 import { useAnchoredPanel } from '@/composables/useAnchoredPanel'
 import {

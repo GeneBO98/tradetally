@@ -1,8 +1,8 @@
 <template>
   <div class="content-wrapper py-8">
-    <div class="mb-8">
+    <div class="page-header">
       <h1 class="heading-page">Public Trades</h1>
-      <p class="mt-2 text-gray-600 dark:text-gray-400 max-w-3xl">
+      <p class="page-subtitle max-w-3xl">
         Explore real trades shared by the TradeTally community to study entries, exits, risk sizing, and execution outcomes across different symbols and setups.
         Public trades are useful for benchmarking ideas, reviewing strategy tags, and learning how other traders document decisions.
       </p>
@@ -26,7 +26,7 @@
     </div>
 
     <div v-else-if="trades.length === 0" class="text-center py-12">
-      <DocumentTextIcon class="mx-auto h-12 w-12 text-gray-400" />
+      <DocumentTextIcon class="mx-auto h-6 w-6 text-gray-400" />
       <h3 class="heading-sub mt-2">No public trades</h3>
       <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
         No trades have been shared publicly yet.
@@ -37,7 +37,7 @@
       <div
         v-for="trade in trades"
         :key="trade.id"
-        class="card transition-shadow duration-200"
+        class="card"
       >
         <div class="card-body">
           <div class="flex items-start justify-between">

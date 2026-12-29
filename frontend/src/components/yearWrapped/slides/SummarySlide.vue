@@ -15,7 +15,7 @@
         <div class="wr-card rounded-xl p-4 space-y-1">
           <div class="text-xs uppercase tracking-wider text-white/50">Total P&amp;L</div>
           <div
-            class="text-2xl sm:text-3xl font-black tabular-nums"
+            class="text-2xl sm:text-3xl font-bold tabular-nums"
             :class="data.totalPnL >= 0 ? 'text-green-400' : 'text-red-400'"
           >
             <AnimatedNumber :value="Number(data.totalPnL) || 0" :duration="1600" :delay="500" :format="formatCurrencyShort" />
@@ -24,14 +24,14 @@
 
         <div class="wr-card rounded-xl p-4 space-y-1">
           <div class="text-xs uppercase tracking-wider text-white/50">Closed Trades</div>
-          <div class="text-2xl sm:text-3xl font-black text-white tabular-nums">
+          <div class="text-2xl sm:text-3xl font-bold text-white tabular-nums">
             <AnimatedNumber :value="data.totalTrades || 0" :delay="550" />
           </div>
         </div>
 
         <div class="wr-card rounded-xl p-4 space-y-1">
           <div class="text-xs uppercase tracking-wider text-white/50">Win Rate</div>
-          <div class="text-2xl sm:text-3xl font-black text-primary-400 tabular-nums">
+          <div class="text-2xl sm:text-3xl font-bold text-primary-400 tabular-nums">
             <AnimatedNumber :value="Number(data.winRate) || 0" :decimals="1" :delay="600" :format="v => formatPercent(v, { digits: 1 })" />
           </div>
         </div>
@@ -41,7 +41,7 @@
             {{ hasR ? 'Net R-Multiple' : 'Profit Factor' }}
           </div>
           <div
-            class="text-2xl sm:text-3xl font-black tabular-nums"
+            class="text-2xl sm:text-3xl font-bold tabular-nums"
             :class="fourthMetricTone"
           >
             {{ fourthMetricValue }}
@@ -50,14 +50,14 @@
 
         <div class="wr-card rounded-xl p-4 space-y-1">
           <div class="text-xs uppercase tracking-wider text-white/50">Top Symbol</div>
-          <div class="text-2xl sm:text-3xl font-black text-white truncate">
+          <div class="text-2xl sm:text-3xl font-bold text-white truncate">
             {{ data.topSymbol?.symbol || '-' }}
           </div>
         </div>
 
         <div class="wr-card rounded-xl p-4 space-y-1">
           <div class="text-xs uppercase tracking-wider text-white/50">Best Win Streak</div>
-          <div class="text-2xl sm:text-3xl font-black text-primary-400 tabular-nums">
+          <div class="text-2xl sm:text-3xl font-bold text-primary-400 tabular-nums">
             <AnimatedNumber :value="data.streaks?.longestWinStreak || 0" :delay="750" />
           </div>
         </div>

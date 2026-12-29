@@ -2,11 +2,10 @@
   <div class="content-wrapper py-8">
     <AdminNav />
     <!-- Header -->
-    <div class="mb-8">
-      <div class="flex items-center justify-between">
+    <div class="page-header">
         <div>
           <h1 class="heading-page">OAuth2 Applications</h1>
-          <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
+          <p class="page-subtitle">
             Manage OAuth2 clients that can authenticate users via TradeTally
           </p>
         </div>
@@ -15,7 +14,6 @@
           New Application
         </button>
       </div>
-    </div>
 
     <!-- Loading State -->
     <div v-if="initialLoading" class="flex justify-center py-12">
@@ -29,8 +27,8 @@
         :key="client.id"
         class="card card-body"
       >
-        <div class="flex items-start justify-between">
-          <div class="flex-1">
+        <div class="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+          <div class="min-w-0 flex-1">
             <div class="flex items-center space-x-3 mb-2">
               <h3 class="heading-card">
                 {{ client.name }}
@@ -50,7 +48,7 @@
             <div class="space-y-2">
               <div class="flex items-start">
                 <span class="text-xs font-medium text-gray-500 dark:text-gray-400 w-24">Client ID:</span>
-                <code class="text-xs bg-gray-100 dark:bg-gray-700 px-2 py-1 rounded font-mono">
+                <code class="min-w-0 break-all text-xs bg-gray-100 dark:bg-gray-700 px-2 py-1 rounded font-mono">
                   {{ client.client_id }}
                 </code>
                 <button
@@ -112,7 +110,7 @@
 
     <!-- Empty State -->
     <div v-else class="card text-center py-12">
-      <KeyIcon class="w-16 h-16 text-gray-400 mx-auto mb-4" />
+      <KeyIcon class="w-6 h-6 text-gray-400 mx-auto mb-4" />
       <h3 class="heading-card mb-2">No OAuth Applications</h3>
       <p class="text-gray-500 dark:text-gray-400 mb-6">
         Create your first OAuth2 application to enable external integrations.
@@ -125,7 +123,7 @@
 
     <!-- Create Client Modal -->
     <div v-if="showCreateModal" class="modal-overlay flex items-center justify-center p-4">
-      <div role="dialog" aria-modal="true" class="modal-panel max-w-2xl w-full p-6 max-h-[90vh] overflow-y-auto">
+      <div role="dialog" aria-modal="true" class="modal-panel max-w-2xl w-full modal-body max-h-[90vh] overflow-y-auto">
         <h3 class="modal-title mb-4">
           Create OAuth2 Application
         </h3>
@@ -242,9 +240,9 @@
 
     <!-- Client Created Modal (shows credentials) -->
     <div v-if="createdClient" class="modal-overlay flex items-center justify-center p-4">
-      <div role="dialog" aria-modal="true" class="modal-panel max-w-2xl w-full p-6">
+      <div role="dialog" aria-modal="true" class="modal-panel max-w-2xl w-full modal-body">
         <div class="flex items-center space-x-3 mb-4">
-          <CheckCircleIcon class="w-8 h-8 text-green-700 dark:text-green-400" />
+          <CheckCircleIcon class="w-6 h-6 text-green-700 dark:text-green-400" />
           <h3 class="modal-title">
             Application Created Successfully
           </h3>
@@ -312,7 +310,7 @@
 
     <!-- Delete Confirmation Modal -->
     <div v-if="clientToDelete" class="modal-overlay flex items-center justify-center p-4">
-      <div role="dialog" aria-modal="true" class="modal-panel max-w-md w-full p-6">
+      <div role="dialog" aria-modal="true" class="modal-panel max-w-md w-full modal-body">
         <h3 class="modal-title mb-4">
           Delete OAuth Application
         </h3>

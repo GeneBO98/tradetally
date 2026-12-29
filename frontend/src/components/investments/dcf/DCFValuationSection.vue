@@ -2,7 +2,7 @@
   <div class="card overflow-hidden">
     <!-- Header with collapse toggle -->
     <div
-      class="px-6 py-4 border-b border-gray-200 dark:border-gray-700 cursor-pointer"
+      class="card-header cursor-pointer"
       @click="toggleExpanded"
     >
       <div class="flex items-center justify-between">
@@ -11,21 +11,13 @@
           <p class="text-sm text-gray-500 dark:text-gray-400">Calculate intrinsic value using Discounted Cash Flow</p>
         </div>
         <button class="btn-icon">
-          <svg
-            class="w-5 h-5 transition-transform"
-            :class="{ 'rotate-180': expanded }"
-            fill="none"
-            stroke="currentColor"
-            viewBox="0 0 24 24"
-          >
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
-          </svg>
+          <ChevronDownIcon class="w-5 h-5 transition-transform" :class="{ 'rotate-180': expanded }" />
         </button>
       </div>
     </div>
 
     <!-- Content -->
-    <div v-if="expanded" class="p-6">
+    <div v-if="expanded" class="card-body">
       <!-- Error State -->
       <div v-if="error" class="callout-danger mb-4">
         <p class="text-red-700 dark:text-red-400">{{ error }}</p>
@@ -61,6 +53,7 @@
 </template>
 
 <script setup>
+import { ChevronDownIcon } from '@heroicons/vue/24/outline'
 import { ref, computed, watch } from 'vue'
 import { useInvestmentsStore } from '@/stores/investments'
 import { useNotification } from '@/composables/useNotification'

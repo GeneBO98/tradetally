@@ -76,11 +76,11 @@
 
         <!-- By symbol table -->
         <div class="card overflow-hidden">
-          <div class="px-6 py-4 border-b border-gray-200 dark:border-gray-700">
+          <div class="card-header">
             <h3 class="heading-card">Income by Symbol</h3>
           </div>
-          <div class="overflow-x-auto">
-            <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
+          <div class="h-scroll-fade">
+            <table class="card-table min-w-full divide-y divide-gray-200 dark:divide-gray-700">
               <thead class="table-head">
                 <tr>
                   <th class="text-left table-th px-4 py-2">Symbol</th>
@@ -91,7 +91,7 @@
                   <th class="text-right table-th px-4 py-2">Last Payment</th>
                 </tr>
               </thead>
-              <tbody class="bg-white dark:bg-gray-800 divide-y divide-gray-200 dark:divide-gray-700">
+              <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
                 <tr v-for="entry in income.bySymbol" :key="entry.symbol">
                   <td class="whitespace-nowrap text-sm font-medium text-gray-900 dark:text-white px-4 py-3">
                     {{ entry.symbol }}

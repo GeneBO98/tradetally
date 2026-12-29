@@ -17,7 +17,7 @@
             <div
                 v-for="note in notes"
                 :key="note.id"
-                class="border border-gray-200 dark:border-gray-700 rounded-lg p-4 hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors"
+                class="panel p-4"
             >
                 <div class="flex items-start justify-between">
                     <div class="flex-1">
@@ -72,7 +72,7 @@
             class="modal-overlay flex items-center justify-center p-4"
         >
             <div role="dialog" aria-modal="true"
-                class="modal-panel max-w-2xl w-full p-6"
+                class="modal-panel max-w-2xl w-full modal-body"
             >
                 <h3
                     class="modal-title mb-4"

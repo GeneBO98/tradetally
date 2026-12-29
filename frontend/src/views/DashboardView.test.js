@@ -105,7 +105,6 @@ vi.mock('@/components/dashboard/StreakMomentumCard.vue', () => stub('StreakMomen
 vi.mock('@/components/dashboard/BehavioralAlertsCard.vue', () => stub('BehavioralAlertsCard'))
 vi.mock('@/components/dashboard/RecentTradesTimeline.vue', () => stub('RecentTradesTimeline'))
 vi.mock('@/components/dashboard/WinLossPulse.vue', () => stub('WinLossPulse'))
-vi.mock('@/components/MdiIcon.vue', () => stub('MdiIcon'))
 vi.mock('@/components/yearWrapped/YearWrappedBanner.vue', () => stub('YearWrappedBanner'))
 vi.mock('@/components/yearWrapped/YearWrappedModal.vue', () => stub('YearWrappedModal'))
 vi.mock('@/components/onboarding/OnboardingCard.vue', () => ({
@@ -216,7 +215,7 @@ describe('DashboardView loading and advanced filter wiring', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('Pro Trial')
     expect(wrapper.text()).toContain('14 days left')
-    const banner = wrapper.findAll('.card').find(card => card.text().includes('Pro Trial'))
+    const banner = wrapper.findAll('.card-dense').find(card => card.text().includes('Pro Trial'))
     await banner.get('button[aria-label="Dismiss"]').trigger('click')
     expect(wrapper.text()).not.toContain('Pro Trial')
   })
@@ -631,7 +630,7 @@ describe('DashboardView loading and advanced filter wiring', () => {
       expect(wrapper.text()).not.toContain('Set your review focus')
       expect(wrapper.find('[data-stub="YearWrappedBanner"]').exists()).toBe(false)
 
-      const trial = wrapper.findAll('.card').find(card => card.text().includes('Pro Trial'))
+      const trial = wrapper.findAll('.card-dense').find(card => card.text().includes('Pro Trial'))
       await trial.get('button[aria-label="Dismiss"]').trigger('click')
       expect(wrapper.text()).toContain('Set your review focus')
       expect(wrapper.find('[data-stub="YearWrappedBanner"]').exists()).toBe(false)

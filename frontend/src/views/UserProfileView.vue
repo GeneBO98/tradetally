@@ -13,7 +13,7 @@
       </div>
     </div>
 
-    <div v-else class="space-y-8">
+    <div v-else class="space-y-6">
       <!-- Profile Header -->
       <div class="card">
         <div class="card-body">
@@ -38,7 +38,7 @@
               <h1 class="heading-page">
                 {{ profile.fullName || profile.username }}
               </h1>
-              <p class="text-gray-500 dark:text-gray-400">@{{ profile.username }}</p>
+              <p class="page-subtitle">@{{ profile.username }}</p>
               <p class="text-sm text-gray-500 dark:text-gray-400 mt-1">
                 Member since {{ formatDate(profile.createdAt) }}
               </p>
@@ -50,14 +50,14 @@
       <!-- Public Trades -->
       <div class="card">
         <div class="card-body">
-          <h2 class="heading-card mb-6">Public Trades</h2>
+          <h2 class="heading-card mb-4">Public Trades</h2>
           
           <div v-if="tradesLoading" class="flex justify-center py-8">
             <div class="spinner spinner-md"></div>
           </div>
 
           <div v-else-if="trades.length === 0" class="text-center py-8">
-            <DocumentTextIcon class="mx-auto h-12 w-12 text-gray-400" />
+            <DocumentTextIcon class="mx-auto h-6 w-6 text-gray-400" />
             <h3 class="heading-sub mt-2">No public trades</h3>
             <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
               This user hasn't shared any trades publicly yet.
@@ -68,7 +68,7 @@
             <div
               v-for="trade in trades"
               :key="trade.id"
-              class="border border-gray-200 dark:border-gray-700 rounded-lg p-4 hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors"
+              class="panel p-4"
             >
               <div class="flex items-start justify-between">
                 <div>

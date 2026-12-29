@@ -41,9 +41,7 @@
             @click="showMenu = !showMenu"
             class="btn-icon p-2"
           >
-            <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 20 20">
-              <path d="M10 6a2 2 0 110-4 2 2 0 010 4zM10 12a2 2 0 110-4 2 2 0 010 4zM10 18a2 2 0 110-4 2 2 0 010 4z" />
-            </svg>
+            <EllipsisVerticalIcon class="w-5 h-5" />
           </button>
 
           <div
@@ -139,6 +137,7 @@
 </template>
 
 <script setup>
+import { EllipsisVerticalIcon } from '@heroicons/vue/24/outline'
 import { formatConfirmationInterval } from '@/utils/ibkrConfirmationInterval'
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useBrokerSyncStore } from '@/stores/brokerSync'

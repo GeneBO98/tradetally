@@ -2,13 +2,13 @@
   <div class="modal-overlay flex items-center justify-center">
     <div role="dialog" aria-modal="true" class="modal-panel max-w-md w-full mx-4">
       <!-- Header -->
-      <div class="px-6 py-4 border-b border-gray-200 dark:border-gray-700">
+      <div class="modal-header">
         <h3 class="modal-title">Record Dividend</h3>
         <p class="text-sm text-gray-500 dark:text-gray-400">Track dividend income for this holding</p>
       </div>
 
       <!-- Form -->
-      <form @submit.prevent="handleSubmit" class="p-6 space-y-4">
+      <form @submit.prevent="handleSubmit" class="modal-body space-y-4">
         <!-- Amount -->
         <div>
           <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
@@ -33,7 +33,7 @@
           <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
             Per Share (calculated)
           </label>
-          <div class="px-3 py-2 bg-gray-50 dark:bg-gray-700 rounded-md text-gray-700 dark:text-gray-300">
+          <div class="px-3 py-2 well text-gray-700 dark:text-gray-300">
             {{ formatCurrency(perShare) }} / share
           </div>
         </div>

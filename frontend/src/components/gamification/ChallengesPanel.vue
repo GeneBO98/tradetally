@@ -36,7 +36,7 @@
             <div class="flex items-start justify-between gap-3">
               <div class="flex items-center gap-3 min-w-0">
                 <div :class="['flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full', iconClass(challenge)]">
-                  <MdiIcon :icon="iconFor(challenge)" :size="22" />
+                  <component :is="iconFor(challenge)" class="h-5 w-5" />
                 </div>
                 <div class="min-w-0">
                   <h3 class="heading-card truncate">{{ challenge.name }}</h3>
@@ -58,7 +58,7 @@
                   v-if="challenge.user_status === 'completed'"
                   class="inline-flex items-center gap-1 text-xs font-medium text-green-700 dark:text-green-400"
                 >
-                  <MdiIcon :icon="mdiCheckCircle" :size="14" />
+                  <CheckCircleIcon class="h-4 w-4" />
                   Completed
                 </span>
               </div>
@@ -82,7 +82,7 @@
                 v-if="challenge.locked"
                 class="inline-flex items-center gap-1 text-xs font-medium text-gray-500 dark:text-gray-400"
               >
-                <MdiIcon :icon="mdiLock" :size="14" />
+                <LockClosedIcon class="h-4 w-4" />
                 Pro feature
               </span>
               <button
@@ -106,7 +106,7 @@
         </div>
         <div class="card overflow-hidden">
           <ul class="divide-y divide-gray-200 dark:divide-gray-700">
-            <li v-for="item in history" :key="item.id" class="flex items-center justify-between gap-4 px-5 py-3">
+            <li v-for="item in history" :key="item.id" class="flex items-center justify-between gap-4 px-card py-3">
               <div class="min-w-0">
                 <div class="truncate text-sm font-medium text-gray-900 dark:text-white">{{ item.name }}</div>
                 <div class="text-xs text-gray-500 dark:text-gray-400">{{ formatPeriod(item) }}</div>
@@ -135,19 +135,18 @@
 </template>
 
 <script setup>
+import {
+  BookOpenIcon,
+  CalendarDaysIcon,
+  CheckCircleIcon,
+  FlagIcon,
+  HeartIcon,
+  LockClosedIcon,
+  ShieldCheckIcon
+} from '@heroicons/vue/24/outline'
 import { ref, computed, onMounted } from 'vue'
 import api from '@/services/api'
-import MdiIcon from '@/components/MdiIcon.vue'
 import { useNotification } from '@/composables/useNotification'
-import {
-  mdiCalendarCheck,
-  mdiShieldCheck,
-  mdiNotebookEdit,
-  mdiHeadHeart,
-  mdiFlagCheckered,
-  mdiCheckCircle,
-  mdiLock
-} from '@mdi/js'
 
 const { showSuccess, showError } = useNotification()
 
@@ -158,10 +157,10 @@ const mine = ref([])
 const joiningId = ref(null)
 
 const TYPE_META = {
-  trading_days:          { icon: mdiCalendarCheck, unit: 'days' },
-  trades_with_stop_loss: { icon: mdiShieldCheck,   unit: 'trades' },
-  journaled_trades:      { icon: mdiNotebookEdit,  unit: 'trades' },
-  revenge_free_days:     { icon: mdiHeadHeart,     unit: 'clean days' }
+  trading_days:          { icon: CalendarDaysIcon, unit: 'days' },
+  trades_with_stop_loss: { icon: ShieldCheckIcon,   unit: 'trades' },
+  journaled_trades:      { icon: BookOpenIcon,  unit: 'trades' },
+  revenge_free_days:     { icon: HeartIcon,     unit: 'clean days' }
 }
 
 const groups = computed(() => [
@@ -183,7 +182,7 @@ const groups = computed(() => [
 const history = computed(() => mine.value.filter(c => c.status !== 'active'))
 
 function iconFor(challenge) {
-  return TYPE_META[challenge.criteria?.type]?.icon || mdiFlagCheckered
+  return TYPE_META[challenge.criteria?.type]?.icon || FlagIcon
 }
 
 function unitLabel(challenge) {

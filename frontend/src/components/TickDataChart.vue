@@ -20,19 +20,7 @@
         >
             <div class="flex">
                 <div class="text-red-600 dark:text-red-400 mr-3">
-                    <svg
-                        class="w-5 h-5"
-                        fill="none"
-                        stroke="currentColor"
-                        viewBox="0 0 24 24"
-                    >
-                        <path
-                            stroke-linecap="round"
-                            stroke-linejoin="round"
-                            stroke-width="2"
-                            d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"
-                        />
-                    </svg>
+                    <ExclamationCircleIcon class="w-5 h-5" />
                 </div>
                 <div>
                     <h4 class="heading-sub text-red-600 dark:text-red-400">
@@ -183,11 +171,13 @@
 </template>
 
 <script>
+import { ExclamationCircleIcon } from "@heroicons/vue/24/outline";
 import { ref, onMounted, onUnmounted, computed } from "vue";
 import { formatPercent } from "@/utils/formatters";
 import { useCurrencyFormatter } from "@/composables/useCurrencyFormatter";
 
 export default {
+  components: { ExclamationCircleIcon },
     name: "TickDataChart",
     props: {
         tickData: {

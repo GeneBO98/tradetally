@@ -14,8 +14,8 @@
             {{ condition.finding.text }}
           </p>
 
-          <div class="mt-3 overflow-x-auto">
-            <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
+          <div class="mt-3 h-scroll-fade -mx-card">
+            <table class="card-table min-w-full divide-y divide-gray-200 dark:divide-gray-700">
               <thead class="table-head">
                 <tr>
                   <th class="table-th px-4 py-2 text-left">{{ condition.title }}</th>

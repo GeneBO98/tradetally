@@ -1,10 +1,10 @@
 <template>
   <div class="w-full content-wrapper py-8">
-    <div class="mb-8">
+    <div class="page-header">
       <h1 class="heading-page">
         {{ isEdit ? 'Edit Trade' : 'Add New Trade' }}
       </h1>
-      <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
+      <p class="page-subtitle">
         {{ isEdit ? 'Update your trade details' : 'Enter the details of your trade' }}
       </p>
     </div>
@@ -14,9 +14,7 @@
       <div class="card-body">
         <div class="flex items-start">
           <div class="flex-shrink-0">
-            <svg class="h-6 w-6 text-red-600 dark:text-red-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.964-.833-2.732 0L4.082 16.5c-.77.833.192 2.5 1.732 2.5z" />
-            </svg>
+            <ExclamationTriangleIcon class="h-6 w-6 text-red-600 dark:text-red-400" />
           </div>
           <div class="ml-3 flex-1">
             <h3 class="heading-card text-red-800 dark:text-red-400">Revenge trade</h3>
@@ -51,9 +49,7 @@
     <div v-if="tradeBlocked" class="mb-6 card border-red-300 dark:border-red-700 bg-red-100 dark:bg-red-900/20">
       <div class="card-body text-center">
         <div class="mx-auto flex items-center justify-center h-12 w-12 rounded-full bg-red-100 dark:bg-red-900/20 mb-4">
-          <svg class="h-6 w-6 text-red-600 dark:text-red-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728L5.636 5.636m12.728 12.728L18.364 5.636M5.636 18.364l12.728-12.728" />
-          </svg>
+          <NoSymbolIcon class="h-6 w-6 text-red-600 dark:text-red-400" />
         </div>
         <h3 class="heading-card text-red-800 dark:text-red-400 mb-2">Trading Temporarily Blocked</h3>
         <p class="text-red-700 dark:text-red-300 mb-4">
@@ -199,9 +195,7 @@
                   class="p-1 h-10 flex items-center justify-center text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-300"
                   title="Remove target"
                 >
-                  <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
-                  </svg>
+                  <XMarkIcon class="w-4 h-4" />
                 </button>
               </div>
 
@@ -210,9 +204,7 @@
                 @click="addTakeProfitTarget"
                 class="btn-link"
               >
-                <svg class="w-3 h-3 mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
-                </svg>
+                <PlusIcon class="w-4 h-4 mr-1" />
                 Add TP Target
               </button>
               <!-- Height reserved so the note never shifts the form while typing. -->
@@ -274,7 +266,7 @@
                below never jump while prices are typed. -->
           <div data-pnl-preview class="mb-4 p-4 rounded-lg border"
                :class="!hasPnlPreview
-                 ? 'bg-gray-50 dark:bg-gray-800 border-gray-200 dark:border-gray-700'
+                 ? 'bg-gray-50 dark:bg-gray-900/40 border-gray-200 dark:border-gray-700'
                  : computedPnlPreview.value >= 0
                    ? 'bg-green-50 dark:bg-green-900/20 border-green-200 dark:border-green-800'
                    : 'bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-800'">
@@ -299,7 +291,7 @@
             <div
               v-for="(execution, index) in form.executions"
               :key="index"
-              class="border border-gray-300 dark:border-gray-600 rounded-lg p-4 bg-gray-50 dark:bg-gray-800"
+              class="panel p-4"
             >
               <div class="flex items-center justify-between mb-3">
                 <h3 class="heading-sub">
@@ -508,9 +500,7 @@
                         class="p-1 h-10 flex items-center justify-center text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-300"
                         title="Remove target"
                       >
-                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
-                        </svg>
+                        <XMarkIcon class="w-4 h-4" />
                       </button>
                     </div>
 
@@ -519,9 +509,7 @@
                       @click="addExecutionTakeProfitTarget(index)"
                       class="btn-link"
                     >
-                      <svg class="w-3 h-3 mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
-                      </svg>
+                      <PlusIcon class="w-4 h-4 mr-1" />
                       Add TP Target
                     </button>
                     <p :data-tp-qty-warning="index" class="min-h-[1rem] text-xs text-yellow-700 dark:text-yellow-300">
@@ -611,7 +599,7 @@
             </div>
           </div>
 
-          <div v-else class="text-center py-8 border-2 border-dashed border-gray-300 dark:border-gray-600 rounded-lg">
+          <div v-else class="text-center py-8 slot">
             <p class="text-gray-500 dark:text-gray-400 mb-2">No executions added yet</p>
             <p class="text-sm text-gray-500 dark:text-gray-400">Click "+ Add Fill" to add a single fill, or "+ Add Complete Trade" to enter an entry and exit together</p>
           </div>
@@ -633,15 +621,7 @@
                 {{ additionalFieldsSummary }}
               </span>
             </span>
-            <svg
-              class="h-5 w-5 text-gray-500 dark:text-gray-400 transition-transform duration-200"
-              :class="{ 'rotate-180': showAdditionalFields }"
-              fill="none"
-              stroke="currentColor"
-              viewBox="0 0 24 24"
-            >
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
-            </svg>
+            <ChevronDownIcon class="h-5 w-5 text-gray-500 dark:text-gray-400 transition-transform duration-200" :class="{ 'rotate-180': showAdditionalFields }" />
           </button>
 
           <div v-show="showAdditionalFields" class="grid grid-cols-1 gap-6 sm:grid-cols-2">
@@ -840,20 +820,12 @@
             class="flex items-center justify-between w-full text-left mb-4"
           >
             <h2 class="heading-card">More Options</h2>
-            <svg
-              class="h-5 w-5 text-gray-500 dark:text-gray-400 transition-transform duration-200"
-              :class="{ 'rotate-180': showMoreOptions }"
-              fill="none"
-              stroke="currentColor"
-              viewBox="0 0 24 24"
-            >
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
-            </svg>
+            <ChevronDownIcon class="h-5 w-5 text-gray-500 dark:text-gray-400 transition-transform duration-200" :class="{ 'rotate-180': showMoreOptions }" />
           </button>
 
       <div v-show="showMoreOptions" class="space-y-6">
         <!-- Options-specific fields -->
-        <div v-if="form.instrumentType === 'option'" class="grid grid-cols-1 gap-6 sm:grid-cols-2 border border-gray-200 dark:border-gray-600 rounded-lg p-4">
+        <div v-if="form.instrumentType === 'option'" class="grid grid-cols-1 gap-6 sm:grid-cols-2 panel p-4">
           <div class="sm:col-span-2 flex items-center justify-between">
             <h3 class="heading-card">Option Details</h3>
             <div class="flex items-center gap-2">
@@ -943,7 +915,7 @@
         </div>
 
         <!-- Futures-specific fields -->
-        <div v-if="form.instrumentType === 'future'" class="grid grid-cols-1 gap-6 sm:grid-cols-2 border border-gray-200 dark:border-gray-600 rounded-lg p-4">
+        <div v-if="form.instrumentType === 'future'" class="grid grid-cols-1 gap-6 sm:grid-cols-2 panel p-4">
           <div class="sm:col-span-2 flex items-center justify-between">
             <h3 class="heading-card">Futures Details</h3>
             <div class="flex items-center gap-2">
@@ -1045,22 +1017,14 @@
         </div>
 
         <!-- Strategy Field (Collapsible) -->
-        <div class="border border-gray-200 dark:border-gray-700 rounded-lg">
+        <div class="panel">
           <button
             type="button"
             @click="showStrategy = !showStrategy"
             class="menu-item justify-between"
           >
             <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Strategy</span>
-            <svg
-              class="h-4 w-4 text-gray-500 dark:text-gray-400 transition-transform duration-200"
-              :class="{ 'rotate-180': showStrategy }"
-              fill="none"
-              stroke="currentColor"
-              viewBox="0 0 24 24"
-            >
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
-            </svg>
+            <ChevronDownIcon class="h-4 w-4 text-gray-500 dark:text-gray-400 transition-transform duration-200" :class="{ 'rotate-180': showStrategy }" />
           </button>
           <div v-show="showStrategy" class="p-4">
             <div class="relative">
@@ -1092,22 +1056,14 @@
         </div>
 
         <!-- Setup Field (Collapsible) -->
-        <div class="border border-gray-200 dark:border-gray-700 rounded-lg">
+        <div class="panel">
           <button
             type="button"
             @click="showSetup = !showSetup"
             class="menu-item justify-between"
           >
             <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Setup</span>
-            <svg
-              class="h-4 w-4 text-gray-500 dark:text-gray-400 transition-transform duration-200"
-              :class="{ 'rotate-180': showSetup }"
-              fill="none"
-              stroke="currentColor"
-              viewBox="0 0 24 24"
-            >
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
-            </svg>
+            <ChevronDownIcon class="h-4 w-4 text-gray-500 dark:text-gray-400 transition-transform duration-200" :class="{ 'rotate-180': showSetup }" />
           </button>
           <div v-show="showSetup" class="p-4">
             <div class="relative">
@@ -1159,22 +1115,14 @@
         />
 
         <!-- Tags Field (Collapsible) -->
-        <div class="border border-gray-200 dark:border-gray-700 rounded-lg">
+        <div class="panel">
           <button
             type="button"
             @click="showTags = !showTags"
             class="menu-item justify-between"
           >
             <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Tags</span>
-            <svg
-              class="h-4 w-4 text-gray-500 dark:text-gray-400 transition-transform duration-200"
-              :class="{ 'rotate-180': showTags }"
-              fill="none"
-              stroke="currentColor"
-              viewBox="0 0 24 24"
-            >
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
-            </svg>
+            <ChevronDownIcon class="h-4 w-4 text-gray-500 dark:text-gray-400 transition-transform duration-200" :class="{ 'rotate-180': showTags }" />
           </button>
           <div v-show="showTags" class="p-4">
             <TagManagement v-model="selectedTags" />
@@ -1182,22 +1130,14 @@
         </div>
 
         <!-- Notes Field (Collapsible) -->
-        <div class="border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden">
+        <div class="panel overflow-hidden">
           <button
             type="button"
             @click="showNotes = !showNotes"
             class="menu-item justify-between"
           >
             <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Notes</span>
-            <svg
-              class="h-4 w-4 text-gray-500 dark:text-gray-400 transition-transform duration-200"
-              :class="{ 'rotate-180': showNotes }"
-              fill="none"
-              stroke="currentColor"
-              viewBox="0 0 24 24"
-            >
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
-            </svg>
+            <ChevronDownIcon class="h-4 w-4 text-gray-500 dark:text-gray-400 transition-transform duration-200" :class="{ 'rotate-180': showNotes }" />
           </button>
           <div v-show="showNotes" class="p-4">
             <textarea
@@ -1222,16 +1162,14 @@
         </div>
 
         <!-- Chart Management Section (Collapsible) -->
-        <div class="border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden">
+        <div class="panel overflow-hidden">
           <button
             type="button"
             @click="showCharts = !showCharts"
             class="menu-item justify-between"
           >
             <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Charts & Images</span>
-            <svg
-              class="h-4 w-4 text-gray-500 dark:text-gray-400 transition-transform duration-200"
-              :class="{ 'rotate-180': showCharts }" fill="none" stroke="currentColor" viewBox="0 0 24 24" > <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" /> </svg> </button> <div v-show="showCharts" class="p-4 space-y-6"> <!-- Display existing charts (edit mode only) --> <TradeCharts v-if="isEdit && trade && trade.charts && trade.charts.length > 0" :trade-id="route.params.id" :charts="trade.charts" :can-delete="true" @deleted="handleChartDeleted" /> <!-- Add new charts --> <ChartUpload ref="chartUploadRef" :trade-id="isEdit ? route.params.id : null" @added="handleChartAdded" /> <!-- Image Upload Section --> <ImageUpload ref="imageUploadRef" :trade-id="isEdit ? route.params.id : null" @uploaded="handleImageUploaded" /> </div> </div> <div class="flex items-center"> <input id="isPublic" v-model="form.isPublic" type="checkbox" class="checkbox" /> <label for="isPublic" class="ml-2 block text-sm text-gray-900 dark:text-white"> Make this trade public </label> </div> </div> </div> <div v-if="error" ref="errorRef" class="callout-danger"> <p class="text-sm font-medium text-red-600 dark:text-red-400">{{ error }}</p> <ul v-if="validationErrors.length" class="mt-2 text-sm text-red-600 dark:text-red-400 list-disc list-inside space-y-1"> <li v-for="(ve, i) in validationErrors" :key="i">{{ ve }}</li> </ul> </div> <p v-if="!form.account_identifier?.trim()" role="status" class="text-sm text-gray-600 dark:text-gray-400" > This trade will be saved without an account. It will appear under All Accounts and Unsorted, but not in an individual account's trades or P&amp;L.
+            <ChevronDownIcon class="h-4 w-4 text-gray-500 dark:text-gray-400 transition-transform duration-200" :class="{ 'rotate-180': showCharts }" /> </button> <div v-show="showCharts" class="p-4 space-y-6"> <!-- Display existing charts (edit mode only) --> <TradeCharts v-if="isEdit && trade && trade.charts && trade.charts.length > 0" :trade-id="route.params.id" :charts="trade.charts" :can-delete="true" @deleted="handleChartDeleted" /> <!-- Add new charts --> <ChartUpload ref="chartUploadRef" :trade-id="isEdit ? route.params.id : null" @added="handleChartAdded" /> <!-- Image Upload Section --> <ImageUpload ref="imageUploadRef" :trade-id="isEdit ? route.params.id : null" @uploaded="handleImageUploaded" /> </div> </div> <div class="flex items-center"> <input id="isPublic" v-model="form.isPublic" type="checkbox" class="checkbox" /> <label for="isPublic" class="ml-2 block text-sm text-gray-900 dark:text-white"> Make this trade public </label> </div> </div> </div> <div v-if="error" ref="errorRef" class="callout-danger"> <p class="text-sm font-medium text-red-600 dark:text-red-400">{{ error }}</p> <ul v-if="validationErrors.length" class="mt-2 text-sm text-red-600 dark:text-red-400 list-disc list-inside space-y-1"> <li v-for="(ve, i) in validationErrors" :key="i">{{ ve }}</li> </ul> </div> <p v-if="!form.account_identifier?.trim()" role="status" class="text-sm text-gray-600 dark:text-gray-400" > This trade will be saved without an account. It will appear under All Accounts and Unsorted, but not in an individual account's trades or P&amp;L.
           <button type="button" class="btn-link" @click="showAccountField">
             Select an account
           </button>
@@ -1256,15 +1194,12 @@
 
     <!-- Public Profile Modal -->
     <div v-if="showPublicProfileModal" class="fixed inset-0 z-50 overflow-y-auto" aria-labelledby="modal-title" role="dialog" aria-modal="true">
-      <div class="flex items-end justify-center min-h-screen pt-4 px-4 pb-20 text-center ">
+      <div class="flex min-h-screen items-center justify-center p-4">
         <div class="modal-backdrop" aria-hidden="true" @click="closePublicProfileModal"></div>
-        <span class="hidden sm:inline-block sm:align-middle sm:h-screen" aria-hidden="true">&#8203;</span>
-        <div class="modal-panel w-full p-6 max-w-lg">
+        <div class="modal-panel w-full modal-body max-w-lg">
           <div class="sm:flex sm:items-start">
             <div class="mx-auto flex-shrink-0 flex items-center justify-center h-12 w-12 rounded-full bg-primary-100 dark:bg-primary-900/20 sm:mx-0 sm:h-10 sm:w-10">
-              <svg class="h-6 w-6 text-primary-700 dark:text-primary-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z" />
-              </svg>
+              <UserGroupIcon class="h-6 w-6 text-primary-700 dark:text-primary-400" />
             </div>
             <div class="mt-3 text-center sm:mt-0 sm:ml-4 sm:text-left">
               <h3 class="modal-title" id="modal-title">
@@ -1302,10 +1237,9 @@
 
     <!-- Save Futures Template Modal -->
     <div v-if="showSaveFuturesTemplateModal" class="fixed z-50 inset-0 overflow-y-auto" aria-labelledby="modal-title" role="dialog" aria-modal="true">
-      <div class="flex items-end justify-center min-h-screen pt-4 px-4 pb-20 text-center ">
+      <div class="flex min-h-screen items-center justify-center p-4">
         <div class="modal-backdrop" aria-hidden="true" @click="showSaveFuturesTemplateModal = false"></div>
-        <span class="hidden sm:inline-block sm:align-middle sm:h-screen" aria-hidden="true">&#8203;</span>
-        <div class="modal-panel w-full p-6 max-w-lg">
+        <div class="modal-panel w-full modal-body max-w-lg">
           <div>
             <h3 class="modal-title" id="modal-title">
               Save Futures Template
@@ -1348,10 +1282,9 @@
 
     <!-- Save Options Template Modal -->
     <div v-if="showSaveOptionsTemplateModal" class="fixed z-50 inset-0 overflow-y-auto" aria-labelledby="modal-title" role="dialog" aria-modal="true">
-      <div class="flex items-end justify-center min-h-screen pt-4 px-4 pb-20 text-center ">
+      <div class="flex min-h-screen items-center justify-center p-4">
         <div class="modal-backdrop" aria-hidden="true" @click="showSaveOptionsTemplateModal = false"></div>
-        <span class="hidden sm:inline-block sm:align-middle sm:h-screen" aria-hidden="true">&#8203;</span>
-        <div class="modal-panel w-full p-6 max-w-lg">
+        <div class="modal-panel w-full modal-body max-w-lg">
           <div>
             <h3 class="modal-title" id="modal-title">
               Save Options Template
@@ -1394,10 +1327,9 @@
 
     <!-- Manage Futures Templates Modal -->
     <div v-if="showManageFuturesTemplatesModal" class="fixed z-50 inset-0 overflow-y-auto" aria-labelledby="modal-title" role="dialog" aria-modal="true">
-      <div class="flex items-end justify-center min-h-screen pt-4 px-4 pb-20 text-center ">
+      <div class="flex min-h-screen items-center justify-center p-4">
         <div class="modal-backdrop" aria-hidden="true" @click="showManageFuturesTemplatesModal = false"></div>
-        <span class="hidden sm:inline-block sm:align-middle sm:h-screen" aria-hidden="true">&#8203;</span>
-        <div class="modal-panel w-full p-6 max-w-lg">
+        <div class="modal-panel w-full modal-body max-w-lg">
           <div>
             <h3 class="modal-title mb-4">
               Manage Futures Templates
@@ -1406,7 +1338,7 @@
               <div
                 v-for="t in futuresTemplates"
                 :key="t.id"
-                class="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700 rounded-lg"
+                class="flex items-center justify-between p-3 well"
               >
                 <div>
                   <p class="font-medium text-gray-900 dark:text-white">{{ t.name }}</p>
@@ -1418,7 +1350,7 @@
                   type="button"
                   @click="deleteTemplate(t.id, 'future')"
                   :disabled="deletingTemplateId === t.id"
-                  class="text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 text-sm"
+                  class="btn-link-danger"
                 >
                   {{ deletingTemplateId === t.id ? 'Deleting...' : 'Delete' }}
                 </button>
@@ -1443,10 +1375,9 @@
 
     <!-- Manage Options Templates Modal -->
     <div v-if="showManageOptionsTemplatesModal" class="fixed z-50 inset-0 overflow-y-auto" aria-labelledby="modal-title" role="dialog" aria-modal="true">
-      <div class="flex items-end justify-center min-h-screen pt-4 px-4 pb-20 text-center ">
+      <div class="flex min-h-screen items-center justify-center p-4">
         <div class="modal-backdrop" aria-hidden="true" @click="showManageOptionsTemplatesModal = false"></div>
-        <span class="hidden sm:inline-block sm:align-middle sm:h-screen" aria-hidden="true">&#8203;</span>
-        <div class="modal-panel w-full p-6 max-w-lg">
+        <div class="modal-panel w-full modal-body max-w-lg">
           <div>
             <h3 class="modal-title mb-4">
               Manage Options Templates
@@ -1455,7 +1386,7 @@
               <div
                 v-for="t in optionsTemplates"
                 :key="t.id"
-                class="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700 rounded-lg"
+                class="flex items-center justify-between p-3 well"
               >
                 <div>
                   <p class="font-medium text-gray-900 dark:text-white">{{ t.name }}</p>
@@ -1467,7 +1398,7 @@
                   type="button"
                   @click="deleteTemplate(t.id, 'option')"
                   :disabled="deletingTemplateId === t.id"
-                  class="text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 text-sm"
+                  class="btn-link-danger"
                 >
                   {{ deletingTemplateId === t.id ? 'Deleting...' : 'Delete' }}
                 </button>
@@ -1493,6 +1424,14 @@
 </template>
 
 <script setup>
+import {
+  ChevronDownIcon,
+  ExclamationTriangleIcon,
+  NoSymbolIcon,
+  PlusIcon,
+  UserGroupIcon,
+  XMarkIcon
+} from '@heroicons/vue/24/outline'
 import { previewPnl } from '@/utils/pnlPreview'
 import BaseDatePicker from '@/components/common/BaseDatePicker.vue'
 import { getExcursionScale, normalizeExcursionDollars, getExcursionFormSource } from '@/utils/excursionUnits'

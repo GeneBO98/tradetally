@@ -1,10 +1,10 @@
 <template>
   <div class="content-wrapper py-8">
     <!-- Header -->
-    <div class="mb-8 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+    <div class="page-header">
       <div>
         <h1 class="heading-page">Prop Firm</h1>
-        <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
+        <p class="page-subtitle">
           Track evaluation rules per account, or test a hypothetical challenge against your own trading history.
         </p>
       </div>
@@ -20,7 +20,7 @@
 
     <!-- Empty state -->
     <div v-else-if="profiles.length === 0" class="text-center py-16">
-      <ShieldCheckIcon class="mx-auto h-12 w-12 text-gray-400" />
+      <ShieldCheckIcon class="mx-auto h-6 w-6 text-gray-400" />
       <h3 class="heading-sub mt-2">No rule profiles yet</h3>
       <p class="mt-1 mx-auto max-w-md text-sm text-gray-500 dark:text-gray-400">
         Attach your prop firm's rules to a trading account and TradeTally will track
@@ -54,7 +54,7 @@
             <div class="flex items-center gap-2">
               <button class="btn-secondary" @click="openEdit(profile)">Edit</button>
               <button
-                class="btn-secondary text-danger"
+                class="btn-secondary text-red-600 dark:text-red-400"
                 aria-label="Delete rule profile"
                 @click="confirmDelete(profile)"
               >Delete</button>
@@ -66,7 +66,7 @@
             v-if="profile.status?.breaches?.length"
             class="mt-4 rounded-lg border border-danger/30 bg-danger/5 px-4 py-3"
           >
-            <p class="text-sm font-medium text-danger">
+            <p class="text-sm font-medium text-red-600 dark:text-red-400">
               {{ profile.status.breaches.length }} rule breach{{ profile.status.breaches.length === 1 ? '' : 'es' }}
             </p>
             <ul class="mt-1 space-y-0.5 text-xs text-gray-600 dark:text-gray-400">
@@ -85,7 +85,7 @@
           <div class="mt-5 grid grid-cols-2 gap-4 sm:grid-cols-4">
             <div>
               <div class="text-label">Equity</div>
-              <div class="mt-1 text-xl font-semibold text-gray-900 dark:text-white">
+              <div class="stat-value mt-1 text-gray-900 dark:text-white">
                 {{ formatMoney(profile.status?.current_equity) }}
               </div>
               <div class="text-xs" :class="pnlClass(profile.status?.total_pnl)">
@@ -94,19 +94,19 @@
             </div>
             <div>
               <div class="text-label">Today</div>
-              <div class="mt-1 text-xl font-semibold" :class="pnlClass(profile.status?.today_pnl)">
+              <div class="stat-value mt-1" :class="pnlClass(profile.status?.today_pnl)">
                 {{ formatSignedMoney(profile.status?.today_pnl) }}
               </div>
             </div>
             <div>
               <div class="text-label">High Water</div>
-              <div class="mt-1 text-xl font-semibold text-gray-900 dark:text-white">
+              <div class="stat-value mt-1 text-gray-900 dark:text-white">
                 {{ formatMoney(profile.status?.high_water_equity) }}
               </div>
             </div>
             <div>
               <div class="text-label">Trading Days</div>
-              <div class="mt-1 text-xl font-semibold text-gray-900 dark:text-white">
+              <div class="stat-value mt-1 text-gray-900 dark:text-white">
                 {{ profile.status?.trading_days ?? 0 }}<span v-if="profile.min_trading_days" class="text-sm text-gray-500 dark:text-gray-400"> / {{ profile.min_trading_days }}</span>
               </div>
             </div>
@@ -234,7 +234,7 @@
             />
           </div>
         </div>
-        <p v-if="formError" class="text-sm text-danger">{{ formError }}</p>
+        <p v-if="formError" class="text-sm text-red-600 dark:text-red-400">{{ formError }}</p>
       </form>
 
       <template #footer>
@@ -320,9 +320,9 @@ function stateLabel(state) {
 
 function stateBadgeClass(state) {
   return {
-    on_track: 'bg-success/15 text-success',
+    on_track: 'bg-success/15 text-green-700 dark:text-green-400',
     warning: 'bg-warning/15 text-warning',
-    breached: 'bg-danger/15 text-danger',
+    breached: 'bg-danger/15 text-red-600 dark:text-red-400',
     passed: 'bg-primary-500/15 text-primary-700 dark:text-primary-400'
   }[state] || 'bg-gray-200 text-gray-600 dark:bg-gray-700 dark:text-gray-300'
 }
@@ -330,7 +330,7 @@ function stateBadgeClass(state) {
 function pnlClass(value) {
   const parsed = parseFloat(value)
   if (!Number.isFinite(parsed) || parsed === 0) return 'text-gray-500 dark:text-gray-400'
-  return parsed > 0 ? 'text-success' : 'text-danger'
+  return parsed > 0 ? 'text-green-700 dark:text-green-400' : 'text-red-600 dark:text-red-400'
 }
 
 function formatMoney(value) {

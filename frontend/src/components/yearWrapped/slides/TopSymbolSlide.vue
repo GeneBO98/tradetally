@@ -7,7 +7,7 @@
         </p>
 
         <div v-if="data.topSymbol" class="space-y-3">
-          <div class="text-6xl sm:text-7xl font-black text-white tracking-tight wr-glow" :aria-label="data.topSymbol.symbol">
+          <div class="text-6xl sm:text-7xl font-bold text-white tracking-tight wr-glow" :aria-label="data.topSymbol.symbol">
             <span
               v-for="(ch, i) in data.topSymbol.symbol.split('')"
               :key="i"

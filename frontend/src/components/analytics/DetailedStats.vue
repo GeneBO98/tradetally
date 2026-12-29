@@ -1,6 +1,6 @@
 <template>
   <!-- Stats + Top Symbols side by side -->
-  <div class="grid grid-cols-1 gap-8 xl:grid-cols-3">
+  <div class="grid grid-cols-1 gap-6 xl:grid-cols-3">
     <!-- Stats -->
     <div class="card xl:col-span-2">
       <div class="card-body">
@@ -17,7 +17,7 @@
           <div
             v-for="row in freeStatRows"
             :key="row.label"
-            class="flex items-center justify-between gap-3 py-2.5 border-b border-gray-100 dark:border-gray-800"
+            class="flex items-center justify-between gap-3 py-2.5 border-b border-gray-200 dark:border-gray-700"
             :data-stat="row.label"
           >
             <span class="text-sm text-gray-500 dark:text-gray-400">{{ row.label }}</span>
@@ -35,10 +35,8 @@
 
           <!-- Pro Tier Overlay for Free Users -->
           <div v-if="isLocked && showProLock" class="absolute inset-0 z-10 flex items-center justify-center bg-white/60 dark:bg-gray-900/60 backdrop-blur-sm rounded-lg">
-            <div role="dialog" aria-modal="true" class="modal-panel text-center p-6 max-w-md">
-              <svg class="mx-auto h-12 w-12 text-primary-700 dark:text-primary-400 mb-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
-              </svg>
+            <div role="dialog" aria-modal="true" class="modal-panel text-center modal-body max-w-md">
+              <LockClosedIcon class="mx-auto h-6 w-6 text-primary-700 dark:text-primary-400 mb-4" />
               <h3 class="modal-title mb-2">Pro Feature</h3>
               <p class="text-gray-600 dark:text-gray-400 mb-6">
                 Unlock advanced trading metrics including SQN, Kelly Criterion, K-Ratio, MAE/MFE, and more with Pro.
@@ -61,7 +59,7 @@
             <div
               v-for="row in advancedStatRows"
               :key="row.label"
-              class="flex items-center justify-between gap-3 py-2.5 border-b border-gray-100 dark:border-gray-800"
+              class="flex items-center justify-between gap-3 py-2.5 border-b border-gray-200 dark:border-gray-700"
               :title="row.tip"
             >
               <span class="text-sm text-gray-500 dark:text-gray-400 cursor-help">{{ row.label }}</span>
@@ -145,6 +143,7 @@
 </template>
 
 <script setup>
+import { LockClosedIcon } from '@heroicons/vue/24/outline'
 import { pnlClass, FLAT } from '@/utils/metricTone'
 import { computed } from 'vue'
 import StockLogo from '@/components/common/StockLogo.vue'

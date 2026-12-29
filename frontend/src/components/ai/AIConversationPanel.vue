@@ -56,7 +56,7 @@
     <!-- No Session State - Start Button -->
     <div v-if="!aiStore.hasActiveSession && !aiStore.loading" class="text-center py-8">
       <div class="max-w-md mx-auto">
-        <SparklesIcon class="h-12 w-12 mx-auto text-gray-400 dark:text-gray-500 mb-4" />
+        <SparklesIcon class="h-6 w-6 mx-auto text-gray-400 dark:text-gray-500 mb-4" />
         <h4 class="heading-card mb-2">{{ emptyTitle }}</h4>
         <p class="text-gray-600 dark:text-gray-400 mb-4 text-sm">
           {{ emptyDescription }}

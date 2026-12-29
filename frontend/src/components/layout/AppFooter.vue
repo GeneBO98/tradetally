@@ -9,9 +9,7 @@
             rel="noopener noreferrer"
             class="inline-flex items-center hover:text-primary-800 dark:hover:text-primary-400 transition-colors"
           >
-            <svg class="w-4 h-4 sm:mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253" />
-            </svg>
+            <BookOpenIcon class="w-4 h-4 sm:mr-1" />
             <span class="hidden sm:inline">Documentation</span>
             <span class="sm:hidden">Docs</span>
           </a>
@@ -20,9 +18,7 @@
             @click="$emit('show-support')"
             class="inline-flex items-center hover:text-primary-800 dark:hover:text-primary-400 transition-colors cursor-pointer"
           >
-            <svg class="w-4 h-4 sm:mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
-            </svg>
+            <EnvelopeIcon class="w-4 h-4 sm:mr-1" />
             <span class="hidden sm:inline">Contact Support</span>
             <span class="sm:hidden">Support</span>
           </button>
@@ -33,9 +29,7 @@
             rel="noopener noreferrer"
             class="inline-flex items-center hover:text-primary-800 dark:hover:text-primary-400 transition-colors"
           >
-            <svg class="w-4 h-4 sm:mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 8h2a2 2 0 012 2v6a2 2 0 01-2 2h-2v4l-4-4H9a1.994 1.994 0 01-1.414-.586m0 0L11 14h4a2 2 0 002-2V6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2v4l.586-.586z" />
-            </svg>
+            <ChatBubbleLeftRightIcon class="w-4 h-4 sm:mr-1" />
             <span class="hidden sm:inline">Community Forum</span>
             <span class="sm:hidden">Forum</span>
           </a>
@@ -46,9 +40,7 @@
             rel="noopener noreferrer"
             class="inline-flex items-center hover:text-primary-800 dark:hover:text-primary-400 transition-colors"
           >
-            <svg class="w-4 h-4 sm:mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 20H5a2 2 0 01-2-2V6a2 2 0 012-2h10a2 2 0 012 2v1m2 13a2 2 0 01-2-2V7m2 13a2 2 0 002-2V9a2 2 0 00-2-2h-2m-4-3H9M7 16h6M7 8h6v4H7V8z" />
-            </svg>
+            <NewspaperIcon class="w-4 h-4 sm:mr-1" />
             <span class="hidden sm:inline">Blog &amp; Newsletter</span>
             <span class="sm:hidden">Blog</span>
           </a>
@@ -92,6 +84,7 @@
           <RateSourceAttribution />
         </div>
         <a
+          v-if="badgeLoads"
           href="https://www.betterlaunch.co"
           target="_blank"
           rel="noopener noreferrer"
@@ -101,6 +94,7 @@
             src="https://www.betterlaunch.co/badge-dark.svg"
             alt="Featured on Better Launch"
             class="h-auto w-[200px]"
+            @error="badgeLoads = false"
           />
         </a>
       </div>
@@ -109,8 +103,18 @@
 </template>
 
 <script setup>
+import { ref } from 'vue'
+import {
+  BookOpenIcon,
+  ChatBubbleLeftRightIcon,
+  EnvelopeIcon,
+  NewspaperIcon
+} from '@heroicons/vue/24/outline'
 import VersionDisplay from '@/components/common/VersionDisplay.vue'
 import RateSourceAttribution from '@/components/common/RateSourceAttribution.vue'
 
 defineEmits(['show-support'])
+
+// Hosted elsewhere: when it can't load, show nothing rather than a broken image.
+const badgeLoads = ref(true)
 </script>

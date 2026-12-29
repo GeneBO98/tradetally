@@ -5,7 +5,7 @@
         <p class="text-xs uppercase tracking-wider font-semibold text-primary-400">
           Trade Volume
         </p>
-        <div class="text-7xl sm:text-8xl font-black text-white tabular-nums leading-none wr-glow">
+        <div class="text-7xl sm:text-8xl font-bold text-white tabular-nums leading-none wr-glow">
           <AnimatedNumber :value="data.totalTrades || 0" :duration="1800" :delay="150" />
         </div>
         <p class="text-lg sm:text-xl text-white/70">

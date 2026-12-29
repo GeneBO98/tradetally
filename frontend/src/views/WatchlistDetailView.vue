@@ -1,30 +1,13 @@
 <template>
     <div class="content-wrapper py-8">
         <!-- Header -->
-        <div class="flex items-center mb-8">
-            <button
-                @click="$router.push('/markets')"
-                class="btn-icon p-2 mr-4"
-            >
-                <svg
-                    class="w-5 h-5"
-                    fill="none"
-                    stroke="currentColor"
-                    viewBox="0 0 24 24"
-                >
-                    <path
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        stroke-width="2"
-                        d="M15 19l-7-7 7-7"
-                    ></path>
-                </svg>
-            </button>
+        <PageBack to="/markets" label="Watchlists" />
+        <div class="page-header">
             <div class="flex-1">
                 <h1 class="heading-page">{{ watchlist?.name }}</h1>
                 <p
                     v-if="watchlist?.description"
-                    class="text-gray-600 dark:text-gray-400 mt-1"
+                    class="page-subtitle"
                 >
                     {{ watchlist.description }}
                 </p>
@@ -34,19 +17,7 @@
                 Web Mentions
               </button>
               <button @click="showAddSymbolModal = true" class="btn-primary">
-                <svg
-                    class="w-4 h-4 mr-2"
-                    fill="none"
-                    stroke="currentColor"
-                    viewBox="0 0 24 24"
-                >
-                    <path
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        stroke-width="2"
-                        d="M12 4v16m8-8H4"
-                    ></path>
-                </svg>
+                <PlusIcon class="w-4 h-4 mr-2" />
                 Add Symbol
               </button>
             </div>
@@ -65,15 +36,15 @@
             class="card overflow-hidden"
         >
             <div
-                class="px-6 py-4 border-b border-gray-200 dark:border-gray-700"
+                class="card-header"
             >
                 <h2 class="heading-card">
                     Symbols ({{ watchlist.items.length }})
                 </h2>
             </div>
-            <div class="overflow-x-auto">
+            <div class="h-scroll-fade">
                 <table
-                    class="min-w-full divide-y divide-gray-200 dark:divide-gray-700"
+                    class="card-table min-w-full divide-y divide-gray-200 dark:divide-gray-700"
                 >
                     <thead class="table-head">
                         <tr>
@@ -110,7 +81,7 @@
                         </tr>
                     </thead>
                     <tbody
-                        class="bg-white dark:bg-gray-800 divide-y divide-gray-200 dark:divide-gray-700"
+                        class="divide-y divide-gray-200 dark:divide-gray-700"
                     >
                         <tr v-for="item in watchlist.items" :key="item.id">
                             <td class="whitespace-nowrap px-4 py-3">
@@ -175,7 +146,7 @@
                                 {{ formatDate(item.added_at) }}
                             </td>
                             <td
-                                class="whitespace-nowrap text-sm font-medium space-x-2 px-4 py-3"
+                                class="whitespace-nowrap text-sm font-medium space-x-4 px-4 py-3"
                             >
                                 <button
                                     @click="createPriceAlert(item.symbol)"
@@ -185,13 +156,13 @@
                                 </button>
                                 <button
                                     @click="editNotes(item)"
-                                    class="btn-ghost btn-sm"
+                                    class="btn-link"
                                 >
                                     Edit
                                 </button>
                                 <button
                                     @click="removeSymbol(item)"
-                                    class="text-red-600 dark:text-red-400 hover:text-red-900"
+                                    class="btn-link-danger"
                                 >
                                     Remove
                                 </button>
@@ -204,19 +175,7 @@
 
         <!-- Empty State -->
         <div v-else-if="!loading" class="text-center py-12">
-            <svg
-                class="mx-auto h-12 w-12 text-gray-400"
-                fill="none"
-                viewBox="0 0 24 24"
-                stroke="currentColor"
-            >
-                <path
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    stroke-width="2"
-                    d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"
-                ></path>
-            </svg>
+            <ChartBarIcon class="mx-auto h-6 w-6 text-gray-400" />
             <h3 class="heading-sub mt-2">
                 No symbols in watchlist
             </h3>
@@ -231,34 +190,23 @@
         </div>
 
         <!-- News and Earnings Sections -->
-        <div v-if="watchlist?.items?.length > 0" class="mt-8 space-y-8">
+        <div v-if="watchlist?.items?.length > 0" class="mt-6 space-y-6">
             <!-- Watchlist News Section -->
             <div
                 class="card overflow-hidden"
             >
                 <div
-                    class="px-6 py-4 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between"
+                    class="card-header flex flex-wrap items-center justify-between gap-3"
                 >
                     <h2
                         class="heading-card flex items-center"
                     >
-                        <svg
-                            class="w-5 h-5 mr-2 text-primary-700"
-                            fill="none"
-                            stroke="currentColor"
-                            viewBox="0 0 24 24"
-                        >
-                            <path
-                                stroke-linecap="round"
-                                stroke-linejoin="round"
-                                stroke-width="2"
-                                d="M19 20H5a2 2 0 01-2-2V6a2 2 0 012-2h10a2 2 0 012 2v1m2 13a2 2 0 01-2-2V7m2 13a2 2 0 002-2V9a2 2 0 00-2-2h-2m-4-3H9M7 16h6M7 8h6v4H7V8z"
-                            ></path>
-                        </svg>
+                        <NewspaperIcon class="w-5 h-5 mr-2 text-primary-700" />
                         Recent News
                     </h2>
                     <div class="flex items-center space-x-2">
                         <BaseSelect
+                            size="sm"
                             v-model="newsFilter.days"
                             @change="loadWatchlistNews"
                             :options="[
@@ -271,7 +219,7 @@
                         <button
                             @click="loadWatchlistNews"
                             :disabled="loadingNews"
-                            class="btn-link"
+                            class="btn-secondary btn-sm"
                         >
                             {{ loadingNews ? "Loading..." : "Refresh" }}
                         </button>
@@ -297,7 +245,7 @@
                             newsFilter.limit,
                         )"
                         :key="article.id || article.datetime"
-                        class="p-6 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
+                        class="relative px-card py-4 hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors"
                     >
                         <div class="flex items-start space-x-3">
                             <div class="flex-shrink-0 flex items-center gap-2">
@@ -317,7 +265,7 @@
                                     :href="article.url"
                                     target="_blank"
                                     rel="noopener noreferrer"
-                                    class="block hover:text-primary-800 transition-colors"
+                                    class="link-cover block"
                                 >
                                     <h3
                                         class="heading-sub mb-1"
@@ -348,21 +296,9 @@
 
                 <div
                     v-else
-                    class="p-6 text-center text-gray-500 dark:text-gray-400"
+                    class="card-body text-center text-gray-500 dark:text-gray-400"
                 >
-                    <svg
-                        class="mx-auto h-8 w-8 text-gray-400 mb-2"
-                        fill="none"
-                        stroke="currentColor"
-                        viewBox="0 0 24 24"
-                    >
-                        <path
-                            stroke-linecap="round"
-                            stroke-linejoin="round"
-                            stroke-width="2"
-                            d="M19 20H5a2 2 0 01-2-2V6a2 2 0 012-2h10a2 2 0 012 2v1m2 13a2 2 0 01-2-2V7m2 13a2 2 0 002-2V9a2 2 0 00-2-2h-2m-4-3H9M7 16h6M7 8h6v4H7V8z"
-                        ></path>
-                    </svg>
+                    <NewspaperIcon class="mx-auto h-6 w-6 text-gray-400 mb-2" />
                     <p class="text-sm">
                         No recent news available for your watchlist symbols
                     </p>
@@ -374,24 +310,12 @@
                 class="card overflow-hidden"
             >
                 <div
-                    class="px-6 py-4 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between"
+                    class="card-header flex flex-wrap items-center justify-between gap-3"
                 >
                     <h2
                         class="heading-card flex items-center"
                     >
-                        <svg
-                            class="w-5 h-5 mr-2 text-green-700 dark:text-green-400"
-                            fill="none"
-                            stroke="currentColor"
-                            viewBox="0 0 24 24"
-                        >
-                            <path
-                                stroke-linecap="round"
-                                stroke-linejoin="round"
-                                stroke-width="2"
-                                d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"
-                            ></path>
-                        </svg>
+                        <ChartBarIcon class="w-5 h-5 mr-2 text-green-700 dark:text-green-400" />
                         Upcoming Earnings
                     </h2>
                     <div class="flex items-center space-x-2">
@@ -407,7 +331,7 @@
                         <button
                             @click="loadWatchlistEarnings"
                             :disabled="loadingEarnings"
-                            class="btn-link"
+                            class="btn-secondary btn-sm"
                         >
                             {{ loadingEarnings ? "Loading..." : "Refresh" }}
                         </button>
@@ -430,7 +354,7 @@
                     <div
                         v-for="earnings in watchlistEarnings"
                         :key="`${earnings.symbol}-${earnings.date}`"
-                        class="p-6 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
+                        class="card-body"
                     >
                         <div class="flex items-center justify-between">
                             <div class="flex items-center space-x-3">
@@ -483,21 +407,9 @@
 
                 <div
                     v-else
-                    class="p-6 text-center text-gray-500 dark:text-gray-400"
+                    class="card-body text-center text-gray-500 dark:text-gray-400"
                 >
-                    <svg
-                        class="mx-auto h-8 w-8 text-gray-400 mb-2"
-                        fill="none"
-                        stroke="currentColor"
-                        viewBox="0 0 24 24"
-                    >
-                        <path
-                            stroke-linecap="round"
-                            stroke-linejoin="round"
-                            stroke-width="2"
-                            d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"
-                        ></path>
-                    </svg>
+                    <ChartBarIcon class="mx-auto h-6 w-6 text-gray-400 mb-2" />
                     <p class="text-sm">
                         No upcoming earnings for your watchlist symbols
                     </p>
@@ -509,24 +421,12 @@
                 class="card overflow-hidden"
             >
                 <div
-                    class="px-6 py-4 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between"
+                    class="card-header flex flex-wrap items-center justify-between gap-3"
                 >
                     <h2
                         class="heading-card flex items-center"
                     >
-                        <svg
-                            class="w-5 h-5 mr-2 text-yellow-600"
-                            fill="none"
-                            stroke="currentColor"
-                            viewBox="0 0 24 24"
-                        >
-                            <path
-                                stroke-linecap="round"
-                                stroke-linejoin="round"
-                                stroke-width="2"
-                                d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"
-                            ></path>
-                        </svg>
+                        <ChartBarIcon class="w-5 h-5 mr-2 text-yellow-600" />
                         8 Pillars Analysis
                         <span
                             class="ml-2 badge bg-yellow-100 text-yellow-800 dark:bg-yellow-900/20 dark:text-yellow-400"
@@ -539,7 +439,7 @@
                             v-if="pillarsLoaded"
                             @click="loadWatchlistPillars"
                             :disabled="loadingPillars"
-                            class="btn-link"
+                            class="btn-secondary btn-sm"
                         >
                             {{ loadingPillars ? "Analyzing..." : "Refresh" }}
                         </button>
@@ -560,21 +460,9 @@
 
                 <div
                     v-else-if="pillarsLoaded && watchlistPillars.length === 0"
-                    class="p-6 text-center text-gray-500 dark:text-gray-400"
+                    class="card-body text-center text-gray-500 dark:text-gray-400"
                 >
-                    <svg
-                        class="mx-auto h-8 w-8 text-gray-400 mb-2"
-                        fill="none"
-                        stroke="currentColor"
-                        viewBox="0 0 24 24"
-                    >
-                        <path
-                            stroke-linecap="round"
-                            stroke-linejoin="round"
-                            stroke-width="2"
-                            d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"
-                        ></path>
-                    </svg>
+                    <ChartBarIcon class="mx-auto h-6 w-6 text-gray-400 mb-2" />
                     <p class="text-sm mb-2">
                         No cached analysis available. Run analysis to compute pillars for your symbols.
                     </p>
@@ -593,7 +481,7 @@
                     <div
                         v-for="analysis in watchlistPillars"
                         :key="analysis.symbol"
-                        class="p-4 hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors"
+                        class="card-body hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors"
                     >
                         <div class="flex items-center justify-between">
                             <div class="flex items-center space-x-4">
@@ -644,36 +532,13 @@
                                             ]"
                                             :title="getPillarName(analysis, n)"
                                         >
-                                            <svg
-                                                v-if="
+                                            <CheckIcon
+                                              v-if="
                                                     getPillarPassed(analysis, n)
                                                 "
-                                                class="w-3 h-3"
-                                                fill="none"
-                                                stroke="currentColor"
-                                                viewBox="0 0 24 24"
-                                            >
-                                                <path
-                                                    stroke-linecap="round"
-                                                    stroke-linejoin="round"
-                                                    stroke-width="3"
-                                                    d="M5 13l4 4L19 7"
-                                                ></path>
-                                            </svg>
-                                            <svg
-                                                v-else
-                                                class="w-3 h-3"
-                                                fill="none"
-                                                stroke="currentColor"
-                                                viewBox="0 0 24 24"
-                                            >
-                                                <path
-                                                    stroke-linecap="round"
-                                                    stroke-linejoin="round"
-                                                    stroke-width="3"
-                                                    d="M6 18L18 6M6 6l12 12"
-                                                ></path>
-                                            </svg>
+                                              class="w-4 h-4"
+                                            />
+                                            <XMarkIcon v-else class="w-4 h-4" />
                                         </span>
                                     </div>
                                 </div>
@@ -711,7 +576,7 @@
 
                 <div
                     v-else-if="pillarsLoaded && watchlistPillars.length === 0"
-                    class="p-6 text-center text-gray-500 dark:text-gray-400"
+                    class="card-body text-center text-gray-500 dark:text-gray-400"
                 >
                     <p class="text-sm">No analysis data available</p>
                 </div>
@@ -724,7 +589,7 @@
             class="modal-overlay flex items-center justify-center overflow-y-auto p-4"
         >
             <div role="dialog" aria-modal="true"
-                class="modal-panel p-6 w-full max-w-md"
+                class="modal-panel modal-body w-full max-w-md"
             >
                 <div class="mt-3">
                     <h3
@@ -787,7 +652,7 @@
             class="modal-overlay flex items-center justify-center overflow-y-auto p-4"
         >
             <div role="dialog" aria-modal="true"
-                class="modal-panel p-6 w-full max-w-md"
+                class="modal-panel modal-body w-full max-w-md"
             >
                 <div class="mt-3">
                     <h3
@@ -834,6 +699,7 @@
 </template>
 
 <script>
+import { ChartBarIcon, CheckIcon, NewspaperIcon, PlusIcon, XMarkIcon } from "@heroicons/vue/24/outline";
 import { ref, onMounted } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useNotification } from "@/composables/useNotification";
@@ -844,13 +710,20 @@ import api from "@/services/api";
 import SymbolAutocomplete from "@/components/common/SymbolAutocomplete.vue";
 import StockLogo from "@/components/common/StockLogo.vue";
 import BaseSelect from "@/components/common/BaseSelect.vue";
+import PageBack from "@/components/common/PageBack.vue";
 
 export default {
     name: "WatchlistDetailView",
     components: {
+        ChartBarIcon,
+        CheckIcon,
+        NewspaperIcon,
+        PlusIcon,
+        XMarkIcon,
         SymbolAutocomplete,
         StockLogo,
         BaseSelect,
+        PageBack,
     },
     setup() {
         const route = useRoute();

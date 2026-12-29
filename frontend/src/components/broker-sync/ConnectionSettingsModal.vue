@@ -13,7 +13,7 @@
             >
                 <!-- Header -->
                 <div
-                    class="flex items-center justify-between p-6 border-b border-gray-200 dark:border-gray-700"
+                    class="flex items-center justify-between modal-header"
                 >
                     <h3
                         class="modal-title"
@@ -24,27 +24,15 @@
                         @click="emit('close')"
                         class="btn-ghost btn-sm"
                     >
-                        <svg
-                            class="w-6 h-6"
-                            fill="none"
-                            stroke="currentColor"
-                            viewBox="0 0 24 24"
-                        >
-                            <path
-                                stroke-linecap="round"
-                                stroke-linejoin="round"
-                                stroke-width="2"
-                                d="M6 18L18 6M6 6l12 12"
-                            />
-                        </svg>
+                        <XMarkIcon class="w-6 h-6" />
                     </button>
                 </div>
 
                 <!-- Body -->
-                <div class="p-6 space-y-6 overflow-y-auto">
+                <div class="modal-body space-y-6 overflow-y-auto">
                     <!-- Connection Info -->
                     <div
-                        class="flex items-center space-x-4 p-4 bg-gray-50 dark:bg-gray-700/50 rounded-lg"
+                        class="flex items-center space-x-4 p-4 well"
                     >
                         <div
                             class="flex-shrink-0 w-10 h-10 rounded-lg flex items-center justify-center"
@@ -205,7 +193,7 @@
                             </div>
                             <button
                                 type="button"
-                                class="btn-link"
+                                class="btn-secondary btn-sm shrink-0"
                                 :disabled="accountsLoading"
                                 @click="emit('refresh-accounts')"
                             >
@@ -317,7 +305,7 @@
 
                 <!-- Footer -->
                 <div
-                    class="flex items-center justify-end space-x-3 p-6 border-t border-gray-200 dark:border-gray-700"
+                    class="flex items-center justify-end space-x-3 card-footer"
                 >
                     <button
                         type="button"
@@ -346,6 +334,7 @@
 </template>
 
 <script setup>
+import { XMarkIcon } from "@heroicons/vue/24/outline";
 import BaseDatePicker from '@/components/common/BaseDatePicker.vue'
 import BaseTimePicker from '@/components/common/BaseTimePicker.vue'
 import IBKRConfirmationInterval from './IBKRConfirmationInterval.vue'

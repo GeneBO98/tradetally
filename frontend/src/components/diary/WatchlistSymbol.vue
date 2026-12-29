@@ -11,7 +11,7 @@
         class="btn-icon p-0.5"
         title="Add to main watchlist"
       >
-        <PlusCircleIcon class="w-3.5 h-3.5" />
+        <PlusCircleIcon class="w-4 h-4" />
       </button>
 
       <!-- Create Price Alert Button -->
@@ -20,7 +20,7 @@
         class="btn-icon p-0.5"
         title="Create price alert"
       >
-        <BellAlertIcon class="w-3.5 h-3.5" />
+        <BellAlertIcon class="w-4 h-4" />
       </button>
     </div>
   </div>
@@ -32,7 +32,7 @@
       class="modal-overlay flex items-center justify-center p-4"
       @click.self="showAlertModal = false"
     >
-      <div role="dialog" aria-modal="true" class="modal-panel max-w-md w-full p-6">
+      <div role="dialog" aria-modal="true" class="modal-panel max-w-md w-full modal-body">
         <h3 class="modal-title mb-4">
           Create Price Alert for {{ symbol }}
         </h3>

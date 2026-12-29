@@ -9,7 +9,7 @@
           <VerdictBadge :verdict="verdict('totalPnL')" />
         </p>
         <div
-          class="text-5xl sm:text-7xl font-black tabular-nums tracking-tight leading-none wr-glow pnl-hero"
+          class="text-5xl sm:text-7xl font-bold tabular-nums tracking-tight leading-none wr-glow pnl-hero"
           :class="data.totalPnL >= 0 ? 'text-green-400' : 'text-red-400'"
         >
           <AnimatedNumber :value="data.totalPnL || 0" :decimals="2" :duration="2200" :delay="200" :format="v => formatSignedCurrency(v)" />

@@ -11,11 +11,7 @@
             aria-controls="webhook-destinations-panel"
         >
             <div class="flex items-center gap-3 min-w-0">
-                <MdiIcon
-                    :icon="mdiWebhook"
-                    :size="18"
-                    classes="text-gray-500 dark:text-gray-400 flex-shrink-0"
-                />
+                <LinkIcon class="h-5 w-5 text-gray-500 dark:text-gray-400 flex-shrink-0" />
                 <span class="text-sm font-medium text-gray-900 dark:text-gray-100">
                     Webhook Destinations
                 </span>
@@ -41,18 +37,14 @@
                     <span class="w-1.5 h-1.5 rounded-full bg-red-500"></span>
                     Issues
                 </span>
-                <MdiIcon
-                    :icon="expanded ? mdiChevronUp : mdiChevronDown"
-                    :size="20"
-                    classes="text-gray-400"
-                />
+                <component :is="expanded ? ChevronUpIcon : ChevronDownIcon" class="h-5 w-5 text-gray-400" />
             </div>
         </button>
 
         <div
             v-show="expanded"
             id="webhook-destinations-panel"
-            class="border-t border-gray-200 dark:border-gray-700 px-4 py-4"
+            class="card-footer"
         >
             <p class="text-xs text-gray-500 dark:text-gray-400 mb-4">
                 Send every triggered price alert to Slack, Discord, or a custom webhook endpoint. All destinations receive the <code class="text-gray-600 dark:text-gray-300">price_alert.triggered</code> event.
@@ -121,21 +113,21 @@
                                     class="btn-icon"
                                     :title="testingWebhookId === webhook.id ? 'Testing...' : 'Send test delivery'"
                                 >
-                                    <MdiIcon :icon="mdiSend" :size="16" />
+                                    <PaperAirplaneIcon class="h-4 w-4" />
                                 </button>
                                 <button
                                     @click="editWebhook(webhook)"
                                     class="btn-icon"
                                     title="Edit"
                                 >
-                                    <MdiIcon :icon="mdiPencilOutline" :size="16" />
+                                    <PencilIcon class="h-4 w-4" />
                                 </button>
                                 <button
                                     @click="deleteWebhook(webhook)"
                                     class="btn-icon"
                                     title="Delete"
                                 >
-                                    <MdiIcon :icon="mdiTrashCanOutline" :size="16" />
+                                    <TrashIcon class="h-4 w-4" />
                                 </button>
                             </div>
                         </li>
@@ -157,7 +149,7 @@
             @click.self="closeModal"
         >
             <div
-                class="modal-panel top-20 mx-4 sm:mx-auto p-6 w-full max-w-2xl"
+                class="modal-panel top-20 mx-4 sm:mx-auto modal-body w-full max-w-2xl"
             >
                 <div class="mt-3">
                     <h3 class="modal-title mb-4">
@@ -212,7 +204,7 @@
                             </p>
                         </div>
 
-                        <div v-if="form.providerType === 'custom'" class="rounded-lg border border-gray-200 dark:border-gray-700 p-4">
+                        <div v-if="form.providerType === 'custom'" class="panel p-4">
                             <div class="flex items-center justify-between mb-3">
                                 <div>
                                     <h4 class="heading-sub">
@@ -260,7 +252,7 @@
                             </div>
                         </div>
 
-                        <div v-if="editingWebhook" class="rounded-lg border border-gray-200 dark:border-gray-700 p-3 grid gap-2 text-xs text-gray-500 dark:text-gray-400 sm:grid-cols-3">
+                        <div v-if="editingWebhook" class="panel p-3 grid gap-2 text-xs text-gray-500 dark:text-gray-400 sm:grid-cols-3">
                             <div>
                                 <span class="font-medium text-gray-700 dark:text-gray-300">Last success:</span>
                                 {{ editingWebhook.lastSuccessAt ? formatDate(editingWebhook.lastSuccessAt) : "Never" }}
@@ -306,19 +298,18 @@
 </template>
 
 <script setup>
+import {
+  ChevronDownIcon,
+  ChevronUpIcon,
+  LinkIcon,
+  PaperAirplaneIcon,
+  PencilIcon,
+  TrashIcon
+} from "@heroicons/vue/24/outline";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import api from "@/services/api";
 import { useNotification } from "@/composables/useNotification";
-import MdiIcon from "@/components/MdiIcon.vue";
 import BaseSelect from "@/components/common/BaseSelect.vue";
-import {
-    mdiChevronDown,
-    mdiChevronUp,
-    mdiPencilOutline,
-    mdiSend,
-    mdiTrashCanOutline,
-    mdiWebhook,
-} from "@mdi/js";
 
 const { showConfirmation, showCriticalError, showSuccess } = useNotification();
 

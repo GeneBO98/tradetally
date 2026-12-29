@@ -1,7 +1,7 @@
 <template>
   <div class="card overflow-hidden">
     <!-- Header -->
-    <div class="px-6 py-4 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between">
+    <div class="card-header flex items-center justify-between">
       <div class="flex items-center">
         <img v-if="analysis.logo" :src="analysis.logo" :alt="analysis.symbol" class="w-10 h-10 rounded-lg mr-3" />
         <div>
@@ -16,7 +16,7 @@
     </div>
 
     <!-- Pillars Grid -->
-    <div class="p-6">
+    <div class="card-body">
       <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
         <!-- Pillar 1 -->
         <PillarBadge
@@ -77,7 +77,7 @@
     </div>
 
     <!-- Actions -->
-    <div class="px-6 py-4 bg-gray-50 dark:bg-gray-700 flex items-center justify-between">
+    <div class="px-card py-4 bg-gray-50 dark:bg-gray-900/40 flex items-center justify-between">
       <span class="text-sm text-gray-500 dark:text-gray-400">
         {{ analysis.currentPrice ? formatCurrency(analysis.currentPrice, { currency: 'USD' }) : '' }}
         {{ analysis.industry ? ` | ${analysis.industry}` : '' }}

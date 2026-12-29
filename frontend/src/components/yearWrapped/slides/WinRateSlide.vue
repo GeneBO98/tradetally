@@ -38,7 +38,7 @@
           />
         </svg>
         <div class="absolute inset-0 flex flex-col items-center justify-center">
-          <div class="text-4xl sm:text-5xl font-black tabular-nums gauge-number" :class="liveToneClass">
+          <div class="text-4xl sm:text-5xl font-bold tabular-nums gauge-number" :class="liveToneClass">
             {{ formatPercent(displayRate, { digits: 1 }) }}
           </div>
           <div class="text-xs text-white/55 mt-1">win rate</div>

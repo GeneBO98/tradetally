@@ -14,7 +14,7 @@
     </p>
 
     <div class="space-y-5">
-      <fieldset v-for="field in fields" :key="field.key" class="rounded-lg border border-gray-200 p-4 dark:border-gray-700">
+      <fieldset v-for="field in fields" :key="field.key" class="panel p-4">
         <legend class="px-1 text-sm font-semibold text-gray-900 dark:text-gray-100">{{ field.label }}</legend>
         <div class="grid gap-3 sm:grid-cols-[10rem_minmax(0,1fr)]">
           <BaseSelect v-model="modes[field.key]" :searchable="false" :aria-label="`${field.label} action`" :options="[

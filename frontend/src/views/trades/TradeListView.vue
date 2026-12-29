@@ -1,5 +1,5 @@
 <template>
-  <div :class="[isFullWidth ? 'max-w-full px-4 sm:px-6 lg:px-12 mx-auto' : 'content-wrapper', 'py-8 transition-all duration-300']">
+  <div :class="['content-wrapper', isFullWidth && '!max-w-none', 'py-8 transition-all duration-300']">
     <StickyFilterBar
       :filters="tradesStore.filters"
       :anchor="titleRowRef"
@@ -10,10 +10,10 @@
     </StickyFilterBar>
 
     <!-- Title with filters + Add trade actions -->
-    <div ref="titleRowRef" class="mb-6 flex flex-wrap items-end justify-between gap-4">
+    <div ref="titleRowRef" class="page-header">
       <div>
         <h1 class="heading-page">Trades</h1>
-        <p class="mt-2 text-sm text-gray-700 dark:text-gray-300">
+        <p class="page-subtitle">
           A list of all your trades including their details and performance.
         </p>
       </div>
@@ -32,9 +32,7 @@
         @click="goBack"
         class="btn-ghost btn-sm"
       >
-        <svg class="w-4 h-4 mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"></path>
-        </svg>
+        <ChevronLeftIcon class="w-4 h-4 mr-1" />
         Back
       </button>
     </div>
@@ -55,12 +53,8 @@
               class="btn-icon p-2"
               :title="isFullWidth ? 'Exit fullwidth mode' : 'Enter fullwidth mode'"
             >
-              <svg v-if="!isFullWidth" class="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4"></path>
-              </svg>
-              <svg v-else class="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 9V4.5M9 9H4.5M9 9L3.75 3.75M9 15v4.5M9 15H4.5M9 15l-5.25 5.25M15 9h4.5M15 9V4.5M15 9l5.25-5.25M15 15h4.5M15 15v4.5m0-4.5l5.25 5.25"></path>
-              </svg>
+              <ArrowsPointingOutIcon v-if="!isFullWidth" class="h-5 w-5" />
+              <ArrowsPointingInIcon v-else class="h-5 w-5" />
             </button>
           </div>
           <dl class="grid grid-cols-2 gap-x-4 gap-y-3">
@@ -139,12 +133,8 @@
               class="btn-icon p-2"
               :title="isFullWidth ? 'Exit fullwidth mode' : 'Enter fullwidth mode'"
             >
-              <svg v-if="!isFullWidth" class="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4"></path>
-              </svg>
-              <svg v-else class="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 9V4.5M9 9H4.5M9 9L3.75 3.75M9 15v4.5M9 15H4.5M9 15l-5.25 5.25M15 9h4.5M15 9V4.5M15 9l5.25-5.25M15 15h4.5M15 15v4.5m0-4.5l5.25 5.25"></path>
-              </svg>
+              <ArrowsPointingOutIcon v-if="!isFullWidth" class="h-5 w-5" />
+              <ArrowsPointingInIcon v-else class="h-5 w-5" />
             </button>
           </div>
         </div>
@@ -161,7 +151,7 @@
 
       <!-- A failed fetch must not masquerade as an empty journal -->
       <div v-else-if="tradesStore.error && tradesStore.trades.length === 0" class="text-center py-12">
-        <ExclamationTriangleIcon class="mx-auto h-12 w-12 text-warning" />
+        <ExclamationTriangleIcon class="mx-auto h-6 w-6 text-warning" />
         <h3 class="heading-sub mt-2">Couldn't load your trades</h3>
         <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
           {{ tradesStore.error }}
@@ -174,7 +164,7 @@
       </div>
 
       <div v-else-if="tradesStore.trades.length === 0 && !tradesStore.loading" class="text-center py-12">
-        <DocumentTextIcon class="mx-auto h-12 w-12 text-gray-400" />
+        <DocumentTextIcon class="mx-auto h-6 w-6 text-gray-400" />
         <h3 class="heading-sub mt-2">No trades</h3>
         <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
           Import from your broker or add a trade manually to get started.
@@ -262,7 +252,7 @@
         <!-- Mobile view (cards) -->
         <div class="block md:hidden space-y-4">
         <div v-for="trade in tradesStore.trades" :key="trade.id" 
-             class="card p-4 transition-shadow">
+             class="card p-4">
           <div class="flex items-start space-x-3 mb-3">
             <input
               type="checkbox"
@@ -301,7 +291,7 @@
                   :class="tradeBadgeClass(newsBadgeTone(trade.news_sentiment))"
                   class="inline-flex items-center"
                   :title="`${trade.news_event_count ?? trade.news_events?.length ?? 0} news article(s) - ${trade.news_sentiment || 'neutral'} sentiment`">
-                  <MdiIcon :icon="newspaperIcon" :size="14" class="mr-1" />
+                  <NewspaperIcon class="h-4 w-4 mr-1" />
                   <span>{{ trade.news_event_count ?? trade.news_events?.length ?? 0 }}</span>
                 </span>
               </div>
@@ -397,9 +387,7 @@
               <ChatBubbleLeftIcon class="h-4 w-4 mr-1" />
               <span class="text-sm">{{ trade.comment_count || 0 }}</span>
             </button>
-            <svg class="h-5 w-5 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" />
-            </svg>
+            <ChevronRightIcon class="h-5 w-5 text-gray-400" />
           </div>
         </div>
         </div>
@@ -545,7 +533,7 @@
                         <span v-if="trade.has_news"
                           :class="tradeBadgeClass(newsBadgeTone(trade.news_sentiment))"
                           :title="`${trade.news_event_count ?? trade.news_events?.length ?? 0} news article(s) - ${trade.news_sentiment || 'neutral'} sentiment`">
-                          <MdiIcon :icon="newspaperIcon" :size="11" />
+                          <NewspaperIcon class="h-4 w-4" />
                           <span>{{ trade.news_event_count ?? trade.news_events?.length ?? 0 }}</span>
                         </span>
                       </div>
@@ -700,7 +688,7 @@
                     <span
                       class="max-w-[14rem]"
                       :class="trade.playbookReview.followedPlan === false ? 'badge-warning' : 'badge-primary'">
-                      <CheckIcon class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <CheckIcon class="h-4 w-4 shrink-0" aria-hidden="true" />
                       <span class="truncate min-w-0">{{ playbookReviewLabel(trade.playbookReview) }}</span>
                     </span>
                   </div>
@@ -1015,9 +1003,7 @@
                   class="relative inline-flex items-center px-2 py-2 rounded-l-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-sm font-medium text-gray-500 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <span class="sr-only">Previous</span>
-                  <svg class="h-5 w-5" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor">
-                    <path fill-rule="evenodd" d="M12.707 5.293a1 1 0 010 1.414L9.414 10l3.293 3.293a1 1 0 01-1.414 1.414l-4-4a1 1 0 010-1.414l4-4a1 1 0 011.414 0z" clip-rule="evenodd" />
-                  </svg>
+                  <ChevronLeftIcon class="h-5 w-5" />
                 </button>
                 
                 <button
@@ -1035,9 +1021,7 @@
                   class="relative inline-flex items-center px-2 py-2 rounded-r-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-sm font-medium text-gray-500 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <span class="sr-only">Next</span>
-                  <svg class="h-5 w-5" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor">
-                    <path fill-rule="evenodd" d="M7.293 14.707a1 1 0 010-1.414L10.586 10 7.293 6.707a1 1 0 011.414-1.414l4 4a1 1 0 010 1.414l-4 4a1 1 0 01-1.414 0z" clip-rule="evenodd" />
-                  </svg>
+                  <ChevronRightIcon class="h-5 w-5" />
                 </button>
               </nav>
             </div>
@@ -1058,7 +1042,7 @@
 
     <!-- Delete Confirmation Dialog -->
     <div v-if="showDeleteConfirm" class="modal-overlay flex items-center justify-center overflow-y-auto p-4">
-      <div role="dialog" aria-modal="true" class="modal-panel p-6 w-full max-w-md">
+      <div role="dialog" aria-modal="true" class="modal-panel modal-body w-full max-w-md">
         <div class="mt-3 text-center">
           <h3 class="modal-title">Delete Trades</h3>
           <div class="mt-2 px-7 py-3">
@@ -1087,16 +1071,14 @@
 
     <!-- Bulk Tag Modal -->
     <div v-if="showBulkTagModal" class="modal-overlay flex items-center justify-center overflow-y-auto p-4" @click.self="showBulkTagModal = false">
-      <div role="dialog" aria-modal="true" class="modal-panel p-6 w-full max-w-md">
+      <div role="dialog" aria-modal="true" class="modal-panel modal-body w-full max-w-md">
         <div class="flex justify-between items-center mb-4">
           <h3 class="modal-title">Add Tags to {{ selectedTrades.length }} Trade{{ selectedTrades.length === 1 ? '' : 's' }}</h3>
           <button
             @click="showBulkTagModal = false"
             class="btn-icon"
           >
-            <svg class="h-6 w-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path>
-            </svg>
+            <XMarkIcon class="h-6 w-6" />
           </button>
         </div>
 
@@ -1161,7 +1143,7 @@ import { useUiPreferencesStore } from '@/stores/uiPreferences'
 import { useGlobalAccountFilter } from '@/composables/useGlobalAccountFilter'
 import { useUserTimezone } from '@/composables/useUserTimezone'
 import { useNotification } from '@/composables/useNotification'
-import { DocumentTextIcon, ChatBubbleLeftIcon, ExclamationTriangleIcon, CheckIcon } from '@heroicons/vue/24/outline'
+import { DocumentTextIcon, ChatBubbleLeftIcon, ExclamationTriangleIcon, CheckIcon, ArrowsPointingInIcon, ArrowsPointingOutIcon, ChevronLeftIcon, ChevronRightIcon, XMarkIcon, NewspaperIcon } from '@heroicons/vue/24/outline'
 // TradeFilters only ever renders inside the filters modal (mounted only while open),
 // so lazy-load it to keep its ~50 KB out of the TradeListView entry chunk.
 const TradeFilters = defineAsyncComponent(() => import('@/components/trades/TradeFilters.vue'))
@@ -1177,13 +1159,11 @@ import EnrichmentStatus from '@/components/trades/EnrichmentStatus.vue'
 import ColumnCustomizer from '@/components/trades/ColumnCustomizer.vue'
 import { moveColumnByKey, serializeColumns } from '@/utils/columnOrder'
 import TagManagement from '@/components/trades/TagManagement.vue'
-import MdiIcon from '@/components/MdiIcon.vue'
 import StockLogo from '@/components/common/StockLogo.vue'
 import TradeMarketSessionBadge from '@/components/trades/TradeMarketSessionBadge.vue'
 import TradeImageViewer from '@/components/trades/TradeImageViewer.vue'
 import TradeImportWarningBadge from '@/components/trades/TradeImportWarningBadge.vue'
 import { getTradeImportWarnings } from '@/utils/importWarnings'
-import { mdiNewspaper } from '@mdi/js'
 import api from '@/services/api'
 import { useCurrencyFormatter } from '@/composables/useCurrencyFormatter'
 import { useTradePriceFormatter } from '@/composables/useTradePriceFormatter'
@@ -1274,7 +1254,6 @@ const { formatExcursionValue } = useExcursionDisplay((value, current_trade) =>
   formatCurrency(value, { currency: getTradeCurrency(current_trade) }))
 
 // MDI icons
-const newspaperIcon = mdiNewspaper
 
 // Fullwidth mode
 const isFullWidth = ref(false)

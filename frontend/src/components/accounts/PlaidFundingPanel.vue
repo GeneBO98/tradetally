@@ -1,38 +1,34 @@
 <template>
   <div class="card overflow-visible">
-    <div class="border-b border-gray-200 px-4 py-3 dark:border-gray-700 sm:px-5">
+    <div class="card-header">
       <h3 class="heading-card">Plaid Connections</h3>
       <p class="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
         Link a bank or investment account to sync transfers.
       </p>
     </div>
 
-    <div class="space-y-3 p-4 sm:p-5">
+    <div class="space-y-3 card-body">
       <div v-if="store.configured === false" class="callout-info text-xs">
         Plaid is not configured on this server, so new connections can't be added.
       </div>
 
       <!-- Connect buttons -->
-      <div v-else class="grid grid-cols-2 gap-2">
+      <div v-else class="grid grid-cols-2 gap-2 lg:grid-cols-1 min-[1700px]:grid-cols-2">
         <button
-          class="btn-primary btn-sm gap-1.5"
+          class="btn-secondary btn-sm gap-1.5"
           :disabled="busyTarget === 'bank'"
           @click="openPlaidLink('bank')"
         >
-          <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M3 21h18M3 10h18M5 6l7-3 7 3M4 10v11M20 10v11M8 14v3M12 14v3M16 14v3"/>
-          </svg>
-          {{ busyTarget === 'bank' ? 'Connecting…' : 'Bank' }}
+          <BuildingLibraryIcon class="h-4 w-4" />
+          {{ busyTarget === 'bank' ? 'Connecting…' : 'Connect bank' }}
         </button>
         <button
-          class="btn-secondary gap-1.5 dark:text-gray-200 btn-sm"
+          class="btn-secondary btn-sm gap-1.5"
           :disabled="busyTarget === 'investment'"
           @click="openPlaidLink('investment')"
         >
-          <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M3 3v18h18M7 14l4-4 4 4 5-5"/>
-          </svg>
-          {{ busyTarget === 'investment' ? 'Connecting…' : 'Investment' }}
+          <PresentationChartLineIcon class="h-4 w-4" />
+          {{ busyTarget === 'investment' ? 'Connecting…' : 'Connect investments' }}
         </button>
       </div>
 
@@ -44,7 +40,7 @@
       <!-- Empty state -->
       <div
         v-if="connections.length === 0"
-        class="rounded-md border border-dashed border-gray-300 px-3 py-4 text-center text-xs text-gray-500 dark:border-gray-600 dark:text-gray-400"
+        class="py-4 text-center text-sm text-gray-500 dark:text-gray-400"
       >
         No Plaid connections yet.
       </div>
@@ -54,7 +50,7 @@
         <div
           v-for="connection in connections"
           :key="connection.id"
-          class="overflow-visible rounded-lg border border-gray-200 dark:border-gray-700"
+          class="overflow-visible panel"
         >
           <!-- Connection header -->
           <button
@@ -96,13 +92,7 @@
                 <span v-if="(connection.accounts || []).length"> · {{ (connection.accounts || []).length }} account{{ (connection.accounts || []).length === 1 ? '' : 's' }}</span>
               </div>
             </div>
-            <svg
-              class="h-4 w-4 shrink-0 text-gray-400 transition-transform"
-              :class="{ 'rotate-180': openConnections[connection.id] }"
-              viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-            >
-              <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/>
-            </svg>
+            <ChevronDownIcon class="h-4 w-4 shrink-0 text-gray-400 transition-transform" :class="{ 'rotate-180': openConnections[connection.id] }" />
           </button>
 
           <!-- Expanded body -->
@@ -131,9 +121,7 @@
                 :disabled="isSyncing(connection.id)"
                 @click="triggerSync(connection.id)"
               >
-                <span v-if="isSyncing(connection.id)" class="spinner spinner-xs spinner-current mr-2"></span><svg v-else class="h-3 w-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h5M20 20v-5h-5M4 9a9 9 0 0114.2-4.5L20 7M20 15a9 9 0 01-14.2 4.5L4 17"/>
-                </svg>
+                <span v-if="isSyncing(connection.id)" class="spinner spinner-xs spinner-current mr-2"></span><ArrowPathIcon v-else class="h-4 w-4" />
                 {{ isSyncing(connection.id) ? 'Syncing…' : 'Sync now' }}
               </button>
               <button
@@ -176,9 +164,7 @@
                     v-if="plaidAccount.linkedAccountId"
                     class="badge-primary"
                   >
-                    <svg class="h-2.5 w-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3">
-                      <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/>
-                    </svg>
+                    <CheckIcon class="h-4 w-4" />
                     Linked to {{ plaidAccount.linkedAccountName }}
                   </span>
                   <span
@@ -260,6 +246,13 @@
 </template>
 
 <script setup>
+import {
+  ArrowPathIcon,
+  BuildingLibraryIcon,
+  CheckIcon,
+  ChevronDownIcon,
+  PresentationChartLineIcon
+} from '@heroicons/vue/24/outline'
 import { computed, reactive, ref, watch } from 'vue'
 import { usePlaidFundingStore } from '@/stores/plaidFunding'
 import BaseSelect from '@/components/common/BaseSelect.vue'

@@ -1,39 +1,24 @@
 <template>
-  <div class="card">
-    <div class="card-body">
-      <div class="flex items-center justify-between mb-4">
+  <div class="card-dense">
+      <div class="card-header flex items-center justify-between">
         <h3 class="heading-card">Latest News</h3>
         <button
           @click="refreshNews"
           :disabled="loading"
           class="btn-secondary btn-sm"
         >
-          <span v-if="loading" class="spinner spinner-xs spinner-current mr-2"></span><svg v-else
-            class="w-4 h-4 mr-1.5"
-            fill="none"
-            stroke="currentColor"
-            viewBox="0 0 24 24"
-          >
-            <path
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              stroke-width="2"
-              d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
-            />
-          </svg>
+          <span v-if="loading" class="spinner spinner-xs spinner-current mr-2"></span><ArrowPathIcon v-else class="w-4 h-4 mr-1.5" />
           Refresh
         </button>
       </div>
-
+    <div class="card-dense-body">
       <div v-if="loading && !newsItems.length" class="flex justify-center py-8">
         <div class="spinner spinner-md"></div>
       </div>
 
       <div v-else-if="error" class="text-center py-8">
         <div class="text-red-500 dark:text-red-400 mb-2">
-          <svg class="w-12 h-12 mx-auto mb-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
-          </svg>
+          <ExclamationTriangleIcon class="w-6 h-6 mx-auto mb-3" />
           {{ error }}
         </div>
         <button
@@ -56,12 +41,12 @@
               <span class="text-xs text-gray-500 dark:text-gray-400">{{ newsGroup.length }} article{{ newsGroup.length !== 1 ? 's' : '' }}</span>
             </h4>
           </div>
-          <div class="space-y-3">
+          <div class="divide-y divide-gray-200 dark:divide-gray-700">
             <article
               v-for="(item, index) in newsGroup"
               :key="item.id"
               v-show="expandedSymbols[symbol] || index < 3"
-              class="border-l-2 border-gray-200 dark:border-gray-700 pl-4 hover:border-primary-500 dark:hover:border-primary-400 transition-colors"
+              class="relative -mx-card px-card py-3 hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors"
             >
               <div class="flex items-start justify-between">
                 <div class="flex-1 min-w-0">
@@ -70,7 +55,7 @@
                       :href="item.url"
                       target="_blank"
                       rel="noopener noreferrer"
-                      class="line-clamp-2 hover:text-primary-800 dark:hover:text-primary-400"
+                      class="link-cover line-clamp-2"
                     >
                       {{ item.headline }}
                     </a>
@@ -90,7 +75,7 @@
           <button
             v-if="newsGroup.length > 3"
             @click="toggleExpanded(symbol)"
-            class="mt-2 text-sm text-primary-700 hover:text-primary-800 dark:text-primary-400 dark:hover:text-primary-300 font-medium"
+            class="btn-link mt-2"
           >
             {{ expandedSymbols[symbol] ? 'Show less' : `Show ${newsGroup.length - 3} more` }}
           </button>
@@ -101,6 +86,7 @@
 </template>
 
 <script setup>
+import { ArrowPathIcon, ExclamationTriangleIcon } from '@heroicons/vue/24/outline'
 import { ref, computed, onMounted, watch } from 'vue'
 import api from '@/services/api'
 

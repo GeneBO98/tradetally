@@ -10,10 +10,10 @@
             <TradeFilters :dialog-open="filterOverlayOpen" @filter="handleFilter" />
         </StickyFilterBar>
 
-        <div ref="titleRowRef" class="mb-6 flex flex-wrap items-end justify-between gap-4">
+        <div ref="titleRowRef" class="page-header">
             <div>
                 <h1 class="heading-page">Trade Management</h1>
-                <p class="text-gray-600 dark:text-gray-400 mt-1">
+                <p class="page-subtitle">
                     Analyze trade execution quality with R-Multiple analysis
                 </p>
             </div>
@@ -39,9 +39,6 @@
             class="mb-8"
         />
 
-        <!-- Divider -->
-        <div class="border-t border-gray-200 dark:border-gray-700 my-8"></div>
-
         <!-- Individual Trade Analysis Section -->
         <div class="mb-6">
             <h2
@@ -61,9 +58,12 @@
             :loading="loading"
             :pagination="pagination"
             :selected-trade-id="selectedTradeId"
-            @trade-selected="onTradeSelected"
-            @load-more="loadMoreTrades"
+            @trade-selected="chooseTrade"
+            @page="goToTradePage"
         />
+
+        <!-- Whatever the chosen trade opens starts here. -->
+        <div ref="analysisRef" class="scroll-mt-20"></div>
 
         <!-- Stop Loss / Take Profit Form (conditional) -->
         <StopLossTakeProfitForm
@@ -90,7 +90,7 @@
             <!-- Message for grouped multi-leg positions -->
             <div
                 v-else-if="isGroupedPosition"
-                class="bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-4"
+                class="well p-4"
             >
                 <p class="text-gray-600 dark:text-gray-400 text-sm">
                     Chart visualization plots a single symbol's price levels and
@@ -102,7 +102,7 @@
             <!-- Message for unsupported instruments -->
             <div
                 v-else-if="!isChartSupportedInstrument"
-                class="bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-4"
+                class="well p-4"
             >
                 <p class="text-gray-600 dark:text-gray-400 text-sm">
                     Chart visualization is not available for
@@ -164,7 +164,7 @@
 
 <script setup>
 import { resolveMonthlyFilterParams } from '@/utils/datePresets'
-import { ref, computed, onMounted, watch } from "vue";
+import { ref, computed, nextTick, onMounted, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import api from "@/services/api";
 import OnboardingCard from "@/components/onboarding/OnboardingCard.vue";
@@ -195,7 +195,7 @@ const trades = ref([]);
 const loading = ref(false);
 const pagination = ref({
     total: 0,
-    limit: 50,
+    limit: 10,
     offset: 0,
     has_more: false,
 });
@@ -299,26 +299,13 @@ async function fetchTrades() {
     }
 }
 
-async function loadMoreTrades() {
-    if (!pagination.value.has_more || loading.value) return;
-
-    loading.value = true;
-    error.value = null;
-
-    try {
-        const params = buildTradeParams({
-            limit: pagination.value.limit,
-            offset: pagination.value.offset + pagination.value.limit,
-        });
-
-        const response = await api.get("/trade-management/trades", { params });
-        trades.value = [...trades.value, ...response.data.trades];
-        pagination.value = response.data.pagination;
-    } catch (err) {
-        error.value = err.response?.data?.error || "Failed to load more trades";
-    } finally {
-        loading.value = false;
-    }
+async function goToTradePage(offset) {
+    if (loading.value) return;
+    const previous = pagination.value.offset;
+    pagination.value.offset = offset;
+    await fetchTrades();
+    // Keep the range and buttons describing the rows still on screen.
+    if (error.value) pagination.value.offset = previous;
 }
 
 const filterOverlayOpen = ref(false);
@@ -334,6 +321,17 @@ function handleFilter(newFilters) {
     clearSelection();
     initialFetchDone = true;
     fetchTrades();
+}
+
+const analysisRef = ref(null);
+
+// The analysis opens below the list, so bring it into view when a row is picked.
+async function chooseTrade(trade) {
+    await onTradeSelected(trade);
+    if (selectedTradeId.value === null) return;
+    await nextTick();
+    const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    analysisRef.value?.scrollIntoView?.({ block: "start", behavior: reduced ? "auto" : "smooth" });
 }
 
 async function onTradeSelected(trade) {

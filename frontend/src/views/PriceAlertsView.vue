@@ -2,11 +2,11 @@
     <div class="content-wrapper py-8">
         <!-- Header -->
         <div
-            class="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-8"
+            class="page-header"
         >
             <div>
-                <h1 class="heading-page mb-2">Price Alerts</h1>
-                <p class="text-gray-600 dark:text-gray-400">
+                <h1 class="heading-page">Price Alerts</h1>
+                <p class="page-subtitle">
                     Get notified when your stocks reach target prices
                 </p>
             </div>
@@ -24,7 +24,7 @@
                     @click="showCreateAlertModal = true"
                     class="btn-primary"
                 >
-                    <MdiIcon :icon="mdiBell" :size="16" classes="mr-2" />
+                    <BellIcon class="h-4 w-4 mr-2" />
                     Create Alert
                 </button>
             </div>
@@ -168,9 +168,9 @@
             v-else-if="isProUser && alerts.length > 0"
             class="card overflow-hidden"
         >
-            <div class="overflow-x-auto">
+            <div class="h-scroll-fade">
                 <table
-                    class="min-w-full divide-y divide-gray-200 dark:divide-gray-700"
+                    class="card-table min-w-full divide-y divide-gray-200 dark:divide-gray-700"
                 >
                     <thead class="table-head">
                         <tr>
@@ -217,7 +217,7 @@
                         </tr>
                     </thead>
                     <tbody
-                        class="bg-white dark:bg-gray-800 divide-y divide-gray-200 dark:divide-gray-700"
+                        class="divide-y divide-gray-200 dark:divide-gray-700"
                     >
                         <tr v-for="alert in filteredAlerts" :key="alert.id">
                             <td
@@ -287,27 +287,9 @@
                                 class="whitespace-nowrap text-sm text-gray-500 dark:text-gray-400 px-4 py-3"
                             >
                                 <div class="flex space-x-1">
-                                    <MdiIcon
-                                        v-if="alert.email_enabled"
-                                        title="Email enabled"
-                                        :icon="mdiEmailOutline"
-                                        :size="16"
-                                        class="text-primary-700 dark:text-primary-400"
-                                        />
-                                    <MdiIcon
-                                        v-if="alert.browser_enabled"
-                                        :icon="mdiBell"
-                                        :size="16"
-                                        title="Browser enabled"
-                                        classes="text-green-700 dark:text-green-400"
-                                    />
-                                    <MdiIcon
-                                        v-if="alert.repeat_enabled"
-                                        :icon="mdiRepeat"
-                                        :size="16"
-                                        title="Repeat enabled"
-                                        classes="text-primary-500"
-                                    />
+                                    <EnvelopeIcon v-if="alert.email_enabled" class="h-4 w-4 text-primary-700 dark:text-primary-400" title="Email enabled" />
+                                    <BellIcon v-if="alert.browser_enabled" class="h-4 w-4 text-green-700 dark:text-green-400" title="Browser enabled" />
+                                    <ArrowPathIcon v-if="alert.repeat_enabled" class="h-4 w-4 text-primary-500" title="Repeat enabled" />
                                 </div>
                             </td>
                             <td
@@ -316,23 +298,23 @@
                                 {{ formatDate(alert.created_at) }}
                             </td>
                             <td
-                                class="whitespace-nowrap text-sm font-medium space-x-2 px-4 py-3"
+                                class="whitespace-nowrap text-sm font-medium space-x-4 px-4 py-3"
                             >
                                 <button
                                     @click="editAlert(alert)"
-                                    class="btn-ghost btn-sm"
+                                    class="btn-link"
                                 >
                                     Edit
                                 </button>
                                 <button
                                     @click="testAlert(alert)"
-                                    class="text-green-700 hover:text-green-800 dark:text-green-500 dark:hover:text-green-400"
+                                    class="btn-link"
                                 >
                                     Test
                                 </button>
                                 <button
                                     @click="deleteAlert(alert)"
-                                    class="text-red-600 dark:text-red-400 hover:text-red-900"
+                                    class="btn-link-danger"
                                 >
                                     Delete
                                 </button>
@@ -345,19 +327,7 @@
 
         <!-- Empty State -->
         <div v-else-if="isProUser && !initialLoading" class="text-center py-12">
-            <svg
-                class="mx-auto h-12 w-12 text-gray-400 dark:text-gray-500"
-                fill="none"
-                viewBox="0 0 24 24"
-                stroke="currentColor"
-            >
-                <path
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    stroke-width="2"
-                    d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"
-                />
-            </svg>
+            <BellIcon class="mx-auto h-6 w-6 text-gray-400 dark:text-gray-500" />
             <h3
                 class="heading-sub mt-2"
             >
@@ -385,7 +355,7 @@
             @click.self="cancelEdit"
         >
             <div
-                class="modal-panel top-20 mx-4 sm:mx-auto p-6 w-full max-w-lg"
+                class="modal-panel top-20 mx-4 sm:mx-auto modal-body w-full max-w-lg"
             >
                 <div class="mt-3">
                     <h3
@@ -545,6 +515,7 @@
 </template>
 
 <script>
+import { BellIcon, ArrowPathIcon, EnvelopeIcon } from "@heroicons/vue/24/outline";
 import { ref, onMounted, onBeforeUnmount, computed, watch } from "vue";
 import { useRoute } from "vue-router";
 import { useNotification } from "@/composables/useNotification";
@@ -553,9 +524,7 @@ import { useAuthStore } from "@/stores/auth";
 import { useUiPreferencesStore } from "@/stores/uiPreferences";
 import api from "@/services/api";
 import ProUpgradePrompt from "@/components/ProUpgradePrompt.vue";
-import MdiIcon from "@/components/MdiIcon.vue";
 import PriceAlertWebhookManager from "@/components/price-alerts/PriceAlertWebhookManager.vue";
-import { mdiBell, mdiRepeat, mdiEmailOutline } from "@mdi/js";
 import { getMarketStatus } from "@/utils/marketStatus";
 import SymbolAutocomplete from "@/components/common/SymbolAutocomplete.vue";
 import SymbolCurrentPrice from "@/components/price-alerts/SymbolCurrentPrice.vue";
@@ -567,8 +536,10 @@ import { formatPercent } from '@/utils/formatters'
 export default {
     name: "PriceAlertsView",
     components: {
+        ArrowPathIcon,
+        EnvelopeIcon,
+        BellIcon,
         ProUpgradePrompt,
-        MdiIcon,
         PriceAlertWebhookManager,
         SymbolAutocomplete,
         SymbolCurrentPrice,
@@ -864,8 +835,6 @@ export default {
             marketStatus,
             getConnectionStatusColor,
             getConnectionStatusText,
-            mdiBell,
-            mdiRepeat,
         };
     },
 };

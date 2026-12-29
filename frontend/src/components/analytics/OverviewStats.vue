@@ -1,9 +1,9 @@
 <template>
   <!-- Overview Stats -->
   <div class="card overflow-hidden text-mono-num">
-    <dl class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 divide-y divide-gray-100 dark:divide-gray-800 lg:divide-y-0 lg:divide-x lg:divide-gray-200 lg:dark:divide-gray-600">
+    <dl class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 divide-y divide-gray-200 dark:divide-gray-700 lg:divide-y-0 lg:divide-x lg:divide-gray-200 lg:dark:divide-gray-600">
       <!-- Total P&L -->
-      <div class="px-4 py-3.5">
+      <div class="px-card py-3.5">
         <dt class="text-label truncate">Total P&L</dt>
         <dd class="stat-value stat-value-sm mt-1 whitespace-nowrap" :class="pnlClass(overview.total_pnl)">
           {{ formatSignedCurrency(overview.total_pnl) }}
@@ -11,7 +11,7 @@
       </div>
 
       <!-- Win Rate -->
-      <div class="px-4 py-3.5">
+      <div class="px-card py-3.5">
         <dt class="text-label truncate">
           Win Rate<span v-if="overview.position_grouping" class="ml-1 normal-case text-primary-700 dark:text-primary-400">· whole trade</span>
         </dt>
@@ -24,13 +24,13 @@
       </div>
 
       <!-- Total Trades -->
-      <div class="px-4 py-3.5">
+      <div class="px-card py-3.5">
         <dt class="text-label truncate">Total Trades</dt>
         <dd class="stat-value stat-value-sm mt-1 text-gray-900 dark:text-white whitespace-nowrap">{{ overview.total_trades }}</dd>
       </div>
 
       <!-- Average / Median Trade -->
-      <div class="px-4 py-3.5">
+      <div class="px-card py-3.5">
         <dt class="text-label truncate">{{ calculationMethod }} Trade</dt>
         <dd class="stat-value stat-value-sm mt-1 whitespace-nowrap" :class="pnlClass(overview.avg_pnl)">
           {{ formatSignedCurrency(overview.avg_pnl) }}
@@ -38,7 +38,7 @@
       </div>
 
       <!-- Profit Factor -->
-      <div class="px-4 py-3.5">
+      <div class="px-card py-3.5">
         <dt class="text-label truncate">Profit Factor</dt>
         <dd
           class="stat-value stat-value-sm mt-1 whitespace-nowrap"
@@ -49,7 +49,7 @@
 
       <!-- R-Multiple (click to toggle Average / Total) -->
       <div
-        class="px-4 py-3.5 cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-800/50 transition-colors"
+        class="px-card py-3.5 cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-800/50 transition-colors"
         @click="toggleRMultipleDisplay"
         title="Click to toggle Average / Total R"
       >

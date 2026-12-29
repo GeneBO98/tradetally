@@ -9,17 +9,17 @@
       <TradeFilters :auto-apply-on-mount="false" @filter="handleFilter" />
     </StickyFilterBar>
 
-    <div ref="titleRowRef" class="mb-6 flex flex-wrap items-end justify-between gap-4">
+    <div ref="titleRowRef" class="page-header">
       <div>
         <h1 class="heading-page">Analytics</h1>
-        <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
+        <p class="page-subtitle">
           Analyze your trading performance and identify areas for improvement.
         </p>
       </div>
       <FilterButton :open="filterOverlayOpen" :filters="filters" @click="filterOverlayOpen = true" />
     </div>
 
-    <div class="space-y-8">
+    <div class="space-y-6">
       <div class="card">
         <div class="card-body">
           <div class="flex flex-wrap items-center justify-between gap-3">
@@ -75,7 +75,7 @@
       <!-- AI Conversation Panel -->
       <div v-if="showAIPanel && isProUser" class="card">
         <AIConversationPanel />
-        <p class="px-4 pb-4 text-xs text-gray-500 dark:text-gray-400">
+        <p class="px-card pb-4 text-xs text-gray-500 dark:text-gray-400">
           Want to ask about something else, like a stock you hold?
           <router-link to="/ai-chat" class="font-medium text-primary-700 hover:text-primary-800 dark:text-primary-400">Open AI Chat</router-link>
         </p>
@@ -91,9 +91,7 @@
       <div v-if="isCustomizing" class="card bg-primary-50 dark:bg-primary-900/20 border-primary-200 dark:border-primary-800">
         <div class="card-body">
           <div class="flex items-center gap-3">
-            <svg class="w-5 h-5 text-primary-700 dark:text-primary-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-            </svg>
+            <InformationCircleIcon class="w-5 h-5 text-primary-700 dark:text-primary-400" />
             <div>
               <p class="text-sm font-medium text-primary-900 dark:text-primary-100">Customization Mode Active</p>
               <p class="text-xs text-primary-700 dark:text-primary-300 mt-1">Drag and drop chart sections to reorder them. Charts will auto-resize based on their width setting.</p>
@@ -145,9 +143,7 @@
             <!-- Drag Handle (only visible in customize mode) -->
             <div v-if="isCustomizing" class="drag-handle flex items-center justify-center py-2 bg-gray-100 dark:bg-gray-800 rounded-t-lg cursor-move hover:bg-gray-200 dark:hover:bg-gray-700 transition-colors">
               <div class="flex items-center gap-2">
-                <svg class="w-5 h-5 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 8h16M4 16h16" />
-                </svg>
+                <Bars3Icon class="w-5 h-5 text-gray-400" />
                 <span class="text-xs text-gray-500 dark:text-gray-400">{{ getChartDefinition(element.id)?.title }}</span>
               </div>
             </div>
@@ -226,7 +222,7 @@
                 <div class="flex items-center justify-between text-xs mb-1" 
                      :class="showCompletionMessage ? 'text-green-700 dark:text-green-400' : 'text-yellow-600 dark:text-yellow-400'">
                   <span>
-                    <MdiIcon v-if="showCompletionMessage" :icon="mdiCheckCircle" :size="16" class="mr-1 text-green-700 dark:text-green-400" />
+                    <CheckCircleIcon v-if="showCompletionMessage" class="h-4 w-4 mr-1 text-green-700 dark:text-green-400" />
                     {{ showCompletionMessage ? 'All symbols processed!' : sectorRefreshPaused ? 'Automatic refresh paused' : 'Processing symbols in background...' }}
                   </span>
                   <span>{{ categorizationProgress.completed }}/{{ categorizationProgress.total }}</span>
@@ -282,9 +278,7 @@
               <div class="flex items-center justify-between mb-2">
                 <div class="flex items-center">
                   <h4 class="heading-sub truncate pr-2">{{ sector.industry }}</h4>
-                  <svg class="w-3 h-3 text-gray-400 dark:text-gray-500 opacity-0 group-hover:opacity-100 transition-opacity" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"></path>
-                  </svg>
+                  <ArrowTopRightOnSquareIcon class="w-4 h-4 text-gray-400 dark:text-gray-500 opacity-0 group-hover:opacity-100 transition-opacity" />
                 </div>
                 <span 
                   class="badge"
@@ -339,18 +333,14 @@
             
             <!-- Empty state -->
             <div v-else-if="!loadingSectors" class="text-center py-8 text-gray-500 dark:text-gray-400">
-              <svg class="w-12 h-12 mx-auto mb-4 opacity-50" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
-              </svg>
+              <ChartBarIcon class="w-6 h-6 mx-auto mb-4 opacity-50" />
               <p>No sector data available. Industry information will be fetched automatically from your trades.</p>
             </div>
             
             <!-- Initial placeholder while waiting for first load -->
             <div v-else class="text-center py-8 text-gray-400 dark:text-gray-500">
-              <div class="w-12 h-12 mx-auto mb-4 border-2 border-dashed border-gray-300 dark:border-gray-600 rounded-lg flex items-center justify-center">
-                <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
-                </svg>
+              <div class="w-12 h-12 mx-auto mb-4 flex items-center justify-center">
+                <ChartBarIcon class="w-6 h-6" />
               </div>
               <p class="text-sm">Sector data will appear here</p>
             </div>
@@ -481,9 +471,7 @@
               class="absolute inset-0 flex items-center justify-center text-gray-500 dark:text-gray-400"
             >
               <div class="text-center">
-                <svg class="w-12 h-12 mx-auto mb-4 opacity-50" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"></path>
-                </svg>
+                <ChartBarIcon class="w-6 h-6 mx-auto mb-4 opacity-50" />
                 <p>No volume data available for the selected period</p>
               </div>
             </div>
@@ -508,9 +496,7 @@
               class="absolute inset-0 flex items-center justify-center text-gray-500 dark:text-gray-400"
             >
               <div class="text-center">
-                <svg class="w-12 h-12 mx-auto mb-4 opacity-50" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path>
-                </svg>
+                <CurrencyDollarIcon class="w-6 h-6 mx-auto mb-4 opacity-50" />
                 <p>No position size data available for the selected period</p>
               </div>
             </div>
@@ -600,13 +586,12 @@
 
     <!-- Chart Layout Settings Modal -->
     <div v-if="showLayoutSettings" class="fixed inset-0 z-50 overflow-y-auto" @click="showLayoutSettings = false">
-      <div class="flex items-end justify-center min-h-screen pt-4 px-4 pb-20 text-center ">
+      <div class="flex min-h-screen items-center justify-center p-4">
         <div class="modal-backdrop"></div>
 
-        <span class="hidden sm:inline-block sm:align-middle sm:h-screen">&#8203;</span>
 
         <div role="dialog" aria-modal="true"
-          class="modal-panel w-full p-6 max-w-2xl"
+          class="modal-panel w-full modal-body max-w-2xl"
           @click.stop
         >
           <div class="flex items-center justify-between mb-6">
@@ -617,9 +602,7 @@
               @click="showLayoutSettings = false"
               class="btn-ghost btn-sm"
             >
-              <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
-              </svg>
+              <XMarkIcon class="w-6 h-6" />
             </button>
           </div>
 
@@ -628,7 +611,7 @@
             <div>
               <h4 class="heading-sub mb-3">Statistics</h4>
               <div class="space-y-2">
-                <div v-for="chart in chartDefinitions.filter(c => c.category === 'stats')" :key="chart.id" class="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700 rounded-lg">
+                <div v-for="chart in chartDefinitions.filter(c => c.category === 'stats')" :key="chart.id" class="flex items-center justify-between p-3 panel">
                   <div class="flex items-center gap-3">
                     <label class="flex items-center cursor-pointer">
                       <input
@@ -648,7 +631,7 @@
             <div>
               <h4 class="heading-sub mb-3">Charts</h4>
               <div class="space-y-2">
-                <div v-for="chart in chartDefinitions.filter(c => c.category === 'charts')" :key="chart.id" class="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700 rounded-lg">
+                <div v-for="chart in chartDefinitions.filter(c => c.category === 'charts')" :key="chart.id" class="flex items-center justify-between p-3 panel">
                   <div class="flex items-center gap-3">
                     <label class="flex items-center cursor-pointer">
                       <input
@@ -675,7 +658,7 @@
             <div>
               <h4 class="heading-sub mb-3">Performance Tables</h4>
               <div class="space-y-2">
-                <div v-for="chart in chartDefinitions.filter(c => c.category === 'tables')" :key="chart.id" class="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700 rounded-lg">
+                <div v-for="chart in chartDefinitions.filter(c => c.category === 'tables')" :key="chart.id" class="flex items-center justify-between p-3 panel">
                   <div class="flex items-center gap-3">
                     <label class="flex items-center cursor-pointer">
                       <input
@@ -722,9 +705,8 @@ import { useAuthStore } from '@/stores/auth'
 import { useUiPreferencesStore } from '@/stores/uiPreferences'
 import api from '@/services/api'
 import { parseTradeDate } from '@/utils/date'
-import { SparklesIcon } from '@heroicons/vue/24/outline'
+import { SparklesIcon, ArrowTopRightOnSquareIcon, Bars3Icon, ChartBarIcon, CurrencyDollarIcon, InformationCircleIcon, XMarkIcon, CheckCircleIcon } from '@heroicons/vue/24/outline'
 import PerformanceChart from '@/components/charts/PerformanceChart.vue'
-import MdiIcon from '@/components/MdiIcon.vue'
 const NewsCorrelationAnalytics = defineAsyncComponent(() => import('@/components/analytics/NewsCorrelationAnalytics.vue'))
 const MaeMfeAnalysis = defineAsyncComponent(() => import('@/components/analytics/MaeMfeAnalysis.vue'))
 import ProLockedSection from '@/components/common/ProLockedSection.vue'
@@ -756,12 +738,6 @@ import { Chart, chartGain, chartLoss, chartAccent } from '@/lib/chartSetup'
 const { formatCurrency, currencySymbol } = useCurrencyFormatter()
 const { monthlyPricePerMonthLabel } = usePricingExperiment()
 import draggable from 'vuedraggable'
-import {
-  mdiCheckCircle,
-  mdiTarget,
-  mdiChartBox,
-  mdiAlert
-} from '@mdi/js'
 
 const AI_RECOMMENDATIONS_TIMEOUT_MS = 10 * 60 * 1000
 

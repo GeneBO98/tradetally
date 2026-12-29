@@ -36,24 +36,24 @@
       </div>
 
       <!-- Step 1: Automatic Session Snapshot -->
-      <div class="rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50/70 dark:bg-gray-800/60 p-4">
+      <div class="well p-4">
         <div v-if="summary && summary.tradeCount > 0" class="space-y-3">
           <div class="grid grid-cols-3 gap-3">
             <div>
               <div class="text-label">Net P&amp;L</div>
-              <div class="mt-0.5 text-lg font-semibold font-mono" :class="pnlClass(summary.netPnl)">
+              <div class="stat-value stat-value-sm mt-0.5" :class="pnlClass(summary.netPnl)">
                 {{ formatSignedMoney(summary.netPnl) }}
               </div>
             </div>
             <div>
               <div class="text-label">Record</div>
-              <div class="mt-0.5 text-lg font-semibold font-mono text-gray-900 dark:text-white">
+              <div class="stat-value stat-value-sm mt-0.5 text-gray-900 dark:text-white">
                 {{ summary.wins }}W – {{ summary.losses }}L
               </div>
             </div>
             <div>
               <div class="text-label">Win Rate</div>
-              <div class="mt-0.5 text-lg font-semibold font-mono text-gray-900 dark:text-white">
+              <div class="stat-value stat-value-sm mt-0.5 text-gray-900 dark:text-white">
                 {{ summary.winRate }}%
               </div>
             </div>
@@ -161,7 +161,7 @@
         ></textarea>
       </div>
 
-      <div class="rounded-lg border border-gray-200 p-4 dark:border-gray-700">
+      <div class="panel p-4">
         <div class="flex items-center justify-between gap-3">
           <p class="text-sm font-medium text-gray-900 dark:text-gray-100">Suggestions from your notes</p>
           <button type="button" class="btn-secondary text-xs" :disabled="tagSuggestionsLoading || !tagInput.trim()"
@@ -170,7 +170,7 @@
         <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">Sends your journal text and takeaway to the configured AI provider. Review a suggestion to add it; timing alone does not establish mindset.</p>
         <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">Your tag choices help us improve future suggestions.</p>
         <p v-if="tagSuggestionMessage" role="status" class="mt-3 text-sm text-gray-600 dark:text-gray-300">{{ tagSuggestionMessage }}</p>
-        <div v-for="suggestion in tagSuggestions" :key="suggestion.tag" class="mt-3 border-t border-gray-100 pt-3 dark:border-gray-700">
+        <div v-for="suggestion in tagSuggestions" :key="suggestion.tag" class="mt-3 border-t border-gray-200 pt-3 dark:border-gray-700">
           <button type="button" class="btn-secondary text-xs" :aria-pressed="selectedTags.includes(suggestion.tag)"
             @click="toggleTag(suggestion.tag)">{{ selectedTags.includes(suggestion.tag) ? 'Remove' : 'Add' }} {{ tagLabel(suggestion.tag) }}</button>
           <button v-if="!selectedTags.includes(suggestion.tag)" type="button" class="btn-link ml-3 text-xs"

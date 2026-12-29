@@ -1,9 +1,9 @@
 <template>
   <div class="content-wrapper py-8">
-    <div class="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between mb-8">
+    <div class="page-header">
       <div>
         <h1 class="heading-page">Web Mentions</h1>
-        <p class="text-gray-600 dark:text-gray-400 mt-1">
+        <p class="page-subtitle">
           Pro alerts for curated financial/news feeds, holdings, watchlists, sectors, and custom terms.
         </p>
       </div>
@@ -21,12 +21,12 @@
         </div>
       </div>
 
-      <div class="grid grid-cols-1 xl:grid-cols-3 gap-6">
+      <div class="grid grid-cols-1 items-start gap-6 xl:grid-cols-3">
         <section class="card xl:col-span-2">
-          <div class="px-6 py-4 border-b border-gray-200 dark:border-gray-700">
+          <div class="card-header">
             <h2 class="heading-card">{{ editingRuleId ? 'Edit Rule' : 'Rule Builder' }}</h2>
           </div>
-          <form @submit.prevent="saveRule" class="p-6 space-y-5">
+          <form @submit.prevent="saveRule" class="card-body space-y-5">
             <div class="grid grid-cols-1 gap-4">
               <label class="block">
                 <span class="label">Rule name</span>
@@ -34,7 +34,7 @@
               </label>
             </div>
 
-            <div class="rounded-lg border border-gray-200 dark:border-gray-700 p-4 space-y-4">
+            <div class="panel p-4 space-y-4">
               <div class="flex items-start justify-between gap-3">
                 <div>
                   <h3 class="heading-sub">Start with holdings</h3>
@@ -129,6 +129,10 @@
               </label>
             </div>
 
+            <p v-if="!showRuleDetails" class="text-sm text-gray-600 dark:text-gray-400">
+              Next: select a holding above, or choose Monitor Custom, to set what to watch for.
+            </p>
+
             <div v-if="showRuleDetails" class="space-y-5">
               <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <label v-if="form.scope_type === 'sector'" class="block">
@@ -137,7 +141,7 @@
                 </label>
               </div>
 
-              <div class="rounded-lg border border-gray-200 dark:border-gray-700 p-4 space-y-3">
+              <div class="panel p-4 space-y-3">
                 <div class="flex items-start justify-between gap-3">
                   <div>
                     <h3 class="heading-sub">Trusted sources</h3>
@@ -256,7 +260,7 @@
 
                         <div
                           v-if="presetSaveMode"
-                          class="rounded-md border border-gray-200 dark:border-gray-700 p-2"
+                          class="panel p-2"
                         >
                           <div class="flex items-center gap-2">
                             <input
@@ -326,20 +330,19 @@
 
         <aside class="space-y-6">
           <section class="card">
-            <div class="px-6 py-4 border-b border-gray-200 dark:border-gray-700">
+            <div class="card-header">
               <h2 class="heading-card">Active Rules</h2>
             </div>
-            <div v-if="rules.length === 0" class="p-6 text-sm text-gray-500 dark:text-gray-400">No Web Mention rules yet.</div>
+            <div v-if="rules.length === 0" class="card-body text-sm text-gray-500 dark:text-gray-400">No Web Mention rules yet.</div>
             <div v-else class="divide-y divide-gray-200 dark:divide-gray-700">
-              <button
+              <div
                 v-for="rule in rules"
                 :key="rule.id"
-                @click="selectRule(rule)"
-                class="relative w-full text-left p-5 transition-colors"
-                :class="selectedRule?.id === rule.id ? 'z-10 rounded-md bg-primary-50/80 ring-1 ring-primary-500/55 shadow-[0_0_0_1px_rgba(251,146,60,0.18),0_0_18px_rgba(251,146,60,0.18)] dark:bg-primary-900/20 dark:ring-primary-400/50 dark:shadow-[0_0_0_1px_rgba(251,146,60,0.16),0_0_20px_rgba(251,146,60,0.14)]' : 'hover:bg-gray-50 dark:hover:bg-gray-700/50'"
+                class="relative px-card py-4 transition-colors"
+                :class="selectedRule?.id === rule.id ? 'bg-primary-50 dark:bg-primary-900/20' : 'hover:bg-gray-50 dark:hover:bg-gray-700/50'"
               >
                 <div class="flex items-center justify-between">
-                  <p class="font-medium text-gray-900 dark:text-white">{{ rule.name }}</p>
+                  <button type="button" class="link-cover text-left font-medium text-gray-900 dark:text-white" :aria-pressed="selectedRule?.id === rule.id" @click="selectRule(rule)">{{ rule.name }}</button>
                   <span class="text-xs" :class="rule.enabled ? 'text-primary-700 dark:text-primary-400' : 'text-gray-400'">
                     {{ rule.enabled ? 'On' : 'Off' }}
                   </span>
@@ -347,35 +350,34 @@
                 <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
                   {{ rule.scope_type }} · {{ rule.threshold_count }} articles / {{ rule.window_hours }}h · {{ rule.term_match_threshold || 1 }} term match{{ (rule.term_match_threshold || 1) === 1 ? '' : 'es' }} · {{ rule.source_ids?.length || 0 }} sources
                 </p>
-                <div class="mt-3 flex gap-2">
+                <div class="relative z-10 mt-3 flex w-fit gap-4">
                   <button
                     @click.stop="toggleRuleEnabled(rule)"
-                    class="text-xs"
-                    :class="rule.enabled ? 'text-yellow-600 hover:text-yellow-800' : 'text-primary-700 hover:text-primary-800'"
+                    class="btn-link text-xs"
                   >
                     {{ rule.enabled ? 'Disable' : 'Enable' }}
                   </button>
-                  <button @click.stop="testExistingRule(rule)" class="btn-link">Preview</button>
-                  <button @click.stop="editRule(rule)" class="text-xs text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-white">Edit</button>
-                  <button @click.stop="removeRule(rule)" class="text-xs text-red-600 dark:text-red-400 hover:text-red-800">Delete</button>
+                  <button @click.stop="testExistingRule(rule)" class="btn-link text-xs">Preview</button>
+                  <button @click.stop="editRule(rule)" class="btn-link text-xs">Edit</button>
+                  <button @click.stop="removeRule(rule)" class="btn-link-danger text-xs">Delete</button>
                 </div>
-              </button>
+              </div>
             </div>
           </section>
 
           <section class="card">
-            <div class="px-6 py-4 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between">
+            <div class="card-header flex items-center justify-between">
               <h2 class="heading-card">Recent Mentions</h2>
               <span v-if="selectedRule" class="text-sm text-gray-500 dark:text-gray-400">{{ selectedRule.name }}</span>
             </div>
-            <div v-if="mentions.length === 0" class="p-8 text-center text-sm text-gray-500 dark:text-gray-400">
+            <div v-if="mentions.length === 0" class="card-body text-center text-sm text-gray-500 dark:text-gray-400">
               No matching articles in the current rule window.
             </div>
             <div v-else class="divide-y divide-gray-200 dark:divide-gray-700">
               <article
                 v-for="mention in mentions"
                 :key="mention.id"
-                class="p-5 space-y-3"
+                class="px-card py-4 space-y-3"
               >
                 <div class="flex items-start justify-between gap-4">
                   <div class="min-w-0 space-y-2">
@@ -400,13 +402,13 @@
                 </div>
 
                 <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div class="rounded-md border border-gray-200 dark:border-gray-700 px-3 py-2">
+                  <div class="panel px-3 py-2">
                     <p class="text-label">Matched symbols</p>
                     <p class="mt-1 text-sm text-gray-700 dark:text-gray-200 break-words">
                       {{ (mention.matched_symbols || []).join(', ') || 'None' }}
                     </p>
                   </div>
-                  <div class="rounded-md border border-gray-200 dark:border-gray-700 px-3 py-2">
+                  <div class="panel px-3 py-2">
                     <p class="text-label">Matched terms</p>
                     <p class="mt-1 text-sm text-gray-700 dark:text-gray-200 break-words">
                       {{ (mention.matched_terms || []).join(', ') || 'None' }}
@@ -418,10 +420,10 @@
           </section>
 
           <section class="card">
-            <div class="px-5 py-4 border-b border-gray-200 dark:border-gray-700">
+            <div class="card-header">
               <h2 class="text-label">Trusted Sources</h2>
             </div>
-            <div class="p-4 space-y-4">
+            <div class="card-body space-y-4">
               <div class="flex items-center justify-between gap-3">
                 <div>
                   <p class="text-sm font-medium text-gray-900 dark:text-white">Connection health</p>

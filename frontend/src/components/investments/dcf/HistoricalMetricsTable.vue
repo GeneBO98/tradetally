@@ -1,6 +1,6 @@
 <template>
   <div class="mb-6">
-    <h3 class="heading-card mb-3">Historical Performance</h3>
+    <h3 class="heading-card mb-4">Historical Performance</h3>
 
     <!-- First load: row placeholders; refreshes keep the current table. -->
     <div v-if="loading && !metrics" class="space-y-2" aria-busy="true">

@@ -20,16 +20,7 @@
       <span class="truncate" :class="(selectedOption || hasValue) ? '' : 'text-gray-400 dark:text-gray-500'">
         {{ displayLabel }}
       </span>
-      <svg
-        class="h-4 w-4 text-gray-400 flex-shrink-0 ml-2 transition-transform duration-200"
-        :class="{ 'rotate-180': open }"
-        fill="none"
-        stroke="currentColor"
-        viewBox="0 0 24 24"
-        aria-hidden="true"
-      >
-        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
-      </svg>
+      <ChevronDownIcon class="h-4 w-4 text-gray-400 flex-shrink-0 ml-2 transition-transform duration-200" :class="{ 'rotate-180': open }" />
     </button>
 
     <!-- Teleported to body so the panel is never clipped by overflow ancestors. -->
@@ -42,7 +33,7 @@
         @focusout="onFocusOut"
       >
         <!-- Search (auto-shown for longer lists) -->
-        <div v-if="showSearch" class="p-2 border-b border-gray-200 dark:border-gray-600">
+        <div v-if="showSearch" class="p-2 border-b border-gray-200 dark:border-gray-700">
           <input
             ref="searchInput"
             v-model="search"
@@ -104,9 +95,7 @@
               :class="[rowClass(opt), opt.disabled ? '' : 'cursor-pointer']"
             >
               <span class="truncate">{{ opt.label }}</span>
-              <svg v-if="isSelected(opt.value)" class="h-4 w-4 flex-shrink-0 ml-2 text-primary-700 dark:text-primary-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" />
-              </svg>
+              <CheckIcon v-if="isSelected(opt.value)" class="h-4 w-4 flex-shrink-0 ml-2 text-primary-700 dark:text-primary-400" />
             </div>
           </div>
 
@@ -116,16 +105,14 @@
         </div>
 
         <!-- Optional add / manage actions (used by the strategy/setup dropdowns) -->
-        <div v-if="addLabel || (manageLabel && showManage)" class="border-t border-gray-200 dark:border-gray-600 py-1">
+        <div v-if="addLabel || (manageLabel && showManage)" class="border-t border-gray-200 dark:border-gray-700 py-1">
           <button
             v-if="addLabel"
             type="button"
             @click="onAdd"
             class="focus-inset flex items-center w-full px-3 py-2 text-sm text-primary-700 dark:text-primary-400 hover:bg-gray-100 dark:hover:bg-gray-700"
           >
-            <svg class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6v6m0 0v6m0-6h6m-6 0H6" />
-            </svg>
+            <PlusIcon class="w-4 h-4 mr-2" />
             {{ addLabel }}
           </button>
           <button
@@ -134,10 +121,7 @@
             @click="onManage"
             class="focus-inset flex items-center w-full px-3 py-2 text-sm text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700"
           >
-            <svg class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-            </svg>
+            <Cog6ToothIcon class="w-4 h-4 mr-2" />
             {{ manageLabel }}
           </button>
         </div>
@@ -152,6 +136,7 @@ let counter = 0
 </script>
 
 <script setup>
+import { CheckIcon, ChevronDownIcon, Cog6ToothIcon, PlusIcon } from '@heroicons/vue/24/outline'
 import { ref, computed, watch, onMounted, onUnmounted, nextTick, useAttrs } from 'vue'
 
 defineOptions({ inheritAttrs: false })

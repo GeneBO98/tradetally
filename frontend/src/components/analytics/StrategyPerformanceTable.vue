@@ -1,9 +1,11 @@
 <template>
   <div v-if="stats.length > 0" id="strategies" class="card">
-    <div class="card-body">
-      <h3 class="heading-card mb-4">Strategy/Setup Performance</h3>
-      <div class="overflow-x-auto">
-        <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
+    <div class="card-header">
+      <h3 class="heading-card">Strategy/Setup Performance</h3>
+      </div>
+      <div class="card-body-table">
+      <div class="h-scroll-fade -mx-card">
+        <table class="card-table min-w-full divide-y divide-gray-200 dark:divide-gray-700">
           <thead class="table-head">
             <tr>
               <th class="text-left table-th px-4 py-2">

@@ -108,7 +108,6 @@ describe('TradeListView column resizing', () => {
           EnrichmentStatus: true,
           TagManagement: true,
           StockLogo: true,
-          MdiIcon: true,
           TradeFilters: true,
           BulkTradeAllocationModal: true,
           BulkTradeEditModal: true

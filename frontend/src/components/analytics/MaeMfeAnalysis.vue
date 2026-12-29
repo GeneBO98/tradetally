@@ -1,7 +1,7 @@
 <template>
   <div class="card">
     <div class="card-body">
-      <div class="flex items-center justify-between mb-6">
+      <div class="flex items-center justify-between mb-4">
         <div>
           <h3 class="heading-card">MAE / MFE Analysis</h3>
           <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
@@ -18,9 +18,7 @@
             @click="showGuide = !showGuide"
           >
             {{ showGuide ? 'Hide explanation' : 'How to read this' }}
-            <svg class="h-3.5 w-3.5 transition-transform" :class="{ 'rotate-180': showGuide }" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
-            </svg>
+            <ChevronDownIcon class="h-4 w-4 transition-transform" :class="{ 'rotate-180': showGuide }" />
           </button>
         </div>
         <div class="flex items-center gap-2 flex-wrap justify-end">
@@ -84,7 +82,7 @@
       </div>
 
       <!-- Explainer -->
-      <div v-if="showGuide" id="mae-mfe-guide" class="mb-6 rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/50 p-4">
+      <div v-if="showGuide" id="mae-mfe-guide" class="mb-6 well p-4">
         <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
           <section>
             <h4 class="heading-sub">The two measurements</h4>
@@ -146,9 +144,7 @@
 
       <!-- No data state -->
       <div v-if="!loading && stats.trades_with_data === 0" class="text-center py-12">
-        <svg class="w-12 h-12 mx-auto mb-4 text-gray-300 dark:text-gray-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
-        </svg>
+        <ChartBarIcon class="w-6 h-6 mx-auto mb-4 text-gray-300 dark:text-gray-600" />
         <p class="text-gray-500 dark:text-gray-400 font-medium">No MAE/MFE data available</p>
         <p class="text-xs text-gray-500 dark:text-gray-400 mt-2 max-w-sm mx-auto">
           Enter MAE and MFE values manually when logging trades, or they will be auto-calculated for closed trades if market data is available.
@@ -158,54 +154,54 @@
       <template v-else>
         <!-- Summary stat cards -->
         <div class="grid grid-cols-2 lg:grid-cols-6 gap-3 mb-6">
-          <div class="border border-gray-200 dark:border-gray-700 rounded-lg p-3 bg-gray-50 dark:bg-gray-800/50">
+          <div class="well p-3">
             <p class="text-xs text-gray-500 dark:text-gray-400">Avg heat on winners</p>
-            <p class="text-lg font-semibold text-red-600 dark:text-red-400 text-mono-num mt-1">
+            <p class="stat-value stat-value-sm text-red-600 dark:text-red-400 mt-1">
               <span v-if="loading" class="text-gray-300 dark:text-gray-600">—</span>
               <span v-else-if="displayStats.winners_avg_mae != null">{{ formatValue(displayStats.winners_avg_mae) }}</span>
               <span v-else class="text-gray-400">—</span>
             </p>
             <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">MAE on winning trades</p>
           </div>
-          <div class="border border-gray-200 dark:border-gray-700 rounded-lg p-3 bg-gray-50 dark:bg-gray-800/50">
+          <div class="well p-3">
             <p class="text-xs text-gray-500 dark:text-gray-400">MFE on losers</p>
-            <p class="text-lg font-semibold text-yellow-600 dark:text-yellow-400 text-mono-num mt-1">
+            <p class="stat-value stat-value-sm text-yellow-600 dark:text-yellow-400 mt-1">
               <span v-if="loading" class="text-gray-300 dark:text-gray-600">—</span>
               <span v-else-if="displayStats.losers_avg_mfe != null">{{ formatValue(displayStats.losers_avg_mfe) }}</span>
               <span v-else class="text-gray-400">—</span>
             </p>
             <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">How far losers ran in your favor</p>
           </div>
-          <div class="border border-gray-200 dark:border-gray-700 rounded-lg p-3 bg-gray-50 dark:bg-gray-800/50">
+          <div class="well p-3">
             <p class="text-xs text-gray-500 dark:text-gray-400" title="For trades with after-trade data, this uses after-trade MFE. Otherwise it uses in-trade MFE.">Avg profit left on table</p>
-            <p class="text-lg font-semibold text-yellow-600 dark:text-yellow-400 text-mono-num mt-1">
+            <p class="stat-value stat-value-sm text-yellow-600 dark:text-yellow-400 mt-1">
               <span v-if="loading" class="text-gray-300 dark:text-gray-600">—</span>
               <span v-else-if="displayStats.avg_profit_left != null">{{ formatValue(displayStats.avg_profit_left) }}</span>
               <span v-else class="text-gray-400">—</span>
             </p>
             <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Best available MFE minus exit P&L (winners)</p>
           </div>
-          <div class="border border-gray-200 dark:border-gray-700 rounded-lg p-3 bg-gray-50 dark:bg-gray-800/50">
+          <div class="well p-3">
             <p class="text-xs text-gray-500 dark:text-gray-400" title="Average realized P&L divided by best available MFE on winning trades. After-trade MFE is used when present.">Exit efficiency</p>
-            <p class="text-lg font-semibold text-mono-num mt-1" :class="exitEfficiency >= 60 ? 'text-green-700 dark:text-green-400' : exitEfficiency >= 40 ? 'text-yellow-600 dark:text-yellow-400' : 'text-red-600 dark:text-red-400'">
+            <p class="stat-value stat-value-sm mt-1" :class="exitEfficiency >= 60 ? 'text-green-700 dark:text-green-400' : exitEfficiency >= 40 ? 'text-yellow-600 dark:text-yellow-400' : 'text-red-600 dark:text-red-400'">
               <span v-if="loading" class="text-gray-300 dark:text-gray-600">—</span>
               <span v-else-if="exitEfficiency != null">{{ formatPercent(exitEfficiency) }}</span>
               <span v-else class="text-gray-400">—</span>
             </p>
             <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Avg P&L / best MFE (winners)</p>
           </div>
-          <div class="border border-gray-200 dark:border-gray-700 rounded-lg p-3 bg-gray-50 dark:bg-gray-800/50">
+          <div class="well p-3">
             <p class="text-xs text-gray-500 dark:text-gray-400" title="Additional favorable movement after the in-trade MFE peak, measured within the configured post-exit window.">After-trade continuation</p>
-            <p class="text-lg font-semibold text-primary-700 dark:text-primary-400 text-mono-num mt-1">
+            <p class="stat-value stat-value-sm text-primary-700 dark:text-primary-400 mt-1">
               <span v-if="loading" class="text-gray-300 dark:text-gray-600">—</span>
               <span v-else-if="displayStats.avg_post_exit_mfe_delta != null">{{ formatValue(displayStats.avg_post_exit_mfe_delta) }}</span>
               <span v-else class="text-gray-400">—</span>
             </p>
             <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">After-trade MFE minus in-trade MFE</p>
           </div>
-          <div class="border border-gray-200 dark:border-gray-700 rounded-lg p-3 bg-gray-50 dark:bg-gray-800/50">
+          <div class="well p-3">
             <p class="text-xs text-gray-500 dark:text-gray-400" title="Potential profit between the actual exit and the best favorable move in the post-exit window.">Missed after exit</p>
-            <p class="text-lg font-semibold text-primary-700 dark:text-primary-400 text-mono-num mt-1">
+            <p class="stat-value stat-value-sm text-primary-700 dark:text-primary-400 mt-1">
               <span v-if="loading" class="text-gray-300 dark:text-gray-600">—</span>
               <span v-else-if="displayStats.avg_missed_after_exit != null">{{ formatValue(displayStats.avg_missed_after_exit) }}</span>
               <span v-else class="text-gray-400">—</span>
@@ -255,9 +251,7 @@
             class="flex items-start gap-2 text-xs px-3 py-2 rounded-lg"
             :class="insight.type === 'warn' ? 'bg-yellow-50 dark:bg-yellow-900/20 text-yellow-800 dark:text-yellow-300' : 'bg-primary-50 dark:bg-primary-900/20 text-primary-800 dark:text-primary-300'"
           >
-            <svg class="w-3.5 h-3.5 mt-0.5 flex-shrink-0" fill="currentColor" viewBox="0 0 20 20">
-              <path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z" clip-rule="evenodd" />
-            </svg>
+            <InformationCircleIcon class="w-4 h-4 mt-0.5 flex-shrink-0" />
             <span>{{ insight.text }}</span>
           </div>
         </div>
@@ -267,6 +261,7 @@
 </template>
 
 <script setup>
+import { ChartBarIcon, ChevronDownIcon, InformationCircleIcon } from '@heroicons/vue/24/outline'
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 import { Chart } from '@/lib/chartSetup'

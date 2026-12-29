@@ -8,13 +8,13 @@
       <div class="flex items-center space-x-2">
         <!-- Mode Toggle -->
         <div class="flex items-center bg-gray-100 dark:bg-gray-700 rounded-lg p-0.5">
-          <button class="btn-link"
+          <button type="button"
             @click="setMode('auto')"
             :class="[ 'px-2 py-1 text-xs font-medium rounded-md transition-colors', mode === 'auto' ? 'bg-white dark:bg-gray-600 text-gray-900 dark:text-white shadow-sm' : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300' ]"
           >
             Auto (API)
           </button>
-          <button class="btn-link"
+          <button type="button"
             @click="setMode('manual')"
             :class="[ 'px-2 py-1 text-xs font-medium rounded-md transition-colors', mode === 'manual' ? 'bg-white dark:bg-gray-600 text-gray-900 dark:text-white shadow-sm' : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300' ]"
           >
@@ -28,9 +28,7 @@
           class="btn-ghost btn-sm"
           title="Refresh analysis"
         >
-          <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-          </svg>
+          <ArrowPathIcon class="h-4 w-4" />
         </button>
       </div>
     </div>
@@ -47,7 +45,7 @@
         <div
           v-for="(target, index) in displayTargets"
           :key="'tp_' + index"
-          class="flex items-center justify-between p-2 rounded bg-gray-50 dark:bg-gray-700/50"
+          class="flex items-center justify-between p-2 panel"
         >
           <label class="flex items-center gap-2 cursor-pointer flex-1">
             <input
@@ -73,7 +71,7 @@
         <!-- Stop Loss -->
         <div
           v-if="trade.stop_loss"
-          class="flex items-center justify-between p-2 rounded bg-gray-50 dark:bg-gray-700/50"
+          class="flex items-center justify-between p-2 panel"
         >
           <label class="flex items-center gap-2 cursor-pointer flex-1">
             <input
@@ -136,9 +134,7 @@
       <!-- Error State -->
       <div v-else-if="error" class="callout-warning">
         <div class="flex items-start">
-          <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-yellow-500 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
-          </svg>
+          <ExclamationTriangleIcon class="h-5 w-5 text-yellow-500 mt-0.5" />
           <div class="ml-2">
             <p class="text-sm text-yellow-700 dark:text-yellow-300">{{ error }}</p>
             <p v-if="dataUnavailable" class="text-xs text-yellow-600 dark:text-yellow-400 mt-1">
@@ -195,7 +191,7 @@
         <!-- Timeline Details -->
         <div class="space-y-2">
           <!-- Stop Loss -->
-          <div class="flex items-center justify-between p-2 rounded bg-gray-50 dark:bg-gray-700/50">
+          <div class="flex items-center justify-between p-2 well">
             <div class="flex items-center">
               <span class="w-2 h-2 rounded-full bg-red-500 mr-2"></span>
               <span class="text-sm text-gray-700 dark:text-gray-300">Stop Loss ({{ currencySymbol }}{{ formatPrice(analysis.analysis_result?.stop_loss_analysis?.price) }})</span>
@@ -214,7 +210,7 @@
           <div
             v-for="tp in analysis.analysis_result?.take_profit_analysis || []"
             :key="tp.id"
-            class="flex items-center justify-between p-2 rounded bg-gray-50 dark:bg-gray-700/50"
+            class="flex items-center justify-between p-2 well"
           >
             <div class="flex items-center">
               <span class="w-2 h-2 rounded-full bg-green-500 mr-2"></span>
@@ -253,6 +249,7 @@
 </template>
 
 <script setup>
+import { ArrowPathIcon, ExclamationTriangleIcon } from '@heroicons/vue/24/outline'
 import { ref, computed, onMounted, watch } from 'vue'
 import api from '@/services/api'
 import { useUserTimezone } from '@/composables/useUserTimezone'

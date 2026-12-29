@@ -1,25 +1,8 @@
 <template>
     <div class="content-wrapper py-8">
         <!-- Header -->
-        <div class="flex items-center mb-8">
-            <button
-                @click="goBack"
-                class="btn-icon p-2 mr-4"
-            >
-                <svg
-                    class="w-5 h-5"
-                    fill="none"
-                    stroke="currentColor"
-                    viewBox="0 0 24 24"
-                >
-                    <path
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        stroke-width="2"
-                        d="M15 19l-7-7 7-7"
-                    ></path>
-                </svg>
-            </button>
+        <PageBack label="Investments" @click="goBack" />
+        <div class="page-header">
             <div class="flex-1">
                 <div class="flex items-center">
                     <StockLogo
@@ -32,7 +15,7 @@
                         <h1 class="heading-page">{{ symbol }}</h1>
                         <p
                             v-if="analysis?.companyName"
-                            class="text-gray-600 dark:text-gray-400"
+                            class="page-subtitle"
                         >
                             {{ analysis.companyName }}
                         </p>
@@ -144,7 +127,7 @@
                 class="card overflow-hidden"
             >
                 <div
-                    class="px-6 py-4 border-b border-gray-200 dark:border-gray-700"
+                    class="card-header"
                 >
                     <h2
                         class="heading-card"
@@ -216,13 +199,13 @@
                 </div>
 
                 <!-- Summary -->
-                <div class="px-6 py-4 bg-gray-50 dark:bg-gray-700">
+                <div class="px-card py-4 bg-gray-50 dark:bg-gray-900/40">
                     <div class="flex items-center justify-between">
                         <span class="text-gray-700 dark:text-gray-300"
                             >Pillars Passed</span
                         >
                         <span
-                            class="text-xl font-bold text-gray-900 dark:text-white"
+                            class="stat-value stat-value-sm text-gray-900 dark:text-white"
                         >
                             {{ analysis.pillarsPassed }} / 8
                         </span>
@@ -252,6 +235,7 @@
 </template>
 
 <script setup>
+import PageBack from '@/components/common/PageBack.vue'
 import { ref, onMounted, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useInvestmentsStore } from "@/stores/investments";

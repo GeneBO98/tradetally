@@ -1,7 +1,6 @@
 <template>
-  <div class="card">
-    <div class="card-body">
-      <div class="flex items-center justify-between mb-4">
+  <div class="card-dense">
+      <div class="card-header flex items-center justify-between">
         <div class="flex items-center">
           <h3 class="heading-card">Today's Journal Entries</h3>
           <span
@@ -16,7 +15,7 @@
               class="badge"
               :class="marketBiasClasses(entry.market_bias)"
             >
-              <component :is="marketBiasIcon(entry.market_bias)" class="w-3 h-3 mr-1" />
+              <component :is="marketBiasIcon(entry.market_bias)" class="w-4 h-4 mr-1" />
               {{ entry.market_bias.charAt(0).toUpperCase() + entry.market_bias.slice(1) }}
             </span>
           </div>
@@ -26,7 +25,7 @@
           <button
             v-if="entry"
             @click="createFullEntry"
-            class="btn-primary"
+            class="btn-primary btn-sm"
           >
             <PlusIcon class="w-4 h-4 mr-1" />
             New Entry
@@ -34,7 +33,7 @@
           <button
             v-if="entry"
             @click="editEntry"
-            class="btn-secondary"
+            class="btn-secondary btn-sm"
           >
             <PencilIcon class="w-4 h-4 mr-1" />
             Edit
@@ -42,14 +41,17 @@
           
           <router-link
             to="/diary"
-            class="text-sm text-primary-700 hover:text-primary-900 dark:text-primary-400 dark:hover:text-primary-300"
+            class="btn-link"
           >
             View All →
           </router-link>
           
           <button
+            type="button"
             @click="toggleExpanded"
-            class="btn-ghost btn-sm"
+            class="btn-icon"
+            :aria-expanded="expanded"
+            :aria-label="expanded ? 'Collapse journal entries' : 'Expand journal entries'"
           >
             <ChevronDownIcon 
               class="w-4 h-4 transition-transform duration-200"
@@ -59,6 +61,7 @@
         </div>
       </div>
 
+    <div class="card-dense-body">
       <!-- Entry Content -->
       <div v-if="entry && (expanded || showPreview)" class="space-y-4">
         <p v-if="todayEntries.length > 1" class="text-xs text-gray-500 dark:text-gray-400">
@@ -74,7 +77,7 @@
           <div
             v-for="(contentPart, idx) in splitContent(entry.content)"
             :key="idx"
-            :class="[ 'text-sm text-gray-700 dark:text-gray-300 prose prose-sm max-w-none dark:prose-invert', splitContent(entry.content).length > 1 ? 'bg-gray-50 dark:bg-gray-700/30 p-4 rounded-lg mb-3 last:mb-0' : '' ]"
+            :class="[ 'text-sm text-gray-700 dark:text-gray-300 prose prose-sm max-w-none dark:prose-invert', splitContent(entry.content).length > 1 ? 'bg-gray-50 dark:bg-gray-900/40 p-4 rounded-lg mb-3 last:mb-0' : '' ]"
           >
             <div
               v-if="!expanded && contentPart.length > 200"

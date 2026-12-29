@@ -4,7 +4,7 @@
          Stacking these vertically by default keeps everything aligned when
          the card is narrow; on wider screens we push the legend to the right
          side of the title via flex-row. -->
-    <div class="px-4 py-3 border-b border-gray-200 dark:border-gray-700 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+    <div class="card-header flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
       <div class="min-w-0">
         <h3 class="heading-card">Trading Calendar</h3>
         <p class="text-xs text-gray-500 dark:text-gray-400 mt-0.5 text-mono-num">
@@ -29,7 +29,7 @@
       </div>
     </div>
 
-    <div class="p-4">
+    <div class="card-dense-body">
       <div v-for="month in months" :key="`${month.year}-${month.month}`" class="mb-4 last:mb-0">
         <div class="flex items-center justify-between mb-2">
           <span class="text-xs font-medium text-gray-700 dark:text-gray-300">{{ month.label }}</span>

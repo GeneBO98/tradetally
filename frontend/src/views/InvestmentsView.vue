@@ -1,10 +1,10 @@
 <template>
     <div class="content-wrapper py-8">
         <!-- Header -->
-        <div class="flex items-center justify-between mb-8">
+        <div class="page-header">
             <div>
                 <h1 class="heading-page">Investments</h1>
-                <p class="text-gray-600 dark:text-gray-400 mt-1">
+                <p class="page-subtitle">
                     Analyze stocks and track your portfolio
                 </p>
             </div>
@@ -13,19 +13,7 @@
                 @click="showAddHoldingModal = true"
                 class="btn-primary"
             >
-                <svg
-                    class="w-4 h-4 mr-2"
-                    fill="none"
-                    stroke="currentColor"
-                    viewBox="0 0 24 24"
-                >
-                    <path
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        stroke-width="2"
-                        d="M12 4v16m8-8H4"
-                    ></path>
-                </svg>
+                <PlusIcon class="w-4 h-4 mr-2" />
                 Add Position
             </button>
         </div>
@@ -175,7 +163,7 @@
                 class="card overflow-hidden"
             >
                 <div
-                    class="px-6 py-4 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between"
+                    class="card-header flex items-center justify-between"
                 >
                     <h2
                         class="heading-card"
@@ -197,7 +185,7 @@
                     <div
                         v-for="item in filteredSearchHistory"
                         :key="item.id"
-                        class="px-6 py-4 flex items-center justify-between hover:bg-gray-50 dark:hover:bg-gray-700 cursor-pointer"
+                        class="px-card py-4 flex items-center justify-between hover:bg-gray-50 dark:hover:bg-gray-700 cursor-pointer"
                         @click="analyzeFromHistory(item.symbol)"
                     >
                         <div class="flex items-center gap-3 min-w-0">
@@ -219,23 +207,14 @@
                                 @click.stop="toggleFavorite(item.symbol)"
                                 :class="item.isFavorite ? 'text-yellow-500' : 'text-gray-400 hover:text-yellow-500'"
                             >
-                                <svg
-                                    class="w-5 h-5"
-                                    :fill="
+                                <StarIcon
+                                  class="w-5 h-5"
+                                  :fill="
                                         item.isFavorite
                                             ? 'currentColor'
                                             : 'none'
                                     "
-                                    stroke="currentColor"
-                                    viewBox="0 0 24 24"
-                                >
-                                    <path
-                                        stroke-linecap="round"
-                                        stroke-linejoin="round"
-                                        stroke-width="2"
-                                        d="M11.049 2.927c.3-.921 1.603-.921 1.902 0l1.519 4.674a1 1 0 00.95.69h4.915c.969 0 1.371 1.24.588 1.81l-3.976 2.888a1 1 0 00-.363 1.118l1.518 4.674c.3.922-.755 1.688-1.538 1.118l-3.976-2.888a1 1 0 00-1.176 0l-3.976 2.888c-.783.57-1.838-.197-1.538-1.118l1.518-4.674a1 1 0 00-.363-1.118l-3.976-2.888c-.784-.57-.38-1.81.588-1.81h4.914a1 1 0 00.951-.69l1.519-4.674z"
-                                    ></path>
-                                </svg>
+                                />
                             </button>
                             <span class="text-sm text-gray-400">{{
                                 formatDate(item.searchedAt)
@@ -276,7 +255,7 @@
                         </p>
                         <p
                             :class="[
-                                'text-2xl font-bold mt-2',
+                                'stat-value mt-2',
                                 pnlClass(portfolioOverviewReturn),
                             ]"
                         >
@@ -315,7 +294,7 @@
                 <div class="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_360px] gap-6 mb-6 items-start">
                     <div class="space-y-6 min-w-0">
                     <section class="card overflow-hidden">
-                        <div class="px-6 py-4 border-b border-gray-200 dark:border-gray-700 flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+                        <div class="card-header flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
                             <div>
                                 <h2 class="heading-card flex items-center gap-2">
                                     <span>Portfolio vs</span>
@@ -371,7 +350,7 @@
                                 </button>
                             </div>
                         </div>
-                        <div class="p-6">
+                        <div class="card-body">
                             <div
                                 v-if="
                                     investmentsStore.portfolioPerformance &&
@@ -385,44 +364,44 @@
                                     />
                                 </div>
                                 <div class="grid grid-cols-2 md:grid-cols-3 gap-4 mt-6">
-                                    <div class="rounded-lg bg-gray-50 dark:bg-gray-900/40 p-4">
+                                    <div class="well p-4">
                                         <p class="text-label">Return</p>
-                                        <p class="text-lg font-semibold text-gray-900 dark:text-white mt-1">
+                                        <p class="stat-value stat-value-sm text-gray-900 dark:text-white mt-1">
                                             {{ formatPercent(investmentsStore.portfolioPerformance.metrics.totalReturnPercent) }}
                                         </p>
                                         <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Total gain/loss for the selected period</p>
                                     </div>
-                                    <div class="rounded-lg bg-gray-50 dark:bg-gray-900/40 p-4">
+                                    <div class="well p-4">
                                         <p class="text-label">Sharpe Ratio</p>
-                                        <p class="text-lg font-semibold text-gray-900 dark:text-white mt-1">
+                                        <p class="stat-value stat-value-sm text-gray-900 dark:text-white mt-1">
                                             {{ formatMetric(investmentsStore.portfolioPerformance.metrics.sharpeRatio, 3) }}
                                         </p>
                                         <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Return per unit of risk. Above 1 is good, above 2 is excellent</p>
                                     </div>
-                                    <div class="rounded-lg bg-gray-50 dark:bg-gray-900/40 p-4">
+                                    <div class="well p-4">
                                         <p class="text-label">Beta</p>
-                                        <p class="text-lg font-semibold text-gray-900 dark:text-white mt-1">
+                                        <p class="stat-value stat-value-sm text-gray-900 dark:text-white mt-1">
                                             {{ formatMetric(investmentsStore.portfolioPerformance.metrics.beta, 3) }}
                                         </p>
                                         <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Sensitivity to {{ benchmarkSymbol }}. 1 = moves with market, &lt;1 = less volatile</p>
                                     </div>
-                                    <div class="rounded-lg bg-gray-50 dark:bg-gray-900/40 p-4">
+                                    <div class="well p-4">
                                         <p class="text-label">Alpha</p>
-                                        <p class="text-lg font-semibold text-gray-900 dark:text-white mt-1">
+                                        <p class="stat-value stat-value-sm text-gray-900 dark:text-white mt-1">
                                             {{ formatPercent(investmentsStore.portfolioPerformance.metrics.alphaPercent) }}
                                         </p>
                                         <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Excess return vs {{ benchmarkSymbol }} after adjusting for market risk</p>
                                     </div>
-                                    <div class="rounded-lg bg-gray-50 dark:bg-gray-900/40 p-4">
+                                    <div class="well p-4">
                                         <p class="text-label">Volatility</p>
-                                        <p class="text-lg font-semibold text-gray-900 dark:text-white mt-1">
+                                        <p class="stat-value stat-value-sm text-gray-900 dark:text-white mt-1">
                                             {{ formatPercent(investmentsStore.portfolioPerformance.metrics.volatilityPercent) }}
                                         </p>
                                         <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Annualized price swing. Higher means larger day-to-day moves</p>
                                     </div>
-                                    <div class="rounded-lg bg-gray-50 dark:bg-gray-900/40 p-4">
+                                    <div class="well p-4">
                                         <p class="text-label">Max Drawdown</p>
-                                        <p class="text-lg font-semibold text-red-600 dark:text-red-400 mt-1">
+                                        <p class="stat-value stat-value-sm text-red-600 dark:text-red-400 mt-1">
                                             {{ formatPercent(-Math.abs(investmentsStore.portfolioPerformance.metrics.maxDrawdownPercent || 0)) }}
                                         </p>
                                         <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Largest peak-to-trough decline during the period</p>
@@ -439,7 +418,7 @@
                     v-if="investmentsStore.portfolioPositions.length > 0"
                     class="card overflow-hidden"
                 >
-                    <div class="px-6 py-4 border-b border-gray-200 dark:border-gray-700 flex items-start justify-between gap-4">
+                    <div class="card-header flex items-start justify-between gap-4">
                         <div>
                             <h2 class="heading-card">
                                 Allocation and Rebalancing
@@ -500,7 +479,7 @@
                          placing orders. -->
                     <div
                         v-if="rebalanceImpact.hasTrades"
-                        class="mx-6 mt-4 rounded-md border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900/40 p-4"
+                        class="mx-6 mt-4 well p-4"
                     >
                         <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
                             <div>
@@ -552,7 +531,7 @@
                     </div>
 
                     <div class="overflow-x-auto [container-type:inline-size]">
-                        <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
+                        <table class="card-table min-w-full divide-y divide-gray-200 dark:divide-gray-700">
                             <thead class="table-head">
                                 <tr>
                                     <th class="text-left table-th px-4 py-2">
@@ -581,7 +560,7 @@
                                     </th>
                                 </tr>
                             </thead>
-                            <tbody class="bg-white dark:bg-gray-800 divide-y divide-gray-200 dark:divide-gray-700">
+                            <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
                                 <template
                                     v-for="position in rebalanceRows"
                                     :key="`${position.symbol}-${position.hasOwnQuote === false}`"
@@ -697,7 +676,7 @@
                                         </span>
                                         <span v-else class="text-gray-400">N/A</span>
                                     </td>
-                                    <td class="text-right text-sm space-x-3 px-4 py-3">
+                                    <td class="text-right text-sm space-x-4 px-4 py-3">
                                         <button
                                             @click="openPortfolioPosition(position)"
                                             class="btn-link"
@@ -713,7 +692,7 @@
                                         <button
                                             v-if="position.holdingId && !position.includesOpenTrades && !position.hasPlaidLots"
                                             @click="confirmDeleteHolding(position)"
-                                            class="text-red-600 dark:text-red-400 hover:text-red-800"
+                                            class="btn-link-danger"
                                         >
                                             Delete
                                         </button>
@@ -740,19 +719,7 @@
                     v-else
                     class="card text-center py-12"
                 >
-                    <svg
-                        class="mx-auto h-12 w-12 text-gray-400"
-                        fill="none"
-                        stroke="currentColor"
-                        viewBox="0 0 24 24"
-                    >
-                        <path
-                            stroke-linecap="round"
-                            stroke-linejoin="round"
-                            stroke-width="2"
-                            d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4"
-                        ></path>
-                    </svg>
+                    <BuildingOfficeIcon class="mx-auto h-6 w-6 text-gray-400" />
                     <h3 class="heading-sub mt-2">
                         No positions yet
                     </h3>
@@ -771,7 +738,7 @@
                     </div>
                     <aside class="space-y-4">
                         <section class="card overflow-hidden">
-                            <div class="px-4 py-3 border-b border-gray-200 dark:border-gray-700">
+                            <div class="card-header">
                                 <div class="flex items-center justify-between gap-2">
                                     <h2 class="heading-sub">
                                         Account Comparison
@@ -818,7 +785,7 @@
                                  Always shown above the row list so the user can keep adding/removing
                                  accounts while seeing the comparison update live. -->
                             <div v-if="inCompareMode && selectedComparisonRows.length >= 2" class="overflow-x-auto border-b border-gray-200 dark:border-gray-700">
-                                <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700 text-xs">
+                                <table class="card-table min-w-full divide-y divide-gray-200 dark:divide-gray-700 text-xs">
                                     <thead class="table-head">
                                         <tr>
                                             <th class="px-3 py-2 text-left table-th">
@@ -845,7 +812,7 @@
                                             </th>
                                         </tr>
                                     </thead>
-                                    <tbody class="bg-white dark:bg-gray-800 divide-y divide-gray-200 dark:divide-gray-700">
+                                    <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
                                         <tr>
                                             <td class="px-3 py-2 text-gray-700 dark:text-gray-300">Return</td>
                                             <td
@@ -952,8 +919,8 @@
 
                             <!-- Row list: always rendered when data exists, so the user can
                                  add or remove accounts from the comparison set at any time. -->
-                            <div v-if="accountComparisonRows.length > 0" class="overflow-x-auto">
-                                <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
+                            <div v-if="accountComparisonRows.length > 0" class="h-scroll-fade">
+                                <table class="card-table min-w-full divide-y divide-gray-200 dark:divide-gray-700">
                                     <thead class="table-head">
                                         <tr>
                                             <th class="px-3 py-2 text-left table-th">
@@ -967,7 +934,7 @@
                                             </th>
                                         </tr>
                                     </thead>
-                                    <tbody class="bg-white dark:bg-gray-800 divide-y divide-gray-200 dark:divide-gray-700">
+                                    <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
                                         <tr
                                             v-for="row in accountComparisonRows"
                                             :key="row.value"
@@ -997,13 +964,13 @@
                                     </tbody>
                                 </table>
                             </div>
-                            <div v-else class="p-4 text-xs text-gray-500 dark:text-gray-400">
+                            <div v-else class="card-body text-xs text-gray-500 dark:text-gray-400">
                                 Add at least two accounts to compare portfolios.
                             </div>
                         </section>
 
                         <section class="card overflow-hidden">
-                            <div class="px-4 py-3 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between">
+                            <div class="card-header flex items-center justify-between">
                                 <h2 class="heading-sub">
                                     Data Status
                                 </h2>
@@ -1020,7 +987,7 @@
                                     {{ portfolioDataStatus.label }}
                                 </span>
                             </div>
-                            <div class="p-4 space-y-3">
+                            <div class="card-body space-y-3">
                                 <div class="grid grid-cols-3 gap-3">
                                     <div>
                                         <p class="text-label">
@@ -1062,7 +1029,7 @@
                         />
 
                         <section class="card overflow-hidden">
-                            <div class="px-4 py-3 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between">
+                            <div class="card-header flex items-center justify-between">
                                 <div>
                                     <h2 class="heading-sub">
                                         Portfolio Alerts
@@ -1075,7 +1042,7 @@
                                     {{ investmentsStore.portfolioAlertSummary.alertsEnabled ? "Enabled" : "Disabled" }}
                                 </span>
                             </div>
-                            <div class="p-4 space-y-4">
+                            <div class="card-body space-y-4">
                                 <div>
                                     <div class="mb-2">
                                         <p class="text-label">
@@ -1204,7 +1171,7 @@
                                         <div
                                             v-for="alert in investmentsStore.portfolioAlertSummary.recentAlerts"
                                             :key="alert.id"
-                                            class="rounded-md border border-gray-200 dark:border-gray-700 p-3"
+                                            class="panel p-3"
                                         >
                                             <div class="flex items-center justify-between gap-3">
                                                 <p class="text-xs font-medium text-gray-900 dark:text-white">
@@ -1241,7 +1208,7 @@
             >
                 <!-- Scanner Header -->
                 <div
-                    class="px-6 py-4 border-b border-gray-200 dark:border-gray-700"
+                    class="card-header"
                 >
                     <div class="flex items-center justify-between">
                         <div>
@@ -1262,7 +1229,7 @@
                 </div>
 
                 <!-- Scanner Content -->
-                <div class="p-6">
+                <div class="card-body">
                     <!-- Loading State -->
                     <div
                         v-if="scannerStore.loading && !scannerStore.hasResults"
@@ -1280,19 +1247,7 @@
                         "
                         class="text-center py-12"
                     >
-                        <svg
-                            class="mx-auto h-12 w-12 text-gray-400"
-                            fill="none"
-                            stroke="currentColor"
-                            viewBox="0 0 24 24"
-                        >
-                            <path
-                                stroke-linecap="round"
-                                stroke-linejoin="round"
-                                stroke-width="2"
-                                d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"
-                            />
-                        </svg>
+                        <ClipboardDocumentCheckIcon class="mx-auto h-6 w-6 text-gray-400" />
                         <h3
                             class="heading-sub mt-2"
                         >
@@ -1417,7 +1372,7 @@
             class="modal-overlay flex items-center justify-center"
         >
             <div role="dialog" aria-modal="true"
-                class="modal-panel p-6 max-w-md w-full mx-4"
+                class="modal-panel modal-body max-w-md w-full mx-4"
             >
                 <h3
                     class="modal-title mb-4"
@@ -1449,7 +1404,7 @@
             class="modal-overlay flex items-center justify-center"
         >
             <div role="dialog" aria-modal="true"
-                class="modal-panel p-6 max-w-md w-full mx-4"
+                class="modal-panel modal-body max-w-md w-full mx-4"
             >
                 <h3
                     class="modal-title mb-4"
@@ -1533,6 +1488,12 @@
 </template>
 
 <script setup>
+import {
+  BuildingOfficeIcon,
+  ClipboardDocumentCheckIcon,
+  PlusIcon,
+  StarIcon
+} from "@heroicons/vue/24/outline";
 import { pnlClass } from '@/utils/metricTone'
 import { resolveDatePreset, monthPresetOptions } from '@/utils/datePresets'
 import { ref, computed, nextTick, onMounted, watch } from "vue";

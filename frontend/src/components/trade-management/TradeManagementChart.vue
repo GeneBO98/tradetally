@@ -1,13 +1,13 @@
 <template>
   <div class="card overflow-hidden">
-    <div class="px-6 py-4 border-b border-gray-200 dark:border-gray-700">
+    <div class="card-header">
       <h3 class="heading-card">Trade Visualization</h3>
       <p class="text-sm text-gray-500 dark:text-gray-400 mt-1">
         Price chart with entry, exit, stop loss, and take profit levels
       </p>
     </div>
 
-    <div class="p-6">
+    <div class="card-body">
       <!-- Loading State -->
       <div v-if="loading" class="flex flex-col items-center justify-center py-16">
         <div class="spinner spinner-lg mb-4"></div>
@@ -17,9 +17,7 @@
       <!-- Error State -->
       <div v-else-if="error" class="text-center py-16">
         <div class="mb-4">
-          <svg class="w-16 h-16 mx-auto text-red-500 dark:text-red-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
-          </svg>
+          <ExclamationTriangleIcon class="w-6 h-6 mx-auto text-red-500 dark:text-red-400" />
         </div>
         <p class="text-red-600 dark:text-red-400 mb-4">{{ error }}</p>
         <button @click="loadChart" class="btn-secondary">
@@ -29,9 +27,7 @@
 
       <!-- Initial State / No Data -->
       <div v-else-if="!showChart && !loading && !error" class="text-center py-12">
-        <svg class="w-12 h-12 mx-auto text-gray-400 mb-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
-        </svg>
+        <ChartBarIcon class="w-6 h-6 mx-auto text-gray-400 mb-4" />
         <p class="text-gray-500 dark:text-gray-400 mb-4">Chart will load automatically</p>
         <button @click="loadChart" class="btn-secondary">
           Load Chart Manually
@@ -52,9 +48,7 @@
                 : 'bg-yellow-50 dark:bg-yellow-900/20 text-yellow-800 dark:text-yellow-200 border border-yellow-200 dark:border-yellow-800'
             ]"
           >
-            <svg class="w-5 h-5 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
-            </svg>
+            <ExclamationTriangleIcon class="w-5 h-5 flex-shrink-0 mt-0.5" />
             <span>{{ warning.message }}</span>
           </div>
         </div>
@@ -102,6 +96,7 @@
 </template>
 
 <script setup>
+import { ChartBarIcon, ExclamationTriangleIcon } from '@heroicons/vue/24/outline'
 import { ref, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import * as LightweightCharts from 'lightweight-charts'
 import api from '@/services/api'

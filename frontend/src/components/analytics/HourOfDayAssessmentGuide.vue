@@ -8,9 +8,7 @@
       @click="show = !show"
     >
       {{ show ? 'Hide explanation' : 'How this works' }}
-      <svg class="h-3.5 w-3.5 transition-transform" :class="{ 'rotate-180': show }" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
-      </svg>
+      <ChevronDownIcon class="h-4 w-4 transition-transform" :class="{ 'rotate-180': show }" />
     </button>
     <div v-if="show" :id="id" class="mt-2 space-y-1 text-xs leading-5 text-gray-500 dark:text-gray-400">
       <p>
@@ -30,6 +28,7 @@
 </template>
 
 <script setup>
+import { ChevronDownIcon } from '@heroicons/vue/24/outline'
 import { ref } from 'vue'
 
 defineProps({

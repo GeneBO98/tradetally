@@ -22,15 +22,7 @@
       >
         <span class="mr-1.5 text-xs opacity-75">{{ pillar }}.</span>
         {{ pillarShortNames[pillar] }}
-        <svg
-          v-if="selectedPillars.includes(pillar)"
-          class="ml-1.5 w-3.5 h-3.5"
-          fill="none"
-          stroke="currentColor"
-          viewBox="0 0 24 24"
-        >
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" />
-        </svg>
+        <CheckIcon v-if="selectedPillars.includes(pillar)" class="ml-1.5 w-4 h-4" />
       </button>
     </div>
 
@@ -43,6 +35,7 @@
 </template>
 
 <script setup>
+import { CheckIcon } from '@heroicons/vue/24/outline'
 import { computed } from 'vue'
 import { useScannerStore } from '@/stores/scanner'
 

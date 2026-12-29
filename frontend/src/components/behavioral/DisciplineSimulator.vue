@@ -56,8 +56,8 @@
         </p>
         <div v-if="paired && data.exit_scenarios" class="space-y-2 border-t border-gray-200 pt-3 dark:border-gray-700">
           <h3 class="heading-sub">Which price was reached first?</h3>
-          <div class="overflow-x-auto">
-            <table class="w-full whitespace-nowrap text-right">
+          <div class="h-scroll-fade -mx-card">
+            <table class="card-table w-full whitespace-nowrap text-right">
               <thead class="table-head">
                 <tr>
                   <th class="table-th px-3 py-2 text-left">If both hit</th>
@@ -138,7 +138,7 @@
             </div>
           </div>
           <p class="text-data-secondary my-2">Each amount is that rule on its own, not added to the others. Select an amount to test only that rule.</p>
-          <div class="divide-y divide-gray-100 dark:divide-gray-700">
+          <div class="divide-y divide-gray-200 dark:divide-gray-700">
             <div v-for="{ rule, impact } in ruleRows" :key="rule.key" class="grid grid-cols-[1fr_auto] items-center gap-x-2 py-1.5 @lg:grid-cols-[auto_1fr_auto]">
               <label class="flex min-h-9 cursor-pointer items-center gap-2 font-medium" :title="rule.help(limits[rule.limitKey || rule.key])">
                 <input v-model="enabled[rule.key]" class="peer sr-only" type="checkbox" role="switch"
@@ -221,8 +221,8 @@
             <button v-else-if="!stopSweep.optimal_stop && bestNonStop" type="button" class="btn-secondary btn-sm"
               @click="isolateRule(bestNonStop.key)">Test {{ bestNonStop.label }} alone</button>
           </div>
-          <div class="overflow-x-auto">
-            <table class="w-full text-right text-sm">
+          <div class="h-scroll-fade -mx-card">
+            <table class="card-table w-full text-right text-sm">
               <thead class="table-head hidden md:table-header-group">
                 <tr>
                   <th class="table-th px-3 py-2 text-left">Stop</th>
@@ -232,7 +232,7 @@
                   <th class="table-th px-3 py-2"></th>
                 </tr>
               </thead>
-              <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
+              <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
                 <tr class="grid grid-cols-[1fr_auto_auto] items-center py-1 md:table-row"
                   v-for="pt in stopSweep.points"
                   :key="pointValue(pt)"
@@ -285,8 +285,8 @@
               {{ exitComparison.mfe_covered_trades }}/{{ exitComparison.total_trades }} trades have peak profit data<template v-if="!exitComparison.available">, too few for a reliable comparison</template>.
               Pick a threshold to preview it, then apply it. Exit impact is the change on top of your rules. Stops take priority.
             </p>
-            <div class="overflow-x-auto">
-              <table class="w-full text-right text-sm" aria-labelledby="exit-comparison-heading">
+            <div class="h-scroll-fade -mx-card">
+              <table class="card-table w-full text-right text-sm" aria-labelledby="exit-comparison-heading">
                 <thead class="table-head hidden md:table-header-group">
                   <tr>
                     <th class="table-th px-3 py-2 text-left">Strategy</th>
@@ -297,7 +297,7 @@
                     <th class="table-th relative px-3 py-2"><span class="sr-only">Apply exit</span></th>
                   </tr>
                 </thead>
-                <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
+                <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
                   <tr class="grid grid-cols-[1fr_auto_auto] items-center py-1 md:table-row"
                     :class="{ 'bg-primary-50 dark:bg-primary-900/20': !exitActive }"
                   >
@@ -374,7 +374,7 @@
                         <th class="table-th px-1 py-2 @lg:px-3">Avg P&amp;L</th>
                       </tr>
                     </thead>
-                    <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
+                    <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
                       <tr v-for="{ label, stats } in streaks" :key="label" class="grid grid-cols-[24%_32%_44%] items-center @lg:table-row">
                         <th scope="row" class="table-th col-span-3 px-1 pt-2 text-left @lg:px-3 @lg:pb-2">{{ label }}</th>
                         <td class="py-2 pr-1 @lg:px-3">{{ stats.trades }}</td>
@@ -398,7 +398,7 @@
                           <th class="table-th px-1 py-2 @lg:px-3">Total P&amp;L</th>
                         </tr>
                       </thead>
-                      <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
+                      <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
                         <tr v-for="{ label, stats } in reentryRows" :key="label" class="grid grid-cols-[19%_21%_28%_32%] items-center @lg:table-row">
                           <th scope="row" class="table-th col-span-4 px-1 pt-2 text-left @lg:px-3 @lg:pb-2">{{ label }}</th>
                           <td class="py-2 pr-1 @lg:px-3">{{ stats.trades }}</td>
@@ -442,7 +442,7 @@
                   <h3 class="heading-card">Largest loss vs. largest win</h3>
                   <p v-if="riskRatio == null" class="mt-1 text-sm text-gray-700 dark:text-gray-300">This comparison needs both wins and losses.</p>
                 </div>
-                <div class="rounded-lg bg-gray-50 p-3.5 dark:bg-gray-900/50">
+                <div class="well p-4">
                   <p class="text-xs font-medium uppercase tracking-wide text-gray-500 dark:text-gray-400">Worst loss ÷ biggest win (target: 1.0× or less)</p>
                   <p class="stat-value my-1" :class="riskTone">{{ riskRatio == null ? '—' : riskRatio + '×' }}</p>
                   <p class="text-data-secondary">Worst loss {{ money(tail.worst_loss) }} vs. biggest win {{ money(tail.biggest_win) }}</p>
@@ -462,7 +462,7 @@
                   <h3 class="heading-card">Reversals and journal notes</h3>
                 </div>
 
-                <div v-if="green.available" class="rounded-lg bg-gray-50 p-3.5 dark:bg-gray-900/50">
+                <div v-if="green.available" class="well p-4">
                   <p class="font-medium">
                     {{ green.losing_trades_analyzed }} losing stock trades checked against intraday prices
                   </p>
@@ -473,7 +473,7 @@
                     </div>
                   </dl>
                 </div>
-                <p v-else class="rounded-lg bg-gray-50 p-3 text-data-secondary dark:bg-gray-900/50">
+                <p v-else class="well p-3 text-data-secondary">
                   <strong>Green-to-Red tracking:</strong> Requires intraday price data for at least 5 losing stock trades.
                 </p>
 
@@ -483,7 +483,7 @@
                     {{ notes.noted_trades }} of {{ notes.noted_trades + notes.unnoted_trades }} trades have a note
                   </p>
                   <div v-if="notes.winning_trades != null" class="mt-2 grid grid-cols-2 gap-3">
-                    <div v-for="side in noteSides" :key="side.label" class="rounded-lg bg-gray-50 px-3 py-2 dark:bg-gray-900/50">
+                    <div v-for="side in noteSides" :key="side.label" class="well px-3 py-2">
                       <p class="text-xs text-gray-500 dark:text-gray-400">{{ side.label }}</p>
                       <p class="mt-0.5 font-semibold">{{ rate(side.pct, side.total) }}</p>
                       <p class="text-data-secondary">{{ side.noted }} of {{ side.total }}</p>
@@ -500,9 +500,9 @@
                 <p v-if="card.subtitle" class="text-data-secondary">{{ card.subtitle }}</p>
                 <dl v-if="card.metrics" class="grid grid-cols-2 gap-3">
                   <div v-for="metric in card.metrics" :key="metric.label"
-                    class="rounded-lg bg-gray-50 p-3 last:odd:col-span-2 dark:bg-gray-900/50">
+                    class="well p-3 last:odd:col-span-2">
                     <dt class="text-data-secondary">{{ metric.label }}</dt>
-                    <dd class="mt-1 text-lg font-semibold">{{ metric.value }}</dd>
+                    <dd class="stat-value stat-value-sm mt-1">{{ metric.value }}</dd>
                     <dd v-if="metric.detail" class="text-data-secondary">{{ metric.detail }}</dd>
                   </div>
                 </dl>
@@ -519,7 +519,7 @@
                           <th class="table-th px-1 py-2 @lg:px-3">Total P&amp;L</th>
                         </tr>
                       </thead>
-                      <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
+                      <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
                         <tr v-for="row in group.rows" :key="row.label" class="grid grid-cols-[19%_21%_28%_32%] items-center @lg:table-row">
                           <th scope="row" class="table-th col-span-4 px-1 pt-2 text-left @lg:px-3 @lg:pb-2">
                             {{ row.label }}
@@ -552,9 +552,9 @@
 </template>
 
 <script setup>
+import { ChevronDownIcon } from '@heroicons/vue/24/outline'
 import BaseSelect from '@/components/common/BaseSelect.vue'
 import { computed, reactive, ref, watch } from 'vue'
-import { ChevronDownIcon } from '@heroicons/vue/20/solid'
 import { Line } from 'vue-chartjs'
 import { chartAccent, chartGain } from '@/lib/chartSetup'
 import { useAnalytics } from '@/composables/useAnalytics'

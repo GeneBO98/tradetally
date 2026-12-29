@@ -1,6 +1,6 @@
 <template>
   <div class="card overflow-hidden">
-    <div class="px-6 py-4 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between">
+    <div class="card-header flex items-center justify-between">
       <h3 class="heading-card">Price Chart</h3>
 
       <!-- Period Selector -->
@@ -16,7 +16,7 @@
       </div>
     </div>
 
-    <div class="p-6">
+    <div class="card-body">
       <!-- Loading State -->
       <div v-if="initialLoading" class="flex justify-center items-center h-80">
         <div class="spinner spinner-md"></div>
@@ -24,9 +24,7 @@
 
       <!-- Error State -->
       <div v-else-if="error" class="flex flex-col items-center justify-center h-80 text-center">
-        <svg class="w-12 h-12 text-gray-400 mb-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
-        </svg>
+        <ChartBarIcon class="w-6 h-6 text-gray-400 mb-4" />
         <p class="text-gray-600 dark:text-gray-400 mb-2">{{ error }}</p>
         <button @click="loadChart" class="btn-link">
           Try Again
@@ -40,6 +38,7 @@
 </template>
 
 <script setup>
+import { ChartBarIcon } from '@heroicons/vue/24/outline'
 import { ref, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import * as LightweightCharts from 'lightweight-charts'
 import api from '@/services/api'

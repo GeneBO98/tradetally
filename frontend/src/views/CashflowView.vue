@@ -1,11 +1,23 @@
 <template>
   <div class="content-wrapper py-8">
     <!-- Header -->
-    <div class="mb-8">
-      <h1 class="heading-page">Account & Cashflow</h1>
-      <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
-        Track your brokerage accounts and daily cash movement
-      </p>
+    <div class="page-header">
+      <div>
+        <h1 class="heading-page">Account & Cashflow</h1>
+        <p class="page-subtitle">
+          Track your brokerage accounts and daily cash movement
+        </p>
+      </div>
+      <!-- The form sits beside the ledger on wide screens. Narrower ones stack
+           it far below, so there it opens from here instead. -->
+      <button
+        v-if="hasAccounts"
+        type="button"
+        class="btn-primary lg:hidden"
+        @click="showTransactionModal = true"
+      >
+        Add transaction
+      </button>
     </div>
 
     <!-- Loading State -->
@@ -20,25 +32,42 @@
         <!-- Date Filter -->
         <div class="card">
           <div class="card-body">
-            <div class="flex flex-wrap items-end gap-4">
-              <div class="min-w-[160px]">
+            <div class="grid grid-cols-2 items-end gap-4 sm:flex sm:flex-wrap">
+              <div v-if="accounts.length > 1" class="col-span-2 flex flex-col gap-2 sm:w-full sm:flex-row sm:items-end sm:gap-4">
+                <div class="min-w-0 sm:w-72">
+                  <label class="label" for="cashflow-account">Account</label>
+                  <BaseSelect
+                    id="cashflow-account"
+                    :model-value="selectedAccountId"
+                    :options="accounts"
+                    value-key="id"
+                    label-key="accountName"
+                    placeholder="Select account"
+                    @update:model-value="selectAccount"
+                  />
+                </div>
+                <p v-if="!followsGlobalAccount" class="text-sm text-gray-500 dark:text-gray-400 sm:pb-3" data-testid="cashflow-scope-note">
+                  Cashflow shows one account at a time.
+                </p>
+              </div>
+              <div class="col-span-2 min-w-0 sm:min-w-[160px]">
                 <label class="label" for="cashflow-period">Period</label>
                 <BaseSelect id="cashflow-period" v-model="selected_date_preset" :searchable="false"
                   :options="[{ value: 'custom', label: 'Custom Range' }, ...monthPresetOptions]" @change="applyDateFilter" />
               </div>
-              <div class="flex-1 min-w-[140px]">
+              <div class="min-w-0 sm:min-w-[140px] sm:flex-1">
                 <label class="label">Start Date</label>
                 <BaseDatePicker
                   v-model="startDate"
                   @change="selected_date_preset = 'custom'" />
               </div>
-              <div class="flex-1 min-w-[140px]">
+              <div class="min-w-0 sm:min-w-[140px] sm:flex-1">
                 <label class="label">End Date</label>
                 <BaseDatePicker
                   v-model="endDate"
                   @change="selected_date_preset = 'custom'" />
               </div>
-              <div class="flex gap-2">
+              <div class="col-span-2 flex gap-2">
                 <button @click="applyDateFilter" class="btn-primary">
                   Apply
                 </button>
@@ -51,18 +80,18 @@
         </div>
 
         <!-- Cashflow Summary Cards -->
-        <div v-if="cashflow" class="grid gap-4 grid-cols-1 sm:grid-cols-3">
+        <div v-if="cashflow" class="grid grid-cols-2 gap-4 sm:grid-cols-3 sm:gap-6">
           <!-- YTD Deposits / Withdrawals -->
           <div class="card card-body flex flex-col gap-4">
             <div>
               <div class="text-label">YTD Deposits</div>
-              <div class="mt-1 text-lg font-bold tabular-nums tracking-tight whitespace-nowrap text-green-700 dark:text-green-400">
+              <div class="stat-value stat-value-sm mt-1 whitespace-nowrap text-green-700 dark:text-green-400">
                 {{ formatSignedCurrency(cashflow.summary.ytdDeposits) }}
               </div>
             </div>
             <div>
               <div class="text-label">YTD Withdrawals</div>
-              <div class="mt-1 text-lg font-bold tabular-nums tracking-tight whitespace-nowrap text-red-600 dark:text-red-400">
+              <div class="stat-value stat-value-sm mt-1 whitespace-nowrap text-red-600 dark:text-red-400">
                 {{ formatSignedCurrency(-cashflow.summary.ytdWithdrawals) }}
               </div>
             </div>
@@ -71,23 +100,24 @@
           <div class="card card-body flex flex-col gap-4">
             <div>
               <div class="text-label">Total Inflow</div>
-              <div class="mt-1 text-lg font-bold tabular-nums tracking-tight whitespace-nowrap text-green-700 dark:text-green-400">
+              <div class="stat-value stat-value-sm mt-1 whitespace-nowrap text-green-700 dark:text-green-400">
                 {{ formatSignedCurrency(cashflow.summary.totalInflow) }}
               </div>
             </div>
             <div>
               <div class="text-label">Total Outflow</div>
-              <div class="mt-1 text-lg font-bold tabular-nums tracking-tight whitespace-nowrap text-red-600 dark:text-red-400">
+              <div class="stat-value stat-value-sm mt-1 whitespace-nowrap text-red-600 dark:text-red-400">
                 {{ formatSignedCurrency(-cashflow.summary.totalOutflow) }}
               </div>
             </div>
           </div>
           <!-- Current Balance -->
-          <div class="card card-body flex flex-col justify-center">
+          <div class="card card-body order-first col-span-2 flex flex-col justify-center sm:order-none sm:col-span-1">
             <div class="text-label">Current Balance</div>
             <div class="stat-value mt-1 whitespace-nowrap" :class="balanceClass">
               {{ formatCurrency(cashflow.summary.currentBalance) }}
             </div>
+            <div class="mt-1 truncate text-xs text-gray-500 dark:text-gray-400" data-testid="cashflow-balance-account">{{ cashflow.account?.accountName }}</div>
           </div>
         </div>
 
@@ -100,13 +130,18 @@
 
         <!-- Cashflow Table -->
         <div class="card">
-          <div class="card-body">
-            <div class="flex items-center justify-between mb-4">
-              <h3 class="heading-card">Daily Cashflow</h3>
-              <div v-if="cashflow" class="text-sm text-gray-500 dark:text-gray-400">
+          <div class="card-header">
+            <div class="flex items-center justify-between">
+              <div class="min-w-0">
+                <h3 class="heading-card">Daily Cashflow</h3>
+                <p v-if="cashflow?.account" class="mt-1 truncate text-sm text-gray-500 dark:text-gray-400">{{ cashflow.account.accountName }}</p>
+              </div>
+              <div v-if="cashflow" class="shrink-0 text-sm text-gray-500 dark:text-gray-400">
                 {{ cashflow.cashflow.length }} trading days
               </div>
             </div>
+          </div>
+          <div class="card-body-table">
 
             <div v-if="!cashflow || cashflow.cashflow.length === 0" class="text-center py-8">
               <p class="text-gray-500 dark:text-gray-400">
@@ -114,13 +149,13 @@
               </p>
             </div>
 
-            <div v-else class="overflow-x-auto">
-              <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
+            <div v-else class="h-scroll-fade -mx-card">
+              <table class="card-table min-w-full divide-y divide-gray-200 dark:divide-gray-700">
                 <thead class="table-head">
                   <tr>
                     <th class="text-left table-th px-4 py-2">Date</th>
-                    <th class="text-right table-th px-4 py-2">Inflow</th>
-                    <th class="text-right table-th px-4 py-2">Outflow</th>
+                    <th class="hidden text-right table-th px-4 py-2 sm:table-cell">Inflow</th>
+                    <th class="hidden text-right table-th px-4 py-2 sm:table-cell">Outflow</th>
                     <th class="text-right table-th px-4 py-2">Net</th>
                     <th class="text-right table-th px-4 py-2">Balance</th>
                   </tr>
@@ -133,22 +168,21 @@
                       @click="toggleDayDetail(row.date)"
                     >
                       <td class="text-sm text-gray-900 dark:text-white whitespace-nowrap px-4 py-3">
-                        <div class="flex items-center gap-2">
-                          <svg
-                            class="h-4 w-4 text-gray-400 transition-transform"
-                            :class="{ 'rotate-90': expandedDate === row.date }"
-                            viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                          >
-                            <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />
-                          </svg>
+                        <button
+                          type="button"
+                          class="flex items-center gap-2 rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
+                          :aria-expanded="expandedDate === row.date"
+                          @click.stop="toggleDayDetail(row.date)"
+                        >
+                          <ChevronRightIcon class="h-4 w-4 text-gray-400 transition-transform" :class="{ 'rotate-90': expandedDate === row.date }" />
                           {{ formatDate(row.date) }}
-                        </div>
+                        </button>
                       </td>
-                      <td class="text-sm text-right text-green-700 dark:text-green-400 whitespace-nowrap px-4 py-3">
+                      <td class="hidden text-sm text-right text-green-700 dark:text-green-400 whitespace-nowrap px-4 py-3 sm:table-cell">
                         <span v-if="row.inflow > 0">{{ formatSignedCurrency(row.inflow) }}</span>
                         <span v-else class="text-gray-400">-</span>
                       </td>
-                      <td class="text-sm text-right text-red-600 dark:text-red-400 whitespace-nowrap px-4 py-3">
+                      <td class="hidden text-sm text-right text-red-600 dark:text-red-400 whitespace-nowrap px-4 py-3 sm:table-cell">
                         <span v-if="row.outflow > 0">{{ formatSignedCurrency(-row.outflow) }}</span>
                         <span v-else class="text-gray-400">-</span>
                       </td>
@@ -162,7 +196,17 @@
 
                     <!-- Expanded day detail -->
                     <tr v-if="expandedDate === row.date" class="bg-gray-50 dark:bg-gray-800/40">
-                      <td colspan="5" class="pb-4 pt-1 px-4 py-3">
+                      <td colspan="5" class="px-4 py-3">
+                        <dl class="mb-4 grid grid-cols-2 gap-4 text-sm sm:hidden">
+                          <div>
+                            <dt class="text-label">Inflow</dt>
+                            <dd class="mt-1 text-mono-num text-green-700 dark:text-green-400">{{ formatSignedCurrency(row.inflow) }}</dd>
+                          </div>
+                          <div>
+                            <dt class="text-label">Outflow</dt>
+                            <dd class="mt-1 text-mono-num text-red-600 dark:text-red-400">{{ formatSignedCurrency(-row.outflow) }}</dd>
+                          </div>
+                        </dl>
                         <div v-if="dayActivityLoading && !expandedActivity" class="py-2 text-sm text-gray-500 dark:text-gray-400">
                           Loading details…
                         </div>
@@ -249,7 +293,7 @@
             </div>
 
             <!-- Pagination -->
-            <div v-if="cashflowTotalPages > 1" class="mt-4 flex items-center justify-between border-t border-gray-200 dark:border-gray-700 pt-4">
+            <div v-if="cashflowTotalPages > 1" class="card-footer -mx-card flex items-center justify-between">
               <div class="text-sm text-gray-700 dark:text-gray-300">
                 Showing {{ cashflowRangeStart }} to {{ cashflowRangeEnd }} of {{ reversedCashflow.length }} days
               </div>
@@ -289,14 +333,13 @@
 
         <!-- Accounts List -->
         <div class="card">
+          <div class="card-header flex items-center justify-between gap-3">
+            <h3 class="heading-card">Accounts</h3>
+            <button @click="openAddAccountModal" class="btn-secondary btn-sm">
+              Add Account
+            </button>
+          </div>
           <div class="card-body">
-            <div class="flex items-center justify-between mb-4">
-              <h3 class="heading-card">Accounts</h3>
-              <button @click="openAddAccountModal" class="btn-primary">
-                Add Account
-              </button>
-            </div>
-
             <div v-if="accounts.length === 0" class="text-center py-4">
               <p class="text-gray-500 dark:text-gray-400">No accounts configured</p>
               <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
@@ -308,15 +351,19 @@
               <div
                 v-for="account in accounts"
                 :key="account.id"
-                class="p-3 border rounded-lg cursor-pointer transition-colors"
-                :class="[ account.isPrimary ? 'border-primary-500 bg-primary-50 dark:bg-primary-900/20' : 'border-gray-200 dark:border-gray-700', selectedAccountId === account.id ? 'ring-2 ring-primary-500' : '' ]"
-                @click="selectAccount(account.id)"
+                class="relative p-3 border rounded-lg transition-colors"
+                :class="selectedAccountId === account.id ? 'border-primary-500 bg-primary-50 dark:bg-primary-900/20' : 'border-gray-200 hover:border-gray-400 dark:border-gray-700 dark:hover:border-gray-500'"
               >
                 <div class="flex items-start justify-between">
                   <div class="flex-1 min-w-0">
                     <div class="font-medium text-gray-900 dark:text-white truncate">
-                      {{ account.accountName }}
-                      <span v-if="account.isPrimary" class="ml-2 text-xs text-primary-700 dark:text-primary-400">Primary</span>
+                      <button
+                        type="button"
+                        class="link-cover"
+                        :aria-pressed="selectedAccountId === account.id"
+                        @click="selectAccount(account.id)"
+                      >{{ account.accountName }}</button>
+                      <span v-if="account.isPrimary" class="badge-neutral ml-1">Primary</span>
                     </div>
                     <div v-if="account.broker" class="text-sm text-gray-500 dark:text-gray-400">
                       {{ account.broker }}
@@ -328,24 +375,20 @@
                       {{ account.tradeCount }} linked trade{{ account.tradeCount !== 1 ? 's' : '' }}
                     </div>
                   </div>
-                  <div class="flex items-center space-x-2 ml-2">
+                  <div class="relative z-10 flex items-center space-x-2 ml-2">
                     <button
                       @click.stop="editAccount(account)"
                       class="btn-ghost btn-sm"
                       title="Edit account"
                     >
-                      <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
-                      </svg>
+                      <PencilIcon class="h-4 w-4" />
                     </button>
                     <button
                       @click.stop="confirmDeleteAccount(account)"
-                      class="text-red-600 dark:text-red-400 hover:text-red-600"
+                      class="btn-ghost btn-sm text-red-600 dark:text-red-400"
                       title="Delete account"
                     >
-                      <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-                      </svg>
+                      <TrashIcon class="h-4 w-4" />
                     </button>
                   </div>
                 </div>
@@ -355,74 +398,17 @@
         </div>
 
         <!-- Transaction Entry -->
-        <div class="card">
+        <div class="card hidden lg:block">
+          <div class="card-header">
+            <h3 class="heading-card">Add Transaction</h3>
+          </div>
           <div class="card-body">
-            <h3 class="heading-card mb-4">Add Transaction</h3>
-
-            <form @submit.prevent="submitTransaction" class="space-y-4">
-              <div>
-                <label class="label">Account</label>
-                <BaseSelect
-                  v-model="transactionForm.accountId"
-                  :options="accounts"
-                  value-key="id"
-                  label-key="accountName"
-                  placeholder="Select account"
-                />
-              </div>
-
-              <div>
-                <label class="label">Type</label>
-                <BaseSelect
-                  v-model="transactionForm.type"
-                  :options="[
-                    { value: 'deposit', label: 'Deposit' },
-                    { value: 'withdrawal', label: 'Withdrawal' }
-                  ]"
-                />
-              </div>
-
-              <div>
-                <label class="label">Amount</label>
-                <div class="relative">
-                  <div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                    <span class="text-gray-500 dark:text-gray-400">{{ currencySymbol }}</span>
-                  </div>
-                  <input
-                    v-model="transactionForm.amount"
-                    type="number"
-                    step="0.01"
-                    min="0.01"
-                    class="input w-full pl-8"
-                    placeholder="0.00"
-                    required
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label class="label">Date</label>
-                <BaseDatePicker v-model="transactionForm.date" required />
-              </div>
-
-              <div>
-                <label class="label">Description (Optional)</label>
-                <input
-                  v-model="transactionForm.description"
-                  type="text"
-                  class="input w-full"
-                  placeholder="e.g., Monthly deposit"
-                />
-              </div>
-
-              <button
-                type="submit"
-                class="btn-primary w-full"
-                :disabled="submitting || !transactionForm.accountId"
-              >
-                {{ submitting ? 'Adding...' : 'Add Transaction' }}
-              </button>
-            </form>
+            <TransactionForm
+              v-model="transactionForm"
+              :accounts="accounts"
+              :submitting="submitting"
+              @submit="submitTransaction"
+            />
           </div>
         </div>
 
@@ -434,7 +420,7 @@
               <div
                 v-for="tx in transactions.slice(0, 5)"
                 :key="tx.id"
-                class="flex items-center justify-between p-2 rounded bg-gray-50 dark:bg-gray-800"
+                class="flex items-center justify-between p-2 well"
               >
                 <div>
                   <div class="text-sm font-medium" :class="tx.transactionType === 'deposit' ? 'text-green-700 dark:text-green-400' : 'text-red-600 dark:text-red-400'">
@@ -453,9 +439,7 @@
                   class="text-gray-400 hover:text-red-600"
                   title="Delete transaction"
                 >
-                  <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
-                  </svg>
+                  <XMarkIcon class="h-4 w-4" />
                 </button>
               </div>
             </div>
@@ -463,6 +447,15 @@
         </div>
       </div>
     </div>
+
+    <BaseModal v-model="showTransactionModal" title="Add transaction">
+      <TransactionForm
+        v-model="transactionForm"
+        :accounts="accounts"
+        :submitting="submitting"
+        @submit="submitTransaction"
+      />
+    </BaseModal>
 
     <!-- Account Modal -->
     <AccountModal
@@ -475,6 +468,7 @@
 </template>
 
 <script setup>
+import { ChevronRightIcon, PencilIcon, TrashIcon, XMarkIcon } from '@heroicons/vue/24/outline'
 import BaseDatePicker from '@/components/common/BaseDatePicker.vue'
 import { pnlClass } from '@/utils/metricTone'
 import { resolveDatePreset, monthPresetOptions } from '@/utils/datePresets'
@@ -485,6 +479,8 @@ import { usePlaidFundingStore } from '@/stores/plaidFunding'
 import { useNotification } from '@/composables/useNotification'
 import { useGlobalAccountFilter } from '@/composables/useGlobalAccountFilter'
 import AccountModal from '@/components/accounts/AccountModal.vue'
+import BaseModal from '@/components/common/BaseModal.vue'
+import TransactionForm from '@/components/cashflow/TransactionForm.vue'
 import BalanceEquityCurve from '@/components/cashflow/BalanceEquityCurve.vue'
 import PlaidFundingPanel from '@/components/accounts/PlaidFundingPanel.vue'
 import PlaidReviewQueue from '@/components/accounts/PlaidReviewQueue.vue'
@@ -492,18 +488,19 @@ import BaseSelect from '@/components/common/BaseSelect.vue'
 import { useCurrencyFormatter } from '@/composables/useCurrencyFormatter'
 import { formatQuantity } from '@/utils/formatters'
 
-const { formatCurrency, formatSignedCurrency, currencySymbol } = useCurrencyFormatter()
+const { formatCurrency, formatSignedCurrency } = useCurrencyFormatter()
 
 const store = useAccountsStore()
 const tradesStore = useTradesStore()
 const plaidStore = usePlaidFundingStore()
 const { showSuccess, showError, showWarning, showDangerConfirmation } = useNotification()
-const { selectedAccount, clearAccount, fetchAccounts: refreshGlobalAccounts } = useGlobalAccountFilter()
+const { selectedAccount, setAccount, clearAccount, fetchAccounts: refreshGlobalAccounts } = useGlobalAccountFilter()
 
 // State
 const selectedAccountId = ref('')
 const balanceEquityCurve = ref(null)
 const showAccountModal = ref(false)
+const showTransactionModal = ref(false)
 const editingAccount = ref(null)
 const submitting = ref(false)
 
@@ -682,10 +679,38 @@ function redactAccountId(accountId) {
   return str
 }
 
+// The filter in the sidebar holds an account's identifier, or its name when it
+// has none. See getAccountFilterValue in useGlobalAccountFilter.
+const globalValueOf = (account) => (account?.accountIdentifier || account?.accountName || '').trim() || null
+
+const currentAccount = computed(() => accounts.value.find(a => a.id === selectedAccountId.value) || null)
+const followsGlobalAccount = computed(() =>
+  Boolean(selectedAccount.value) && globalValueOf(currentAccount.value) === selectedAccount.value
+)
+
+function accountFromGlobalFilter() {
+  if (!selectedAccount.value) return null
+  return accounts.value.find(a => globalValueOf(a) === selectedAccount.value) || null
+}
+
 function selectAccount(accountId) {
+  if (accountId === selectedAccountId.value) return
   selectedAccountId.value = accountId
   loadCashflow()
+
+  // With one account chosen for the whole app, picking another here moves that
+  // too, so the sidebar and this page never name different accounts. "All
+  // Accounts" is left alone.
+  const globalValue = globalValueOf(currentAccount.value)
+  if (selectedAccount.value && globalValue) setAccount(globalValue)
 }
+
+watch(selectedAccount, () => {
+  const account = accountFromGlobalFilter()
+  if (!account || account.id === selectedAccountId.value) return
+  selectedAccountId.value = account.id
+  loadCashflow()
+})
 
 function applyDateFilter() {
   loadCashflow()
@@ -851,6 +876,7 @@ async function submitTransaction() {
     })
 
     showSuccess('Success', 'Transaction added successfully')
+    showTransactionModal.value = false
 
     // Reset form (keep account selected)
     transactionForm.value = {
@@ -906,15 +932,11 @@ onMounted(async () => {
     plaidStore.fetchConnections()
   ])
 
-  // Auto-select primary account
-  if (store.primaryAccount) {
-    selectedAccountId.value = store.primaryAccount.id
-    transactionForm.value.accountId = store.primaryAccount.id
-    await loadCashflow()
-  } else if (accounts.value.length > 0) {
-    // Or first account if no primary
-    selectedAccountId.value = accounts.value[0].id
-    transactionForm.value.accountId = accounts.value[0].id
+  // The account chosen for the whole app wins, then the primary, then the first.
+  const account = accountFromGlobalFilter() || store.primaryAccount || accounts.value[0]
+  if (account) {
+    selectedAccountId.value = account.id
+    transactionForm.value.accountId = account.id
     await loadCashflow()
   }
 })

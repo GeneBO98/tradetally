@@ -13,7 +13,7 @@
         :disabled="loading"
         class="btn-secondary btn-sm"
       >
-        <MdiIcon :icon="refreshIcon" :size="16" :class="{ 'animate-spin': loading }" class="mr-2" />
+        <ArrowPathIcon class="h-4 w-4 mr-2" :class="{ 'animate-spin': loading }" />
         Refresh
       </button>
     </div>
@@ -26,7 +26,7 @@
     <!-- Error State -->
     <div v-else-if="error" class="card">
       <div class="card-body text-center py-8">
-        <MdiIcon :icon="alertIcon" :size="48" class="mx-auto text-red-600 dark:text-red-400 mb-4" />
+        <ExclamationCircleIcon class="h-6 w-6 mx-auto text-red-600 dark:text-red-400 mb-4" />
         <h3 class="heading-card mb-2">Unable to Load Analytics</h3>
         <p class="text-gray-600 dark:text-gray-400 mb-4">{{ error }}</p>
         <button
@@ -41,7 +41,7 @@
     <!-- Not Enabled State -->
     <div v-else-if="!enabled" class="card">
       <div class="card-body text-center py-8">
-        <MdiIcon :icon="lockIcon" :size="48" class="mx-auto text-gray-400 mb-4" />
+        <LockClosedIcon class="h-6 w-6 mx-auto text-gray-400 mb-4" />
         <h3 class="heading-card mb-2">Pro Feature</h3>
         <p class="text-gray-600 dark:text-gray-400 mb-4">
           News sentiment correlation analytics is available for Pro users and self-hosters.
@@ -75,7 +75,7 @@
           <div class="card-body">
             <h3 class="heading-card mb-4">Performance by Sentiment</h3>
             <div class="space-y-4">
-              <div v-for="(data, sentiment) in analytics.overall_performance.by_sentiment" :key="sentiment" class="border rounded-lg p-4 dark:border-gray-700">
+              <div v-for="(data, sentiment) in analytics.overall_performance.by_sentiment" :key="sentiment" class="panel p-4">
                 <div class="flex items-center justify-between mb-3">
                   <div class="flex items-center">
                     <div 
@@ -134,7 +134,7 @@
           <div class="card-body">
             <h3 class="heading-card mb-4">Direction Bias</h3>
             <div class="space-y-4">
-              <div v-for="(data, sentiment) in analytics.direction_bias" :key="sentiment" class="border rounded-lg p-4 dark:border-gray-700">
+              <div v-for="(data, sentiment) in analytics.direction_bias" :key="sentiment" class="panel p-4">
                 <div class="flex items-center justify-between mb-3">
                   <span class="font-medium text-gray-900 dark:text-white capitalize">{{ sentiment }} News</span>
                   <span class="text-sm text-gray-500 dark:text-gray-400">{{ data.total_trades }} trades</span>
@@ -175,10 +175,12 @@
 
       <!-- Top Performers -->
       <div v-if="analytics.top_performers && analytics.top_performers.length > 0" class="card">
-        <div class="card-body">
-          <h3 class="heading-card mb-4">Top Performing Combinations</h3>
-          <div class="overflow-x-auto">
-            <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
+        <div class="card-header">
+          <h3 class="heading-card">Top Performing Combinations</h3>
+          </div>
+          <div class="card-body-table">
+          <div class="h-scroll-fade -mx-card">
+            <table class="card-table min-w-full divide-y divide-gray-200 dark:divide-gray-700">
               <thead class="table-head">
                 <tr>
                   <th class="text-left table-th px-4 py-2">
@@ -282,7 +284,7 @@
     <!-- No Data State -->
     <div v-else class="card">
       <div class="card-body text-center py-8">
-        <MdiIcon :icon="chartIcon" :size="48" class="mx-auto text-gray-400 mb-4" />
+        <PresentationChartLineIcon class="h-6 w-6 mx-auto text-gray-400 mb-4" />
         <h3 class="heading-card mb-2">No Data Available</h3>
         <p class="text-gray-600 dark:text-gray-400">
           No completed trades with news data found. Trade some stocks with news to see analytics.
@@ -293,7 +295,7 @@
     <!-- Performer Details Modal -->
     <div v-if="selectedPerformer" class="modal-overlay flex items-center justify-center" @click="closePerformerDetails">
       <div role="dialog" aria-modal="true" class="modal-panel max-w-4xl w-full mx-4 max-h-[90vh] overflow-y-auto" @click.stop>
-        <div class="p-6">
+        <div class="modal-body">
           <!-- Modal Header -->
           <div class="flex items-center justify-between mb-6">
             <div>
@@ -308,29 +310,29 @@
               @click="closePerformerDetails"
               class="btn-ghost btn-sm"
             >
-              <MdiIcon :icon="closeIcon" :size="24" />
+              <XMarkIcon class="h-6 w-6" />
             </button>
           </div>
 
           <!-- Performance Summary -->
-          <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6 p-4 bg-gray-50 dark:bg-gray-700 rounded-lg">
+          <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6 p-4 well">
             <div>
               <div class="text-sm text-gray-500 dark:text-gray-400">Total Trades</div>
-              <div class="text-lg font-semibold text-gray-900 dark:text-white">{{ selectedPerformer.trade_count }}</div>
+              <div class="stat-value stat-value-sm text-gray-900 dark:text-white">{{ selectedPerformer.trade_count }}</div>
             </div>
             <div>
               <div class="text-sm text-gray-500 dark:text-gray-400">Win Rate</div>
-              <div class="text-lg font-semibold text-gray-900 dark:text-white">{{ selectedPerformer.win_rate }}%</div>
+              <div class="stat-value stat-value-sm text-gray-900 dark:text-white">{{ selectedPerformer.win_rate }}%</div>
             </div>
             <div>
               <div class="text-sm text-gray-500 dark:text-gray-400">Total P&L</div>
-              <div class="text-lg font-semibold" :class="pnlClass(selectedPerformer.total_pnl)">
+              <div class="stat-value stat-value-sm" :class="pnlClass(selectedPerformer.total_pnl)">
                 {{ formatCurrency(selectedPerformer.total_pnl) }}
               </div>
             </div>
             <div>
               <div class="text-sm text-gray-500 dark:text-gray-400">Avg Return</div>
-              <div class="text-lg font-semibold text-gray-900 dark:text-white">{{ selectedPerformer.avg_return_pct }}%</div>
+              <div class="stat-value stat-value-sm text-gray-900 dark:text-white">{{ selectedPerformer.avg_return_pct }}%</div>
             </div>
           </div>
 
@@ -351,7 +353,7 @@
               <div
                 v-for="trade in performerDetails"
                 :key="trade.id"
-                class="border border-gray-200 dark:border-gray-700 rounded-lg p-4"
+                class="panel p-4"
               >
                 <!-- Trade Header -->
                 <div class="flex items-center justify-between mb-3">
@@ -376,7 +378,7 @@
                     <div
                       v-for="(headline, index) in trade.news_headlines"
                       :key="index"
-                      class="text-sm text-gray-600 dark:text-gray-400 p-2 bg-gray-50 dark:bg-gray-700 rounded"
+                      class="text-sm text-gray-600 dark:text-gray-400 p-2 well"
                     >
                       {{ headline }}
                     </div>
@@ -397,24 +399,24 @@
 </template>
 
 <script setup>
+import {
+  ArrowPathIcon,
+  ExclamationCircleIcon,
+  LockClosedIcon,
+  PresentationChartLineIcon,
+  XMarkIcon
+} from '@heroicons/vue/24/outline'
 import { pnlClass } from '@/utils/metricTone'
 import { ref, onMounted } from 'vue'
 import { format } from 'date-fns'
 import { formatTradeDate } from '@/utils/date'
 import { useCurrencyFormatter } from '@/composables/useCurrencyFormatter'
-import MdiIcon from '@/components/MdiIcon.vue'
-import { mdiRefresh, mdiAlertCircle, mdiLock, mdiChartLine, mdiClose } from '@mdi/js'
 import api from '@/services/api'
 import { formatQuantity, formatPercent } from '@/utils/formatters'
 
 const { formatCurrency } = useCurrencyFormatter()
 
 // Icons
-const refreshIcon = mdiRefresh
-const alertIcon = mdiAlertCircle
-const lockIcon = mdiLock
-const chartIcon = mdiChartLine
-const closeIcon = mdiClose
 
 // Data
 const analytics = ref(null)

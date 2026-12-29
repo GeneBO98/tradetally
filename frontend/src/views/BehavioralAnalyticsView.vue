@@ -1,5 +1,5 @@
 <template>
-    <div class="content-wrapper py-5">
+    <div class="content-wrapper py-8">
         <StickyFilterBar
             v-if="hasAccess"
             v-model:overlay-open="filterOverlayOpen"
@@ -12,16 +12,12 @@
         </StickyFilterBar>
 
         <!-- Back Button and Title -->
-        <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
-            <div class="flex items-center gap-2">
-                <button type="button" @click="goBack" class="btn-icon" aria-label="Back" title="Back">
-                    <ChevronLeftIcon class="h-5 w-5" aria-hidden="true" />
-                </button>
-                <h1 class="heading-page">Behavioral Analytics</h1>
-            </div>
-            <div v-if="hasAccess && !initialLoading" ref="filterCardRef" class="ml-auto flex items-center gap-2">
+        <PageBack @click="goBack" />
+        <div class="page-header">
+            <h1 class="heading-page">Behavioral Analytics</h1>
+            <div v-if="hasAccess && !initialLoading" ref="filterCardRef" class="flex items-center gap-2 sm:ml-auto">
                 <span class="text-data-secondary">{{ dateRangeLabel }}</span>
-                <FilterButton class="btn-sm" :open="filterOverlayOpen" :filters="filters" @click="filterOverlayOpen = true" />
+                <FilterButton :open="filterOverlayOpen" :filters="filters" @click="filterOverlayOpen = true" />
             </div>
         </div>
 
@@ -46,7 +42,7 @@
         </div>
 
         <!-- Main Content - stays mounted after initial load to prevent infinite loop -->
-        <div v-else class="space-y-4 relative">
+        <div v-else class="space-y-6 relative">
             <!-- Subtle refresh indicator -->
             <div v-if="loading" class="absolute top-0 right-0 z-10">
                 <div
@@ -86,7 +82,7 @@
             />
         </div>
 
-        <div v-if="hasAccess && !initialLoading" class="mt-4 space-y-6">
+        <div v-if="hasAccess && !initialLoading" class="mt-6 space-y-6">
             <DisciplineSimulator v-if="activeBehavioralTab === 'simulator'" :filters="filters" />
 
             <!-- Active Alerts -->
@@ -146,7 +142,7 @@
             <div v-if="activeBehavioralTab === 'settings'" class="card">
                 <div class="card-body">
                     <h3
-                        class="heading-card mb-6"
+                        class="heading-card mb-4"
                     >
                         Behavioral Settings
                     </h3>
@@ -244,7 +240,7 @@
 </template>
 
 <script setup>
-import { ChevronLeftIcon } from '@heroicons/vue/24/outline'
+import PageBack from '@/components/common/PageBack.vue'
 import { formatDateRange } from '@/utils/filterSummary'
 import { resolveMonthlyFilterParams } from '@/utils/datePresets'
 import { ref, onMounted, computed, watch } from "vue";

@@ -100,7 +100,7 @@
 
         <div
           v-else-if="!result"
-          class="mt-6 rounded-lg border border-dashed border-gray-200 dark:border-gray-700 px-6 py-10 text-center"
+          class="mt-6 slot px-6 py-10 text-center"
         >
           <p class="text-sm font-medium text-gray-900 dark:text-white">
             Need at least {{ response?.min_trades ?? 10 }} closed trades to simulate
@@ -128,9 +128,9 @@
 
           <!-- Headline stats -->
           <div class="grid grid-cols-2 gap-4 lg:grid-cols-4">
-            <div class="rounded-lg bg-gray-50 dark:bg-gray-800/60 px-4 py-3">
+            <div class="well px-4 py-3">
               <div class="text-label">Risk of Ruin</div>
-              <div class="mt-1 text-2xl font-semibold tabular-nums" :class="ruinClass">
+              <div class="stat-value mt-1" :class="ruinClass">
                 {{ formatPercent(result.risk_of_ruin) }}
               </div>
               <div class="text-xs text-gray-500 dark:text-gray-400">
@@ -141,27 +141,27 @@
                 {{ bufferUsedLabel }} of the {{ formatMoney(result.inputs.starting_balance - result.inputs.ruin_level) }} buffer.
               </div>
             </div>
-            <div class="rounded-lg bg-gray-50 dark:bg-gray-800/60 px-4 py-3">
+            <div class="well px-4 py-3">
               <div class="text-label">Chance of Profit</div>
-              <div class="mt-1 text-2xl font-semibold tabular-nums text-gray-900 dark:text-white">
+              <div class="stat-value mt-1 text-gray-900 dark:text-white">
                 {{ formatPercent(result.probability_of_profit) }}
               </div>
               <div class="text-xs text-gray-500 dark:text-gray-400">
                 ending above the starting balance
               </div>
             </div>
-            <div class="rounded-lg bg-gray-50 dark:bg-gray-800/60 px-4 py-3">
+            <div class="well px-4 py-3">
               <div class="text-label">Median Outcome</div>
-              <div class="mt-1 text-2xl font-semibold tabular-nums" :class="pnlClass(result.final_pnl.p50)">
+              <div class="stat-value mt-1" :class="pnlClass(result.final_pnl.p50)">
                 {{ formatSignedMoney(result.final_pnl.p50) }}
               </div>
               <div class="text-xs text-gray-500 dark:text-gray-400">
                 90% range {{ formatSignedMoney(result.final_pnl.p5) }} to {{ formatSignedMoney(result.final_pnl.p95) }}
               </div>
             </div>
-            <div class="rounded-lg bg-gray-50 dark:bg-gray-800/60 px-4 py-3">
+            <div class="well px-4 py-3">
               <div class="text-label">Max Drawdown</div>
-              <div class="mt-1 text-2xl font-semibold tabular-nums text-gray-900 dark:text-white">
+              <div class="stat-value mt-1 text-gray-900 dark:text-white">
                 {{ formatMoney(result.max_drawdown.p50) }}
               </div>
               <div class="text-xs text-gray-500 dark:text-gray-400">
@@ -333,9 +333,9 @@ const balanceSourceLabel = computed(() => {
 
 const ruinClass = computed(() => {
   const value = result.value?.risk_of_ruin ?? 0
-  if (value >= 0.1) return 'text-danger'
+  if (value >= 0.1) return 'text-red-600 dark:text-red-400'
   if (value >= 0.01) return 'text-warning'
-  return 'text-success'
+  return 'text-green-700 dark:text-green-400'
 })
 
 function formatMoney(value, digits = 0) {
@@ -358,7 +358,7 @@ function formatPercent(value) {
 }
 
 function ruinRateClass(value) {
-  if (value >= 0.1) return 'text-danger'
+  if (value >= 0.1) return 'text-red-600 dark:text-red-400'
   if (value >= 0.01) return 'text-warning'
   return 'text-gray-900 dark:text-white'
 }
@@ -374,8 +374,8 @@ const bufferUsedLabel = computed(() => {
 
 function pnlClass(value) {
   const num = Number(value) || 0
-  if (num > 0) return 'text-success'
-  if (num < 0) return 'text-danger'
+  if (num > 0) return 'text-green-700 dark:text-green-400'
+  if (num < 0) return 'text-red-600 dark:text-red-400'
   return 'text-gray-900 dark:text-white'
 }
 

@@ -1,7 +1,7 @@
 <template>
   <section
     v-if="projection"
-    class="mb-6 rounded-lg border border-gray-200 p-4 dark:border-gray-700 sm:p-6"
+    class="mb-6 panel p-4 sm:p-6"
     aria-labelledby="dcf-value-chart-title"
   >
     <div class="mb-6 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">

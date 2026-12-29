@@ -55,7 +55,7 @@
             :type="habit.expandable ? 'button' : undefined"
             :aria-expanded="habit.expandable ? isOpen(habit.id) : undefined"
             :aria-controls="habit.expandable ? `habit-panel-${habit.id}` : undefined"
-            class="grid w-full grid-cols-[1fr_auto] items-start gap-x-4 gap-y-1 px-3 py-4 text-left sm:px-4 lg:grid-cols-[10rem_1fr_9rem_1.25rem] lg:px-6"
+            class="grid w-full grid-cols-[1fr_auto] items-start gap-x-4 gap-y-1 px-card py-4 text-left lg:grid-cols-[10rem_1fr_9rem_1.25rem]"
             :class="habit.expandable ? 'hover:bg-gray-50 dark:hover:bg-gray-700/40' : ''"
             @click="habit.expandable && toggle(habit.id)"
           >
@@ -71,14 +71,14 @@
             <ChevronDownIcon v-if="habit.expandable" class="col-start-2 row-start-1 h-5 w-5 text-gray-500 transition-transform lg:col-start-4 dark:text-gray-400" :class="{ 'rotate-180': isOpen(habit.id) }" aria-hidden="true" />
           </component>
 
-          <div v-if="habit.expandable && isOpen(habit.id)" :id="`habit-panel-${habit.id}`" class="space-y-4 px-3 pb-5 sm:px-4 lg:pl-[12.5rem] lg:pr-6">
-            <p v-if="habit.tip" class="rounded-lg bg-gray-50 px-4 py-3 text-sm text-gray-800 dark:bg-gray-900/40 dark:text-gray-200">
+          <div v-if="habit.expandable && isOpen(habit.id)" :id="`habit-panel-${habit.id}`" class="space-y-4 px-card pb-5 lg:pl-[12.5rem] lg:pr-6">
+            <p v-if="habit.tip" class="well px-4 py-3 text-sm text-gray-800 dark:text-gray-200">
               <strong class="text-gray-900 dark:text-white">Try this:</strong> {{ habit.tip }}
               <button v-if="habit.id === 'chase'" type="button" class="btn-link" @click="$emit('open-simulator')">Test other rules</button>
             </p>
 
             <template v-if="habit.id === 'chase'">
-              <article v-for="episode in shownEpisodes" :key="episode.id" class="rounded-lg border border-gray-200 p-4 dark:border-gray-700">
+              <article v-for="episode in shownEpisodes" :key="episode.id" class="panel p-4">
                 <div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
                   <h3 class="heading-sub">{{ formatDay(episode.session_date) }} · {{ episode.symbols.join(', ') }}</h3>
                   <button type="button" class="btn-link text-sm" @click="showDay(episode.session_date)">See the whole day</button>
@@ -135,9 +135,9 @@
 </template>
 
 <script setup>
+import { ChevronDownIcon } from '@heroicons/vue/24/outline'
 import { computed, nextTick, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { ChevronDownIcon } from '@heroicons/vue/20/solid'
 import api from '@/services/api'
 import { useCurrencyFormatter } from '@/composables/useCurrencyFormatter'
 import { useUserTimezone } from '@/composables/useUserTimezone'

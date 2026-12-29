@@ -40,7 +40,7 @@
       >
         <div class="py-1" role="menu">
           <!-- Header -->
-          <div class="text-label px-4 py-2 border-b border-gray-100 dark:border-gray-700">
+          <div class="text-label px-4 py-2 border-b border-gray-200 dark:border-gray-700">
             Filter by Account
           </div>
 
@@ -67,7 +67,7 @@
           </button>
 
           <!-- Divider -->
-          <div class="border-t border-gray-100 dark:border-gray-700 my-1"></div>
+          <div class="border-t border-gray-200 dark:border-gray-700 my-1"></div>
 
           <!-- Loading state -->
           <div v-if="loading" class="px-4 py-3 text-sm text-gray-500 dark:text-gray-400">
@@ -100,7 +100,7 @@
           </template>
 
           <!-- Divider -->
-          <div class="border-t border-gray-100 dark:border-gray-700 my-1"></div>
+          <div class="border-t border-gray-200 dark:border-gray-700 my-1"></div>
 
           <!-- Manage Accounts -->
           <button

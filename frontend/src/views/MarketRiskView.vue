@@ -1,10 +1,9 @@
 <template>
   <div class="content-wrapper py-8">
     <!-- Hero -->
-    <div class="max-w-3xl">
-      <p class="text-label">Market conditions</p>
-      <h1 class="heading-page mt-1">Market Risk Indicators</h1>
-      <p class="mt-2 text-gray-600 dark:text-gray-400">
+    <div class="page-header max-w-3xl">
+      <h1 class="heading-page">Market Risk Indicators</h1>
+      <p class="page-subtitle">
         Seven macro gauges of stock market valuation and stress: the Shiller CAPE ratio, Buffett Indicator,
         Tobin's Q, the 10y-2y yield curve, the S&amp;P 500 relative to M2 money supply, the VIX, and
         high-yield credit spreads. Updated daily from Federal Reserve (FRED) data.
@@ -20,7 +19,7 @@
       <!-- Summary banner -->
       <div
         v-if="data"
-        class="mt-6 rounded-lg border px-4 py-3 flex items-start gap-3"
+        class="rounded-lg border px-4 py-3 flex items-start gap-3"
         :class="summaryClasses"
       >
         <span class="mt-1.5 h-2.5 w-2.5 rounded-full flex-shrink-0" :class="summaryDotClass"></span>
@@ -33,7 +32,7 @@
         </div>
       </div>
 
-      <div v-else class="mt-6 card">
+      <div v-else class="card">
         <div class="card-body text-center text-gray-600 dark:text-gray-400">
           Live indicator data is temporarily unavailable. The explanations below describe what each gauge measures.
         </div>
@@ -44,7 +43,7 @@
         <div
           v-for="indicator in indicators"
           :key="indicator.key"
-          class="card-dense px-5 py-4"
+          class="card-dense card-dense-body"
         >
           <div class="flex items-center justify-between gap-2">
             <h2 class="heading-sub">{{ indicator.name }}</h2>
@@ -73,7 +72,7 @@
           or a bottom; what matters is how many are stretched at the same time.
         </p>
         <div class="mt-4 grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div class="card-dense px-5 py-4">
+          <div class="card-dense card-dense-body">
             <div class="flex items-center gap-2">
               <span class="h-2.5 w-2.5 rounded-full bg-red-500"></span>
               <h3 class="heading-card">Red</h3>
@@ -83,7 +82,7 @@
               from these levels have historically been poor.
             </p>
           </div>
-          <div class="card-dense px-5 py-4">
+          <div class="card-dense card-dense-body">
             <div class="flex items-center gap-2">
               <span class="h-2.5 w-2.5 rounded-full bg-yellow-500"></span>
               <h3 class="heading-card">Amber</h3>
@@ -93,7 +92,7 @@
               un-inversion or an unusually low VIX.
             </p>
           </div>
-          <div class="card-dense px-5 py-4">
+          <div class="card-dense card-dense-body">
             <div class="flex items-center gap-2">
               <span class="h-2.5 w-2.5 rounded-full bg-green-500"></span>
               <h3 class="heading-card">Green</h3>

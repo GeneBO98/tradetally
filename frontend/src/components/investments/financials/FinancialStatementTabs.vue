@@ -1,7 +1,7 @@
 <template>
   <div class="card overflow-hidden">
     <!-- Header -->
-    <div class="px-6 py-4 border-b border-gray-200 dark:border-gray-700">
+    <div class="card-header">
       <div class="flex items-center justify-between">
         <h2 class="heading-card">Financial Statements</h2>
 
@@ -41,7 +41,7 @@
     </div>
 
     <!-- Tab Content -->
-    <div class="p-6">
+    <div class="card-body">
       <!-- Loading State -->
       <div v-if="initialLoading" class="flex items-center justify-center py-12">
         <div class="spinner spinner-md"></div>
@@ -49,9 +49,7 @@
 
       <!-- Error State -->
       <div v-else-if="error" class="text-center py-8">
-        <svg class="mx-auto h-12 w-12 text-red-600 dark:text-red-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-        </svg>
+        <ExclamationCircleIcon class="mx-auto h-6 w-6 text-red-600 dark:text-red-400" />
         <p class="mt-2 text-gray-500 dark:text-gray-400">{{ error }}</p>
         <button @click="loadData" class="btn-link mt-3">
           Try Again
@@ -93,9 +91,7 @@
 
         <!-- No Data State -->
         <div v-else-if="!loading" class="text-center py-8 text-gray-500 dark:text-gray-400">
-          <svg class="mx-auto h-12 w-12 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-          </svg>
+          <DocumentChartBarIcon class="mx-auto h-6 w-6 text-gray-400" />
           <p class="mt-2">No data available</p>
         </div>
       </div>
@@ -104,6 +100,7 @@
 </template>
 
 <script setup>
+import { DocumentChartBarIcon, ExclamationCircleIcon } from '@heroicons/vue/24/outline'
 import { ref, watch, onMounted } from 'vue'
 import { useInvestmentsStore } from '@/stores/investments'
 import BalanceSheetTable from './BalanceSheetTable.vue'

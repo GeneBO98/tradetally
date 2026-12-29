@@ -18,7 +18,7 @@
       />
     </button>
 
-    <div v-if="expanded" class="border-t border-gray-200 px-6 py-6 dark:border-gray-700">
+    <div v-if="expanded" class="card-footer">
       <div class="flex items-start justify-between gap-6">
         <div class="max-w-2xl">
           <h4 class="heading-sub">Trade allocations</h4>
@@ -73,7 +73,7 @@
           <div
             v-for="group in groups"
             :key="group.id"
-            class="flex flex-col gap-3 rounded-lg border border-gray-200 p-3 dark:border-gray-700 sm:flex-row sm:items-center"
+            class="flex flex-col gap-3 panel p-3 sm:flex-row sm:items-center"
           >
             <label class="relative h-9 w-9 flex-shrink-0 cursor-pointer" title="Change group color">
               <span
@@ -106,7 +106,7 @@
             </button>
           </div>
 
-          <form class="rounded-lg bg-gray-50 p-4 dark:bg-gray-800/60" @submit.prevent="createGroup">
+          <form class="panel p-4" @submit.prevent="createGroup">
             <label for="allocation-group-name" class="label">New group</label>
             <div class="mt-2 flex flex-col gap-2 sm:flex-row">
               <input

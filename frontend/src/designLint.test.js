@@ -52,7 +52,7 @@ describe('design system consistency', () => {
   })
 
   it('keeps one surface radius (rounded-lg) outside presentation views', () => {
-    expect(offenders(f => !PRESENTATION(f.path) && /rounded-(?:2xl|3xl)\b/.test(f.text))).toEqual([])
+    expect(offenders(f => !PRESENTATION(f.path) && !f.path.endsWith('layout/Sidebar.vue') && /rounded-(?:xl|2xl|3xl)\b/.test(f.text))).toEqual([])
   })
 
   it('styles uppercase table headers with .table-th', () => {
@@ -189,6 +189,55 @@ describe('design system consistency', () => {
     expect(bad).toEqual([])
   })
 
+  it('leaves 16px under a card title that has no strip', () => {
+    expect(offenders(f => classStrings(f.text).some(c => /\bheading-card\b/.test(c) && /\bmb-(?:3|5|6|8)\b/.test(c)))).toEqual([])
+  })
+
+  it('never uses a dashed line as a divider', () => {
+    // A 16px dashed swatch in a chart legend is a key, not a divider.
+    expect(offenders(f => classStrings(f.text).some(c => /\bborder-dashed\b/.test(c) && /\bborder-[tblrxy]\b/.test(c) && !/\bw-4\b/.test(c)))).toEqual([])
+  })
+
+  it('keeps the dashboard on one card density', () => {
+    const f = readFileSync(join(ROOT, 'views', 'DashboardView.vue'), 'utf8')
+    expect(/class="card[ "]/.test(f)).toBe(false)
+  })
+
+  it('puts destructive text buttons on btn-link-danger', () => {
+    expect(offenders(f => /<button\b(?:[^<>"]|"[^"]*")*?\sclass="text-red-600[^"]*hover:text-red/.test(f.text))).toEqual([])
+  })
+
+  it('draws stock icons from Heroicons outline only', () => {
+    expect(offenders(f => /@heroicons\/vue\/(?:16|20|24)\/solid|MdiIcon/.test(f.text))).toEqual([])
+    // Material paths survive only as achievement badge art (celebration.js).
+    expect(offenders(f => !PRESENTATION(f.path) && /from ['"]@mdi\/js['"]/.test(f.text))).toEqual([])
+    // A pasted stock icon is a 24x24 or 20x20 svg holding nothing but paths.
+    // Drawings (sparklines, rings, brand logos) have their own viewBox or say so here.
+    const DRAWN = /AppFooter|MiniBarChart|PracticeReview|WinLossPulse|RewardCandles|TradeManagementChart|GamificationView/
+    expect(offenders(f => !PRESENTATION(f.path) && !DRAWN.test(f.path) && /<svg\b(?:"[^"]*"|[^>"])*viewBox="0 0 (?:20 20|24 24)"/.test(f.text))).toEqual([])
+  })
+
+  it('sizes icons 16, 20 or 24', () => {
+    const bad = offenders(f => !PRESENTATION(f.path) && [...f.text.matchAll(/<(?:[A-Z]\w+Icon|component(?=[^>]*[iI]con))\b(?:"[^"]*"|[^>"])*>/g)].some(m => {
+      const cls = (m[0].match(/\sclass="([^"]*)"/) || [])[1] || ''
+      return cls.split(/\s+/).some(c => /^(?:[a-z@0-9]+:)*[hw]-/.test(c) && !/^(?:[a-z@0-9]+:)*[hw]-[456]$/.test(c))
+    }))
+    expect(bad).toEqual([])
+  })
+
+  it('uses only font weights that are loaded', () => {
+    expect(offenders(f => /\bfont-(?:black|extrabold)\b/.test(f.text))).toEqual([])
+  })
+
+  it('sets the line under a page title with page-subtitle', () => {
+    const OWN = /YearWrappedView|NotFoundView|PrivacyPolicyView|App\.vue/
+    expect(offenders(f => !OWN.test(f.path) && [...f.text.matchAll(/<h1[^>]*heading-page[^>]*>(?:(?!<\/h1>)[\s\S])*<\/h1>\s*(<p\b[^>]*>)/g)].some(m => !/page-subtitle/.test(m[1])))).toEqual([])
+  })
+
+  it('never sets a figure in the code typeface', () => {
+    expect(offenders(f => !PRESENTATION(f.path) && classStrings(f.text).some(c => /\bfont-mono\b/.test(c) && /\b(?:stat-value|text-mono-num|text-(?:lg|xl|2xl|3xl))\b/.test(c) && !/\binput\b/.test(c)))).toEqual([])
+  })
+
   it('keeps source lines readable (guards against a codemod collapsing a script block)', () => {
     expect(offenders(f => f.text.split('\n').some(l => l.length > 2500))).toEqual([])
   })
@@ -268,5 +317,45 @@ describe('design system consistency', () => {
       /\banimate-spin\b/.test(c) && /\brounded-full\b/.test(c) && /\bborder/.test(c) && !/\bspinner\b/.test(c)
     ))
     expect(bad).toEqual([])
+  })
+
+  it('lets title and action strips take the inset of their card or dialog', () => {
+    // A fixed px-5/px-6 only matches the card body on wide screens.
+    const bad = offenders(f => !PRESENTATION(f.path) && classStrings(f.text).some(c =>
+      /(?<![\w:-])border-[bt]\b/.test(c) && /\bborder-gray-200\b/.test(c) && /(?<![\w:-])px?-[56]\b/.test(c)))
+    expect(bad).toEqual([])
+  })
+
+  it('pads dialogs through modal-body, not on the panel', () => {
+    const ALLOWED = ['components/common/CookieConsentBanner.vue']
+    expect(offenders(f => !ALLOWED.includes(f.path) && classStrings(f.text).some(c =>
+      /\bmodal-panel\b/.test(c) && /(?<![\w:-])p-\d/.test(c)))).toEqual([])
+  })
+
+  it('uses .well for tinted boxes, so they stay visible on a dark card', () => {
+    const bad = offenders(f => !PRESENTATION(f.path) && classStrings(f.text).some(c =>
+      /(?<![\w:-])bg-gray-50\b/.test(c) && /(?<![\w-])dark:bg-gray-(?:700|800)\b/.test(c) && /\brounded(?:-(?:md|lg))?(?![\w-])/.test(c)))
+    expect(bad).toEqual([])
+  })
+
+  it('uses one hairline colour for surfaces and dividers', () => {
+    const re = /(?<![\w:-])(?:border|divide)-gray-(?:100\b|200\/\d+)/
+    expect(offenders(f => !PRESENTATION(f.path) && classStrings(f.text).some(c => re.test(c)))).toEqual([])
+  })
+
+  it('puts every page title in the shared .page-header', () => {
+    // Centred, single-purpose or profile pages.
+    const ALLOWED = ['views/NotFoundView.vue', 'views/PrivacyPolicyView.vue', 'views/ReviewView.vue', 'views/UserProfileView.vue', 'views/YearWrappedView.vue']
+    const bad = offenders(f => /^views\//.test(f.path) && !ALLOWED.includes(f.path) && /<h1\b/.test(f.text) && /\bheading-page\b/.test(f.text) && !/\bpage-header\b/.test(f.text))
+    expect(bad).toEqual([])
+  })
+
+  it('does not dress a button up as a card', () => {
+    expect(offenders(f => [...f.text.matchAll(/<button\b(?:"[^"]*"|[^>"])*>/g)].some(m => /\sclass="card px-/.test(m[0])))).toEqual([])
+  })
+
+  it('gives P&L colours a dark variant (text-success and text-danger have none)', () => {
+    // The share card always renders on a dark image of its own.
+    expect(offenders(f => !f.path.endsWith('TradeShareCard.vue') && /(?<![\w:-])text-(?:success|danger)(?![\w-])/.test(f.text))).toEqual([])
   })
 })

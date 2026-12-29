@@ -1,13 +1,13 @@
 <template>
   <div class="card">
-    <div class="px-6 py-4 border-b border-gray-200 dark:border-gray-700">
+    <div class="card-header">
       <h3 class="heading-card">R-Multiple Analysis</h3>
       <p class="text-sm text-gray-500 dark:text-gray-400 mt-1">
         Compare actual performance vs potential based on your risk parameters
       </p>
     </div>
 
-    <div class="p-6">
+    <div class="card-body">
       <!-- R-Multiple Cards: equal height, aligned content -->
       <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 sm:gap-4 mb-6">
         <!-- Actual R -->
@@ -17,7 +17,7 @@
             {{ formatR(analysis.actual_r) }}
           </div>
           <div class="text-xs sm:text-sm text-gray-600 dark:text-gray-400 mt-1 truncate shrink-0">
-            {{ analysis.actual_r >= 0 ? 'Profit' : 'Loss' }} of {{ formatCurrency(analysis.actual_pl_amount) }}
+            {{ actualResultLabel }}
           </div>
         </div>
 
@@ -34,7 +34,7 @@
             Potential: {{ formatCurrency(effectivePotentialPL) }}
           </div>
         </div>
-        <div v-else class="r-multiple-card flex flex-col min-h-[5rem] p-3 sm:p-4 bg-gray-50 dark:bg-gray-700/50 rounded-lg">
+        <div v-else class="r-multiple-card flex flex-col min-h-[5rem] p-3 sm:p-4 well">
           <div class="text-xs sm:text-sm font-medium text-gray-500 dark:text-gray-400 mb-0.5 shrink-0">Target R (Net)</div>
           <div class="text-xl sm:text-2xl font-medium text-gray-400 dark:text-gray-500 truncate">
             Not Set
@@ -68,7 +68,7 @@
             {{ getRLostDescription }}
           </div>
         </div>
-        <div v-else class="r-multiple-card flex flex-col min-h-[5rem] p-3 sm:p-4 bg-gray-50 dark:bg-gray-700/50 rounded-lg">
+        <div v-else class="r-multiple-card flex flex-col min-h-[5rem] p-3 sm:p-4 well">
           <div class="text-xs sm:text-sm font-medium text-gray-500 dark:text-gray-400 mb-0.5 shrink-0">R Comparison</div>
           <div class="text-xl sm:text-2xl font-medium text-gray-400 dark:text-gray-500 truncate">
             N/A
@@ -110,15 +110,9 @@
       <div class="p-4 rounded-lg" :class="getAssessmentClass">
         <div class="flex items-center">
           <div class="flex-shrink-0 mr-3">
-            <svg v-if="analysis.management_score.color === 'green'" class="w-6 h-6 text-green-700 dark:text-green-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
-            </svg>
-            <svg v-else-if="analysis.management_score.color === 'yellow'" class="w-6 h-6 text-yellow-600 dark:text-yellow-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
-            </svg>
-            <svg v-else class="w-6 h-6 text-red-600 dark:text-red-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2m7-2a9 9 0 11-18 0 9 9 0 0118 0z" />
-            </svg>
+            <CheckCircleIcon v-if="analysis.management_score.color === 'green'" class="w-6 h-6 text-green-700 dark:text-green-400" />
+            <ExclamationTriangleIcon v-else-if="analysis.management_score.color === 'yellow'" class="w-6 h-6 text-yellow-600 dark:text-yellow-400" />
+            <XCircleIcon v-else class="w-6 h-6 text-red-600 dark:text-red-400" />
           </div>
           <div>
             <div class="font-medium" :class="getAssessmentTextClass">
@@ -135,12 +129,13 @@
 </template>
 
 <script setup>
+import { CheckCircleIcon, ExclamationTriangleIcon, XCircleIcon } from '@heroicons/vue/24/outline'
 import { pnlClass } from '@/utils/metricTone'
 import { computed } from 'vue'
 import { useCurrencyFormatter } from '@/composables/useCurrencyFormatter'
 import { formatR } from '@/utils/rFormat'
 
-const { formatSignedCurrency } = useCurrencyFormatter()
+const { formatCurrency: formatPlainCurrency, formatSignedCurrency } = useCurrencyFormatter()
 
 const props = defineProps({
   analysis: {
@@ -274,8 +269,19 @@ const maxR = computed(() => {
   return Math.max(...values) * 1.1 // Slightly beyond max for padding
 })
 
+// A small loss against a wide stop rounds to 0.0R, so the money decides win or loss.
+const actualResult = computed(() => Number(props.analysis.actual_pl_amount ?? props.analysis.actual_r) || 0)
+
+const actualResultLabel = computed(() => {
+  const amount = props.analysis.actual_pl_amount
+  if (amount === null || amount === undefined) return '-'
+  if (actualResult.value === 0) return 'Break-even'
+  return `${actualResult.value > 0 ? 'Profit' : 'Loss'} of ${formatPlainCurrency(Math.abs(actualResult.value))}`
+})
+
 const getActualRClass = computed(() => {
-  if (props.analysis.actual_r >= 0) {
+  if (actualResult.value === 0) return 'well'
+  if (actualResult.value > 0) {
     return 'bg-green-50 dark:bg-green-900/20'
   }
   return 'bg-red-50 dark:bg-red-900/20'

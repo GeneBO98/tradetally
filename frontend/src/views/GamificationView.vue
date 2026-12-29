@@ -1,21 +1,17 @@
 <template>
     <div class="min-h-screen bg-gray-50 dark:bg-gray-900">
         <!-- Header -->
-        <div class="bg-white dark:bg-gray-800 shadow">
-            <div class="content-wrapper">
-                <div class="py-6">
-                    <div class="flex items-center justify-between">
+        <div class="content-wrapper pt-8">
+            <div>
+                <div>
+                    <div class="page-header">
                         <div>
                             <h1 class="heading-page flex items-center">
-                                <MdiIcon
-                                    :icon="mdiTrophy"
-                                    :size="32"
-                                    class="mr-3 text-yellow-500"
-                                />
+                                <TrophyIcon class="h-6 w-6 mr-3 text-yellow-500" />
                                 Leaderboard
                             </h1>
                             <p
-                                class="mt-1 text-sm text-gray-600 dark:text-gray-400"
+                                class="page-subtitle"
                             >
                                 Track your achievements, compete with peers, and
                                 level up your trading skills
@@ -108,14 +104,14 @@
         <!-- Navigation Tabs -->
         <div class="content-wrapper">
             <div class="border-b border-gray-200 dark:border-gray-700">
-                <nav class="-mb-px flex space-x-8">
+                <nav class="-mb-px flex space-x-8 overflow-x-auto">
                     <button
                         v-for="tab in tabs"
                         :key="tab.key"
                         @click="activeTab = tab.key"
-                        :class="[ 'tab py-3', activeTab === tab.key ? 'tab-active' : 'tab-inactive', ]"
+                        :class="[ 'tab inline-flex items-center py-3', activeTab === tab.key ? 'tab-active' : 'tab-inactive', ]"
                     >
-                        <MdiIcon :icon="tab.icon" :size="20" class="mr-2" />
+                        <component :is="tab.icon" class="h-5 w-5 mr-2" />
                         {{ tab.name }}
                     </button>
                 </nav>
@@ -138,19 +134,15 @@
             <div v-if="activeTab === 'overview'">
                 <!-- Quick Stats -->
                 <div
-                    class="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4 mb-8"
+                    class="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-4 mb-8"
                 >
                     <div
                         class="card overflow-hidden"
                     >
-                        <div class="p-5">
+                        <div class="card-body">
                             <div class="flex items-center">
                                 <div class="flex-shrink-0">
-                                    <MdiIcon
-                                        :icon="mdiTrophy"
-                                        :size="24"
-                                        class="text-yellow-500"
-                                    />
+                                    <TrophyIcon class="h-6 w-6 text-yellow-500" />
                                 </div>
                                 <div class="ml-5 w-0 flex-1">
                                     <dl>
@@ -173,14 +165,10 @@
                     <div
                         class="card overflow-hidden"
                     >
-                        <div class="p-5">
+                        <div class="card-body">
                             <div class="flex items-center">
                                 <div class="flex-shrink-0">
-                                    <MdiIcon
-                                        :icon="mdiChartLine"
-                                        :size="24"
-                                        class="text-primary-700 dark:text-primary-400"
-                                    />
+                                    <PresentationChartLineIcon class="h-6 w-6 text-primary-700 dark:text-primary-400" />
                                 </div>
                                 <div class="ml-5 w-0 flex-1">
                                     <dl>
@@ -203,14 +191,10 @@
                     <div
                         class="card overflow-hidden"
                     >
-                        <div class="p-5">
+                        <div class="card-body">
                             <div class="flex items-center">
                                 <div class="flex-shrink-0">
-                                    <MdiIcon
-                                        :icon="mdiFire"
-                                        :size="24"
-                                        class="text-red-600 dark:text-red-400"
-                                    />
+                                    <FireIcon class="h-6 w-6 text-red-600 dark:text-red-400" />
                                 </div>
                                 <div class="ml-5 w-0 flex-1">
                                     <dl>
@@ -236,14 +220,10 @@
                     <div
                         class="card overflow-hidden"
                     >
-                        <div class="p-5">
+                        <div class="card-body">
                             <div class="flex items-center">
                                 <div class="flex-shrink-0">
-                                    <MdiIcon
-                                        :icon="mdiStar"
-                                        :size="24"
-                                        class="text-purple-500"
-                                    />
+                                    <StarIcon class="h-6 w-6 text-purple-500" />
                                 </div>
                                 <div class="ml-5 w-0 flex-1">
                                     <dl>
@@ -308,31 +288,23 @@
                 </div>
 
                 <!-- Recent Achievements -->
-                <div class="card mb-8">
+                <div class="card mb-6">
                     <div
-                        class="px-6 py-4 border-b border-gray-200 dark:border-gray-700"
+                        class="card-header"
                     >
                         <h3
                             class="heading-card flex items-center"
                         >
-                            <MdiIcon
-                                :icon="mdiTrophy"
-                                :size="20"
-                                class="mr-2 text-yellow-500"
-                            />
+                            <TrophyIcon class="h-5 w-5 mr-2 text-yellow-500" />
                             Recent Achievements
                         </h3>
                     </div>
-                    <div class="p-6">
+                    <div class="card-body">
                         <div
                             v-if="recentAchievements.length === 0"
                             class="text-center py-8"
                         >
-                            <MdiIcon
-                                :icon="mdiTarget"
-                                :size="72"
-                                class="text-gray-400 mx-auto mb-4"
-                            />
+                            <ViewfinderCircleIcon class="h-6 w-6 text-gray-400 mx-auto mb-4" />
                             <p class="mt-4 text-gray-500 dark:text-gray-400">
                                 No achievements yet. Start trading to unlock
                                 your first achievement!
@@ -342,14 +314,10 @@
                             <div
                                 v-for="achievement in recentAchievements"
                                 :key="achievement.id"
-                                class="flex items-center p-4 bg-gray-50 dark:bg-gray-700 rounded-lg"
+                                class="flex items-center p-4 well"
                             >
                                 <div class="flex-shrink-0">
-                                    <MdiIcon
-                                        :icon="mdiTrophy"
-                                        :size="24"
-                                        class="text-yellow-500"
-                                    />
+                                    <TrophyIcon class="h-6 w-6 text-yellow-500" />
                                 </div>
                                 <div class="ml-4 flex-1">
                                     <h4
@@ -415,7 +383,7 @@
                         v-for="achievement in achievements"
                         :key="achievement.id"
                         :data-achievement-id="achievement.id"
-                        :class="[ 'card border-2 transition-all duration-200 hover:shadow-md', achievement.is_earned ? 'border-primary-200 dark:border-primary-700 bg-gradient-to-br from-primary-50 to-white dark:from-primary-900/20 dark:to-gray-800' : 'border-gray-200 dark:border-gray-700', highlightedAchievementId === achievement.id && 'achievement-highlight', ]"
+                        :class="[ 'card', achievement.is_earned ? 'border-primary-200 dark:border-primary-700 bg-primary-50/50 dark:bg-primary-900/10' : 'border-gray-200 dark:border-gray-700', highlightedAchievementId === achievement.id && 'achievement-highlight', ]"
                     >
                         <div class="p-5">
                             <!-- Badge in top right corner -->
@@ -424,17 +392,14 @@
                                     v-if="achievement.is_earned"
                                     class="badge-primary"
                                 >
-                                    <MdiIcon
-                                        :icon="mdiCheckCircle"
-                                        :size="14"
-                                    />
+                                    <CheckCircleIcon class="h-4 w-4" />
                                     Earned
                                 </span>
                                 <span
                                     v-else
                                     class="badge-neutral"
                                 >
-                                    <MdiIcon :icon="mdiLock" :size="14" />
+                                    <LockClosedIcon class="h-4 w-4" />
                                     Locked
                                 </span>
                             </div>
@@ -444,11 +409,7 @@
                                 <div
                                     :class="[ 'w-12 h-12 flex-shrink-0 rounded-full flex items-center justify-center', achievement.is_earned ? 'bg-primary-100 dark:bg-primary-900' : 'bg-gray-100 dark:bg-gray-700', ]"
                                 >
-                                    <MdiIcon
-                                        :icon="mdiTrophy"
-                                        :size="24"
-                                        :class="achievement.is_earned ? 'text-yellow-500' : 'text-gray-400 grayscale opacity-50'"
-                                    />
+                                    <TrophyIcon class="h-6 w-6" :class="achievement.is_earned ? 'text-yellow-500' : 'text-gray-400 grayscale opacity-50'" />
                                 </div>
                                 <div class="ml-4 flex-1">
                                     <h3
@@ -492,11 +453,7 @@
                     v-if="!achievementsLoading && achievements.length === 0"
                     class="text-center py-12"
                 >
-                    <MdiIcon
-                        :icon="mdiTarget"
-                        :size="72"
-                        class="text-gray-400 mx-auto mb-4"
-                    />
+                    <ViewfinderCircleIcon class="h-6 w-6 text-gray-400 mx-auto mb-4" />
                     <h3
                         class="heading-card mt-4"
                     >
@@ -520,28 +477,20 @@
                 <div class="mb-8">
                     <div class="card">
                         <div
-                            class="px-6 py-4 border-b border-gray-200 dark:border-gray-700"
+                            class="card-header"
                         >
                             <div class="flex items-center justify-between">
                                 <h3
                                     class="heading-card flex items-center"
                                 >
-                                    <MdiIcon
-                                        :icon="mdiAccount"
-                                        :size="20"
-                                        class="mr-2 text-primary-700 dark:text-primary-400"
-                                    />
+                                    <UserIcon class="h-5 w-5 mr-2 text-primary-700 dark:text-primary-400" />
                                     My Rankings
                                 </h3>
                                 <button class="btn-link"
                                     @click="showFilters = !showFilters"
                                     :class="[ 'px-3 py-1 rounded text-sm font-medium transition-colors flex items-center', showFilters ? 'bg-primary-100 dark:bg-primary-900 text-primary-700 dark:text-primary-300' : 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600', ]"
                                 >
-                                    <MdiIcon
-                                        :icon="mdiFilter"
-                                        :size="16"
-                                        class="mr-1"
-                                    />
+                                    <FunnelIcon class="h-4 w-4 mr-1" />
                                     {{
                                         showFilters
                                             ? "Hide Filters"
@@ -554,7 +503,7 @@
                         <!-- Filters Section (Pro only) -->
                         <div
                             v-if="showFilters && showProLock"
-                            class="px-6 pt-4 border-b border-gray-200 dark:border-gray-700"
+                            class="px-card pt-4 border-b border-gray-200 dark:border-gray-700"
                         >
                             <ProUpgradePrompt
                                 variant="banner"
@@ -563,7 +512,7 @@
                         </div>
                         <div
                             v-if="showFilters && isProUser"
-                            class="px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900/40"
+                            class="px-card py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900/40"
                         >
                             <div v-if="loadingFilters" class="text-center py-4">
                                 <div
@@ -638,7 +587,7 @@
                         </div>
 
                         <!-- Rankings Content -->
-                        <div class="p-6">
+                        <div class="card-body">
                             <div
                                 v-if="rankingsLoading || applyingFilters"
                                 class="text-center py-8"
@@ -661,11 +610,7 @@
                                 v-else-if="userRankings.length === 0"
                                 class="text-center py-8"
                             >
-                                <MdiIcon
-                                    :icon="mdiChartBox"
-                                    :size="48"
-                                    class="text-gray-400 mx-auto mb-4"
-                                />
+                                <ChartBarIcon class="h-6 w-6 text-gray-400 mx-auto mb-4" />
                                 <p
                                     class="mt-4 text-gray-500 dark:text-gray-400 text-sm"
                                 >
@@ -695,11 +640,7 @@
                                         <div
                                             class="flex items-center text-sm text-primary-700 dark:text-primary-300"
                                         >
-                                            <MdiIcon
-                                                :icon="mdiFilter"
-                                                :size="16"
-                                                class="mr-2"
-                                            />
+                                            <FunnelIcon class="h-4 w-4 mr-2" />
                                             Showing filtered rankings
                                             <span
                                                 v-if="
@@ -721,7 +662,7 @@
                                 <div
                                     v-for="ranking in userRankings"
                                     :key="`${ranking.key}-${ranking.rank}-${hasFiltersApplied ? 'filtered' : 'all'}`"
-                                    class="flex items-center justify-between p-4 bg-gray-50 dark:bg-gray-700 rounded-lg"
+                                    class="flex items-center justify-between p-4 well"
                                 >
                                     <div class="flex items-center">
                                         <div
@@ -787,14 +728,14 @@
                                 : "All Leaderboards"
                         }}
                     </h3>
-                    <div class="grid grid-cols-1 lg:grid-cols-2 gap-8">
+                    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
                         <div
                             v-for="leaderboard in leaderboards"
                             :key="leaderboard.key"
                             class="card"
                         >
                             <div
-                                class="px-6 py-4 border-b border-gray-200 dark:border-gray-700"
+                                class="card-header"
                             >
                                 <div class="flex items-center justify-between">
                                     <h3 class="heading-card">
@@ -815,16 +756,12 @@
                                     </span>
                                 </div>
                             </div>
-                            <div class="p-6">
+                            <div class="card-body">
                                 <div
                                     v-if="leaderboard.entries.length === 0"
                                     class="text-center py-8"
                                 >
-                                    <MdiIcon
-                                        :icon="mdiChartBox"
-                                        :size="48"
-                                        class="text-gray-400 mx-auto mb-4"
-                                    />
+                                    <ChartBarIcon class="h-6 w-6 text-gray-400 mx-auto mb-4" />
                                     <p
                                         class="mt-4 text-gray-500 dark:text-gray-400 text-sm"
                                     >
@@ -891,11 +828,7 @@
                                         class="text-primary-700 dark:text-primary-400 hover:text-primary-500 text-sm font-medium flex items-center mx-auto"
                                     >
                                         View all rankings
-                                        <MdiIcon
-                                            :icon="mdiChevronRight"
-                                            :size="16"
-                                            class="ml-1"
-                                        />
+                                        <ChevronRightIcon class="h-4 w-4 ml-1" />
                                     </button>
                                 </div>
                             </div>
@@ -911,11 +844,7 @@
                         @click="activeTab = 'leaderboards'"
                         class="flex items-center text-primary-700 dark:text-primary-400 hover:text-primary-500 mb-4"
                     >
-                        <MdiIcon
-                            :icon="mdiChevronLeft"
-                            :size="20"
-                            class="mr-1"
-                        />
+                        <ChevronLeftIcon class="h-5 w-5 mr-1" />
                         Back to Rankings
                     </button>
                     <h2
@@ -942,17 +871,13 @@
                         v-else-if="fullLeaderboardEntries.length === 0"
                         class="text-center py-12"
                     >
-                        <MdiIcon
-                            :icon="mdiChartBox"
-                            :size="48"
-                            class="text-gray-400 mx-auto mb-4"
-                        />
+                        <ChartBarIcon class="h-6 w-6 text-gray-400 mx-auto mb-4" />
                         <p class="text-gray-500 dark:text-gray-400">
                             No rankings available
                         </p>
                     </div>
 
-                    <div v-else class="p-6">
+                    <div v-else class="card-body">
                         <div class="space-y-3">
                             <div
                                 v-for="(entry, index) in fullLeaderboardEntries"
@@ -1004,10 +929,25 @@
 </template>
 
 <script>
+import {
+  ArrowTrendingUpIcon,
+  ChartBarIcon,
+  CheckCircleIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  FireIcon,
+  FlagIcon,
+  FunnelIcon,
+  LockClosedIcon,
+  PresentationChartLineIcon,
+  StarIcon,
+  TrophyIcon,
+  UserIcon,
+  ViewfinderCircleIcon
+} from "@heroicons/vue/24/outline";
 import { ref, computed, onMounted, watch, nextTick } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import api from "@/services/api";
-import MdiIcon from "@/components/MdiIcon.vue";
 import BaseSelect from "@/components/common/BaseSelect.vue";
 import {
     hasUnlockPct,
@@ -1024,27 +964,24 @@ import {
 import { useAuthStore } from "@/stores/auth";
 import { useUiPreferencesStore } from "@/stores/uiPreferences";
 import { formatDecimal, formatPercent } from "@/utils/formatters";
-import {
-    mdiTrophy,
-    mdiChartLine,
-    mdiTarget,
-    mdiChartBox,
-    mdiFire,
-    mdiStar,
-    mdiTrendingUp,
-    mdiChevronRight,
-    mdiChevronLeft,
-    mdiAccount,
-    mdiFilter,
-    mdiCheckCircle,
-    mdiLock,
-    mdiFlagCheckered,
-} from "@mdi/js";
 
 export default {
     name: "GamificationView",
     components: {
-        MdiIcon,
+        ArrowTrendingUpIcon,
+        ChartBarIcon,
+        CheckCircleIcon,
+        ChevronLeftIcon,
+        ChevronRightIcon,
+        FireIcon,
+        FlagIcon,
+        FunnelIcon,
+        LockClosedIcon,
+        PresentationChartLineIcon,
+        StarIcon,
+        TrophyIcon,
+        UserIcon,
+        ViewfinderCircleIcon,
         BaseSelect,
         ChallengesPanel,
         ProUpgradePrompt,
@@ -1080,10 +1017,10 @@ export default {
         );
 
         const tabs = [
-            { key: "overview", name: "Overview", icon: mdiChartBox },
-            { key: "achievements", name: "Achievements", icon: mdiTrophy },
-            { key: "challenges", name: "Challenges", icon: mdiFlagCheckered },
-            { key: "leaderboards", name: "Rankings", icon: mdiTrendingUp },
+            { key: "overview", name: "Overview", icon: ChartBarIcon },
+            { key: "achievements", name: "Achievements", icon: TrophyIcon },
+            { key: "challenges", name: "Challenges", icon: FlagIcon },
+            { key: "leaderboards", name: "Rankings", icon: ArrowTrendingUpIcon },
         ];
 
         const userStats = ref({
@@ -2273,19 +2210,6 @@ export default {
             checkForNewAchievements,
             resetCelebratedAchievements,
             viewFullLeaderboard,
-            mdiTrophy,
-            mdiChartLine,
-            mdiTarget,
-            mdiChartBox,
-            mdiFire,
-            mdiStar,
-            mdiTrendingUp,
-            mdiChevronRight,
-            mdiChevronLeft,
-            mdiAccount,
-            mdiFilter,
-            mdiCheckCircle,
-            mdiLock,
         };
     },
 };

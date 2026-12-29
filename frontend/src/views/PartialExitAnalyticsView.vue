@@ -19,10 +19,10 @@
       </TradeFilters>
     </StickyFilterBar>
 
-    <div ref="titleRowRef" class="mb-6 flex flex-wrap items-end justify-between gap-4">
+    <div ref="titleRowRef" class="page-header">
       <div>
         <h1 class="heading-page">Partial Exit Analytics</h1>
-        <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
+        <p class="page-subtitle">
           Analyze how each partial exit level performs across your trades.
         </p>
       </div>
@@ -36,7 +36,7 @@
     </div>
 
     <div v-else-if="error" class="card card-body text-center">
-      <p class="text-danger mb-4">{{ error }}</p>
+      <p class="text-red-600 dark:text-red-400 mb-4">{{ error }}</p>
       <button @click="loadData" class="btn-primary">Retry</button>
     </div>
 
@@ -52,17 +52,17 @@
 
       <!-- Summary stats -->
       <div class="grid grid-cols-2 md:grid-cols-3 gap-4 mb-6">
-        <div class="card p-4 text-center">
-          <div class="stat-value text-gray-900 dark:text-white">{{ analytics.total_trades }}</div>
-          <div class="text-sm text-gray-600 dark:text-gray-400">Trades Analyzed</div>
+        <div class="card card-body">
+          <div class="text-label">Trades Analyzed</div>
+          <div class="stat-value mt-1 text-gray-900 dark:text-white">{{ analytics.total_trades }}</div>
         </div>
-        <div class="card p-4 text-center">
-          <div class="stat-value text-gray-900 dark:text-white">{{ analytics.max_partials }}</div>
-          <div class="text-sm text-gray-600 dark:text-gray-400">Max Partial Levels</div>
+        <div class="card card-body">
+          <div class="text-label">Max Partial Levels</div>
+          <div class="stat-value mt-1 text-gray-900 dark:text-white">{{ analytics.max_partials }}</div>
         </div>
-        <div class="card p-4 text-center">
-          <div class="stat-value text-gray-900 dark:text-white">{{ filteredPartials.length }}</div>
-          <div class="text-sm text-gray-600 dark:text-gray-400">Partial Indices</div>
+        <div class="card card-body">
+          <div class="text-label">Partial Indices</div>
+          <div class="stat-value mt-1 text-gray-900 dark:text-white">{{ filteredPartials.length }}</div>
         </div>
       </div>
 
@@ -77,8 +77,8 @@
 
       <!-- Analytics Table -->
       <div v-else class="card overflow-hidden">
-        <div class="overflow-x-auto">
-          <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
+        <div class="h-scroll-fade">
+          <table class="card-table min-w-full divide-y divide-gray-200 dark:divide-gray-700">
             <thead class="table-head">
               <tr>
                 <th class="text-left table-th px-4 py-2">
@@ -116,7 +116,7 @@
                 </th>
               </tr>
             </thead>
-            <tbody class="bg-white dark:bg-gray-800 divide-y divide-gray-200 dark:divide-gray-700">
+            <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
               <tr
                 v-for="partial in filteredPartials"
                 :key="partial.index"

@@ -1,6 +1,6 @@
 <template>
   <div class="card-dense h-full">
-    <div class="px-4 py-3 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between">
+    <div class="card-header flex items-center justify-between">
       <h3 class="heading-card">Recent Trades</h3>
       <router-link
         to="/trades"
@@ -30,12 +30,12 @@
           class="mt-2 inline-flex items-center gap-1 text-xs font-medium text-primary-700 dark:text-primary-400 hover:text-primary-800"
         >
           Import trades
-          <MdiIcon :icon="mdiArrowRight" :size="12" />
+          <ArrowRightIcon class="h-4 w-4" />
         </router-link>
       </div>
 
       <!-- Loaded -->
-      <ul v-else class="divide-y divide-gray-100 dark:divide-gray-700">
+      <ul v-else class="divide-y divide-gray-200 dark:divide-gray-700">
         <li
           v-for="trade in trades"
           :key="trade.id"
@@ -87,9 +87,8 @@
 </template>
 
 <script setup>
+import { ArrowRightIcon } from '@heroicons/vue/24/outline'
 import StockLogo from '@/components/common/StockLogo.vue'
-import MdiIcon from '@/components/MdiIcon.vue'
-import { mdiArrowRight } from '@mdi/js'
 import { useCurrencyFormatter } from '@/composables/useCurrencyFormatter'
 import { formatShortTradeDate } from '@/utils/dashboardDates'
 import { formatDecimal, formatQuantity } from '@/utils/formatters'

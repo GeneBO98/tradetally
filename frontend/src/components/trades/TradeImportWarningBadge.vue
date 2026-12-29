@@ -5,7 +5,7 @@
     :title="title"
     :aria-label="title"
   >
-    <ExclamationTriangleIcon class="h-3 w-3" aria-hidden="true" />
+    <ExclamationTriangleIcon class="h-4 w-4" aria-hidden="true" />
     <span>{{ needsTradeReview(warnings) ? 'Check' : 'Import' }}</span>
   </span>
 </template>

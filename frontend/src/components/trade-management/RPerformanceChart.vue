@@ -1,6 +1,6 @@
 <template>
   <div class="card overflow-hidden">
-    <div class="px-6 py-4 border-b border-gray-200 dark:border-gray-700 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2">
+    <div class="card-header flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2">
       <div>
         <h3 class="heading-card">R-Multiple Performance</h3>
         <p class="text-sm text-gray-500 dark:text-gray-400 mt-1">
@@ -9,14 +9,12 @@
       </div>
       <button
         type="button"
-        class="btn-secondary btn-sm shrink-0 gap-2"
+        class="btn-secondary btn-sm shrink-0 gap-2 self-start"
         :disabled="loading"
         @click="fetchRPerformance"
       >
         <span v-if="loading" class="spinner spinner-xs spinner-current mr-2"></span>
-        <svg v-else class="h-4 w-4" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
-          <path stroke-linecap="round" stroke-linejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.031 9.865a8.25 8.25 0 0113.803-3.7l3.181 3.182m0-4.991v4.99" />
-        </svg>
+        <ArrowPathIcon v-else class="h-4 w-4" />
         {{ loading ? 'Refreshing...' : 'Refresh' }}
       </button>
     </div>
@@ -36,9 +34,7 @@
 
       <!-- Empty State -->
       <div v-else-if="!chartData || chartData.length === 0" class="text-center py-12">
-        <svg class="w-12 h-12 mx-auto text-gray-400 mb-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
-        </svg>
+        <ChartBarIcon class="w-6 h-6 mx-auto text-gray-400 mb-4" />
         <p class="text-gray-500 dark:text-gray-400 mb-2">No R-Multiple data available</p>
         <p class="text-sm text-gray-500 dark:text-gray-400">
           Add stop loss levels to your trades to see R performance analysis
@@ -47,90 +43,93 @@
 
       <!-- Chart and Summary -->
       <div v-else>
-        <!-- Summary Stats Grid: equal-height cards with consistent alignment -->
-        <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3 sm:gap-4 mb-6 text-mono-num">
-          <!-- Total Actual R -->
-          <div class="r-perf-card flex flex-col min-h-[4.5rem] sm:min-h-[5.25rem] bg-gray-50 dark:bg-gray-700/50 rounded-lg p-3 sm:p-4">
-            <div class="text-label truncate shrink-0">Actual R (Net)</div>
-            <div class="stat-value" :class="pnlClass(summary.total_actual_r)">
-              {{ formatR(summary.total_actual_r) }}
-            </div>
+        <!-- Two different sets of trades, so two groups. Every trade with a stop
+             has an actual R; only a trade with a target can be compared to one. -->
+        <section aria-labelledby="r-perf-all-title" data-testid="r-perf-all">
+          <div class="mb-3 flex flex-wrap items-baseline gap-x-2">
+            <h4 id="r-perf-all-title" class="heading-sub">All trades with a stop loss</h4>
+            <span
+              class="text-sm text-gray-500 dark:text-gray-400"
+              title="Only trades with a stop loss count here, so the win rate can differ from the dashboard"
+              data-testid="r-perf-basis"
+            >{{ tradeCount(summary.total_trades) }}</span>
           </div>
-
-          <!-- Total Potential R -->
-          <div class="r-perf-card flex flex-col min-h-[4.5rem] sm:min-h-[5.25rem] bg-gray-50 dark:bg-gray-700/50 rounded-lg p-3 sm:p-4">
-            <div class="text-label truncate shrink-0">Target R (Net)</div>
-            <div class="stat-value text-gray-900 dark:text-white">
-              {{ formatR(summary.total_potential_r) }}
+          <div class="grid grid-cols-2 gap-4 lg:grid-cols-3">
+            <div class="well p-4">
+              <div class="text-label">Actual R (Net)</div>
+              <div class="stat-value mt-1" :class="pnlClass(summary.total_actual_r)">{{ formatR(summary.total_actual_r) }}</div>
             </div>
-          </div>
-
-          <!-- Management R -->
-          <div class="r-perf-card flex flex-col min-h-[4.5rem] sm:min-h-[5.25rem] bg-gray-50 dark:bg-gray-700/50 rounded-lg p-3 sm:p-4">
-            <div class="text-label truncate shrink-0">Management R</div>
-            <div class="stat-value" :class="getManagementRColor(summary.total_management_r)">
-              {{ formatR(summary.total_management_r || 0) }}
-            </div>
-            <div v-if="summary.trades_with_management_r > 0" class="text-xs text-gray-500 dark:text-gray-400 mt-0.5 truncate shrink-0">
-              {{ summary.trades_with_management_r }} trades
-            </div>
-          </div>
-
-          <!-- R Left on Table: only meaningful for trades with a take-profit
-               target. Without targets (common for derivatives) there is no
-               "potential R" to compare against, so show N/A rather than a
-               misleading negative-of-actual-R value. -->
-          <div class="r-perf-card flex flex-col min-h-[4.5rem] sm:min-h-[5.25rem] bg-gray-50 dark:bg-gray-700/50 rounded-lg p-3 sm:p-4">
-            <div class="text-label truncate shrink-0">R Left on Table</div>
-            <template v-if="summary.trades_with_target > 0">
-              <div class="stat-value" :class="summary.r_left_on_table > 0 ? 'text-red-600 dark:text-red-400' : summary.r_left_on_table < 0 ? 'text-green-700 dark:text-green-400' : 'text-gray-500 dark:text-gray-400'">
-                {{ formatR(-Math.abs(summary.r_left_on_table)) }}
+            <div class="well p-4">
+              <div class="text-label">Win Rate</div>
+              <div class="stat-value mt-1" :class="winRateClass(summary.win_rate)">{{ formatPercent(summary.win_rate) }}</div>
+              <div class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                {{ summary.winning_trades }}W / {{ summary.losing_trades }}L<template v-if="summary.break_even_trades > 0"> / {{ summary.break_even_trades }}BE, {{ formatPercent(summary.win_rate_excluding_breakeven) }} excl. BE</template>
               </div>
-              <div class="text-xs text-gray-500 dark:text-gray-400 mt-0.5 truncate shrink-0">
-                {{ summary.trades_with_target }} with targets
+            </div>
+            <div class="col-span-2 well p-4 lg:col-span-1">
+              <div class="text-label">Average win / loss</div>
+              <div class="mt-1 flex flex-wrap items-baseline gap-x-2">
+                <span class="stat-value text-green-700 dark:text-green-400">{{ formatR(Number(summary.avg_win_r)) }}</span>
+                <span class="text-gray-400">/</span>
+                <span class="stat-value text-red-600 dark:text-red-400">{{ formatR(Number(summary.avg_loss_r)) }}</span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="mt-6" aria-labelledby="r-perf-target-title" data-testid="r-perf-target">
+          <div class="mb-3 flex flex-wrap items-baseline gap-x-2">
+            <h4 id="r-perf-target-title" class="heading-sub">Compared with your targets</h4>
+            <span v-if="hasTargetData" class="text-sm text-gray-500 dark:text-gray-400">
+              only the {{ tradeCount(summary.trades_with_target) }} with a target
+            </span>
+          </div>
+          <p
+            v-if="!hasTargetData"
+            class="text-sm text-gray-500 dark:text-gray-400"
+            data-testid="r-perf-target-note"
+          >
+            Add take-profit targets to compare against plan
+          </p>
+          <div v-if="hasTargetData || summary.trades_with_management_r > 0" class="grid grid-cols-2 gap-4 lg:grid-cols-4" :class="{ 'mt-3': !hasTargetData }">
+            <template v-if="hasTargetData">
+              <div class="well p-4">
+                <div class="text-label">Actual R (Net)</div>
+                <div class="stat-value mt-1" :class="pnlClass(targetActualR)">{{ formatR(targetActualR) }}</div>
+              </div>
+              <div class="well p-4">
+                <div class="text-label">Target R (Net)</div>
+                <div class="stat-value mt-1 text-gray-900 dark:text-white">{{ formatR(summary.total_potential_r) }}</div>
+              </div>
+              <div class="well p-4">
+                <div class="text-label">Actual vs Target</div>
+                <div class="stat-value mt-1" :class="pnlClass(versusTargetR)" data-testid="r-perf-versus">{{ formatR(versusTargetR) }}</div>
               </div>
             </template>
-            <template v-else>
-              <div class="stat-value text-gray-400 dark:text-gray-500">
-                N/A
+            <div class="well p-4">
+              <div class="text-label">Management R</div>
+              <div class="stat-value mt-1" :class="getManagementRColor(summary.total_management_r)">{{ formatR(summary.total_management_r || 0) }}</div>
+              <div v-if="summary.trades_with_management_r !== summary.trades_with_target" class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                {{ tradeCount(summary.trades_with_management_r) }}
               </div>
-              <div class="text-xs text-gray-500 dark:text-gray-400 mt-0.5 truncate shrink-0" title="Needs a defined take-profit target; not available for most derivatives">
-                needs targets
-              </div>
-            </template>
+            </div>
           </div>
+        </section>
 
-          <!-- Win Rate -->
-          <div class="r-perf-card flex flex-col min-h-[4.5rem] sm:min-h-[5.25rem] bg-gray-50 dark:bg-gray-700/50 rounded-lg p-3 sm:p-4">
-            <div class="text-label truncate shrink-0">Win Rate</div>
-            <div class="stat-value" :class="winRateClass(summary.win_rate)">
-              {{ formatPercent(summary.win_rate) }}
-            </div>
-            <div v-if="summary.break_even_trades > 0" class="text-xs text-gray-500 dark:text-gray-400 truncate shrink-0">
-              {{ formatPercent(summary.win_rate_excluding_breakeven) }} excl. BE
-            </div>
-            <div class="text-xs text-gray-500 dark:text-gray-400 mt-0.5 truncate shrink-0">
-              {{ summary.winning_trades }}W / {{ summary.losing_trades }}L<template v-if="summary.break_even_trades > 0"> / {{ summary.break_even_trades }}BE</template>
-            </div>
-            <!-- Basis differs from the dashboard win rate, which counts every
-                 trade; this one only counts trades with a stop loss. -->
-            <div
-              class="text-xs text-gray-500 dark:text-gray-400 truncate shrink-0"
-              data-testid="r-perf-win-rate-basis"
-              title="Only trades with a stop loss count here, so this can differ from the dashboard win rate"
+        <div class="mb-4 mt-6 flex flex-wrap items-center justify-between gap-2">
+          <h4 class="heading-sub">Cumulative R</h4>
+          <div v-if="canSplitChart" class="segmented" role="group" aria-label="Trades shown in the chart">
+            <button
+              v-for="option in chartScopes"
+              :key="option.value"
+              type="button"
+              class="segment"
+              :class="{ 'segment-active': chartScope === option.value }"
+              :aria-pressed="chartScope === option.value"
+              @click="setChartScope(option.value)"
             >
-              {{ summary.total_trades }} {{ summary.total_trades === 1 ? 'trade' : 'trades' }} with a stop
-            </div>
-          </div>
-
-          <!-- Avg Win/Loss R -->
-          <div class="r-perf-card flex flex-col min-h-[4.5rem] sm:min-h-[5.25rem] bg-gray-50 dark:bg-gray-700/50 rounded-lg p-3 sm:p-4">
-            <div class="text-label truncate shrink-0">Avg R</div>
-            <div class="flex items-center gap-1 sm:gap-2 mt-0.5 flex-wrap min-h-[1.75rem]">
-              <span class="text-base sm:text-lg font-bold text-green-700 dark:text-green-400">{{ formatR(Number(summary.avg_win_r)) }}</span>
-              <span class="text-gray-400 shrink-0">/</span>
-              <span class="text-base sm:text-lg font-bold text-red-600 dark:text-red-400">{{ formatR(Number(summary.avg_loss_r)) }}</span>
-            </div>
+              {{ option.label }}
+            </button>
           </div>
         </div>
 
@@ -145,29 +144,14 @@
             <span class="w-6 h-1 rounded-full bg-green-600 dark:bg-green-500 mr-2"></span>
             <span class="text-gray-600 dark:text-gray-400">Actual Performance (Net)</span>
           </div>
-          <div v-if="hasTargetData" class="flex items-center" data-testid="r-perf-legend-target">
+          <div v-if="showTargetLine" class="flex items-center" data-testid="r-perf-legend-target">
             <span class="w-6 h-1 rounded-full bg-primary-500 mr-2"></span>
             <span class="text-gray-600 dark:text-gray-400">Target Performance (Net)</span>
           </div>
-          <div v-if="hasManagementData" class="flex items-center" data-testid="r-perf-legend-management">
+          <div v-if="showManagementLine" class="flex items-center" data-testid="r-perf-legend-management">
             <span class="w-6 h-1 rounded-full bg-red-600 mr-2"></span>
             <span class="text-gray-600 dark:text-gray-400">Trade Management Impact</span>
           </div>
-        </div>
-        <p
-          v-if="!hasTargetData"
-          class="mt-2 text-center text-xs text-gray-500 dark:text-gray-400"
-          data-testid="r-perf-target-note"
-        >
-          Add take-profit targets to compare against plan
-        </p>
-
-        <!-- Trades Count -->
-        <div class="mt-4 text-center text-sm text-gray-500 dark:text-gray-400">
-          Based on {{ summary.total_trades }} trades with stop loss defined
-          <span v-if="summary.trades_with_target < summary.total_trades">
-            ({{ summary.trades_with_target }} with take profit targets)
-          </span>
         </div>
       </div>
     </div>
@@ -175,6 +159,7 @@
 </template>
 
 <script setup>
+import { ArrowPathIcon, ChartBarIcon } from '@heroicons/vue/24/outline'
 import { pnlClass, winRateClass } from '@/utils/metricTone'
 import { formatPercent } from '@/utils/formatters'
 import { formatR } from '@/utils/rFormat'
@@ -203,12 +188,58 @@ const chartData = ref(null)
 const summary = ref(null)
 let chartInstance = null
 
-// Target and management lines are only drawn (and listed in the legend) when
-// some trade actually contributes to them; otherwise they are flat zero lines.
+const tradeCount = (count) => `${Number(count) || 0} ${Number(count) === 1 ? 'trade' : 'trades'}`
+
 const hasTargetData = computed(() => (Number(summary.value?.trades_with_target) || 0) > 0)
-const hasManagementData = computed(() =>
-  (chartData.value || []).some(d => (Number(d.cumulative_management_r) || 0) !== 0)
+
+// The API reports target minus actual over the trades that have a target.
+// Shown the other way round, so a plus means you beat the plan.
+const versusTargetR = computed(() => 0 - (Number(summary.value?.r_left_on_table) || 0))
+const targetActualR = computed(() => (Number(summary.value?.total_potential_r) || 0) + versusTargetR.value)
+
+// A target line drawn over trades that have no target runs flat and says
+// nothing, so when only some have one the chart shows one set or the other.
+const canSplitChart = computed(() =>
+  hasTargetData.value && summary.value.trades_with_target < summary.value.total_trades
 )
+const chartScope = ref('all')
+const chartScopes = computed(() => [
+  { value: 'all', label: `All (${summary.value?.total_trades || 0})` },
+  { value: 'target', label: `With a target (${summary.value?.trades_with_target || 0})` }
+])
+const targetOnly = computed(() => canSplitChart.value && chartScope.value === 'target')
+
+const round2 = (value) => Math.round(value * 100) / 100
+
+const chartRows = computed(() => {
+  const rows = chartData.value || []
+  if (!targetOnly.value) return rows
+  let actual = 0
+  let target = 0
+  let management = 0
+  return rows.filter(row => row.target_r != null).map(row => {
+    actual += Number(row.actual_r) || 0
+    target += Number(row.target_r) || 0
+    management += Number(row.management_r) || 0
+    return {
+      ...row,
+      cumulative_actual_r: round2(actual),
+      cumulative_potential_r: round2(target),
+      cumulative_management_r: round2(management)
+    }
+  })
+})
+
+const showTargetLine = computed(() => hasTargetData.value && (!canSplitChart.value || targetOnly.value))
+const showManagementLine = computed(() =>
+  (!canSplitChart.value || targetOnly.value) &&
+  chartRows.value.some(row => (Number(row.cumulative_management_r) || 0) !== 0)
+)
+
+function setChartScope(scope) {
+  chartScope.value = scope
+  createChart()
+}
 
 async function fetchRPerformance() {
   loading.value = true
@@ -251,7 +282,8 @@ async function fetchRPerformance() {
 }
 
 function createChart() {
-  if (!chartCanvas.value || !chartData.value || chartData.value.length === 0) return
+  const rows = chartRows.value
+  if (!chartCanvas.value || rows.length === 0) return
 
   // Destroy existing chart
   if (chartInstance) {
@@ -266,10 +298,10 @@ function createChart() {
   const ctx = chartCanvas.value.getContext('2d')
 
   // Prepare data
-  const labels = chartData.value.map(d => d.trade_number)
-  const actualData = chartData.value.map(d => d.cumulative_actual_r)
-  const potentialData = chartData.value.map(d => d.cumulative_potential_r)
-  const managementData = chartData.value.map(d => d.cumulative_management_r || 0)
+  const labels = rows.map(d => d.trade_number)
+  const actualData = rows.map(d => d.cumulative_actual_r)
+  const potentialData = rows.map(d => d.cumulative_potential_r)
+  const managementData = rows.map(d => d.cumulative_management_r || 0)
 
   // Get primary color from CSS custom property or use default
   // Theme accent; --color-primary-500 is exported from tailwind.config.js in main.css.
@@ -290,7 +322,7 @@ function createChart() {
     }
   ]
 
-  if (hasTargetData.value) {
+  if (showTargetLine.value) {
     datasets.push({
       key: 'target',
       label: 'Target R (Net)',
@@ -307,7 +339,7 @@ function createChart() {
   }
 
   // Add management R line if there's data
-  if (hasManagementData.value) {
+  if (showManagementLine.value) {
     datasets.push({
       key: 'management',
       label: 'Management R',
@@ -351,13 +383,13 @@ function createChart() {
           callbacks: {
             title: (items) => {
               if (items.length > 0) {
-                const dataPoint = chartData.value[items[0].dataIndex]
+                const dataPoint = rows[items[0].dataIndex]
                 return `Trade #${dataPoint.trade_number} - ${dataPoint.symbol}`
               }
               return ''
             },
             label: (context) => {
-              const dataPoint = chartData.value[context.dataIndex]
+              const dataPoint = rows[context.dataIndex]
               // Keyed by dataset, not index: target/management are optional.
               const key = context.dataset?.key
               if (key === 'actual') {

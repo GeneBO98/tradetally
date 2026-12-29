@@ -193,14 +193,14 @@
       <div v-if="endpoint" class="mt-6 border-t border-gray-200 pt-5 dark:border-gray-700">
         <div class="flex items-center justify-between gap-4">
           <h4 class="heading-card">Recent deliveries</h4>
-          <button type="button" class="btn-link" :disabled="loadingDeliveries" data-testid="trade-intake-refresh" @click="loadDeliveries">
+          <button type="button" class="btn-secondary btn-sm" :disabled="loadingDeliveries" data-testid="trade-intake-refresh" @click="loadDeliveries">
             Refresh
           </button>
         </div>
         <p v-if="!deliveries.length" class="mt-2 text-sm text-gray-500 dark:text-gray-400" data-testid="trade-intake-no-deliveries">
           No requests received yet.
         </p>
-        <ul v-else class="mt-3 divide-y divide-gray-100 dark:divide-gray-800" data-testid="trade-intake-deliveries">
+        <ul v-else class="mt-3 divide-y divide-gray-200 dark:divide-gray-700" data-testid="trade-intake-deliveries">
           <li v-for="delivery in deliveries" :key="delivery.id" class="py-2 text-sm">
             <div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
               <span class="text-gray-900 dark:text-gray-100">{{ formatDate(delivery.received_at) }}</span>

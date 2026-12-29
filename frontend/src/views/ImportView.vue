@@ -1,21 +1,19 @@
 <template>
   <div class="content-wrapper py-8">
-    <div class="mb-8 flex items-start justify-between">
+    <div class="page-header">
       <div>
         <h1 class="heading-page">Import Trades</h1>
-        <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
+        <p class="page-subtitle">
           Import your trades from files exported from major brokers.
         </p>
       </div>
       <router-link to="/broker-sync" class="mt-1 btn-secondary inline-flex items-center gap-2">
-        <svg class="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-        </svg>
+        <ArrowPathIcon class="h-5 w-5" />
         Broker Sync
       </router-link>
     </div>
 
-    <div class="space-y-8">
+    <div class="space-y-6">
       <!-- Import Form (primary action, shown first) -->
       <div class="card">
         <div class="card-body">
@@ -23,7 +21,7 @@
             <!-- File Upload Drop Zone -->
             <div>
               <div
-                class="flex justify-center px-6 pt-8 pb-8 border-2 border-dashed rounded-lg transition-colors focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2 dark:focus:ring-offset-gray-800"
+                class="flex justify-center px-6 pt-8 pb-8 border border-dashed rounded-lg transition-colors focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2 dark:focus:ring-offset-gray-800"
                 :class="[ isAnalyzingFile ? 'border-primary-400 bg-primary-50/50 dark:bg-primary-900/10 cursor-wait' : dragOver ? 'border-primary-500 bg-primary-50 dark:bg-primary-900/20 cursor-pointer' : 'border-gray-300 dark:border-gray-600 hover:border-primary-400 dark:hover:border-primary-500 cursor-pointer' ]"
                 tabindex="0"
                 role="button"
@@ -41,9 +39,9 @@
                   <p class="text-sm text-gray-500 dark:text-gray-400">Checking headers and row count</p>
                 </div>
                 <div v-else class="space-y-2 text-center">
-                  <ArrowUpTrayIcon class="mx-auto h-16 w-16 text-gray-400" />
+                  <ArrowUpTrayIcon class="mx-auto h-6 w-6 text-gray-400" />
                   <p class="text-base font-medium text-gray-900 dark:text-white">Drop your broker export here</p>
-                  <div class="flex text-sm text-gray-600 dark:text-gray-400">
+                  <div class="flex justify-center text-sm text-gray-600 dark:text-gray-400">
                     <label
                       for="file-upload"
                       class="relative cursor-pointer rounded-md font-medium text-primary-700 hover:text-primary-500"
@@ -125,7 +123,7 @@
             </div>
 
             <!-- Contextual broker export guide: only appears once a broker is chosen -->
-            <div v-if="showBrokerGuide" class="rounded-lg border border-gray-200 bg-gray-50/60 p-4 dark:border-gray-700 dark:bg-gray-900/40">
+            <div v-if="showBrokerGuide" class="well p-4">
               <div class="flex items-start gap-3">
                 <div class="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-md bg-primary-50 ring-1 ring-primary-100 dark:bg-primary-900/30 dark:ring-primary-800/60">
                   <DocumentTextIcon class="h-4 w-4 text-primary-700 dark:text-primary-400" />
@@ -196,7 +194,7 @@
               </span>
             </label>
 
-            <div v-if="selectedFile" class="rounded-lg border border-gray-200 bg-gray-50/80 p-4 dark:border-gray-700 dark:bg-gray-900/50">
+            <div v-if="selectedFile" class="well p-4">
               <div class="flex flex-col gap-1">
                 <p class="text-sm font-semibold text-gray-900 dark:text-white">Pre-import check</p>
                 <p class="text-sm text-gray-600 dark:text-gray-400">
@@ -209,13 +207,13 @@
               </div>
 
               <div v-else class="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                <div class="card p-3 ring-1 ring-gray-200 dark:ring-gray-700">
+                <div class="well p-3">
                   <p class="text-label">Estimated rows</p>
                   <p class="mt-1 text-lg font-semibold text-gray-900 dark:text-white">
                     {{ fileAnalysis.rowCount !== null ? fileAnalysis.rowCount.toLocaleString() : 'Unknown' }}
                   </p>
                 </div>
-                <div class="card p-3 ring-1 ring-gray-200 dark:ring-gray-700">
+                <div class="well p-3" data-testid="format-check">
                   <p class="text-label">Format check</p>
                   <p class="mt-1 text-sm font-semibold" :class="fileAnalysis.formatDetected ? 'text-green-700 dark:text-green-400' : 'text-yellow-700 dark:text-yellow-400'">
                     {{ fileAnalysis.formatDetected ? 'Recognized' : 'Needs review' }}
@@ -224,12 +222,12 @@
                     {{ fileAnalysis.detectedBroker ? formatBrokerName(fileAnalysis.detectedBroker) : 'We may need column mapping.' }}
                   </p>
                 </div>
-                <div class="card p-3 ring-1 ring-gray-200 dark:ring-gray-700">
+                <div class="well p-3">
                   <p class="text-label">Import mode</p>
                   <p class="mt-1 text-sm font-semibold text-gray-900 dark:text-white">{{ selectedBrokerLabel }}</p>
                   <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ brokerRecommendation }}</p>
                 </div>
-                <div class="card p-3 ring-1 ring-gray-200 dark:ring-gray-700">
+                <div class="well p-3">
                   <p class="text-label">Account</p>
                   <p class="mt-1 text-sm font-semibold text-gray-900 dark:text-white">{{ accountReadinessLabel }}</p>
                   <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ accountReadinessMessage }}</p>
@@ -401,15 +399,7 @@
               class="flex items-center space-x-2 text-sm text-primary-700 dark:text-primary-400 hover:text-primary-500"
             >
               <span>{{ showCustomMappings ? 'Hide' : 'Show' }} Importers</span>
-              <svg
-                class="w-4 h-4 transition-transform duration-200"
-                :class="{ 'rotate-180': showCustomMappings }"
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
-              >
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
-              </svg>
+              <ChevronDownIcon class="w-4 h-4 transition-transform duration-200" :class="{ 'rotate-180': showCustomMappings }" />
             </button>
           </div>
 
@@ -421,7 +411,7 @@
             <div
               v-for="mapping in customMappings"
               :key="mapping.id"
-              class="flex items-start justify-between p-4 bg-gray-50 dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700"
+              class="flex items-start justify-between p-4 well"
             >
               <div class="flex-1 min-w-0">
                 <h4 class="heading-sub">
@@ -485,15 +475,7 @@
               class="flex items-center space-x-2 text-sm text-primary-700 dark:text-primary-400 hover:text-primary-500"
             >
               <span>{{ showCusipManagement ? 'Hide' : 'Show' }}</span>
-              <svg
-                class="w-4 h-4 transition-transform duration-200"
-                :class="{ 'rotate-180': showCusipManagement }"
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
-              >
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
-              </svg>
+              <ChevronDownIcon class="w-4 h-4 transition-transform duration-200" :class="{ 'rotate-180': showCusipManagement }" />
             </button>
           </div>
 
@@ -515,7 +497,7 @@
             <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
               <!-- Add New Mapping -->
               <div>
-                <h4 class="heading-card mb-3">Add CUSIP Mapping</h4>
+                <h4 class="heading-card mb-4">Add CUSIP Mapping</h4>
                 <div class="space-y-3">
                   <div>
                     <label for="cusip" class="label">CUSIP (9 characters)</label>
@@ -551,7 +533,7 @@
 
               <!-- Lookup Existing -->
               <div>
-                <h4 class="heading-card mb-3">Lookup CUSIP</h4>
+                <h4 class="heading-card mb-4">Lookup CUSIP</h4>
                 <div class="space-y-3">
                   <div>
                     <label for="lookupCusip" class="label">CUSIP to Lookup</label>
@@ -604,15 +586,7 @@
               class="flex items-center space-x-2 text-sm text-primary-700 dark:text-primary-400 hover:text-primary-500"
             >
               <span>{{ showFormats ? 'Hide' : 'Show' }} Formats</span>
-              <svg 
-                class="w-4 h-4 transition-transform duration-200"
-                :class="{ 'rotate-180': showFormats }"
-                fill="none" 
-                stroke="currentColor" 
-                viewBox="0 0 24 24"
-              >
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
-              </svg>
+              <ChevronDownIcon class="w-4 h-4 transition-transform duration-200" :class="{ 'rotate-180': showFormats }" />
             </button>
           </div>
           
@@ -622,7 +596,7 @@
               <p class="text-sm text-gray-500 dark:text-gray-400 mb-2">
                 Use this format if your broker isn't listed or for custom CSV files. Supports comma, semicolon, or tab separators.
               </p>
-              <div class="bg-gray-50 dark:bg-gray-800 rounded-md p-3 text-xs font-mono overflow-x-auto">
+              <div class="well p-3 text-xs font-mono overflow-x-auto">
                 Symbol,Date,Entry Price,Exit Price,Quantity,Side,Commission,Fees<br>
                 AAPL,2024-01-15,150.25,155.50,100,long,1.00,0.50<br>
                 TSLA,2024-01-16,200.00,,50,short,1.00,0.50
@@ -637,7 +611,7 @@
               <p class="text-sm text-gray-500 dark:text-gray-400 mb-2">
                 Export from Lightspeed's "Reports" > "Trade Blotter" section as CSV.
               </p>
-              <div class="bg-gray-50 dark:bg-gray-800 rounded-md p-3 text-xs font-mono overflow-x-auto">
+              <div class="well p-3 text-xs font-mono overflow-x-auto">
                 Symbol,Trade Date,Price,Qty,Side,Commission Amount,Execution Time,Trade Number<br>
                 AAPL,02/03/2025,150.25,100,B,1.00,09:30,12345<br>
                 AAPL,02/03/2025,155.50,100,S,1.00,14:30,12346
@@ -652,7 +626,7 @@
               <p class="text-sm text-gray-500 dark:text-gray-400 mb-2">
                 Supports both completed trades export and transaction history. Tab-separated files are automatically detected.
               </p>
-              <div class="bg-gray-50 dark:bg-gray-800 rounded-md p-3 text-xs font-mono overflow-x-auto">
+              <div class="well p-3 text-xs font-mono overflow-x-auto">
                 <strong>Completed Trades:</strong><br>
                 Symbol,Opened Date,Closed Date,Quantity,Cost Per Share,Proceeds Per Share,Gain/Loss ($)<br>
                 AAPL,01/15/2024,01/15/2024,100,150.25,155.50,525.00<br><br>
@@ -671,7 +645,7 @@
               <p class="text-sm text-gray-500 dark:text-gray-400 mb-2">
                 Export the full Account Statement from ThinkorSwim (Monitor &gt; Account Statement &gt; Export to File). Trades are read from its "Account Trade History" section (the actual fills); canceled and working orders are ignored. A Cash Balance export also works, using its trade (TRD) rows, as in the example below. Times are read in the timezone you pick above, since thinkorswim exports them in the platform's local time.
               </p>
-              <div class="bg-gray-50 dark:bg-gray-800 rounded-md p-3 text-xs font-mono overflow-x-auto">
+              <div class="well p-3 text-xs font-mono overflow-x-auto">
                 DATE,TIME,TYPE,REF #,DESCRIPTION,Commissions & Fees,Misc Fees<br>
                 01/15/2024,09:30:00,TRD,12345,"BOT +100 AAPL @150.25",1.00,0.00<br>
                 01/15/2024,10:45:00,TRD,12346,"SOLD -100 AAPL @155.50",1.00,0.00
@@ -686,7 +660,7 @@
               <p class="text-sm text-gray-500 dark:text-gray-400 mb-2">
                 Supports both Activity Statement and Trade Confirmation exports. Also supports Flex Query exports.
               </p>
-              <div class="bg-gray-50 dark:bg-gray-800 rounded-md p-3 text-xs font-mono overflow-x-auto">
+              <div class="well p-3 text-xs font-mono overflow-x-auto">
                 <strong>Activity Statement:</strong><br>
                 Symbol,Date/Time,Quantity,Price,Commission,Fees<br>
                 AAPL,2024-01-15 09:30:00,100,150.25,-1.00,0.00<br>
@@ -705,7 +679,7 @@
               <p class="text-sm text-gray-500 dark:text-gray-400 mb-2">
                 Export from Webull's "Orders" > "Options Orders" history. Supports options trading with automatic roundtrip trade detection.
               </p>
-              <div class="bg-gray-50 dark:bg-gray-800 rounded-md p-3 text-xs font-mono overflow-x-auto">
+              <div class="well p-3 text-xs font-mono overflow-x-auto">
                 Name,Symbol,Side,Status,Filled,Total Qty,Price,Avg Price,Time-in-Force,Placed Time,Filled Time<br>
                 SPY251114C00672000,SPY251114C00672000,Buy,Filled,3,3,1.82,1.82,DAY,11/14/2025 11:10:02 EST,11/14/2025 11:10:02 EST<br>
                 SPY251114C00672000,SPY251114C00672000,Sell,Filled,3,3,2.87,2.87,DAY,11/14/2025 11:31:56 EST,11/14/2025 11:31:56 EST
@@ -720,7 +694,7 @@
               <p class="text-sm text-gray-500 dark:text-gray-400 mb-2">
                 Export from E*TRADE's transaction history.
               </p>
-              <div class="bg-gray-50 dark:bg-gray-800 rounded-md p-3 text-xs font-mono overflow-x-auto">
+              <div class="well p-3 text-xs font-mono overflow-x-auto">
                 Symbol,Transaction Date,Transaction Type,Quantity,Price,Commission,Fees<br>
                 AAPL,01/15/2024,Buy,100,150.25,1.00,0.00<br>
                 AAPL,01/15/2024,Sell,100,155.50,1.00,0.00
@@ -735,7 +709,7 @@
               <p class="text-sm text-gray-500 dark:text-gray-400 mb-2">
                 Export from ThinkorSwim's PaperMoney platform. Filled orders are treated as actual executed trades for analysis and tracking.
               </p>
-              <div class="bg-gray-50 dark:bg-gray-800 rounded-md p-3 text-xs font-mono overflow-x-auto">
+              <div class="well p-3 text-xs font-mono overflow-x-auto">
                 Filled Orders<br>
                 ,,Exec Time,Spread,Side,Qty,Pos Effect,Symbol,Exp,Strike,Type,Price,Net Price,Price Improvement,Order Type<br>
                 ,,9/19/25 13:24:32,STOCK,SELL,-100,TO CLOSE,FATN,,,STOCK,9.86,9.86,.00,MKT<br>
@@ -751,7 +725,7 @@
               <p class="text-sm text-gray-500 dark:text-gray-400 mb-2">
                 Export filled orders from TradingView's paper or live trading. Supports futures contracts with leverage detection.
               </p>
-              <div class="bg-gray-50 dark:bg-gray-800 rounded-md p-3 text-xs font-mono overflow-x-auto">
+              <div class="well p-3 text-xs font-mono overflow-x-auto">
                 Symbol,Side,Type,Qty,Fill Price,Commission,Placing Time,Closing Time,Order ID,Leverage<br>
                 CME_MINI:NQ1!,Buy,Market,1,25297,,2026-02-25 23:37:36,2026-02-25 23:37:36,2796864834,20:1<br>
                 CME_MINI:NQ1!,Sell,Limit,1,25419,,2026-02-25 23:38:50,2026-02-26 05:31:17,2796872396,
@@ -766,7 +740,7 @@
               <p class="text-sm text-gray-500 dark:text-gray-400 mb-2">
                 Export order history from Tradovate. Supports futures contracts with automatic contract month/year parsing and point value calculations.
               </p>
-              <div class="bg-gray-50 dark:bg-gray-800 rounded-md p-3 text-xs font-mono overflow-x-auto">
+              <div class="well p-3 text-xs font-mono overflow-x-auto">
                 Contract,Product,Product Description,B/S,Status,Filled Qty,Avg Fill Price,Fill Time,Order ID<br>
                 MESZ5,MES,Micro E-mini S&P 500,Buy,Filled,1,6025.50,11/25/2025 09:38:24,12345<br>
                 MESZ5,MES,Micro E-mini S&P 500,Sell,Filled,1,6030.75,11/25/2025 10:15:10,12346
@@ -781,7 +755,7 @@
               <p class="text-sm text-gray-500 dark:text-gray-400 mb-2">
                 Export the Executions or Trade Performance grid from NinjaTrader. Futures contracts, account identifiers, commissions, and exchange fees are imported automatically.
               </p>
-              <div class="bg-gray-50 dark:bg-gray-800 rounded-md p-3 text-xs font-mono overflow-x-auto">
+              <div class="well p-3 text-xs font-mono overflow-x-auto">
                 Trade number,Instrument,Account,Market pos.,Qty,Entry price,Exit price,Entry time,Exit time,Profit,Commission,Clearing Fee,Exchange Fee,IP Fee,NFA Fee<br>
                 1,MES 09-26,SIM101,Short,1,7427.50,7423.50,7/28/2026 9:45:17 AM,7/28/2026 9:46:05 AM,$20.00,$0.00,$0.00,$0.00,$0.00,$0.00
               </div>
@@ -795,7 +769,7 @@
               <p class="text-sm text-gray-500 dark:text-gray-400 mb-2">
                 Export Trade Activity Log with File &gt; Export, or upload its raw UTC .data file. Fill executions are reconstructed into flat-to-flat futures trades.
               </p>
-              <div class="bg-gray-50 dark:bg-gray-800 rounded-md p-3 text-xs font-mono overflow-x-auto">
+              <div class="well p-3 text-xs font-mono overflow-x-auto">
                 ActivityType, DateTime, Symbol, Quantity, BuySell, FillPrice, TradeAccount<br>
                 Fills, 2026-09-08 14:02:58, MESU6.CME, 1, Buy, 768850, Sim1
               </div>
@@ -809,7 +783,7 @@
               <p class="text-sm text-gray-500 dark:text-gray-400 mb-2">
                 Export trade executions from Questrade. Supports stocks and options with automatic option symbol parsing.
               </p>
-              <div class="bg-gray-50 dark:bg-gray-800 rounded-md p-3 text-xs font-mono overflow-x-auto">
+              <div class="well p-3 text-xs font-mono overflow-x-auto">
                 Symbol,Action,Fill qty,Fill price,Exec time,Account,Currency,Commission<br>
                 AAPL,Buy,100,150.25,16 Dec 2025 09:30:15 AM,ABC123,USD,4.95<br>
                 AAPL,Sell,100,155.50,16 Dec 2025 02:15:30 PM,ABC123,USD,4.95
@@ -824,7 +798,7 @@
               <p class="text-sm text-gray-500 dark:text-gray-400 mb-2">
                 Export transaction history from TradeStation. Supports both equity and options trades with detailed fee breakdown.
               </p>
-              <div class="bg-gray-50 dark:bg-gray-800 rounded-md p-3 text-xs font-mono overflow-x-auto">
+              <div class="well p-3 text-xs font-mono overflow-x-auto">
                 Account,T/D,S/D,Currency,Type,Side,Symbol,Qty,Price,Exec Time,Comm,SEC,TAF,NSCC,Nasdaq,ECN Remove,ECN Add,Gross Proceeds,Net Proceeds<br>
                 ABC123,01/15/25,01/17/25,USD,E,B,AAPL,100,150.50,09:30:15,4.95,0.01,0.01,0.01,0.00,0.00,0.00,15050.00,15045.02<br>
                 ABC123,01/15/25,01/17/25,USD,E,S,AAPL,100,152.25,14:20:30,4.95,0.01,0.01,0.01,0.00,0.00,0.00,15225.00,15220.02
@@ -839,7 +813,7 @@
               <p class="text-sm text-gray-500 dark:text-gray-400 mb-2">
                 Export transaction history from Tastytrade. Supports stocks, options, and futures with OCC option symbol parsing.
               </p>
-              <div class="bg-gray-50 dark:bg-gray-800 rounded-md p-3 text-xs font-mono overflow-x-auto">
+              <div class="well p-3 text-xs font-mono overflow-x-auto">
                 Date,Type,Action,Symbol,Instrument Type,Quantity,Average Price,Root Symbol,Underlying Symbol,Expiration Date,Strike Price,Call or Put,Multiplier,Commissions,Fees<br>
                 2026-02-18T09:30:00-0500,Trade,BTO,IBM 260220C00265000,Option,5,2.15,IBM,IBM,2/20/26,265.00,Call,100,5.00,0.70<br>
                 2026-02-18T14:15:00-0500,Trade,STC,IBM 260220C00265000,Option,5,3.40,IBM,IBM,2/20/26,265.00,Call,100,5.00,0.70
@@ -854,7 +828,7 @@
               <p class="text-sm text-gray-500 dark:text-gray-400 mb-2">
                 Export performance data from TradingView. Contains completed trades with calculated P&L.
               </p>
-              <div class="bg-gray-50 dark:bg-gray-800 rounded-md p-3 text-xs font-mono overflow-x-auto">
+              <div class="well p-3 text-xs font-mono overflow-x-auto">
                 symbol,buyFillId,sellFillId,qty,buyPrice,sellPrice,pnl,boughtTimestamp,soldTimestamp,duration<br>
                 AAPL,fill_001,fill_002,100,150.50,152.25,175.00,1736950800000,1736961600000,3h<br>
                 TSLA,fill_003,fill_004,50,225.75,220.50,-262.50,1736954400000,1736965200000,2h 40m
@@ -872,7 +846,7 @@
       <div v-if="showLogs" class="modal-overlay flex items-center justify-center">
         <div role="dialog" aria-modal="true" class="modal-panel w-11/12 max-w-4xl h-3/4 flex flex-col">
           <!-- Header -->
-          <div class="flex items-center justify-between p-5 border-b border-gray-200 dark:border-gray-700">
+          <div class="flex items-center justify-between modal-header">
             <h3 class="modal-title">Import Logs</h3>
             <button @click="showLogs = false" class="btn-ghost btn-sm">
               <XMarkIcon class="h-6 w-6" />
@@ -905,7 +879,7 @@
                 </div>
                 
                 <!-- Log files list with scroll -->
-                <div class="flex-1 overflow-y-auto space-y-2 pr-2 border border-gray-200 dark:border-gray-600 rounded-lg p-3">
+                <div class="flex-1 overflow-y-auto space-y-2 pr-2 panel p-3">
                   <button
                     v-for="logFile in logFiles"
                     :key="logFile.name"
@@ -988,7 +962,7 @@
                 <div class="flex-1 bg-gray-100 dark:bg-gray-900 p-4 rounded-lg overflow-y-auto">
                   <div v-if="logSearchQuery && !logContent" class="flex items-center justify-center h-full text-gray-500 dark:text-gray-400">
                     <div class="text-center">
-                      <MagnifyingGlassIcon class="h-12 w-12 mx-auto mb-3 opacity-50" />
+                      <MagnifyingGlassIcon class="h-6 w-6 mx-auto mb-3 opacity-50" />
                       <p class="text-sm">No results found for "{{ logSearchQuery }}"</p>
                       <button @click="clearSearch" class="btn-link mt-2">
                         Clear search
@@ -1051,7 +1025,7 @@
               : 'Are you sure you want to delete this import and all associated trades?' }}
           </p>
           <!-- Single delete details -->
-          <div v-if="deleteImportData && !bulkDeleteIds" class="mt-3 p-3 bg-gray-50 dark:bg-gray-700 rounded-md">
+          <div v-if="deleteImportData && !bulkDeleteIds" class="mt-3 p-3 well">
             <p class="text-sm font-medium text-gray-900 dark:text-white">{{ deleteImportData.file_name }}</p>
             <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
               {{ formatDate(deleteImportData.created_at) }}
@@ -1061,8 +1035,8 @@
             </p>
           </div>
           <!-- Bulk delete details -->
-          <div v-if="bulkDeleteIds" class="mt-3 p-3 bg-gray-50 dark:bg-gray-700 rounded-md max-h-48 overflow-y-auto">
-            <div v-for="imp in bulkDeleteDetails" :key="imp.id" class="text-sm py-1 border-b border-gray-200 dark:border-gray-600 last:border-0">
+          <div v-if="bulkDeleteIds" class="mt-3 p-3 well max-h-48 overflow-y-auto">
+            <div v-for="imp in bulkDeleteDetails" :key="imp.id" class="text-sm py-1 border-b border-gray-200 dark:border-gray-700 last:border-0">
               <p class="font-medium text-gray-900 dark:text-white">{{ imp.file_name }}</p>
               <p class="text-xs text-gray-500 dark:text-gray-400">
                 {{ formatDate(imp.created_at) }} - {{ imp.trades_imported }} trades
@@ -1122,9 +1096,7 @@
   >
     <div class="flex flex-col items-center text-center">
       <div class="flex h-12 w-12 items-center justify-center rounded-full bg-primary-100 dark:bg-primary-900/40">
-        <svg class="h-6 w-6 text-primary-700 dark:text-primary-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-        </svg>
+        <CurrencyDollarIcon class="h-6 w-6 text-primary-700 dark:text-primary-400" />
       </div>
       <p class="mt-4 text-sm text-gray-500 dark:text-gray-400">
         {{ currencyProMessage }}
@@ -1179,7 +1151,7 @@
         <p class="text-sm text-gray-500 dark:text-gray-400">
           Are you sure you want to delete this custom importer?
         </p>
-        <div v-if="mappingToDelete" class="mt-3 p-3 bg-gray-50 dark:bg-gray-700 rounded-md">
+        <div v-if="mappingToDelete" class="mt-3 p-3 well">
           <p class="text-sm font-medium text-gray-900 dark:text-white">{{ mappingToDelete.mapping_name }}</p>
           <p v-if="mappingToDelete.description" class="text-xs text-gray-500 dark:text-gray-400 mt-1">
             {{ mappingToDelete.description }}
@@ -1279,7 +1251,7 @@ import { format } from 'date-fns'
 import { formatTradeDate } from '@/utils/date'
 import { debounce } from '@/utils/debounce'
 import { useUserTimezone } from '@/composables/useUserTimezone'
-import { ArrowUpTrayIcon, XMarkIcon, ExclamationTriangleIcon, Cog6ToothIcon, MagnifyingGlassIcon, DocumentTextIcon } from '@heroicons/vue/24/outline'
+import { ArrowUpTrayIcon, XMarkIcon, ExclamationTriangleIcon, Cog6ToothIcon, MagnifyingGlassIcon, DocumentTextIcon, ArrowPathIcon, ChevronDownIcon, CurrencyDollarIcon } from '@heroicons/vue/24/outline'
 import { useAnalytics } from '@/composables/useAnalytics'
 import api from '@/services/api'
 import { useGrowthBook } from '@/composables/useGrowthBook'

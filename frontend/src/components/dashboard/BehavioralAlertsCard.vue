@@ -1,9 +1,9 @@
 <template>
   <div class="card-dense h-full">
-    <div class="px-4 py-3 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between">
+    <div class="card-header flex items-center justify-between">
       <div class="flex items-center gap-2">
         <div class="flex items-center justify-center w-6 h-6 rounded-md bg-primary-50 dark:bg-primary-900/30 text-primary-700 dark:text-primary-400">
-          <MdiIcon :icon="mdiShieldAlertOutline" :size="14" />
+          <ShieldExclamationIcon class="h-4 w-4" />
         </div>
         <h3 class="heading-card">Risk Signals</h3>
       </div>
@@ -45,7 +45,7 @@
            were analyzed so the user can see the check actually ran. -->
       <div v-else-if="allClear" class="text-center py-4">
         <div class="flex items-center justify-center w-10 h-10 mx-auto rounded-full bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-400">
-          <MdiIcon :icon="mdiCheckCircleOutline" :size="22" />
+          <CheckCircleIcon class="h-5 w-5" />
         </div>
         <div class="mt-2 text-sm font-medium text-gray-900 dark:text-white">All clear</div>
         <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
@@ -131,7 +131,7 @@
             class="mt-2 inline-flex items-center gap-1 text-xs font-medium text-primary-700 dark:text-primary-400 hover:text-primary-800"
           >
             View behavioral analysis
-            <MdiIcon :icon="mdiArrowRight" :size="12" />
+            <ArrowRightIcon class="h-4 w-4" />
           </router-link>
         </div>
 
@@ -141,7 +141,7 @@
           class="mt-2 p-2.5 rounded-md bg-primary-50 dark:bg-primary-900/20 border border-primary-200 dark:border-primary-800/40"
         >
           <div class="flex items-start gap-2">
-            <MdiIcon :icon="mdiLockOutline" :size="14" class="text-primary-700 dark:text-primary-400 mt-0.5 shrink-0" />
+            <LockClosedIcon class="h-4 w-4 text-primary-700 dark:text-primary-400 mt-0.5 shrink-0" />
             <div class="min-w-0 flex-1">
               <div class="text-xs font-medium text-gray-900 dark:text-white">Pro adds the revenge trade breakdown, a check on your trade size after wins, and real-time alerts</div>
               <router-link
@@ -149,7 +149,7 @@
                 class="mt-1 inline-flex items-center gap-1 text-xs font-medium text-primary-700 dark:text-primary-400 hover:text-primary-800"
               >
                 Upgrade to Pro
-                <MdiIcon :icon="mdiArrowRight" :size="12" />
+                <ArrowRightIcon class="h-4 w-4" />
               </router-link>
             </div>
           </div>
@@ -160,14 +160,13 @@
 </template>
 
 <script setup>
-import { computed } from 'vue'
-import MdiIcon from '@/components/MdiIcon.vue'
 import {
-  mdiShieldAlertOutline,
-  mdiLockOutline,
-  mdiCheckCircleOutline,
-  mdiArrowRight
-} from '@mdi/js'
+  ArrowRightIcon,
+  CheckCircleIcon,
+  LockClosedIcon,
+  ShieldExclamationIcon
+} from '@heroicons/vue/24/outline'
+import { computed } from 'vue'
 
 const props = defineProps({
   summary: { type: Object, default: null },
