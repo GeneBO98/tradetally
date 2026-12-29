@@ -15,6 +15,16 @@ const { validate, schemas } = require('../middleware/validation');
 router.use(authenticate);
 router.use(requiresTier('pro'));
 
+// Saved holdings and valuations have UUID ids. Anything else, such as the
+// "trade-SYMBOL" ids the holdings list gives open trades, cannot match a row and
+// would otherwise reach Postgres and come back as a 500.
+const UUID_PATTERN = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+router.param('id', (req, res, next, id) => {
+  if (UUID_PATTERN.test(id)) return next();
+  const name = req.path.startsWith('/valuations/') ? 'Valuation' : 'Holding';
+  return res.status(404).json({ error: `${name} not found` });
+});
+
 // ========================================
 // 8 PILLARS ANALYSIS
 // ========================================

@@ -460,6 +460,9 @@ const getAssessmentDescription = computed(() => {
       return `Great R-Multiple achieved without a defined target.`
     case 'good':
       return `Solid profit relative to risk taken.`
+    case 'small_profit':
+      if (actualR < 0.05) return 'You closed this trade for a small profit, well under the 1R you risked.'
+      return `You made ${formatR(actualR)}, less than the 1R you risked.`
     case 'breakeven':
       return `Trade closed at breakeven - no damage, no gain.`
     case 'reduced_loss':

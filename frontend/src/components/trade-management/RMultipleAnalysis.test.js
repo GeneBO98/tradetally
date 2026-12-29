@@ -29,7 +29,7 @@ describe('RMultipleAnalysis actual result', () => {
   })
 })
 
-describe('RMultipleAnalysis assessment of losses', () => {
+describe('RMultipleAnalysis assessment of small results', () => {
   beforeEach(() => setActivePinia(createPinia()))
 
   function assess(score, actual_r) {
@@ -52,6 +52,11 @@ describe('RMultipleAnalysis assessment of losses', () => {
   it('does not say a loss that rounds to 0R exceeded the planned risk', () => {
     expect(assess('loss', 0)).toContain('well under the 1R you planned to risk')
     expect(assess('loss', -1.5)).toContain('Loss exceeded planned risk')
+  })
+
+  it('describes a profit smaller than the risk taken', () => {
+    expect(assess('small_profit', 0.9)).toContain('You made +0.9R, less than the 1R you risked')
+    expect(assess('small_profit', 0)).toContain('small profit, well under the 1R you risked')
   })
 
   it('keeps the stop loss wording for a loss of 1R', () => {

@@ -9,15 +9,15 @@
         </div>
 
         <!-- Error State -->
-        <div
-            v-else-if="error"
-            class="callout-danger text-center"
-        >
-            <p class="text-red-700 dark:text-red-400">{{ error }}</p>
-            <button @click="loadHolding" class="mt-4 btn-primary">
-                Try Again
-            </button>
-        </div>
+        <template v-else-if="error">
+            <PageBack to="/analysis" label="Investments" />
+            <div class="callout-danger text-center">
+                <p class="text-red-700 dark:text-red-400">{{ error }}</p>
+                <button v-if="!notFound" @click="loadHolding" class="mt-4 btn-primary">
+                    Try Again
+                </button>
+            </div>
+        </template>
 
         <!-- Content -->
         <div v-else-if="holding" class="relative">
@@ -592,6 +592,7 @@ const notes = ref("");
 const loading = ref(false);
 const initialLoading = ref(true);
 const error = ref(null);
+const notFound = ref(false);
 const analysisLoading = ref(false);
 const savingNotes = ref(false);
 
@@ -638,6 +639,7 @@ async function loadHolding() {
     }
     loading.value = true;
     error.value = null;
+    notFound.value = false;
 
     try {
         // Load holding details
@@ -677,7 +679,10 @@ async function loadHolding() {
             console.error("Failed to load profile:", e);
         }
     } catch (err) {
-        error.value = err.message || "Failed to load holding";
+        notFound.value = err.response?.status === 404;
+        error.value = notFound.value
+            ? "This holding was not found. It may have been deleted."
+            : err.response?.data?.error || err.message || "Failed to load holding";
     } finally {
         loading.value = false;
         initialLoading.value = false;
