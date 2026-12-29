@@ -1,6 +1,8 @@
 const db = require('../config/database');
 const { fxUsd } = require('../utils/tradeFx');
 const { NO_LOSS_PROFIT_FACTOR } = require('../utils/profitFactor');
+const { riskAmountSql, weightedRSql } = require('../utils/riskSql');
+const { POSITION_GROUP_KEY, isPositionGroupingEnabled, sharesReviewsSql } = require('../utils/positionGrouping');
 
 class Playbook {
   static getReviewTypeForPlaybook(playbook) {
@@ -368,6 +370,8 @@ class Playbook {
     return result.rows;
   }
 
+  // One row per requested trade that has a review. With whole-trade grouping on,
+  // a leg without its own review reports the newest one on another leg.
   static async getTradeReviewSummaries(userId, tradeIds, reviewType = 'adherence') {
     if (!Array.isArray(tradeIds) || tradeIds.length === 0) {
       return [];
@@ -375,19 +379,23 @@ class Playbook {
 
     const result = await db.query(
       `
-        SELECT
-          r.trade_id,
+        SELECT DISTINCT ON (t.id)
+          t.id AS trade_id,
           r.playbook_id,
           p.name AS playbook_name,
           p.review_mode AS playbook_review_mode,
           r.adherence_score,
           r.followed_plan,
           r.reviewed_at
-        FROM trade_playbook_reviews r
+        FROM trades t
+        INNER JOIN trades leg ON leg.user_id = t.user_id
+          AND (leg.id = t.id OR (leg.position_group_id = t.position_group_id AND ${sharesReviewsSql('t')}))
+        INNER JOIN trade_playbook_reviews r ON r.trade_id = leg.id AND r.user_id = t.user_id
         INNER JOIN playbooks p ON p.id = r.playbook_id
-        WHERE r.user_id = $1
-          AND r.trade_id = ANY($2::uuid[])
+        WHERE t.user_id = $1
+          AND t.id = ANY($2::uuid[])
           AND r.review_type = $3
+        ORDER BY t.id, (leg.id = t.id) DESC, r.reviewed_at DESC
       `,
       [userId, tradeIds, reviewType]
     );
@@ -401,9 +409,55 @@ class Playbook {
     // listed either way (LEFT JOIN), just with zeroed stats.
     const accountsParam = Array.isArray(accounts) && accounts.length > 0 ? accounts : null;
 
+    // A review belongs to one leg. With whole-trade grouping on, it stands for
+    // the whole position: count each position once per playbook (its newest
+    // review) and use the P&L of all its legs. A position with a leg still open
+    // has no P&L yet. With grouping off every trade is its own position.
+    const positionKey = await isPositionGroupingEnabled(userId) ? POSITION_GROUP_KEY : 't.id::text';
+    const reviewsCte = `
+        legs AS (
+          SELECT t.id, ${positionKey} AS position_key
+          FROM trades t
+          WHERE t.user_id = $1
+        ),
+        reviews AS (
+          SELECT DISTINCT ON (r.playbook_id, legs.position_key)
+            r.playbook_id,
+            r.trade_id,
+            r.adherence_score,
+            r.followed_plan,
+            r.reviewed_at,
+            legs.position_key
+          FROM trade_playbook_reviews r
+          INNER JOIN trades t ON t.id = r.trade_id
+          INNER JOIN legs ON legs.id = r.trade_id
+          WHERE r.user_id = $1
+            AND r.review_type = 'adherence'
+            AND ($2::text[] IS NULL OR t.account_identifier = ANY($2::text[]))
+          ORDER BY r.playbook_id, legs.position_key, r.reviewed_at DESC
+        )`;
+    const positionsCte = `
+        positions AS (
+          SELECT
+            legs.position_key,
+            CASE WHEN COUNT(*) = COUNT(t.pnl) THEN SUM(t.pnl) END AS pnl,
+            -- Normalized to USD before the averages and profit factor below:
+            -- a playbook can hold trades in more than one currency.
+            CASE WHEN COUNT(*) = COUNT(t.pnl) THEN SUM(${fxUsd('pnl', 't')}) END AS pnl_usd,
+            CASE WHEN COUNT(*) = 1 THEN MAX(t.r_value)
+                 WHEN COUNT(*) = COUNT(t.pnl) THEN ${weightedRSql('t.r_value', riskAmountSql('t'))}
+            END AS r_value
+          FROM legs
+          INNER JOIN trades t ON t.id = legs.id
+          WHERE legs.position_key IN (SELECT position_key FROM reviews)
+          GROUP BY legs.position_key
+        )`;
+
     const summaryResult = await db.query(
       `
-        WITH reviewed AS (
+        WITH ${reviewsCte},
+        ${positionsCte},
+        reviewed AS (
           SELECT
             p.id,
             p.name,
@@ -412,20 +466,11 @@ class Playbook {
             p.is_active,
             r.adherence_score,
             r.followed_plan,
-            -- Normalized to USD before the averages and profit factor below:
-            -- a playbook can hold trades in more than one currency.
-            ${fxUsd('pnl', 't')} AS pnl,
-            t.r_value
+            positions.pnl_usd AS pnl,
+            positions.r_value
           FROM playbooks p
-          LEFT JOIN trade_playbook_reviews r
-            ON r.playbook_id = p.id AND r.user_id = $1
-            AND r.review_type = 'adherence'
-            AND ($2::text[] IS NULL OR EXISTS (
-              SELECT 1 FROM trades tt
-              WHERE tt.id = r.trade_id AND tt.account_identifier = ANY($2::text[])
-            ))
-          LEFT JOIN trades t
-            ON t.id = r.trade_id AND t.user_id = $1
+          LEFT JOIN reviews r ON r.playbook_id = p.id
+          LEFT JOIN positions ON positions.position_key = r.position_key
           WHERE p.user_id = $1
         )
         SELECT
@@ -467,20 +512,20 @@ class Playbook {
 
     const recentTradesResult = await db.query(
       `
+        WITH ${reviewsCte},
+        ${positionsCte}
         SELECT
           r.playbook_id,
           t.id AS trade_id,
           t.symbol,
           t.trade_date,
-          t.pnl,
-          t.r_value,
+          positions.pnl,
+          positions.r_value,
           r.adherence_score,
           r.followed_plan
-        FROM trade_playbook_reviews r
+        FROM reviews r
         INNER JOIN trades t ON t.id = r.trade_id
-        WHERE r.user_id = $1
-          AND r.review_type = 'adherence'
-          AND ($2::text[] IS NULL OR t.account_identifier = ANY($2::text[]))
+        INNER JOIN positions ON positions.position_key = r.position_key
         ORDER BY r.reviewed_at DESC
         LIMIT 20
       `,
@@ -500,18 +545,17 @@ class Playbook {
 
     const reviewCountsResult = await db.query(
       `
+        WITH ${reviewsCte}
         SELECT
           COUNT(*)::integer AS reviewed_trade_count,
           COUNT(*) FILTER (WHERE followed_plan = true)::integer AS followed_trade_count,
           COUNT(*) FILTER (WHERE followed_plan = false)::integer AS broken_trade_count,
           ROUND(COALESCE(AVG(adherence_score), 0)::numeric, 2) AS adherence_average
-        FROM trade_playbook_reviews r
-        WHERE r.user_id = $1
-          AND r.review_type = 'adherence'
-          AND ($2::text[] IS NULL OR EXISTS (
-            SELECT 1 FROM trades tt
-            WHERE tt.id = r.trade_id AND tt.account_identifier = ANY($2::text[])
-          ))
+        FROM (
+          SELECT DISTINCT ON (position_key) *
+          FROM reviews
+          ORDER BY position_key, reviewed_at DESC
+        ) r
       `,
       [userId, accountsParam]
     );

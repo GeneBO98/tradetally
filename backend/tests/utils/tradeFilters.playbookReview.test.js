@@ -49,14 +49,14 @@ describe('playbook_review WHERE clause', () => {
   test('unreviewed keeps trades without an adherence review', async () => {
     const { whereClause } = await TradeQueries._buildWhereClause('user-1', { playbook_review: 'unreviewed' });
     expect(whereClause).toMatch(
-      /AND NOT EXISTS \(SELECT 1 FROM trade_playbook_reviews tpr WHERE tpr\.trade_id = t\.id AND tpr\.user_id = t\.user_id AND tpr\.review_type = 'adherence'\)/
+      /AND NOT \(EXISTS \(SELECT 1 FROM trade_playbook_reviews tpr WHERE tpr\.trade_id = t\.id AND tpr\.user_id = t\.user_id AND tpr\.review_type = 'adherence'\)/
     );
   });
 
   test('reviewed keeps trades with an adherence review', async () => {
     const { whereClause } = await TradeQueries._buildWhereClause('user-1', { playbook_review: 'reviewed' });
-    expect(whereClause).toMatch(/AND EXISTS \(SELECT 1 FROM trade_playbook_reviews tpr/);
-    expect(whereClause).not.toMatch(/NOT EXISTS \(SELECT 1 FROM trade_playbook_reviews/);
+    expect(whereClause).toMatch(/AND \(EXISTS \(SELECT 1 FROM trade_playbook_reviews tpr/);
+    expect(whereClause).not.toMatch(/NOT \(EXISTS \(SELECT 1 FROM trade_playbook_reviews/);
   });
 
   test('binds no parameters, so later placeholders stay aligned', async () => {

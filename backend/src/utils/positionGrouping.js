@@ -42,4 +42,19 @@ async function isPositionGroupingEnabled(userId) {
   }
 }
 
-module.exports = { POSITION_GROUP_KEY, isPositionGroupingEnabled, brokerageOrderSql, hasBrokerageOrder };
+// SQL condition: `leg` belongs to a persisted multi-leg group and its owner has
+// whole-trade grouping on, so a playbook review on one leg covers the others.
+function sharesReviewsSql(leg) {
+  return `(${leg}.position_group_id IS NOT NULL AND EXISTS (
+    SELECT 1 FROM user_settings us
+    WHERE us.user_id = ${leg}.user_id AND us.analytics_position_grouping = true
+  ))`;
+}
+
+module.exports = {
+  POSITION_GROUP_KEY,
+  isPositionGroupingEnabled,
+  brokerageOrderSql,
+  hasBrokerageOrder,
+  sharesReviewsSql
+};
