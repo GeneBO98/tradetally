@@ -1,4 +1,5 @@
 const nse_directory = require('../services/nseDirectory');
+const assetfeed = require('../services/assetfeedService');
 const db = require('../config/database');
 const finnhub = require('../utils/finnhub');
 const cache = require('../utils/cache');
@@ -397,8 +398,14 @@ async function getSymbolQuote(req, res) {
   });
 }
 
+async function getCrowdMentions(req, res) {
+  const symbol = typeof req.query.symbol === 'string' ? req.query.symbol : '';
+  return res.json(await assetfeed.getCrowdMentions(symbol));
+}
+
 module.exports = {
   searchSymbols: asyncHandler(searchSymbols),
   getSymbolMetadata: asyncHandler(getSymbolMetadata),
-  getSymbolQuote: asyncHandler(getSymbolQuote)
+  getSymbolQuote: asyncHandler(getSymbolQuote),
+  getCrowdMentions: asyncHandler(getCrowdMentions)
 };

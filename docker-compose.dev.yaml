@@ -69,6 +69,8 @@ services:
       # External API Keys
       MARKET_DATA_PROVIDER: ${MARKET_DATA_PROVIDER:-finnhub}
       FINNHUB_API_KEY: ${FINNHUB_API_KEY:-}
+      ASSETFEED_API_KEY: ${ASSETFEED_API_KEY:-}
+      ASSETFEED_DAYS: ${ASSETFEED_DAYS:-7}
       FMP_API_KEY: ${FMP_API_KEY:-}
       # Finnhub rate limits (Free: 60/min, 1/sec | Basic: 150/min, 30/sec | Pro: 300/min, 60/sec)
       FINNHUB_RATE_LIMIT_PER_MINUTE: ${FINNHUB_RATE_LIMIT_PER_MINUTE:-60}
