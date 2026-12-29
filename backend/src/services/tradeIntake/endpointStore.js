@@ -165,7 +165,12 @@ function verifySignature(endpoint, headers, rawBody, nowSeconds = Math.floor(Dat
 function truncate(text, max) {
   if (!text) return null;
   const value = String(text);
-  return value.length > max ? `${value.slice(0, max - 1)}…` : value;
+  if (value.length <= max) return value;
+  let head = value.slice(0, max - 1);
+  // A cut must not leave a lone high surrogate: it breaks the JSON and UTF-8 text.
+  const last = head.charCodeAt(head.length - 1);
+  if (last >= 0xd800 && last <= 0xdbff) head = head.slice(0, -1);
+  return `${head}…`;
 }
 
 /**
