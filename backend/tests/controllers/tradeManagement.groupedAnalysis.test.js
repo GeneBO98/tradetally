@@ -182,7 +182,7 @@ describe('tradeManagementController grouped individual analysis (issue #359 foll
     expect(analysis.risk_amount).toBe(210);
     expect(analysis.actual_r).toBe(-0.43);
     // The insight must describe a loss, not a profitable early exit.
-    expect(['loss', 'significant_loss', 'stopped_out']).toContain(analysis.management_score.score);
+    expect(analysis.management_score).toMatchObject({ score: 'reduced_loss', label: 'Loss Under 1R' });
   });
 
   test('legs without a stop loss are listed but excluded from the combined R math', async () => {

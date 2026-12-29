@@ -571,7 +571,9 @@ function calculateManagementScore(actualR, targetR, rLost) {
     if (actualR >= 2) return { score: 'excellent', label: 'Excellent Exit', color: 'green' };
     if (actualR >= 1) return { score: 'good', label: 'Good Exit', color: 'green' };
     if (actualR >= 0) return { score: 'breakeven', label: 'Breakeven', color: 'yellow' };
-    // Use -1.01 tolerance for floating-point precision (e.g., -1.001R from exact stop loss exit)
+    // Closed for less than the planned risk, so the stop was not what ended it
+    if (actualR > -0.99) return { score: 'reduced_loss', label: 'Loss Under 1R', color: 'red' };
+    // Allow 0.01R either side of -1R for rounding (e.g., -1.001R from an exact stop loss exit)
     if (actualR >= -1.01) return { score: 'stopped_out', label: 'Stopped Out', color: 'red' };
     return { score: 'loss', label: 'Loss Beyond Stop', color: 'red' };
   }
