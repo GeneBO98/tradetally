@@ -82,55 +82,57 @@
           </div>
         </div>
 
-        <div class="flex shrink-0 items-center gap-3 sm:gap-6">
-          <!-- P&L -->
-          <div class="text-right">
-            <div
-              :class="[
-                'font-medium',
-                pnlClass(parseFloat(trade.pnl))
-              ]"
-            >
-              {{ formatCurrency(trade.pnl) }}
+        <div class="flex shrink-0 items-center gap-3">
+          <div class="flex flex-col items-end gap-1 sm:flex-row sm:items-center sm:gap-6">
+            <!-- P&L -->
+            <div class="text-right">
+              <div
+                :class="[
+                  'font-medium',
+                  pnlClass(parseFloat(trade.pnl))
+                ]"
+              >
+                {{ formatCurrency(trade.pnl) }}
+              </div>
+              <div
+                :class="[
+                  'text-sm',
+                  trade.pnl_percent == null
+                    ? 'text-gray-400 dark:text-gray-500'
+                    : pnlClass(parseFloat(trade.pnl_percent))
+                ]"
+              >
+                {{ formatPercent(trade.pnl_percent) }}
+              </div>
             </div>
-            <div
-              :class="[
-                'text-sm',
-                trade.pnl_percent == null
-                  ? 'text-gray-400 dark:text-gray-500'
-                  : pnlClass(parseFloat(trade.pnl_percent))
-              ]"
-            >
-              {{ formatPercent(trade.pnl_percent) }}
+
+            <!-- Data Status -->
+            <div>
+              <span
+                v-if="!trade.can_analyze"
+                class="badge-warning"
+                title="Stop loss required for analysis"
+              >
+                Needs SL
+              </span>
+              <span
+                v-else-if="trade.needs_take_profit"
+                class="badge-neutral"
+                title="Take profit not set"
+              >
+                No TP
+              </span>
+              <span
+                v-else
+                class="badge-primary"
+              >
+                Ready
+              </span>
             </div>
           </div>
 
-          <!-- Data Status -->
-          <div class="flex items-center space-x-2">
-            <span
-              v-if="!trade.can_analyze"
-              class="badge-warning"
-              title="Stop loss required for analysis"
-            >
-              Needs SL
-            </span>
-            <span
-              v-else-if="trade.needs_take_profit"
-              class="badge-neutral hidden sm:inline-flex"
-              title="Take profit not set"
-            >
-              No TP
-            </span>
-            <span
-              v-else
-              class="badge-primary hidden sm:inline-flex"
-            >
-              Ready
-            </span>
-
-            <!-- Selection Arrow -->
-            <ChevronRightIcon :class="[ 'w-5 h-5 transition-transform', selectedTradeId === trade.id ? 'text-primary-700 rotate-90' : 'text-gray-400' ]" />
-          </div>
+          <!-- Selection Arrow -->
+          <ChevronRightIcon :class="[ 'w-5 h-5 shrink-0 transition-transform', selectedTradeId === trade.id ? 'text-primary-700 rotate-90' : 'text-gray-400' ]" />
         </div>
       </button>
     </div>
