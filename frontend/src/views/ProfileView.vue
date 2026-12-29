@@ -1,15 +1,15 @@
 <template>
     <div class="content-wrapper py-8">
-        <div class="mb-8">
+        <div class="page-header">
             <h1 class="heading-page">Profile</h1>
-            <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
+            <p class="page-subtitle">
                 Manage your profile information, security, and trading
                 preferences.
             </p>
         </div>
 
         <!-- Tabs -->
-        <div class="border-b border-gray-200 dark:border-gray-700 mb-8">
+        <div class="border-b border-gray-200 dark:border-gray-700 mb-6">
             <nav class="-mb-px flex space-x-8 overflow-x-auto" aria-label="Profile sections">
                 <button
                     v-for="tab in [
@@ -27,7 +27,7 @@
             </nav>
         </div>
 
-        <div class="space-y-8">
+        <div class="space-y-6">
             <!-- Profile Picture -->
             <div v-if="activeTab === 'profile'" class="card">
                 <div class="card-body">
@@ -119,7 +119,7 @@
             <div v-if="activeTab === 'profile'" class="card">
                 <div class="card-body">
                     <h3
-                        class="heading-card mb-6"
+                        class="heading-card mb-4"
                     >
                         Profile Information
                     </h3>
@@ -147,7 +147,7 @@
                                     v-model="profileForm.username"
                                     type="text"
                                     disabled
-                                    class="input bg-gray-50 dark:bg-gray-700"
+                                    class="input bg-gray-50 dark:bg-gray-900/40"
                                 />
                                 <p
                                     class="mt-1 text-sm text-gray-500 dark:text-gray-400"
@@ -229,9 +229,9 @@
             </div>
 
             <!-- Two-Factor Authentication -->
-            <div v-if="activeTab === 'security'" class="card"> <div class="card-body"> <h3 class="heading-card mb-6" > Two-Factor Authentication </h3> <p class="text-sm text-gray-600 dark:text-gray-400 mb-6"> Add an extra layer of security to your account with two-factor authentication. </p> <div v-if="twoFactorStatus.enabled" class="space-y-4"> <!-- 2FA is enabled --> <div class="callout-success" > <div class="flex items-center"> <svg class="w-5 h-5 text-green-700 dark:text-green-400 mr-3" fill="none" stroke="currentColor" viewBox="0 0 24 24" > <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" ></path> </svg> <div> <h4 class="heading-sub text-green-700 dark:text-green-300" > 2FA is enabled </h4> <p class="text-sm text-green-700 dark:text-green-400 mt-1" > Your account is protected with two-factor authentication. {{ twoFactorStatus.backupCodesRemaining }} backup codes remaining. </p> </div> </div> </div> <div class="flex space-x-3"> <button @click="disable2FA" :disabled="twoFactorLoading" class="btn-danger" > <span v-if="twoFactorLoading" >Disabling...</span > <span v-else>Disable 2FA</span> </button> </div> </div> <div v-else class="space-y-4"> <!-- 2FA is not enabled --> <div class="callout-warning" > <div class="flex items-center"> <svg class="w-5 h-5 text-yellow-600 dark:text-yellow-400 mr-3" fill="none" stroke="currentColor" viewBox="0 0 24 24" > <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.964-.833-2.732 0L3.732 16.5c-.77.833.192 2.5 1.732 2.5z" ></path> </svg> <div> <h4 class="heading-sub text-yellow-800 dark:text-yellow-300" > 2FA is not enabled </h4> <p class="text-sm text-yellow-700 dark:text-yellow-400 mt-1" > Enhance your account security by enabling two-factor authentication. </p> </div> </div> </div> <button @click="setup2FA" :disabled="twoFactorLoading" class="btn-primary" > <span v-if="twoFactorLoading">Setting up...</span> <span v-else>Enable 2FA</span> </button> </div> </div> </div> <!-- Passkeys --> <div v-if="activeTab ==='security'" class="card">
+            <div v-if="activeTab === 'security'" class="card"> <div class="card-body"> <h3 class="heading-card mb-4" > Two-Factor Authentication </h3> <p class="text-sm text-gray-600 dark:text-gray-400 mb-6"> Add an extra layer of security to your account with two-factor authentication. </p> <div v-if="twoFactorStatus.enabled" class="space-y-4"> <!-- 2FA is enabled --> <div class="callout-success" > <div class="flex items-center"> <CheckCircleIcon class="w-5 h-5 text-green-700 dark:text-green-400 mr-3" /> <div> <h4 class="heading-sub text-green-700 dark:text-green-300" > 2FA is enabled </h4> <p class="text-sm text-green-700 dark:text-green-400 mt-1" > Your account is protected with two-factor authentication. {{ twoFactorStatus.backupCodesRemaining }} backup codes remaining. </p> </div> </div> </div> <div class="flex space-x-3"> <button @click="disable2FA" :disabled="twoFactorLoading" class="btn-danger" > <span v-if="twoFactorLoading" >Disabling...</span > <span v-else>Disable 2FA</span> </button> </div> </div> <div v-else class="space-y-4"> <!-- 2FA is not enabled --> <div class="callout-warning" > <div class="flex items-center"> <ExclamationTriangleIcon class="w-5 h-5 text-yellow-600 dark:text-yellow-400 mr-3" /> <div> <h4 class="heading-sub text-yellow-800 dark:text-yellow-300" > 2FA is not enabled </h4> <p class="text-sm text-yellow-700 dark:text-yellow-400 mt-1" > Enhance your account security by enabling two-factor authentication. </p> </div> </div> </div> <button @click="setup2FA" :disabled="twoFactorLoading" class="btn-primary" > <span v-if="twoFactorLoading">Setting up...</span> <span v-else>Enable 2FA</span> </button> </div> </div> </div> <!-- Passkeys --> <div v-if="activeTab ==='security'" class="card">
                 <div class="card-body">
-                    <h3 class="heading-card mb-6">
+                    <h3 class="heading-card mb-4">
                         Passkeys
                     </h3>
                     <p class="text-sm text-gray-600 dark:text-gray-400 mb-6">
@@ -248,12 +248,10 @@
                         <div
                             v-for="pk in passkeys"
                             :key="pk.id"
-                            class="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-800 rounded-lg"
+                            class="flex items-center justify-between p-3 well"
                         >
                             <div class="flex items-center space-x-3">
-                                <svg class="w-5 h-5 text-gray-500 dark:text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z" />
-                                </svg>
+                                <KeyIcon class="w-5 h-5 text-gray-500 dark:text-gray-400" />
                                 <div>
                                     <p class="text-sm font-medium text-gray-900 dark:text-white">
                                         {{ pk.device_name }}
@@ -266,7 +264,7 @@
                             </div>
                             <button
                                 @click="deletePasskeyConfirm(pk)"
-                                class="text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 text-sm"
+                                class="btn-link-danger"
                             >
                                 Delete
                             </button>
@@ -295,7 +293,7 @@
             <div v-if="activeTab === 'profile' && billingStatus.billing_available" class="card">
                 <div class="card-body">
                     <h3
-                        class="heading-card mb-6"
+                        class="heading-card mb-4"
                     >
                         Subscription
                     </h3>
@@ -428,7 +426,7 @@
                         <!-- Free Plan -->
                         <div
                             v-else
-                            class="bg-gray-50 dark:bg-gray-800 rounded-lg p-4"
+                            class="well p-4"
                         >
                             <h4
                                 class="heading-sub"
@@ -484,7 +482,7 @@
             <div v-if="activeTab === 'security'" class="card">
                 <div class="card-body">
                     <h3
-                        class="heading-card mb-6"
+                        class="heading-card mb-4"
                     >
                         API Keys
                     </h3>
@@ -509,7 +507,7 @@
                             <div
                                 v-for="apiKey in apiKeys"
                                 :key="apiKey.id"
-                                class="flex items-center justify-between p-4 border border-gray-200 dark:border-gray-700 rounded-lg"
+                                class="flex items-center justify-between p-4 panel"
                             >
                                 <div class="flex-1">
                                     <div class="flex items-center space-x-3">
@@ -625,7 +623,7 @@
             <div v-if="activeTab === 'trading'" class="card">
                 <div class="card-body">
                     <h3
-                        class="heading-card mb-6"
+                        class="heading-card mb-4"
                     >
                         Trading Profile
                     </h3>
@@ -865,7 +863,7 @@
                                         <li
                                             v-for="(note, index) in tradingProfileForm.aiMemoryNotes"
                                             :key="index"
-                                            class="flex items-start gap-2 rounded-md border border-gray-200 dark:border-gray-700 px-3 py-2"
+                                            class="flex items-start gap-2 panel px-3 py-2"
                                         >
                                             <span class="flex-1 text-sm text-gray-800 dark:text-gray-200">{{ note }}</span>
                                             <button
@@ -939,19 +937,7 @@
                         class="callout-danger mb-6"
                     >
                         <div class="flex items-start">
-                            <svg
-                                class="w-5 h-5 text-red-600 dark:text-red-400 mr-3 mt-0.5 flex-shrink-0"
-                                fill="none"
-                                stroke="currentColor"
-                                viewBox="0 0 24 24"
-                            >
-                                <path
-                                    stroke-linecap="round"
-                                    stroke-linejoin="round"
-                                    stroke-width="2"
-                                    d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.964-.833-2.732 0L3.732 16.5c-.77.833.192 2.5 1.732 2.5z"
-                                ></path>
-                            </svg>
+                            <ExclamationTriangleIcon class="w-5 h-5 text-red-600 dark:text-red-400 mr-3 mt-0.5 flex-shrink-0" />
                             <div>
                                 <h4
                                     class="heading-sub text-red-800 dark:text-red-300"
@@ -986,7 +972,7 @@
             class="modal-overlay flex items-center justify-center overflow-y-auto p-4"
         >
             <div role="dialog" aria-modal="true"
-                class="modal-panel p-6 w-full max-w-md"
+                class="modal-panel modal-body w-full max-w-md"
             >
                 <div class="mt-3">
                     <h3
@@ -1068,7 +1054,7 @@
                                 your authenticator device.
                             </p>
                             <div
-                                class="bg-gray-50 dark:bg-gray-700 p-3 rounded-md max-h-32 overflow-y-auto"
+                                class="well p-3 max-h-32 overflow-y-auto"
                             >
                                 <div class="grid grid-cols-2 gap-2">
                                     <code
@@ -1113,7 +1099,7 @@
             class="modal-overlay flex items-center justify-center overflow-y-auto p-4"
         >
             <div role="dialog" aria-modal="true"
-                class="modal-panel p-6 w-full max-w-md"
+                class="modal-panel modal-body w-full max-w-md"
             >
                 <div class="mt-3">
                     <h3
@@ -1126,19 +1112,7 @@
                         class="callout-danger mb-6"
                     >
                         <div class="flex items-center">
-                            <svg
-                                class="w-5 h-5 text-red-600 dark:text-red-400 mr-3"
-                                fill="none"
-                                stroke="currentColor"
-                                viewBox="0 0 24 24"
-                            >
-                                <path
-                                    stroke-linecap="round"
-                                    stroke-linejoin="round"
-                                    stroke-width="2"
-                                    d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.964-.833-2.732 0L3.732 16.5c-.77.833.192 2.5 1.732 2.5z"
-                                ></path>
-                            </svg>
+                            <ExclamationTriangleIcon class="w-5 h-5 text-red-600 dark:text-red-400 mr-3" />
                             <div>
                                 <h4
                                     class="heading-sub text-red-800 dark:text-red-300"
@@ -1228,7 +1202,7 @@
             class="modal-overlay flex items-center justify-center overflow-y-auto p-4"
         >
             <div role="dialog" aria-modal="true"
-                class="modal-panel p-6 w-full max-w-md"
+                class="modal-panel modal-body w-full max-w-md"
             >
                 <div class="mt-3">
                     <h3
@@ -1356,7 +1330,7 @@
             class="modal-overlay flex items-center justify-center overflow-y-auto p-4"
         >
             <div role="dialog" aria-modal="true"
-                class="modal-panel p-6 w-full max-w-md"
+                class="modal-panel modal-body w-full max-w-md"
             >
                 <div class="mt-3">
                     <h3
@@ -1428,25 +1402,13 @@
             class="modal-overlay flex items-center justify-center overflow-y-auto p-4"
         >
             <div role="dialog" aria-modal="true"
-                class="modal-panel p-6 w-full max-w-md"
+                class="modal-panel modal-body w-full max-w-md"
             >
                 <div class="mt-3">
                     <div
                         class="mx-auto flex items-center justify-center h-12 w-12 rounded-full bg-red-100 dark:bg-red-900/20 mb-4"
                     >
-                        <svg
-                            class="h-6 w-6 text-red-600 dark:text-red-400"
-                            fill="none"
-                            stroke="currentColor"
-                            viewBox="0 0 24 24"
-                        >
-                            <path
-                                stroke-linecap="round"
-                                stroke-linejoin="round"
-                                stroke-width="2"
-                                d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.964-.833-2.732 0L3.732 16.5c-.77.833.192 2.5 1.732 2.5z"
-                            ></path>
-                        </svg>
+                        <ExclamationTriangleIcon class="h-6 w-6 text-red-600 dark:text-red-400" />
                     </div>
 
                     <h3
@@ -1527,6 +1489,7 @@
 </template>
 
 <script setup>
+import { CheckCircleIcon, ExclamationTriangleIcon, KeyIcon } from "@heroicons/vue/24/outline";
 import { ref, onMounted, onBeforeUnmount, computed, watch } from "vue";
 import { useRouter, useRoute } from "vue-router";
 import { useAuthStore } from "@/stores/auth";

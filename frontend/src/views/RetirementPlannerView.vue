@@ -1,8 +1,8 @@
 <template>
   <div class="content-wrapper py-8">
-    <header class="mb-8 flex flex-col gap-5 sm:flex-row sm:items-start sm:justify-between">
+    <header class="page-header">
       <div class="max-w-3xl">
-        <div class="mb-2 flex flex-wrap items-center gap-2">
+        <div class="flex flex-wrap items-center gap-2">
           <h1 class="heading-page">Retirement Planner</h1>
           <span
             v-if="retirementStore.hasSavedPlan"
@@ -11,7 +11,7 @@
             Saved plan
           </span>
         </div>
-        <p class="text-base leading-7 text-gray-600 dark:text-gray-300">
+        <p class="page-subtitle">
           Turn your tracked portfolios, future contributions, and retirement goals into a practical
           range of outcomes.
         </p>
@@ -136,7 +136,7 @@
           data-testid="account-picker"
           class="popover absolute left-0 right-0 top-full z-40 mt-2 overflow-hidden sm:left-auto sm:w-[30rem]"
         >
-          <div class="flex items-center justify-between border-b border-gray-100 px-4 py-3 dark:border-gray-700">
+          <div class="flex items-center justify-between border-b border-gray-200 px-4 py-3 dark:border-gray-700">
             <div>
               <p class="text-sm font-semibold text-gray-950 dark:text-white">Choose portfolio accounts</p>
               <p class="text-xs text-gray-500 dark:text-gray-400">Changes recalculate the entire projection.</p>
@@ -181,7 +181,7 @@
             </label>
           </div>
 
-          <div class="border-t border-gray-100 bg-gray-50 px-4 py-2.5 text-xs leading-5 text-gray-500 dark:border-gray-700 dark:bg-gray-900/50 dark:text-gray-400">
+          <div class="border-t border-gray-200 bg-gray-50 px-4 py-2.5 text-xs leading-5 text-gray-500 dark:border-gray-700 dark:bg-gray-900/50 dark:text-gray-400">
             Accounts come from investment lots and eligible open long positions. Accounts that exist
             in Settings but contain none of those records are not included.
             {{ isFiltered ? " Choose All Accounts in the global filter to customize this list." : " At least one must remain included." }}
@@ -190,9 +190,9 @@
       </section>
 
       <div class="grid gap-6 xl:grid-cols-[minmax(300px,0.8fr)_minmax(0,1.6fr)]">
-        <form class="space-y-5" @submit.prevent>
+        <form class="space-y-6" @submit.prevent>
           <section class="card card-body">
-            <div class="mb-5 flex items-center gap-3">
+            <div class="mb-4 flex items-center gap-3">
               <StepBadge :step="1" :icon="CalendarDaysIcon" />
               <div>
                 <h2 class="heading-card">When</h2>
@@ -223,7 +223,7 @@
           </section>
 
           <section class="card card-body">
-            <div class="mb-5 flex items-center gap-3">
+            <div class="mb-4 flex items-center gap-3">
               <StepBadge :step="2" :icon="BanknotesIcon" />
               <div>
                 <h2 class="heading-card">What you have</h2>
@@ -234,7 +234,7 @@
             <div class="space-y-4">
               <div
                 data-testid="tracked-portfolio"
-                class="rounded-lg border border-gray-200 bg-gray-50 p-4 dark:border-gray-700 dark:bg-gray-900/40"
+                class="well p-4"
               >
                 <div class="flex items-start justify-between gap-4">
                   <div class="min-w-0">
@@ -245,7 +245,7 @@
                       · {{ accountScopeLabel }}
                     </p>
                   </div>
-                  <p class="shrink-0 text-xl font-bold text-gray-950 dark:text-white">
+                  <p class="shrink-0 stat-value stat-value-sm text-gray-900 dark:text-white">
                     {{ formatCurrency(retirementStore.portfolio?.tracked_portfolio_value || 0, { compact: true }) }}
                   </p>
                 </div>
@@ -277,14 +277,14 @@
               <div
                 v-if="linkedSavingsAccounts.length > 0"
                 data-testid="linked-savings"
-                class="rounded-lg border border-gray-200 p-4 dark:border-gray-700"
+                class="panel p-4"
               >
                 <div class="flex items-start justify-between gap-4">
                   <div>
                     <p class="text-sm font-medium text-gray-700 dark:text-gray-200">Linked bank accounts</p>
                     <p class="mt-0.5 text-xs text-gray-500 dark:text-gray-400">Tick the ones that are retirement money. Ticked balances are added to your starting balance.</p>
                   </div>
-                  <p class="shrink-0 text-xl font-bold text-gray-950 dark:text-white">
+                  <p class="shrink-0 stat-value stat-value-sm text-gray-900 dark:text-white">
                     {{ formatCurrency(linkedSavingsTotal, { compact: true }) }}
                   </p>
                 </div>
@@ -360,7 +360,7 @@
           </section>
 
           <section class="card card-body">
-            <div class="mb-5 flex items-center gap-3">
+            <div class="mb-4 flex items-center gap-3">
               <StepBadge :step="3" :icon="ArrowTrendingUpIcon" />
               <div>
                 <h2 class="heading-card">What you add</h2>
@@ -409,7 +409,7 @@
           </section>
 
           <section class="card card-body">
-            <div class="mb-5 flex items-center gap-3">
+            <div class="mb-4 flex items-center gap-3">
               <StepBadge :step="4" :icon="HomeIcon" />
               <div>
                 <h2 class="heading-card">What you want</h2>
@@ -440,7 +440,7 @@
                 </span>
                 <button
                   type="button"
-                  class="card px-2.5 py-1 font-semibold text-gray-700 hover:bg-gray-100 dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-700"
+                  class="btn-secondary btn-sm"
                   @click="applySuggestion({ field: 'desired_annual_retirement_spending', value: affordability.suggestions.desired_annual_retirement_spending })"
                 >
                   Use {{ affordability.suggestions.retirement_spending_ratio_percent }}% of spending without debt
@@ -448,14 +448,14 @@
                 </button>
                 <button
                   type="button"
-                  class="card px-2.5 py-1 font-semibold text-gray-700 hover:bg-gray-100 dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-700"
+                  class="btn-secondary btn-sm"
                   @click="applySuggestion({ field: 'current_annual_cost_of_living', value: affordability.suggestions.current_annual_cost_of_living })"
                 >
                   Set cost of living
                 </button>
               </div>
 
-              <details class="group rounded-lg border border-gray-200 dark:border-gray-700" :open="advancedGoalOpen">
+              <details class="group panel" :open="advancedGoalOpen">
                 <summary
                   class="flex cursor-pointer list-none items-center justify-between px-4 py-3 text-sm font-medium text-gray-700 marker:content-none hover:bg-gray-50 dark:text-gray-200 dark:hover:bg-gray-700/40"
                   @click.prevent="advancedGoalOpen = !advancedGoalOpen"
@@ -482,7 +482,7 @@
 
               <div
                 v-if="projection?.goal"
-                class="rounded-lg border border-gray-200 bg-gray-50 p-4 dark:border-gray-700 dark:bg-gray-900/40"
+                class="well p-4"
               >
                 <div class="flex items-start gap-3">
                   <CalculatorIcon class="mt-0.5 h-5 w-5 shrink-0 text-primary-700 dark:text-primary-400" />
@@ -560,7 +560,7 @@
           </section>
 
           <section class="card card-body">
-            <div class="mb-5 flex items-center gap-3">
+            <div class="mb-4 flex items-center gap-3">
               <StepBadge :step="5" :icon="BuildingLibraryIcon" />
               <div>
                 <h2 class="heading-card">Other retirement income</h2>
@@ -582,7 +582,7 @@
                   class="mt-1.5 inline-flex items-center text-xs font-semibold text-primary-700 hover:text-primary-800 dark:text-primary-300 dark:hover:text-primary-200"
                 >
                   Estimate Social Security benefits
-                  <ArrowTopRightOnSquareIcon class="ml-1.5 h-3.5 w-3.5" />
+                  <ArrowTopRightOnSquareIcon class="ml-1.5 h-4 w-4" />
                 </a>
               </div>
               <label class="block">
@@ -602,7 +602,7 @@
             ref="assumptionsSection"
             class="card card-body"
           >
-            <div class="mb-5 flex items-center gap-3">
+            <div class="mb-4 flex items-center gap-3">
               <StepBadge :step="6" :icon="AdjustmentsHorizontalIcon" />
               <div>
                 <h2 class="heading-card">Assumptions</h2>
@@ -679,7 +679,7 @@
                 v-if="projectionOutOfDate"
                 class="badge shrink-0 border border-yellow-200 bg-yellow-50 text-yellow-800 dark:border-yellow-800 dark:bg-yellow-900/20 dark:text-yellow-300"
               >
-                <ArrowPathIcon class="h-3.5 w-3.5" :class="{ 'animate-spin': retirementStore.calculating }" />
+                <ArrowPathIcon class="h-4 w-4" :class="{ 'animate-spin': retirementStore.calculating }" />
                 Updating to match your inputs
               </span>
             </div>
@@ -766,7 +766,7 @@
           </section>
 
           <section class="card card-body sm:p-6">
-            <div class="mb-5 flex flex-col gap-1 sm:flex-row sm:items-end sm:justify-between">
+            <div class="mb-4 flex flex-col gap-1 sm:flex-row sm:items-end sm:justify-between">
               <div>
                 <h2 class="heading-card">Projection paths</h2>
                 <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
@@ -796,7 +796,7 @@
             class="card relative"
             @mouseleave="scenarioHelpOpen = false"
           >
-            <div class="relative border-b border-gray-200 px-5 py-4 dark:border-gray-700 sm:px-6">
+            <div class="relative card-header">
               <button
                 type="button"
                 data-testid="scenario-help-trigger"
@@ -826,7 +826,7 @@
                 id="scenario-help-card"
                 data-testid="scenario-help-card"
                 role="tooltip"
-                class="popover absolute left-5 right-5 top-full z-30 mt-3 p-5 sm:left-6 sm:right-6 sm:p-6"
+                class="popover absolute left-5 right-5 top-full z-30 mt-3 card-body sm:left-6 sm:right-6"
                 @mouseenter="scenarioHelpOpen = true"
               >
                 <div class="flex items-start gap-3">
@@ -856,7 +856,7 @@
                     </p>
                   </article>
 
-                  <article class="rounded-lg border border-gray-200 bg-gray-50 p-4 dark:border-gray-700 dark:bg-gray-900/40">
+                  <article class="well p-4">
                     <p class="text-label">
                       Historical assumptions
                     </p>
@@ -871,7 +871,7 @@
                   </article>
                 </div>
 
-                <div class="mt-3 rounded-lg border border-gray-200 p-4 dark:border-gray-700">
+                <div class="mt-3 panel p-4">
                   <p class="text-sm font-semibold text-gray-900 dark:text-white">Shared by every scenario</p>
                   <ul class="mt-2 grid gap-x-6 gap-y-1 text-xs text-gray-600 dark:text-gray-300 sm:grid-cols-2">
                     <li>{{ formatCurrency(projection?.baseline?.starting_balance || 0, { compact: true }) }} starting balance</li>
@@ -889,7 +889,7 @@
             </div>
 
             <div v-if="hasMultipleScenarios" class="overflow-x-auto rounded-b-2xl">
-              <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
+              <table class="card-table min-w-full divide-y divide-gray-200 dark:divide-gray-700">
                 <thead class="table-head">
                   <tr>
                     <th class="text-left table-th px-4 py-2">Scenario</th>
@@ -899,7 +899,7 @@
                     <th class="text-right table-th px-4 py-2">Status</th>
                   </tr>
                 </thead>
-                <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
+                <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
                   <tr
                     v-for="scenario in projection?.scenarios || []"
                     :key="scenario.key"
@@ -947,7 +947,7 @@
               </table>
             </div>
 
-            <div class="px-5 py-4 sm:px-6">
+            <div class="px-card py-4">
               <div class="flex items-start gap-3">
                 <ChartBarIcon class="mt-0.5 h-5 w-5 shrink-0 text-gray-500 dark:text-gray-400" />
                 <div class="min-w-0 flex-1">
@@ -986,7 +986,7 @@
                         class="inline-flex items-center font-semibold text-primary-700 hover:text-primary-800 dark:text-primary-300 dark:hover:text-primary-200"
                       >
                         Historical inflation source: U.S. Bureau of Labor Statistics CPI-U
-                        <ArrowTopRightOnSquareIcon class="ml-1.5 h-3.5 w-3.5" />
+                        <ArrowTopRightOnSquareIcon class="ml-1.5 h-4 w-4" />
                       </a>
                       <a
                         href="https://www.investor.gov/introduction-investing/general-resources/news-alerts/alerts-bulletins/investor-bulletins-47"
@@ -995,7 +995,7 @@
                         class="inline-flex items-center font-semibold text-primary-700 hover:text-primary-800 dark:text-primary-300 dark:hover:text-primary-200"
                       >
                         Read the SEC’s performance-claims guidance
-                        <ArrowTopRightOnSquareIcon class="ml-1.5 h-3.5 w-3.5" />
+                        <ArrowTopRightOnSquareIcon class="ml-1.5 h-4 w-4" />
                       </a>
                     </div>
                   </details>

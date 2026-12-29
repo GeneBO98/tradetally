@@ -1,13 +1,13 @@
 <template>
   <div v-if="valuations.length > 0" class="mt-6 border-t border-gray-200 dark:border-gray-700 pt-6">
-    <h3 class="heading-card mb-3">Saved Valuations</h3>
+    <h3 class="heading-card mb-4">Saved Valuations</h3>
 
     <div class="space-y-3">
       <div
         v-for="valuation in valuations"
         :key="valuation.id"
         @click="$emit('load', valuation)"
-        :class="[ 'flex items-center justify-between p-3 rounded-lg cursor-pointer transition-colors', loadedId === valuation.id ? 'bg-primary-50 dark:bg-primary-900/20 ring-2 ring-primary-500' : 'bg-gray-50 dark:bg-gray-800 hover:bg-gray-100 dark:hover:bg-gray-700' ]"
+        :class="[ 'flex items-center justify-between p-3 rounded-lg cursor-pointer transition-colors', loadedId === valuation.id ? 'bg-primary-50 dark:bg-primary-900/20 ring-2 ring-primary-500' : 'bg-gray-50 dark:bg-gray-900/40 hover:bg-gray-100 dark:hover:bg-gray-700' ]"
       >
         <div class="flex-1 min-w-0">
           <div class="flex items-center gap-3 flex-wrap">

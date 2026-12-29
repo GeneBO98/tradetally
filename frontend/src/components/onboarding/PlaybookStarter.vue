@@ -1,7 +1,7 @@
 <template>
   <details v-if="hasSessions" class="card" :open="open" @toggle="open = $event.target.open">
     <summary class="cursor-pointer p-5 font-semibold">Start with a template or draft a playbook with AI</summary>
-    <div v-if="open" class="px-5 pb-5">
+    <div v-if="open" class="px-card pb-5">
       <PracticeSetup :profile="profile" v-slot="{template, choice}">
         <button type="button" class="btn-secondary" :disabled="busy" @click="preview = { ...template, source: 'template' }; message = ''">Preview template</button>
         <div class="border-t border-gray-200 pt-4 dark:border-gray-700">
@@ -10,7 +10,7 @@
           <p role="status" class="mt-2 text-sm">{{ busy ? 'You can leave this page. The draft will be here when you come back.' : message }}</p>
         </div>
       </PracticeSetup>
-      <article v-if="preview" class="ph-no-capture ph-mask mt-4 rounded-lg bg-gray-50 p-4 dark:bg-gray-800">
+      <article v-if="preview" class="ph-no-capture ph-mask mt-4 well p-4">
         <h3 class="heading-sub">{{ preview.name }}</h3>
         <p>{{ preview.description }}</p>
         <p v-if="preview.requireStopLoss">Grading rule · Require a recorded stop</p>

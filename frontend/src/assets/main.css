@@ -16,6 +16,36 @@
     /* Tints any control the browser still draws (range sliders, progress). */
     accent-color: theme('colors.primary.700');
   }
+
+  /* ---- Insets ------------------------------------------------------
+     How far content sits from the edge of the thing that holds it. The page
+     gutter and the two card insets are the only values; everything inside a
+     surface reads `--inset` (utilities: `px-card`, `-mx-card`), so a
+     title, a row, a table cell and a footer always share one left edge. */
+  :root {
+    --page-gutter: 1rem;
+    --inset-standard: 0.75rem;
+    --inset-dense: 0.75rem;
+    --inset: var(--inset-standard);
+    /* Height of title and action strips: above and below the text. */
+    --strip: 0.75rem;
+  }
+  @media (min-width: 640px) {
+    :root {
+      --strip: 1rem;
+      --inset-standard: 1rem;
+      --inset-dense: 1rem;
+    }
+  }
+  @media (min-width: 768px) {
+    :root { --page-gutter: 1.5rem; }
+  }
+  @media (min-width: 1024px) {
+    :root {
+      --page-gutter: 2rem;
+      --inset-standard: 1.5rem;
+    }
+  }
   .dark {
     color-scheme: dark;
     accent-color: theme('colors.primary.500');
@@ -76,7 +106,7 @@
 
 @layer components {
   .btn {
-    @apply inline-flex items-center px-4 py-2 border border-transparent text-sm font-medium rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 dark:focus:ring-offset-gray-900 transition-colors duration-200 disabled:opacity-50 disabled:cursor-not-allowed;
+    @apply inline-flex items-center justify-center px-4 py-2 border border-transparent text-sm font-medium rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 dark:focus:ring-offset-gray-900 transition-colors duration-200 disabled:opacity-50 disabled:cursor-not-allowed;
     min-height: 44px; /* Ensures proper touch target size on mobile */
   }
   
@@ -131,6 +161,11 @@
   .btn-link {
     @apply inline-flex items-center gap-1 rounded text-sm font-medium text-primary-700 hover:text-primary-900 hover:underline focus:outline-none focus:ring-2 focus:ring-primary-500 dark:text-primary-400 dark:hover:text-primary-300;
     @apply min-h-[44px] sm:min-h-0;
+  }
+
+  /* Destructive text action in a row or list. Same size and focus as btn-link. */
+  .btn-link-danger {
+    @apply btn-link text-red-600 hover:text-red-800 focus:ring-red-500 dark:text-red-400 dark:hover:text-red-300;
   }
 
   /* Destructive secondary action: outline danger. */
@@ -228,12 +263,87 @@
      heavier shadows or alternate radii inline. */
   .card {
     @apply bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 shadow-sm;
+    --inset: var(--inset-standard);
   }
-  
-  .card-body {
-    @apply p-3;
-    @apply sm:p-4;
-    @apply lg:p-6;
+
+  .card-body,
+  .modal-body {
+    padding: var(--inset);
+  }
+
+  /* Title strip and action strip of a card or dialog. Their sides follow the
+     surface's inset, so the title sits directly above the content. Layout
+     (flex, gap) stays at the call site. */
+  /* Body of a card whose main content is an edge-to-edge table. The header
+     strip above and the table's own cells supply the vertical space. */
+  .card-body-table {
+    padding: 0 var(--inset);
+  }
+
+  .card-header,
+  .modal-header {
+    @apply border-b border-gray-200 dark:border-gray-700;
+    padding: var(--strip) var(--inset);
+  }
+  .card-footer {
+    @apply border-t border-gray-200 dark:border-gray-700;
+    padding: var(--strip) var(--inset);
+  }
+
+  /* A table that runs the full width of its card. The outer cells take the
+     card inset, so the first column lines up with the card title. Inside a
+     `card-body`, put `-mx-card` on the scroll wrapper. */
+  .card-table > thead > tr > th:first-child,
+  .card-table > tbody > tr > td:first-child,
+  .card-table > tfoot > tr > td:first-child {
+    padding-left: var(--inset);
+  }
+  .card-table > thead > tr > th:last-child,
+  .card-table > tbody > tr > td:last-child,
+  .card-table > tfoot > tr > td:last-child {
+    padding-right: var(--inset);
+  }
+
+  /* A table that ends its card follows the card's bottom corners. */
+  .card > .card-body-table:last-child > .h-scroll-fade:last-child,
+  .card-dense > .card-body-table:last-child > .h-scroll-fade:last-child {
+    border-bottom-left-radius: calc(0.5rem - 1px);
+    border-bottom-right-radius: calc(0.5rem - 1px);
+  }
+
+  /* A card that is itself a link or button. The edge darkens under the
+     pointer; a card without this class does nothing when clicked. */
+  .card-interactive {
+    @apply cursor-pointer transition-colors hover:border-gray-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 dark:hover:border-gray-500;
+  }
+
+  /* Stretches a link or button over its `relative` row, so everything that
+     highlights on hover is also what you click. Give other controls in the
+     row `relative z-10`. */
+  .link-cover {
+    @apply focus:outline-none;
+  }
+  .link-cover::after {
+    @apply absolute inset-0 content-[''];
+  }
+  .link-cover:focus-visible::after {
+    outline: 2px solid theme('colors.primary.500');
+    outline-offset: -2px;
+  }
+
+  /* ---- Boxes inside a card -------------------------------------------
+     Three, one meaning each. Pad with `p-4`, or `p-3` when dense.
+     panel: outlined group of related controls or items.
+     well:  recessed tint for figures and notes you only read.
+     slot:  dashed outline for a place waiting for something (add, drop). */
+  .panel {
+    @apply rounded-lg border border-gray-200 dark:border-gray-700;
+  }
+  .well {
+    @apply rounded-lg bg-gray-50 dark:bg-gray-900/40;
+  }
+  .slot {
+    @apply rounded-lg border border-dashed border-gray-300 dark:border-gray-600;
   }
 
   /* ---- Modals -------------------------------------------------------
@@ -249,7 +359,11 @@
   }
   .modal-panel {
     @apply relative bg-white dark:bg-gray-800 rounded-lg shadow-xl border border-gray-200 dark:border-gray-600 dark:shadow-2xl;
+    --inset: 1rem;
     animation: tt-modal-in 180ms ease-out;
+  }
+  @media (min-width: 640px) {
+    .modal-panel { --inset: 1.5rem; }
   }
   /* One entrance for every dialog, hand-rolled or BaseModal. */
   .modal-overlay,
@@ -374,6 +488,14 @@
   .table-head {
     @apply bg-gray-50 dark:bg-gray-900/40;
   }
+  /* A pinned header cell needs an opaque version of the same tint, or the
+     columns scrolling underneath show through. */
+  .table-head th.sticky {
+    @apply bg-gray-50;
+  }
+  .dark .table-head th.sticky {
+    background-color: #192231; /* gray-900 at 40% over gray-800 */
+  }
   .table-th {
     @apply text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider;
   }
@@ -415,25 +537,21 @@
      card background so they blend seamlessly; tune the card-color stops if the
      surface changes. */
   .h-scroll-fade {
+    --edge: rgba(17, 24, 39, 0.16);
+    --cover: #ffffff;
     overflow-x: auto;
     background:
-      linear-gradient(to right, theme('colors.white') 30%, rgba(255, 255, 255, 0)) left center,
-      linear-gradient(to left, #ffffff 30%, rgba(255, 255, 255, 0)) right center,
-      radial-gradient(farthest-side at 0 50%, rgba(0, 0, 0, 0.12), rgba(0, 0, 0, 0)) left center,
-      radial-gradient(farthest-side at 100% 50%, rgba(0, 0, 0, 0.12), rgba(0, 0, 0, 0)) right center;
+      linear-gradient(to right, var(--cover) 40%, transparent) left center,
+      linear-gradient(to left, var(--cover) 40%, transparent) right center,
+      linear-gradient(to right, var(--edge), transparent) left center,
+      linear-gradient(to left, var(--edge), transparent) right center;
     background-repeat: no-repeat;
-    background-size: 36px 100%, 36px 100%, 14px 100%, 14px 100%;
+    background-size: 48px 100%, 48px 100%, 20px 100%, 20px 100%;
     background-attachment: local, local, scroll, scroll;
   }
   .dark .h-scroll-fade {
-    background:
-      linear-gradient(to right, theme('colors.gray.800') 30%, rgba(31, 41, 55, 0)) left center,
-      linear-gradient(to left, theme('colors.gray.800') 30%, rgba(31, 41, 55, 0)) right center,
-      radial-gradient(farthest-side at 0 50%, rgba(0, 0, 0, 0.4), rgba(0, 0, 0, 0)) left center,
-      radial-gradient(farthest-side at 100% 50%, rgba(0, 0, 0, 0.4), rgba(0, 0, 0, 0)) right center;
-    background-repeat: no-repeat;
-    background-size: 36px 100%, 36px 100%, 14px 100%, 14px 100%;
-    background-attachment: local, local, scroll, scroll;
+    --edge: rgba(0, 0, 0, 0.5);
+    --cover: theme('colors.gray.800');
   }
 
   /* Mobile-First Responsive Utilities */
@@ -447,11 +565,24 @@
        wasting real estate on 1280-1600px laptops/MacBooks. A fixed max keeps
        big monitors from over-stretching while letting everything below it
        breathe. 1600px ≈ the old xl:75% content width on a ~2130px screen. */
-    @apply w-full px-2 mx-auto;
-    @apply sm:px-4;
-    @apply md:px-6;
-    @apply lg:px-8;
-    @apply max-w-[1600px];
+    @apply w-full mx-auto max-w-[1600px];
+    padding-left: var(--page-gutter);
+    padding-right: var(--page-gutter);
+  }
+
+  /* Page title block. Title top-left and actions top-right, at the same height
+     on every page, with one gap to the content. Actions drop below the title
+     on phones. */
+  .page-header {
+    @apply mb-6 flex flex-col items-start gap-4 sm:mb-8 sm:flex-row sm:flex-wrap sm:justify-between;
+  }
+  /* Title and subtitle only, no actions: plain stacked text. */
+  .page-header:has(> h1):not(:has(> div, > button)) {
+    @apply block;
+  }
+  /* The way back from a sub-page (components/common/PageBack.vue). */
+  .page-back {
+    @apply btn-link mb-2;
   }
 
   /* Card Responsive Utilities */
@@ -474,34 +605,43 @@
     @apply xl:grid-cols-4;
   }
 
+  /* An icon keeps its size when the text beside it runs long. */
+  svg[data-slot='icon'] {
+    @apply shrink-0;
+  }
+
   /* Typography - Mobile First */
   .heading-page {
     @apply text-xl font-bold text-gray-900 dark:text-white;
     @apply sm:text-2xl;
-    @apply lg:text-3xl;
+  }
+
+  /* The one line under a page title that says what the page is for. */
+  .page-subtitle {
+    @apply mt-1 text-sm text-gray-600 dark:text-gray-400;
   }
 
   .heading-section {
     @apply text-lg font-semibold text-gray-900 dark:text-white;
-    @apply sm:text-xl;
-    @apply lg:text-2xl;
   }
 
   .heading-card {
     @apply text-base font-semibold text-gray-900 dark:text-white;
-    @apply sm:text-lg;
   }
 
-  /* Hero / stat tile value: one size for every big number in the app. */
+  /* Hero / stat tile value: one size for every big number in the app. Figures
+     use the same typeface as the words around them; tabular digits keep them
+     aligned. The mono face is for codes, keys and file samples only. */
   .stat-value {
-    @apply text-xl font-semibold font-mono text-mono-num tracking-tight;
+    @apply text-xl font-semibold text-mono-num tracking-tight;
     @apply sm:text-2xl;
+    @apply 2xl:text-[1.75rem] 2xl:leading-9;
   }
   /* Compact tile value for dense stat rows (six-up summaries, split tiles).
      Metric roles are `stat-value` (standard) and `stat-value-sm`; do not add
      text-size utilities next to either. */
   .stat-value-sm {
-    @apply text-lg sm:text-xl;
+    @apply text-lg sm:text-lg 2xl:text-xl 2xl:leading-7;
   }
 
   /* Sub-heading inside a card or dialog (group labels, list section titles). */
@@ -535,8 +675,7 @@
   }
 
   .table-card-item {
-    @apply card p-4 mb-3;
-    @apply hover:shadow-md transition-shadow cursor-pointer;
+    @apply card card-interactive p-4 mb-3;
   }
 
   /* Phones stack label over value so neither truncates; from sm up they
@@ -554,7 +693,7 @@
 
   /* Never clip a figure: the value gets the remaining width and wraps. */
   .table-card-value {
-    @apply text-sm font-medium font-mono text-gray-900 dark:text-white text-mono-num whitespace-nowrap;
+    @apply text-sm font-medium text-gray-900 dark:text-white text-mono-num whitespace-nowrap;
     @apply sm:text-right sm:shrink-0;
   }
 
@@ -593,18 +732,16 @@
     @apply tabular-nums;
   }
 
-  td.text-mono-num {
-    @apply font-mono;
-  }
-
   /* Dense card variant — sharper border, no shadow, tighter padding
      than the standard .card. Use for ribbons & dense panels. */
   .card-dense {
     @apply bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg;
+    --inset: var(--inset-dense);
+    --strip: 0.75rem;
   }
 
   .card-dense-body {
-    @apply p-3 sm:p-4;
+    padding: var(--inset);
   }
 
   /* Orange glow on hero P&L number in dark mode (and subtle in light). */
@@ -649,6 +786,18 @@
     transform: scale(1.4);
     z-index: 10;
     position: relative;
+  }
+}
+
+@layer utilities {
+  /* The surrounding card's inset, for rows and full-bleed children. */
+  .px-card {
+    padding-left: var(--inset);
+    padding-right: var(--inset);
+  }
+  .-mx-card {
+    margin-left: calc(var(--inset) * -1);
+    margin-right: calc(var(--inset) * -1);
   }
 }
 

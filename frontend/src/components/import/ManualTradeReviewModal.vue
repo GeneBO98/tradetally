@@ -1,11 +1,10 @@
 <template>
   <div v-if="isOpen" class="fixed inset-0 z-50 overflow-y-auto" role="dialog" aria-modal="true" aria-labelledby="manual-review-title">
-    <div class="flex min-h-screen items-end justify-center px-4 pb-20 pt-4 text-center ">
+    <div class="flex min-h-screen items-center justify-center p-4">
       <div class="modal-backdrop" aria-hidden="true" @click="$emit('close')"></div>
 
-      <span class="hidden sm:inline-block sm:h-screen sm:align-middle" aria-hidden="true">&#8203;</span>
 
-      <div class="modal-panel w-full p-6 max-w-4xl">
+      <div class="modal-panel w-full modal-body max-w-4xl">
         <div class="flex items-start justify-between gap-4">
           <div>
             <h3 id="manual-review-title" class="modal-title">
@@ -21,9 +20,7 @@
             @click="$emit('close')"
           >
             <span class="sr-only">Close</span>
-            <svg class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-              <path fill-rule="evenodd" d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z" clip-rule="evenodd" />
-            </svg>
+            <XMarkIcon class="h-5 w-5" />
           </button>
         </div>
 
@@ -35,7 +32,7 @@
           <div
             v-for="(item, index) in items"
             :key="reviewKey(item, index)"
-            class="rounded-lg border border-gray-200 p-4 dark:border-gray-700"
+            class="panel p-4"
           >
             <div class="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
               <div class="min-w-0">
@@ -153,6 +150,7 @@
 </template>
 
 <script setup>
+import { XMarkIcon } from '@heroicons/vue/24/outline'
 import { reactive, watch } from 'vue'
 
 const props = defineProps({

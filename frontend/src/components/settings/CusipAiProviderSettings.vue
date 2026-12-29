@@ -3,7 +3,7 @@
     <div class="card">
         <div class="card-body">
             <h3
-                class="heading-card mb-6"
+                class="heading-card mb-4"
             >
                 CUSIP Resolution AI Provider
             </h3>

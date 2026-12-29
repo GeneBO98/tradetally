@@ -1,8 +1,8 @@
 <template>
   <div class="content-wrapper py-8">
     <div class="max-w-xl mx-auto">
-      <h1 class="heading-page mb-2">Leave a Review</h1>
-      <p class="text-gray-500 dark:text-gray-400 mb-8">
+      <h1 class="heading-page">Leave a Review</h1>
+      <p class="page-subtitle mb-8">
         Your feedback helps other traders discover TradeTally. Even a sentence or two goes a long way.
       </p>
 
@@ -36,7 +36,7 @@
               class="p-1 focus:outline-none transition-transform hover:scale-110 focus-visible:ring-2 focus-visible:ring-primary-500"
             >
               <StarIcon
-                class="h-8 w-8 transition-colors"
+                class="h-6 w-6 transition-colors"
                 :class="(hoverRating || form.rating) >= star ? 'text-yellow-400 fill-yellow-400' : 'text-gray-300 dark:text-gray-600'"
               />
             </button>

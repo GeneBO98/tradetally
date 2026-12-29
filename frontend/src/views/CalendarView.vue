@@ -12,10 +12,10 @@
       cta-route="trades"
     />
 
-    <div class="mb-8 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+    <div class="page-header">
       <div>
         <h1 class="heading-page">Trading Calendar</h1>
-        <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
+        <p class="page-subtitle">
           View your trading performance by date
         </p>
       </div>
@@ -31,7 +31,7 @@
           @click="togglePnlType"
         >
           {{ pnlTypeLabel }}
-          <ArrowsRightLeftIcon class="h-3.5 w-3.5" aria-hidden="true" />
+          <ArrowsRightLeftIcon class="h-4 w-4" aria-hidden="true" />
         </button>
 
         <!-- R-Value Toggle -->
@@ -72,7 +72,7 @@
       <div v-if="expandedMonth" ref="expandedMonthContainer" class="mb-8">
         <div class="card">
           <div class="card-body">
-            <div class="mb-6 flex flex-col gap-4 xl:flex-row xl:items-start xl:justify-between">
+            <div class="mb-4 flex flex-col gap-4 xl:flex-row xl:items-start xl:justify-between">
               <div class="flex items-center space-x-2">
                 <button @click="changeMonth(-1)" class="btn-icon" title="Previous month">
                   <ChevronLeftIcon class="h-5 w-5" />
@@ -175,7 +175,7 @@
                 </div>
               </div>
               <!-- Week P/L or R-Value Column -->
-              <div class="flex items-center justify-center border border-gray-200 dark:border-gray-700 rounded-lg p-2 sm:p-3 bg-gray-50 dark:bg-gray-800">
+              <div class="flex items-center justify-center well p-2 sm:p-3">
                 <p class="text-xs sm:text-sm font-semibold" :class="pnlClass(getWeekTotal(week))">
                   {{ showRValue ? formatRValue(week.weekRValue || 0) : formatCurrency(getWeekTotal(week), { minimumFractionDigits: 0, maximumFractionDigits: 0 }) }}
                 </p>
@@ -188,8 +188,8 @@
       <!-- Yearly Overview -->
       <div class="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-4 gap-4">
         <div v-for="month in yearlyCalendar" :key="month.key" class="card">
-          <div class="card-body p-4">
-            <div class="flex justify-between items-center mb-3">
+          <div class="card-body">
+            <div class="flex justify-between items-center mb-4">
               <h3 class="heading-card">
                 {{ format(month.date, 'MMMM') }}
               </h3>
@@ -220,7 +220,7 @@
     <!-- Day Trades Modal -->
     <div v-if="selectedDay" class="modal-overlay overflow-y-auto">
       <div role="dialog" aria-modal="true"
-        class="modal-panel mx-auto p-6 duration-300 w-full p-6"
+        class="modal-panel mx-auto modal-body duration-300 w-full"
         :class="isModalExpanded ? 'top-4 w-full max-w-6xl h-[calc(100vh-2rem)]' : 'top-20 w-full max-w-2xl'">
         <div class="h-full flex flex-col">
           <div class="flex justify-between items-center mb-4">

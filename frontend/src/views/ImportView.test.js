@@ -214,7 +214,7 @@ describe('ImportView remembered import preferences', () => {
   ]
 
   function formatCheckCard(wrapper) {
-    return wrapper.findAll('.card').find(card => card.text().startsWith('Format check'))
+    return wrapper.findAll('[data-testid="format-check"]')[0]
   }
 
   it('auto-detects a Tradovate paired trades export and imports without the column mapper', async () => {

@@ -1,18 +1,16 @@
 <template>
     <div class="content-wrapper py-8">
         <!-- Header -->
-        <div class="mb-8">
-            <div
-                class="flex flex-col sm:flex-row sm:items-center sm:justify-between"
-            >
+        <div class="mb-6">
+            <div class="page-header">
                 <div>
                     <h1 class="heading-page">Monthly Performance</h1>
-                    <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
+                    <p class="page-subtitle">
                         Compare your trading performance month-by-month
                     </p>
                 </div>
 
-                <div class="mt-4 sm:mt-0 flex items-center gap-3">
+                <div class="flex items-center gap-3">
                     <label
                         class="text-sm font-medium text-gray-700 dark:text-gray-300"
                         >Year:</label
@@ -31,7 +29,7 @@
                  organized by month, so a date range would compete with the
                  axis). -->
             <div
-                class="mt-4 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end"
+                class="flex flex-col gap-4 sm:flex-row sm:flex-wrap sm:items-end"
             >
                 <div class="w-full sm:w-64">
                     <label class="label">Tags</label>
@@ -52,19 +50,7 @@
                             <span class="truncate">{{
                                 strategiesButtonLabel
                             }}</span>
-                            <svg
-                                class="h-4 w-4 text-gray-400"
-                                fill="none"
-                                stroke="currentColor"
-                                viewBox="0 0 24 24"
-                            >
-                                <path
-                                    stroke-linecap="round"
-                                    stroke-linejoin="round"
-                                    stroke-width="2"
-                                    d="M19 9l-7 7-7-7"
-                                ></path>
-                            </svg>
+                            <ChevronDownIcon class="h-4 w-4 text-gray-400" />
                         </button>
                         <div
                             v-if="openDropdown === 'strategies'"
@@ -88,7 +74,7 @@
                             </div>
                             <div
                                 v-if="availableStrategies.length > 0"
-                                class="border-t border-gray-200 dark:border-gray-600"
+                                class="border-t border-gray-200 dark:border-gray-700"
                             >
                                 <div
                                     v-for="strategy in availableStrategies"
@@ -113,7 +99,7 @@
                             </div>
                             <div
                                 v-else
-                                class="px-3 py-2 text-xs text-gray-500 dark:text-gray-400 border-t border-gray-200 dark:border-gray-600"
+                                class="px-3 py-2 text-xs text-gray-500 dark:text-gray-400 border-t border-gray-200 dark:border-gray-700"
                             >
                                 No strategies yet
                             </div>
@@ -144,7 +130,7 @@
         </div>
 
         <div v-else-if="error" class="card card-body text-center">
-            <p class="text-danger mb-4">{{ error }}</p>
+            <p class="text-red-600 dark:text-red-400 mb-4">{{ error }}</p>
             <button @click="loadMonthlyData" class="btn-primary">Retry</button>
         </div>
 
@@ -165,40 +151,32 @@
             </div>
             <!-- Year Summary -->
             <div class="card">
+                <div class="card-header">
+                    <h2 class="heading-card">{{ selectedYear }} Year Summary</h2>
+                </div>
                 <div class="card-body">
-                    <h2
-                        class="heading-section mb-6"
-                    >
-                        {{ selectedYear }} Year Summary
-                    </h2>
                     <div
-                        class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4"
+                        class="grid grid-cols-2 md:grid-cols-3 min-[1800px]:grid-cols-6 gap-4"
                     >
-                        <div
-                            class="text-center p-4 bg-gray-50 dark:bg-gray-700 rounded-lg"
-                        >
+                        <div class="well p-4">
+                            <div class="text-label">Total Trades</div>
                             <div
-                                class="stat-value text-gray-900 dark:text-white"
+                                class="stat-value mt-1 text-gray-900 dark:text-white"
                             >
                                 {{ yearTotals.trades.total.toLocaleString() }}
                             </div>
-                            <div
-                                class="text-xs text-gray-600 dark:text-gray-400 mt-1"
-                            >
-                                Total Trades
-                            </div>
                         </div>
 
-                        <div
-                            class="text-center p-4 bg-gray-50 dark:bg-gray-700 rounded-lg"
-                        >
+                        <div class="well p-4">
+                            <div class="text-label">Win Rate</div>
                             <div
-                                class="stat-value"
-                                :class="yearTotals.metrics.winRate >= 50 ? 'text-success' : 'text-danger'"
+                                class="stat-value mt-1"
+                                :class="yearTotals.metrics.winRate >= 50 ? 'text-green-700 dark:text-green-400' : 'text-red-600 dark:text-red-400'"
                             >
                                 {{
                                     formatPercentage(yearTotals.metrics.winRate)
                                 }}
+                                <span class="text-xs font-medium tracking-normal text-gray-500 dark:text-gray-400">incl. BE</span>
                             </div>
                             <div
                                 v-if="yearTotals.trades.breakeven > 0"
@@ -206,80 +184,51 @@
                             >
                                 {{ formatPercentage(yearTotals.metrics.winRateExcludingBreakeven) }} excl. BE
                             </div>
-                            <div
-                                class="text-xs text-gray-600 dark:text-gray-400 mt-1"
-                            >
-                                Win Rate (incl. BE)
-                            </div>
                         </div>
 
-                        <div
-                            class="text-center p-4 bg-gray-50 dark:bg-gray-700 rounded-lg"
-                        >
+                        <div class="well p-4">
+                            <div class="text-label">Total P&L</div>
                             <div
-                                class="stat-value"
+                                class="stat-value mt-1"
                                 :class="getPnLClass(yearTotals.pnl.total)"
                             >
                                 {{ formatCurrency(yearTotals.pnl.total) }}
                             </div>
-                            <div
-                                class="text-xs text-gray-600 dark:text-gray-400 mt-1"
-                            >
-                                Total P&L
-                            </div>
                         </div>
 
-                        <div
-                            class="text-center p-4 bg-gray-50 dark:bg-gray-700 rounded-lg"
-                        >
+                        <div class="well p-4">
+                            <div class="text-label">Total R</div>
                             <div
-                                class="stat-value"
+                                class="stat-value mt-1"
                                 :class="getRValueClass( yearTotals.metrics.totalRValue, )"
                             >
                                 {{
                                     formatR(yearTotals.metrics.totalRValue)
                                 }}
                             </div>
-                            <div
-                                class="text-xs text-gray-600 dark:text-gray-400 mt-1"
-                            >
-                                Total R
-                            </div>
                         </div>
 
-                        <div
-                            class="text-center p-4 bg-gray-50 dark:bg-gray-700 rounded-lg"
-                        >
+                        <div class="well p-4">
+                            <div class="text-label">Best Trade</div>
                             <div
-                                class="stat-value"
+                                class="stat-value mt-1"
                                 :class="yearTotals.trades.total > 0 ? getPnLClass(yearTotals.pnl.best) : 'text-gray-500'"
                                 data-testid="year-best-trade"
                             >
                                 {{ yearTotals.trades.total > 0 ? formatCurrency(yearTotals.pnl.best) : "—" }}
                             </div>
-                            <div
-                                class="text-xs text-gray-600 dark:text-gray-400 mt-1"
-                            >
-                                Best Trade
-                            </div>
                         </div>
 
-                        <div
-                            class="text-center p-4 bg-gray-50 dark:bg-gray-700 rounded-lg"
-                        >
+                        <div class="well p-4">
+                            <div class="text-label">Worst Trade</div>
                             <!-- Worst = lowest-P&L trade, which is still a
                                  win in an all-winning year: colour by sign. -->
                             <div
-                                class="stat-value"
+                                class="stat-value mt-1"
                                 :class="yearTotals.trades.total > 0 ? getPnLClass(yearTotals.pnl.worst) : 'text-gray-500'"
                                 data-testid="year-worst-trade"
                             >
                                 {{ yearTotals.trades.total > 0 ? formatCurrency(yearTotals.pnl.worst) : "—" }}
-                            </div>
-                            <div
-                                class="text-xs text-gray-600 dark:text-gray-400 mt-1"
-                            >
-                                Worst Trade
                             </div>
                         </div>
                     </div>
@@ -288,25 +237,27 @@
 
             <!-- Monthly Performance Table -->
             <div class="card">
-                <div class="card-body">
-                    <div class="flex items-center justify-between mb-6">
+                <div class="card-header">
+                    <div class="flex items-center justify-between">
                         <h2
-                            class="heading-section"
+                            class="heading-card"
                         >
                             Month-by-Month Breakdown
                         </h2>
                         <button
                             @click="toggleRValue"
-                            class="px-3 py-1.5 text-xs font-medium rounded-md transition-colors"
-                            :class="showRValue ? 'bg-primary-700 text-white hover:bg-primary-800' : 'bg-gray-200 text-gray-700 hover:bg-gray-300 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600'"
+                            class="btn-sm"
+                            :class="showRValue ? 'btn-primary' : 'btn-secondary'"
                             :title="showRValue ? 'Showing R-multiples (dollar columns hidden)' : 'Show R-multiples and hide dollar columns'"
                         >
                             {{ showRValue ? "Showing R" : "Show R" }}
                         </button>
                     </div>
-                    <div class="overflow-x-auto">
+                </div>
+                <div class="card-body-table">
+                    <div class="h-scroll-fade -mx-card">
                         <table
-                            class="min-w-full divide-y divide-gray-200 dark:divide-gray-700"
+                            class="card-table min-w-full divide-y divide-gray-200 dark:divide-gray-700"
                         >
                             <thead class="table-head">
                                 <tr>
@@ -316,22 +267,22 @@
                                         Month
                                     </th>
                                     <th
-                                        class="text-center table-th px-4 py-2"
+                                        class="hidden sm:table-cell text-center table-th px-4 py-2"
                                     >
                                         Trades
                                     </th>
                                     <th
-                                        class="text-center table-th px-4 py-2"
+                                        class="hidden lg:table-cell text-center table-th px-4 py-2"
                                     >
                                         Wins
                                     </th>
                                     <th
-                                        class="text-center table-th px-4 py-2"
+                                        class="hidden lg:table-cell text-center table-th px-4 py-2"
                                     >
                                         Losses
                                     </th>
                                     <th
-                                        class="text-center table-th px-4 py-2"
+                                        class="hidden lg:table-cell text-center table-th px-4 py-2"
                                     >
                                         Breakeven
                                     </th>
@@ -348,61 +299,79 @@
                                     </th>
                                     <th
                                         v-if="!showRValue"
-                                        class="text-right table-th px-4 py-2"
+                                        class="hidden lg:table-cell text-right table-th px-4 py-2"
                                     >
                                         Avg P&L
                                     </th>
                                     <th
                                         v-if="!showRValue"
-                                        class="text-right table-th px-4 py-2"
+                                        class="hidden lg:table-cell text-right table-th px-4 py-2"
                                     >
                                         Avg Win
                                     </th>
                                     <th
                                         v-if="!showRValue"
-                                        class="text-right table-th px-4 py-2"
+                                        class="hidden lg:table-cell text-right table-th px-4 py-2"
                                     >
                                         Avg Loss
                                     </th>
                                     <th
-                                        class="text-center table-th px-4 py-2"
+                                        class="hidden lg:table-cell text-center table-th px-4 py-2"
                                     >
                                         Avg R
                                     </th>
                                     <th
                                         class="text-center table-th px-4 py-2"
+                                        :class="showRValue ? '' : 'hidden lg:table-cell'"
                                     >
                                         Total R
                                     </th>
                                     <th
-                                        class="text-center table-th px-4 py-2"
+                                        class="hidden lg:table-cell text-center table-th px-4 py-2"
                                     >
                                         Days
                                     </th>
                                 </tr>
                             </thead>
                             <tbody
-                                class="bg-white dark:bg-gray-800 divide-y divide-gray-200 dark:divide-gray-700"
+                                class="divide-y divide-gray-200 dark:divide-gray-700"
                             >
+                                <template v-for="month in monthlyData" :key="month.month">
                                 <tr
-                                    v-for="month in monthlyData"
-                                    :key="month.month"
                                     :class="month.trades.total === 0 ? 'opacity-40' : 'hover:bg-gray-50 dark:hover:bg-gray-700'"
                                 >
                                     <td class="whitespace-nowrap px-4 py-3">
-                                        <span
-                                            class="badge bg-primary-100 text-primary-800 dark:bg-primary-900 dark:text-primary-200"
+                                        <!-- Below lg only the headline columns fit; the
+                                             month opens the rest underneath. -->
+                                        <button
+                                            v-if="month.trades.total > 0"
+                                            type="button"
+                                            class="flex items-center gap-2 rounded text-sm font-medium text-gray-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 dark:text-white lg:hidden"
+                                            :aria-expanded="expandedMonth === month.month"
+                                            @click="toggleMonth(month.month)"
                                         >
-                                            {{ month.monthName }}
+                                            <ChevronRightIcon
+                                                class="h-4 w-4 text-gray-400 transition-transform"
+                                                :class="{ 'rotate-90': expandedMonth === month.month }"
+                                            />
+                                            <span class="sm:hidden">{{ month.monthName.slice(0, 3) }}</span>
+                                            <span class="hidden sm:inline">{{ month.monthName }}</span>
+                                        </button>
+                                        <span
+                                            class="text-sm font-medium text-gray-900 dark:text-white"
+                                            :class="month.trades.total > 0 ? 'hidden lg:inline' : 'pl-6 lg:pl-0'"
+                                        >
+                                            <span class="sm:hidden">{{ month.monthName.slice(0, 3) }}</span>
+                                            <span class="hidden sm:inline">{{ month.monthName }}</span>
                                         </span>
                                     </td>
                                     <td
-                                        class="whitespace-nowrap text-center text-sm font-medium text-gray-900 dark:text-white px-4 py-3"
+                                        class="hidden sm:table-cell whitespace-nowrap text-center text-sm font-medium text-gray-900 dark:text-white px-4 py-3"
                                     >
                                         {{ month.trades.total || "-" }}
                                     </td>
                                     <td
-                                        class="whitespace-nowrap text-center px-4 py-3"
+                                        class="hidden lg:table-cell whitespace-nowrap text-center px-4 py-3"
                                     >
                                         <span
                                             v-if="month.trades.wins > 0"
@@ -415,7 +384,7 @@
                                         >
                                     </td>
                                     <td
-                                        class="whitespace-nowrap text-center px-4 py-3"
+                                        class="hidden lg:table-cell whitespace-nowrap text-center px-4 py-3"
                                     >
                                         <span
                                             v-if="month.trades.losses > 0"
@@ -428,7 +397,7 @@
                                         >
                                     </td>
                                     <td
-                                        class="whitespace-nowrap text-center px-4 py-3"
+                                        class="hidden lg:table-cell whitespace-nowrap text-center px-4 py-3"
                                     >
                                         <span
                                             v-if="month.trades.breakeven > 0"
@@ -489,7 +458,7 @@
                                     </td>
                                     <td
                                         v-if="!showRValue"
-                                        class="whitespace-nowrap text-right text-sm px-4 py-3"
+                                        class="hidden lg:table-cell whitespace-nowrap text-right text-sm px-4 py-3"
                                         :class="month.trades.total > 0 ? getPnLClass(month.pnl.average) : 'text-gray-400'"
                                     >
                                         {{
@@ -502,7 +471,7 @@
                                     </td>
                                     <td
                                         v-if="!showRValue"
-                                        class="whitespace-nowrap text-right text-sm text-success px-4 py-3"
+                                        class="hidden lg:table-cell whitespace-nowrap text-right text-sm text-green-700 dark:text-green-400 px-4 py-3"
                                     >
                                         {{
                                             month.trades.wins > 0
@@ -514,7 +483,7 @@
                                     </td>
                                     <td
                                         v-if="!showRValue"
-                                        class="whitespace-nowrap text-right text-sm text-danger px-4 py-3"
+                                        class="hidden lg:table-cell whitespace-nowrap text-right text-sm text-red-600 dark:text-red-400 px-4 py-3"
                                     >
                                         {{
                                             month.trades.losses > 0
@@ -525,7 +494,7 @@
                                         }}
                                     </td>
                                     <td
-                                        class="whitespace-nowrap text-center text-sm font-medium text-primary-700 px-4 py-3"
+                                        class="hidden lg:table-cell whitespace-nowrap text-center text-sm font-medium text-primary-700 px-4 py-3"
                                     >
                                         {{
                                             month.metrics.avgRValue !== 0
@@ -535,7 +504,7 @@
                                     </td>
                                     <td
                                         class="whitespace-nowrap text-center text-sm font-semibold px-4 py-3"
-                                        :class="month.trades.total > 0 ? getRValueClass( month.metrics.totalRValue, ) : 'text-gray-400'"
+                                        :class="[showRValue ? '' : 'hidden lg:table-cell', month.trades.total > 0 ? getRValueClass( month.metrics.totalRValue, ) : 'text-gray-400']"
                                     >
                                         {{
                                             month.trades.total > 0 &&
@@ -545,7 +514,7 @@
                                         }}
                                     </td>
                                     <td
-                                        class="whitespace-nowrap text-center px-4 py-3"
+                                        class="hidden lg:table-cell whitespace-nowrap text-center px-4 py-3"
                                     >
                                         <span
                                             v-if="month.metrics.tradingDays > 0"
@@ -558,6 +527,20 @@
                                         >
                                     </td>
                                 </tr>
+                                <tr
+                                    v-if="expandedMonth === month.month && month.trades.total > 0"
+                                    class="bg-gray-50 dark:bg-gray-900/40 lg:hidden"
+                                >
+                                    <td colspan="4" class="px-4 py-3">
+                                        <dl class="grid grid-cols-3 gap-4 text-sm" data-testid="month-detail">
+                                            <div v-for="item in monthDetail(month)" :key="item.label">
+                                                <dt class="text-label">{{ item.label }}</dt>
+                                                <dd class="mt-1 text-mono-num font-medium" :class="item.tone || 'text-gray-900 dark:text-white'">{{ item.value }}</dd>
+                                            </div>
+                                        </dl>
+                                    </td>
+                                </tr>
+                                </template>
                             </tbody>
                         </table>
                     </div>
@@ -575,8 +558,8 @@
                             </h3>
                             <button
                                 @click="toggleRValue"
-                                class="px-3 py-1.5 text-xs font-medium rounded-md transition-colors"
-                                :class="showRValue ? 'bg-primary-700 text-white hover:bg-primary-800' : 'bg-gray-200 text-gray-700 hover:bg-gray-300 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600'"
+                                class="btn-sm"
+                                :class="showRValue ? 'btn-primary' : 'btn-secondary'"
                             >
                                 {{
                                     showRValue
@@ -627,6 +610,7 @@
 </template>
 
 <script setup>
+import { ChevronDownIcon, ChevronRightIcon } from "@heroicons/vue/24/outline";
 import { ref, onMounted, onUnmounted, computed, nextTick, watch } from "vue";
 import { useTradesStore } from "@/stores/trades";
 import { useUiPreferencesStore } from "@/stores/uiPreferences";
@@ -735,6 +719,35 @@ const yearTotals = ref({
 });
 
 const showRValue = ref(false);
+
+const expandedMonth = ref(null);
+const toggleMonth = (month) => {
+    expandedMonth.value = expandedMonth.value === month ? null : month;
+};
+
+// The columns a narrow table leaves out, for the row that opens under a month.
+const monthDetail = (month) => {
+    const { trades, pnl, metrics } = month;
+    const detail = [
+        { label: "Trades", value: trades.total },
+        { label: "Wins", value: trades.wins },
+        { label: "Losses", value: trades.losses },
+        { label: "Breakeven", value: trades.breakeven },
+    ];
+    if (!showRValue.value) {
+        detail.push(
+            { label: "Avg P&L", value: formatCurrency(pnl.average), tone: getPnLClass(pnl.average) },
+            { label: "Avg Win", value: trades.wins > 0 ? formatCurrency(pnl.avgWin) : "-" },
+            { label: "Avg Loss", value: trades.losses > 0 ? formatCurrency(pnl.avgLoss) : "-" },
+        );
+    }
+    detail.push({ label: "Avg R", value: metrics.avgRValue !== 0 ? formatR(metrics.avgRValue) : "-" });
+    if (!showRValue.value) {
+        detail.push({ label: "Total R", value: metrics.totalRValue !== 0 ? formatR(metrics.totalRValue) : "-" });
+    }
+    detail.push({ label: "Days", value: metrics.tradingDays });
+    return detail;
+};
 
 const pnlChartCanvas = ref(null);
 const winRateChartCanvas = ref(null);
@@ -1020,8 +1033,8 @@ const winRateSeries = (months) =>
 const formatPercentage = (value) => formatPercentBase(value, { digits: 1 });
 
 const getPnLClass = (value) => {
-    if (value > 0) return "text-success";
-    if (value < 0) return "text-danger";
+    if (value > 0) return "text-green-700 dark:text-green-400";
+    if (value < 0) return "text-red-600 dark:text-red-400";
     return "text-gray-500";
 };
 
@@ -1034,8 +1047,8 @@ const getWinRateBadgeClass = (value) => {
 };
 
 const getRValueClass = (value) => {
-    if (value > 0) return "text-success";
-    if (value < 0) return "text-danger";
+    if (value > 0) return "text-green-700 dark:text-green-400";
+    if (value < 0) return "text-red-600 dark:text-red-400";
     return "text-gray-500";
 };
 

@@ -1,6 +1,6 @@
 <template>
-  <section v-if="visible" class="card mb-6 ph-no-capture ph-mask">
-    <header class="flex flex-wrap items-center justify-between gap-3 px-4 pt-4 sm:px-6">
+  <section v-if="visible" class="card-dense mb-6 ph-no-capture ph-mask">
+    <header class="flex flex-wrap items-center justify-between gap-3 px-card pt-4">
       <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
         <h2 class="heading-card">{{ editing ? 'Set your review focus' : day ? 'Session debrief' : 'Your first review' }}</h2>
         <span v-if="day && !editing" class="text-xs text-gray-500 dark:text-gray-400">
@@ -11,7 +11,7 @@
       <BaseSelect v-else-if="day" v-model="index" :options="dates" noun="sessions"
         aria-label="Trade date" size="sm" class="w-44" :disabled="pending" />
     </header>
-    <div v-if="editing" class="card-body">
+    <div v-if="editing" class="card-dense-body">
       <PracticeSetup :profile="profile" v-slot="{choice}">
         <div class="flex flex-wrap items-center gap-4">
           <button class="btn-primary" :disabled="pending" @click="save(choice)">Start a five-session challenge</button>
@@ -23,11 +23,11 @@
     <template v-else>
       <dl v-if="day" class="grid grid-cols-2 gap-y-5 py-5 md:grid-cols-4">
         <div v-for="metric in metrics" :key="metric.label"
-          class="min-w-0 border-gray-200 px-4 even:border-l sm:px-6 md:border-l md:first:border-l-0 dark:border-gray-700">
+          class="min-w-0 border-gray-200 px-card even:border-l md:border-l md:first:border-l-0 dark:border-gray-700">
           <dt class="text-sm font-medium text-gray-600 dark:text-gray-300">{{ metric.label }}</dt>
           <dd class="flex items-center justify-between gap-2">
             <div class="min-w-0 tabular-nums">
-              <p class="my-1 break-words text-xl font-semibold tracking-tight sm:text-2xl" :class="metric.color">{{ metric.value }}</p>
+              <p class="stat-value my-1 break-words" :class="metric.color">{{ metric.value }}</p>
               <p v-if="prior.length" class="text-xs text-gray-500 dark:text-gray-400">vs {{ metric.previous }}</p>
             </div>
             <svg v-if="metric.points" class="hidden h-10 w-20 shrink-0 xl:block" :class="metric.color || 'text-gray-400'"
@@ -69,7 +69,7 @@
         </div>
       </div>
     </template>
-    <p v-if="error" role="alert" class="p-4 text-sm text-red-600">{{ error }}</p>
+    <p v-if="error" role="alert" class="card-dense-body text-sm text-red-600">{{ error }}</p>
   </section>
 </template>
 <script setup>

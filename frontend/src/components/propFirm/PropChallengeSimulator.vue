@@ -104,7 +104,7 @@
               </p>
             </div>
 
-            <p v-if="formError" class="text-sm text-danger">{{ formError }}</p>
+            <p v-if="formError" class="text-sm text-red-600 dark:text-red-400">{{ formError }}</p>
 
             <button type="submit" class="btn-primary w-full justify-center" :disabled="loading">
               {{ loading ? 'Simulating...' : 'Run simulation' }}
@@ -115,7 +115,7 @@
           <div class="lg:col-span-3">
             <div
               v-if="!response && !loading"
-              class="flex h-full min-h-[16rem] items-center justify-center rounded-lg border border-dashed border-gray-200 dark:border-gray-700 px-6 text-center"
+              class="flex h-full min-h-[16rem] items-center justify-center slot px-6 text-center"
             >
               <p class="text-sm text-gray-500 dark:text-gray-400">
                 Enter the evaluation's rules and run the simulation to see your odds of passing.
@@ -128,7 +128,7 @@
 
             <div
               v-else-if="response && !response.result"
-              class="flex h-full min-h-[16rem] flex-col items-center justify-center rounded-lg border border-dashed border-gray-200 dark:border-gray-700 px-6 text-center"
+              class="flex h-full min-h-[16rem] flex-col items-center justify-center slot px-6 text-center"
             >
               <p class="text-sm font-medium text-gray-900 dark:text-white">
                 Need at least {{ response.min_days }} trading days to simulate
@@ -148,18 +148,18 @@
               </div>
 
               <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
-                <div class="rounded-lg bg-gray-50 dark:bg-gray-800/60 px-4 py-3">
+                <div class="well px-4 py-3">
                   <div class="text-label">Pass Probability</div>
-                  <div class="mt-1 text-3xl font-semibold tabular-nums" :class="passClass(result.monte_carlo.pass_probability)">
+                  <div class="stat-value mt-1" :class="passClass(result.monte_carlo.pass_probability)">
                     {{ formatPercent(result.monte_carlo.pass_probability) }}
                   </div>
                   <div class="text-xs text-gray-500 dark:text-gray-400">
                     {{ result.inputs.simulations.toLocaleString() }} simulated attempts
                   </div>
                 </div>
-                <div class="rounded-lg bg-gray-50 dark:bg-gray-800/60 px-4 py-3">
+                <div class="well px-4 py-3">
                   <div class="text-label">Typical Days to Pass</div>
-                  <div class="mt-1 text-3xl font-semibold tabular-nums text-gray-900 dark:text-white">
+                  <div class="stat-value mt-1 text-gray-900 dark:text-white">
                     {{ result.monte_carlo.days_to_pass ? result.monte_carlo.days_to_pass.p50 : '--' }}
                   </div>
                   <div class="text-xs text-gray-500 dark:text-gray-400">
@@ -169,9 +169,9 @@
                     <template v-else>no simulated passes</template>
                   </div>
                 </div>
-                <div class="rounded-lg bg-gray-50 dark:bg-gray-800/60 px-4 py-3">
+                <div class="well px-4 py-3">
                   <div class="text-label">Your Real History</div>
-                  <div class="mt-1 text-3xl font-semibold tabular-nums text-gray-900 dark:text-white">
+                  <div class="stat-value mt-1 text-gray-900 dark:text-white">
                     {{ result.historical.resolved_starts > 0 ? formatPercent(result.historical.pass_probability) : '--' }}
                   </div>
                   <div class="text-xs text-gray-500 dark:text-gray-400">
@@ -351,15 +351,15 @@ function formatSignedMoney(value) {
 
 function pnlClass(value) {
   const num = Number(value) || 0
-  if (num > 0) return 'text-success'
-  if (num < 0) return 'text-danger'
+  if (num > 0) return 'text-green-700 dark:text-green-400'
+  if (num < 0) return 'text-red-600 dark:text-red-400'
   return 'text-gray-900 dark:text-white'
 }
 
 function passClass(value) {
-  if (value >= 0.5) return 'text-success'
+  if (value >= 0.5) return 'text-green-700 dark:text-green-400'
   if (value >= 0.2) return 'text-warning'
-  return 'text-danger'
+  return 'text-red-600 dark:text-red-400'
 }
 
 function positiveOrNull(value) {

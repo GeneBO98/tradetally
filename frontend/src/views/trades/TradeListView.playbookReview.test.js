@@ -128,7 +128,6 @@ describe('TradeListView playbook review column and filter link (#435)', () => {
           EnrichmentStatus: true,
           TagManagement: true,
           StockLogo: true,
-          MdiIcon: true,
           TradeFilters: true,
           BulkTradeAllocationModal: true,
           BulkTradeEditModal: true

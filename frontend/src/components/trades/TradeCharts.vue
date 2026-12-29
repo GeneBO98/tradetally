@@ -58,30 +58,10 @@
                             <!-- If image fails, show nice preview card -->
                             <div
                                 v-else
-                                class="w-full p-12 flex flex-col items-center justify-center bg-gray-50 dark:bg-gray-900/40 rounded-lg border border-dashed border-gray-300 dark:border-gray-600 hover:border-primary-400 dark:hover:border-primary-500 transition-colors cursor-pointer"
+                                class="w-full p-12 flex flex-col items-center justify-center bg-gray-50 dark:bg-gray-900/40 slot hover:border-primary-400 dark:hover:border-primary-500 transition-colors cursor-pointer"
                                 @click.prevent="openInNewTab(chart)"
                             >
-                                <svg
-                                    class="h-16 w-16 mb-4 text-primary-700 dark:text-primary-400"
-                                    fill="none"
-                                    stroke="currentColor"
-                                    viewBox="0 0 24 24"
-                                >
-                                    <path
-                                        v-if="isVideoLink(chart)"
-                                        stroke-linecap="round"
-                                        stroke-linejoin="round"
-                                        stroke-width="2"
-                                        d="M8 5v14l11-7L8 5z"
-                                    />
-                                    <path
-                                        v-else
-                                        stroke-linecap="round"
-                                        stroke-linejoin="round"
-                                        stroke-width="2"
-                                        d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 4 0 01-2 2h-2a2 2 0 01-2-2z"
-                                    />
-                                </svg>
+                                <component :is="isVideoLink(chart) ? PlayIcon : ChartBarIcon" class="h-6 w-6 mb-4 text-primary-700 dark:text-primary-400" />
                                 <p
                                     class="text-lg font-medium text-gray-900 dark:text-white mb-2"
                                 >
@@ -96,19 +76,7 @@
                                     class="flex items-center space-x-2 text-primary-700 dark:text-primary-400 font-medium"
                                 >
                                     <span>{{ isVideoLink(chart) ? 'Watch Video' : 'Open Chart' }}</span>
-                                    <svg
-                                        class="h-4 w-4"
-                                        fill="none"
-                                        stroke="currentColor"
-                                        viewBox="0 0 24 24"
-                                    >
-                                        <path
-                                            stroke-linecap="round"
-                                            stroke-linejoin="round"
-                                            stroke-width="2"
-                                            d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"
-                                        />
-                                    </svg>
+                                    <ArrowTopRightOnSquareIcon class="h-4 w-4" />
                                 </div>
                             </div>
                         </div>
@@ -118,19 +86,7 @@
                 <!-- Chart URL link -->
                 <div class="mt-2 flex items-center justify-between">
                     <div class="flex items-center space-x-2 flex-1 min-w-0">
-                        <svg
-                            class="h-4 w-4 text-gray-400 flex-shrink-0"
-                            fill="none"
-                            stroke="currentColor"
-                            viewBox="0 0 24 24"
-                        >
-                            <path
-                                stroke-linecap="round"
-                                stroke-linejoin="round"
-                                stroke-width="2"
-                                d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1"
-                            />
-                        </svg>
+                        <LinkIcon class="h-4 w-4 text-gray-400 flex-shrink-0" />
                         <a
                             :href="chart.chartUrl || chart.chart_url"
                             target="_blank"
@@ -144,19 +100,7 @@
                             class="btn-ghost btn-sm flex-shrink-0"
                             title="Copy link"
                         >
-                            <svg
-                                class="h-4 w-4"
-                                fill="none"
-                                stroke="currentColor"
-                                viewBox="0 0 24 24"
-                            >
-                                <path
-                                    stroke-linecap="round"
-                                    stroke-linejoin="round"
-                                    stroke-width="2"
-                                    d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"
-                                />
-                            </svg>
+                            <ClipboardIcon class="h-4 w-4" />
                         </button>
                     </div>
 
@@ -167,17 +111,7 @@
                         @click.stop="deleteChart(chart)"
                         class="ml-2 bg-red-500 text-white rounded-full w-8 h-8 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity hover:bg-red-600 shadow-lg flex-shrink-0"
                     >
-                        <svg
-                            class="w-4 h-4"
-                            fill="currentColor"
-                            viewBox="0 0 20 20"
-                        >
-                            <path
-                                fill-rule="evenodd"
-                                d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z"
-                                clip-rule="evenodd"
-                            />
-                        </svg>
+                        <XMarkIcon class="w-4 h-4" />
                     </button>
                 </div>
             </div>
@@ -209,19 +143,7 @@
                     v-else
                     class="bg-white dark:bg-gray-800 rounded-lg p-12 text-center max-w-2xl mx-auto"
                 >
-                    <svg
-                        class="h-24 w-24 mx-auto mb-6 text-primary-700 dark:text-primary-400"
-                        fill="none"
-                        stroke="currentColor"
-                        viewBox="0 0 24 24"
-                    >
-                        <path
-                            stroke-linecap="round"
-                            stroke-linejoin="round"
-                            stroke-width="2"
-                            d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"
-                        />
-                    </svg>
+                    <ChartBarIcon class="h-6 w-6 mx-auto mb-6 text-primary-700 dark:text-primary-400" />
                     <h3
                         class="heading-section mb-4"
                     >
@@ -239,19 +161,7 @@
                         class="btn-primary space-x-2"
                     >
                         <span>Open Chart</span>
-                        <svg
-                            class="h-5 w-5"
-                            fill="none"
-                            stroke="currentColor"
-                            viewBox="0 0 24 24"
-                        >
-                            <path
-                                stroke-linecap="round"
-                                stroke-linejoin="round"
-                                stroke-width="2"
-                                d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"
-                            />
-                        </svg>
+                        <ArrowTopRightOnSquareIcon class="h-5 w-5" />
                     </button>
                 </div>
 
@@ -261,17 +171,7 @@
                     @click="closeChart"
                     class="absolute top-4 right-4 bg-white dark:bg-gray-800 text-gray-900 dark:text-white rounded-full w-10 h-10 flex items-center justify-center hover:bg-gray-100 dark:hover:bg-gray-700"
                 >
-                    <svg
-                        class="w-6 h-6"
-                        fill="currentColor"
-                        viewBox="0 0 20 20"
-                    >
-                        <path
-                            fill-rule="evenodd"
-                            d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z"
-                            clip-rule="evenodd"
-                        />
-                    </svg>
+                    <XMarkIcon class="w-6 h-6" />
                 </button>
 
                 <!-- Chart info (only show when image is displayed) -->
@@ -315,39 +215,22 @@
             @click="cancelDelete"
         >
             <div
-                class="flex min-h-screen items-end justify-center px-4 pt-4 pb-20 text-center "
+                class="flex min-h-screen items-center justify-center p-4"
             >
                 <div
                     class="modal-backdrop"
                 ></div>
 
-                <span
-                    class="hidden sm:inline-block sm:align-middle sm:h-screen"
-                    aria-hidden="true"
-                    >&#8203;</span
-                >
 
                 <div role="dialog" aria-modal="true"
-                    class="modal-panel w-full p-6 max-w-lg"
+                    class="modal-panel w-full modal-body max-w-lg"
                     @click.stop
                 >
                     <div class="sm:flex sm:items-start">
                         <div
                             class="mx-auto flex-shrink-0 flex items-center justify-center h-12 w-12 rounded-full bg-red-100 dark:bg-red-900/20 sm:mx-0 sm:h-10 sm:w-10"
                         >
-                            <svg
-                                class="h-6 w-6 text-red-600 dark:text-red-400"
-                                fill="none"
-                                viewBox="0 0 24 24"
-                                stroke-width="1.5"
-                                stroke="currentColor"
-                            >
-                                <path
-                                    stroke-linecap="round"
-                                    stroke-linejoin="round"
-                                    d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z"
-                                />
-                            </svg>
+                            <ExclamationTriangleIcon class="h-6 w-6 text-red-600 dark:text-red-400" />
                         </div>
                         <div
                             class="mt-3 text-center sm:mt-0 sm:ml-4 sm:text-left"
@@ -390,6 +273,15 @@
 </template>
 
 <script setup>
+import {
+  ArrowTopRightOnSquareIcon,
+  ChartBarIcon,
+  ClipboardIcon,
+  ExclamationTriangleIcon,
+  LinkIcon,
+  XMarkIcon,
+  PlayIcon
+} from "@heroicons/vue/24/outline";
 import { ref, toRef } from "vue";
 import { useNotification } from "@/composables/useNotification";
 import { useAuthedImage } from "@/composables/useAuthedImage";

@@ -6,10 +6,10 @@
         <thead class="table-head">
           <tr>
             <th class="text-left table-th px-4 py-2"></th>
-            <th colspan="3" class="px-4 py-2 text-center border-b border-gray-200 dark:border-gray-600 table-th">Historical</th>
-            <th colspan="3" class="px-4 py-2 text-center text-primary-700 dark:text-primary-400 border-b border-gray-200 dark:border-gray-600 table-th">My Assumptions</th>
+            <th colspan="3" class="px-4 py-2 text-center border-b border-gray-200 dark:border-gray-700 table-th">Historical</th>
+            <th colspan="3" class="px-4 py-2 text-center text-primary-700 dark:text-primary-400 border-b border-gray-200 dark:border-gray-700 table-th">My Assumptions</th>
           </tr>
-          <tr class="bg-gray-50 dark:bg-gray-700/50">
+          <tr class="bg-gray-50 dark:bg-gray-900/40">
             <th class="px-4 py-2 text-left table-th"></th>
             <th class="px-4 py-2 text-center table-th">1 Year</th>
             <th class="px-4 py-2 text-center table-th">5 Years</th>
@@ -203,7 +203,7 @@
     </div>
 
     <!-- Current Price Display -->
-    <div class="flex items-center justify-between mb-6 p-4 bg-gray-50 dark:bg-gray-800 rounded-lg">
+    <div class="flex items-center justify-between mb-6 p-4 panel">
       <div>
         <span class="text-gray-600 dark:text-gray-400">Current price</span>
         <span class="stat-value ml-4 text-gray-900 dark:text-white">{{ formatCurrency(currentPrice) }}</span>

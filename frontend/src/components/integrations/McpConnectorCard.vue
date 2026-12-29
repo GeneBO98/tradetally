@@ -87,7 +87,7 @@
           <router-link to="/profile" class="text-primary-700 hover:text-primary-800 dark:text-primary-400">profile page</router-link>
           and send it as a bearer token, for example in Cursor's mcp.json:
         </p>
-        <pre class="mt-2 overflow-x-auto rounded-lg bg-gray-50 p-3 font-mono text-xs text-gray-800 dark:bg-gray-800 dark:text-gray-200" data-testid="mcp-cursor-config">{{ cursorConfig }}</pre>
+        <pre class="mt-2 overflow-x-auto rounded-lg bg-gray-50 p-3 font-mono text-xs text-gray-800 dark:bg-gray-900/40 dark:text-gray-200" data-testid="mcp-cursor-config">{{ cursorConfig }}</pre>
       </div>
 
       <div v-if="tools.length" class="mt-6">

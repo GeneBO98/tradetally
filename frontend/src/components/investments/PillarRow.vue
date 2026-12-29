@@ -11,24 +11,8 @@
         <div
           :class="[ 'flex-shrink-0 w-10 h-10 rounded-full flex items-center justify-center', pillar.passed ? 'bg-primary-100 dark:bg-primary-900/30' : 'bg-gray-100 dark:bg-gray-700' ]"
         >
-          <svg
-            v-if="pillar.passed"
-            class="w-6 h-6 text-primary-700 dark:text-primary-400"
-            fill="none"
-            stroke="currentColor"
-            viewBox="0 0 24 24"
-          >
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path>
-          </svg>
-          <svg
-            v-else
-            class="w-6 h-6 text-gray-400 dark:text-gray-500"
-            fill="none"
-            stroke="currentColor"
-            viewBox="0 0 24 24"
-          >
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path>
-          </svg>
+          <CheckIcon v-if="pillar.passed" class="w-6 h-6 text-primary-700 dark:text-primary-400" />
+          <XMarkIcon v-else class="w-6 h-6 text-gray-400 dark:text-gray-500" />
         </div>
 
         <!-- Pillar Details -->
@@ -45,7 +29,7 @@
       <div class="flex items-center space-x-4">
         <div class="text-right">
           <p
-            :class="[ 'text-lg font-bold', pillar.passed ? 'text-primary-700 dark:text-primary-400' : 'text-gray-500 dark:text-gray-400' ]"
+            :class="[ 'stat-value stat-value-sm', pillar.passed ? 'text-primary-700 dark:text-primary-400' : 'text-gray-500 dark:text-gray-400' ]"
           >
             {{ displayValue }}
           </p>
@@ -58,22 +42,14 @@
         </div>
 
         <!-- Expand Icon -->
-        <svg
-          v-if="hasDetails"
-          :class="['w-5 h-5 text-gray-400 transition-transform', expanded ? 'rotate-180' : '']"
-          fill="none"
-          stroke="currentColor"
-          viewBox="0 0 24 24"
-        >
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
-        </svg>
+        <ChevronDownIcon v-if="hasDetails" :class="['w-5 h-5 text-gray-400 transition-transform', expanded ? 'rotate-180' : '']" />
       </div>
     </div>
 
     <!-- Expanded Details -->
     <div
       v-if="expanded && hasDetails"
-      class="px-6 py-4 bg-gray-50 dark:bg-gray-700/30 border-t border-gray-200 dark:border-gray-700"
+      class="px-card py-4 bg-gray-50 dark:bg-gray-900/40 border-t border-gray-200 dark:border-gray-700"
     >
       <h5 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-3">Calculation Details</h5>
 
@@ -130,14 +106,14 @@
       <!-- Regular Data Grid (excluding arrays) -->
       <div class="grid grid-cols-2 md:grid-cols-3 gap-4">
         <template v-for="(fieldValue, fieldKey) in formattedData" :key="fieldKey">
-          <div class="card p-3 dark:border-gray-600">
+          <div class="panel p-3">
             <p class="text-xs text-gray-500 dark:text-gray-400 mb-1">{{ formatLabel(fieldKey) }}</p>
             <p class="text-sm font-semibold text-gray-900 dark:text-white">{{ fieldValue }}</p>
           </div>
         </template>
 
         <!-- Threshold Card if applicable -->
-        <div v-if="pillar.threshold" class="card p-3 dark:border-gray-600">
+        <div v-if="pillar.threshold" class="panel p-3">
           <p class="text-xs text-gray-500 dark:text-gray-400 mb-1">Threshold</p>
           <p class="text-sm font-semibold text-gray-900 dark:text-white">{{ formatThreshold }}</p>
         </div>
@@ -147,6 +123,7 @@
 </template>
 
 <script setup>
+import { CheckIcon, ChevronDownIcon, XMarkIcon } from '@heroicons/vue/24/outline'
 import { ref, computed, onMounted, watch, nextTick } from 'vue'
 import { useRoute } from 'vue-router'
 import { useCurrencyFormatter } from '@/composables/useCurrencyFormatter'

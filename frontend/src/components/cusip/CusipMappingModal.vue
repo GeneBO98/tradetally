@@ -1,6 +1,6 @@
 <template>
   <div v-if="isOpen" class="fixed inset-0 z-50 overflow-y-auto">
-    <div class="flex items-center justify-center min-h-screen pt-4 px-4 pb-20 text-center ">
+    <div class="flex min-h-screen items-center justify-center p-4">
       <!-- Background overlay -->
       <div
         class="modal-backdrop"
@@ -8,10 +8,10 @@
       ></div>
 
       <!-- Modal -->
-      <div role="dialog" aria-modal="true" class="modal-panel w-full p-6 max-w-lg">
+      <div role="dialog" aria-modal="true" class="modal-panel w-full max-w-lg">
         <form @submit.prevent="saveMapping">
           <!-- Header -->
-          <div class="px-4 pt-5 pb-4 sm:p-6 sm:pb-4">
+          <div class="modal-body">
             <div class="sm:flex sm:items-start">
               <div class="w-full">
                 <h3 class="modal-title">
@@ -108,7 +108,7 @@
           </div>
 
           <!-- Footer -->
-          <div class="bg-gray-50 dark:bg-gray-700 px-4 py-3 sm:px-6 sm:flex sm:flex-row-reverse">
+          <div class="card-footer sm:flex sm:flex-row-reverse">
             <button
               type="submit"
               :disabled="!isFormValid || saving"

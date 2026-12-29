@@ -1,8 +1,8 @@
 <template>
   <div class="content-wrapper py-8">
-    <div class="mb-8">
+    <div class="page-header">
       <h1 class="heading-page">Broker Sync</h1>
-      <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
+      <p class="page-subtitle">
         Connect your brokerage accounts to automatically sync trades.
       </p>
     </div>
@@ -13,9 +13,7 @@
     <!-- Broker sync is becoming a Pro feature: grace-period notice for existing free connections -->
     <div v-if="showGraceBanner" class="callout-warning mb-6">
       <div class="flex">
-        <svg class="h-5 w-5 text-yellow-400 flex-shrink-0" viewBox="0 0 20 20" fill="currentColor">
-          <path fill-rule="evenodd" d="M8.257 3.099c.765-1.36 2.722-1.36 3.486 0l5.58 9.92c.75 1.334-.213 2.98-1.742 2.98H4.42c-1.53 0-2.493-1.646-1.743-2.98l5.58-9.92zM11 13a1 1 0 11-2 0 1 1 0 012 0zm-1-8a1 1 0 00-1 1v3a1 1 0 002 0V6a1 1 0 00-1-1z" clip-rule="evenodd" />
-        </svg>
+        <ExclamationTriangleIcon class="h-5 w-5 text-yellow-400 flex-shrink-0" />
         <div class="ml-3 text-sm text-yellow-700 dark:text-yellow-300">
           <strong>Broker sync is becoming a Pro feature.</strong>
           Your connected brokers will keep syncing until <strong>{{ graceEndsAtFormatted }}</strong>.
@@ -28,9 +26,7 @@
     <!-- Grace window ended: sync paused for free users -->
     <div v-else-if="showSyncPausedBanner" class="callout-warning mb-6">
       <div class="flex">
-        <svg class="h-5 w-5 text-yellow-400 flex-shrink-0" viewBox="0 0 20 20" fill="currentColor">
-          <path fill-rule="evenodd" d="M8.257 3.099c.765-1.36 2.722-1.36 3.486 0l5.58 9.92c.75 1.334-.213 2.98-1.742 2.98H4.42c-1.53 0-2.493-1.646-1.743-2.98l5.58-9.92zM11 13a1 1 0 11-2 0 1 1 0 012 0zm-1-8a1 1 0 00-1 1v3a1 1 0 002 0V6a1 1 0 00-1-1z" clip-rule="evenodd" />
-        </svg>
+        <ExclamationTriangleIcon class="h-5 w-5 text-yellow-400 flex-shrink-0" />
         <div class="ml-3 text-sm text-yellow-700 dark:text-yellow-300">
           <strong>Broker sync is paused.</strong>
           Automatic syncing is now a Pro feature.
@@ -43,18 +39,14 @@
     <!-- Success/Error Messages -->
     <div v-if="successMessage" class="callout-success mb-6">
       <div class="flex">
-        <svg class="h-5 w-5 text-green-700 dark:text-green-400" viewBox="0 0 20 20" fill="currentColor">
-          <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clip-rule="evenodd" />
-        </svg>
+        <CheckCircleIcon class="h-5 w-5 text-green-700 dark:text-green-400" />
         <p class="ml-3 text-sm text-green-700 dark:text-green-300">{{ successMessage }}</p>
       </div>
     </div>
 
     <div v-if="store.error" class="callout-danger mb-6">
       <div class="flex">
-        <svg class="h-5 w-5 text-red-600 dark:text-red-400" viewBox="0 0 20 20" fill="currentColor">
-          <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clip-rule="evenodd" />
-        </svg>
+        <XCircleIcon class="h-5 w-5 text-red-600 dark:text-red-400" />
         <p class="ml-3 text-sm text-red-700 dark:text-red-300">{{ store.error }}</p>
       </div>
     </div>
@@ -65,7 +57,7 @@
     </div>
 
     <!-- Main Content -->
-    <div v-else class="space-y-8">
+    <div v-else class="space-y-6">
       <!-- Connected Brokers -->
       <div v-if="store.hasConnections" class="space-y-4">
         <h2 class="heading-card">Connected Brokers</h2>
@@ -89,12 +81,13 @@
       <!-- Add New Connection (Pro only) -->
       <div v-if="canCreate" class="card">
         <div class="card-body">
-          <h3 class="heading-card mb-6">Add Broker Connection</h3>
+          <h3 class="heading-card mb-4">Add Broker Connection</h3>
 
-          <div class="grid gap-6 md:grid-cols-2" data-tour="broker-sync-add-broker">
+          <div class="grid gap-4 md:grid-cols-2" data-tour="broker-sync-add-broker">
             <!-- IBKR Card -->
             <div
-              class="p-6 border-2 border-dashed border-gray-300 dark:border-gray-600 hover:border-primary-500 dark:hover:border-primary-400 rounded-lg transition-colors cursor-pointer"
+              data-testid="broker-option"
+              class="p-4 slot hover:border-primary-500 dark:hover:border-primary-400 transition-colors cursor-pointer"
               @click="openIBKRModal()"
             >
               <div class="flex items-center space-x-4">
@@ -112,8 +105,9 @@
 
             <!-- Schwab Card -->
             <div
-              class="p-6 border-2 rounded-lg transition-colors"
-              :class="[ store.schwabConnection ? 'border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 opacity-50 cursor-not-allowed' : schwabConnecting ? 'border-primary-300 dark:border-primary-700 bg-primary-50/50 dark:bg-primary-900/10 cursor-wait' : 'border-dashed border-gray-300 dark:border-gray-600 hover:border-primary-500 dark:hover:border-primary-400 cursor-pointer' ]"
+              data-testid="broker-option"
+              class="p-4 border rounded-lg transition-colors"
+              :class="[ store.schwabConnection ? 'border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900/40 opacity-50 cursor-not-allowed' : schwabConnecting ? 'border-primary-300 dark:border-primary-700 bg-primary-50/50 dark:bg-primary-900/10 cursor-wait' : 'border-dashed border-gray-300 dark:border-gray-600 hover:border-primary-500 dark:hover:border-primary-400 cursor-pointer' ]"
               @click="!store.schwabConnection && !schwabConnecting && requestOAuthConnect('schwab')"
             >
               <div class="flex items-center space-x-4">
@@ -130,7 +124,7 @@
               </div>
             </div>
 
-            <button type="button" class="rounded-lg border-2 border-dashed border-gray-300 p-6 text-left transition-colors hover:border-primary-500 dark:border-gray-600 dark:hover:border-primary-400" @click="reconnecting_oanda = null; show_oanda_modal = true">
+            <button type="button" data-testid="broker-option" class="rounded-lg border border-dashed border-gray-300 p-4 text-left transition-colors hover:border-primary-500 dark:border-gray-600 dark:hover:border-primary-400" @click="reconnecting_oanda = null; show_oanda_modal = true">
               <span class="flex items-center gap-4">
                 <span class="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-primary-100 text-lg font-bold text-primary-700 dark:bg-primary-900/30 dark:text-primary-400">OA</span>
                 <span><span class="block font-medium text-gray-900 dark:text-white">OANDA</span><span class="block text-sm text-gray-500 dark:text-gray-400">Connect a practice or live v20 account</span></span>
@@ -139,7 +133,8 @@
 
             <!-- Trading 212 Card -->
             <div
-              class="rounded-lg border-2 p-6 transition-colors"
+              data-testid="broker-option"
+              class="rounded-lg border p-4 transition-colors"
               :class="canAddTrading212 ? 'cursor-pointer border-dashed border-gray-300 hover:border-primary-500 dark:border-gray-600 dark:hover:border-primary-400' : 'cursor-not-allowed border-gray-200 bg-gray-50 opacity-50 dark:border-gray-700 dark:bg-gray-800'"
               @click="canAddTrading212 && openTrading212Modal()"
             >
@@ -162,7 +157,8 @@
               :key="provider.brokerType"
               type="button"
               :data-tour="`broker-card-${provider.brokerType}`"
-              class="rounded-lg border-2 border-dashed border-gray-300 p-6 text-left transition-colors hover:border-primary-500 dark:border-gray-600 dark:hover:border-primary-400"
+              data-testid="broker-option"
+              class="rounded-lg border border-dashed border-gray-300 p-4 text-left transition-colors hover:border-primary-500 dark:border-gray-600 dark:hover:border-primary-400"
               @click="openCredentialModal(provider)"
             >
               <span class="flex items-center gap-4">
@@ -177,7 +173,8 @@
             <!-- TradeStation Card: hidden until this server has TradeStation OAuth credentials -->
             <div
               v-if="store.providers?.tradestation?.configured === true"
-              class="p-6 border-2 rounded-lg transition-colors"
+              data-testid="broker-option"
+              class="p-4 border rounded-lg transition-colors"
               :class="brokerCardClass('tradestation')"
               @click="canConnectBroker('tradestation') && requestOAuthConnect('tradestation')"
             >
@@ -198,8 +195,9 @@
             <!-- Tradovate Card: one connection per Tradovate login, so more can be added -->
             <div
               v-if="tradovateAvailable"
-              class="p-6 border-2 rounded-lg transition-colors"
-              :class="brokerConnecting.tradovate ? 'border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 opacity-50 cursor-not-allowed' : 'border-dashed border-gray-300 dark:border-gray-600 hover:border-primary-500 dark:hover:border-primary-400 cursor-pointer'"
+              data-testid="broker-option"
+              class="p-4 border rounded-lg transition-colors"
+              :class="brokerConnecting.tradovate ? 'border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900/40 opacity-50 cursor-not-allowed' : 'border-dashed border-gray-300 dark:border-gray-600 hover:border-primary-500 dark:hover:border-primary-400 cursor-pointer'"
               @click="!brokerConnecting.tradovate && requestOAuthConnect('tradovate')"
             >
               <div class="flex items-center space-x-4">
@@ -219,7 +217,8 @@
             <!-- Alpaca Live Card: hidden until this server has Alpaca OAuth credentials -->
             <div
               v-if="store.providers?.alpaca?.configured === true"
-              class="p-6 border-2 rounded-lg transition-colors"
+              data-testid="broker-option"
+              class="p-4 border rounded-lg transition-colors"
               :class="brokerCardClass('alpaca', 'live')"
               @click="canConnectBroker('alpaca', 'live') && handleBrokerOAuthConnect('alpaca', { environment: 'live' })"
             >
@@ -240,7 +239,8 @@
             <!-- Alpaca Paper Card: hidden until this server has Alpaca OAuth credentials -->
             <div
               v-if="store.providers?.alpaca?.configured === true"
-              class="p-6 border-2 rounded-lg transition-colors"
+              data-testid="broker-option"
+              class="p-4 border rounded-lg transition-colors"
               :class="brokerCardClass('alpaca', 'paper')"
               @click="canConnectBroker('alpaca', 'paper') && handleBrokerOAuthConnect('alpaca', { environment: 'paper' })"
             >
@@ -260,7 +260,8 @@
 
             <!-- Webull Card -->
             <div
-              class="p-6 border-2 rounded-lg transition-colors"
+              data-testid="broker-option"
+              class="p-4 border rounded-lg transition-colors"
               :class="brokerCardClass('webull')"
               @click="canConnectBroker('webull') && requestOAuthConnect('webull')"
             >
@@ -320,24 +321,26 @@
 
       <!-- Sync History -->
       <div class="card">
-        <div class="card-body">
-          <div class="flex items-center justify-between mb-6">
+        <div class="card-header">
+          <div class="flex items-center justify-between gap-4">
             <div><h3 class="heading-card">Sync History</h3><p class="mt-1 text-sm text-gray-500 dark:text-gray-400">Automatic IBKR confirmation checks are grouped by day. Failed syncs and entries needing review stay separate.</p></div>
             <button
               @click="refreshLogs"
               :disabled="history_loading"
-              class="btn-link"
+              class="btn-secondary btn-sm shrink-0"
             >
               Refresh
             </button>
           </div>
+        </div>
+        <div class="card-body-table">
 
           <div v-if="store.syncLogs.length === 0" class="text-center py-8 text-gray-500 dark:text-gray-400">
             No sync history yet. Connect a broker and sync to see history here.
           </div>
 
-          <div v-else class="overflow-x-auto">
-            <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
+          <div v-else class="h-scroll-fade -mx-card">
+            <table class="card-table min-w-full divide-y divide-gray-200 dark:divide-gray-700">
               <thead class="table-head">
                 <tr>
                   <th class="text-left table-th px-4 py-2">Broker</th>
@@ -414,7 +417,7 @@
                 </template>
               </tbody>
             </table>
-            <div v-if="store.history_has_more" class="flex justify-center pb-1 pt-4"><button type="button" class="btn-secondary btn-sm" :disabled="history_loading" @click="fetchHistoryLogs(true)">{{ history_loading ? 'Loading…' : 'Load older history' }}</button></div>
+            <div v-if="store.history_has_more" class="flex justify-center py-4"><button type="button" class="btn-secondary btn-sm" :disabled="history_loading" @click="fetchHistoryLogs(true)">{{ history_loading ? 'Loading…' : 'Load older history' }}</button></div>
           </div>
         </div>
       </div>
@@ -536,6 +539,7 @@
 </template>
 
 <script setup>
+import { CheckCircleIcon, ExclamationTriangleIcon, XCircleIcon } from '@heroicons/vue/24/outline'
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useBrokerSyncStore } from '@/stores/brokerSync'
@@ -664,7 +668,7 @@ function canConnectBroker(broker, environment = null) {
 function brokerCardClass(broker, environment = null) {
   return canConnectBroker(broker, environment)
     ? 'border-dashed border-gray-300 dark:border-gray-600 hover:border-primary-500 dark:hover:border-primary-400 cursor-pointer'
-    : 'border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 opacity-50 cursor-not-allowed'
+    : 'border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900/40 opacity-50 cursor-not-allowed'
 }
 
 function scheduleSuccessMessage(message) {

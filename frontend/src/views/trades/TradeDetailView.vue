@@ -1,25 +1,15 @@
 <template>
   <div class="content-wrapper py-8">
     <!-- Back Button -->
-    <div class="mb-6">
-      <button 
-        @click="$router.go(-1)"
-        class="btn-ghost btn-sm"
-      >
-        <svg class="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7" />
-        </svg>
-        <span class="ml-1 text-sm">Back</span>
-      </button>
-    </div>
+    <PageBack @click="$router.go(-1)" />
 
     <div v-if="initialLoading" class="flex justify-center py-12">
       <div class="spinner spinner-lg"></div>
     </div>
 
-    <div v-else-if="trade" class="space-y-8">
+    <div v-else-if="trade" class="space-y-6">
       <!-- Header -->
-      <div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+      <div class="page-header">
         <div class="flex items-center gap-3">
           <StockLogo
             :symbol="trade.symbol"
@@ -156,7 +146,7 @@
             <div
               v-for="allocation in tradeAllocations"
               :key="allocation.allocation_group_id"
-              class="rounded-lg border border-gray-200 px-4 py-3 dark:border-gray-700"
+              class="panel px-4 py-3"
             >
               <div class="flex items-center gap-2">
                 <span class="h-2.5 w-2.5 rounded-full" :style="{ backgroundColor: allocation.allocation_group_color }"></span>
@@ -191,15 +181,7 @@
                 </div>
               </div>
             </div>
-            <svg
-              class="h-5 w-5 shrink-0 text-gray-500 transition-transform dark:text-gray-400"
-              :class="{ 'rotate-180': storedAIExpanded }"
-              fill="none"
-              stroke="currentColor"
-              viewBox="0 0 24 24"
-            >
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
-            </svg>
+            <ChevronDownIcon class="h-5 w-5 shrink-0 text-gray-500 transition-transform dark:text-gray-400" :class="{ 'rotate-180': storedAIExpanded }" />
           </button>
           <button
             @click="clearStoredAIAnalyses"
@@ -254,7 +236,7 @@
                     :disabled="deletingStoredAIAnalysisId === analysis.id"
                     title="Delete stored AI analysis"
                   >
-                    <TrashIcon class="h-3.5 w-3.5" />
+                    <TrashIcon class="h-4 w-4" />
                     <span>{{ deletingStoredAIAnalysisId === analysis.id ? 'Deleting...' : 'Delete' }}</span>
                   </button>
                 </div>
@@ -272,7 +254,7 @@
                       <p class="whitespace-pre-wrap text-sm">{{ response.content }}</p>
                     </div>
                   </div>
-                  <div v-else class="rounded-md bg-gray-50 px-4 py-3 dark:bg-gray-800">
+                  <div v-else class="well px-4 py-3">
                     <div class="mb-2 text-xs text-gray-500 dark:text-gray-400">
                       {{ formatDateTime(response.created_at) }}
                     </div>
@@ -291,7 +273,7 @@
            needs attention. Dismissing clears the flag from the list as well. -->
       <div
         v-if="importWarnings.length > 0"
-        class="rounded-xl border border-yellow-200 bg-yellow-50 p-4 dark:border-yellow-800 dark:bg-yellow-900/20"
+        class="rounded-lg border border-yellow-200 bg-yellow-50 p-4 dark:border-yellow-800 dark:bg-yellow-900/20"
         data-testid="import-warnings-panel"
       >
         <div class="flex items-start gap-3">
@@ -678,7 +660,7 @@
 
           <div class="card">
             <div class="card-body">
-              <div class="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between mb-5">
+              <div class="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between mb-4">
                 <div>
                   <h3 class="heading-card">Playbook & Manual Grading</h3>
                   <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
@@ -690,7 +672,7 @@
                 </router-link>
               </div>
 
-              <div class="mb-5 rounded-lg border border-gray-200 dark:border-gray-700 p-4">
+              <div class="mb-5 panel p-4">
                 <div class="flex flex-wrap items-center gap-3">
                   <div class="text-sm font-medium text-gray-700 dark:text-gray-300">Setup Quality</div>
                   <span
@@ -719,12 +701,12 @@
                 Loading profiles...
               </div>
 
-              <div v-else-if="playbooks.length === 0" class="rounded-lg border border-dashed border-gray-300 dark:border-gray-700 p-5 text-sm text-gray-500 dark:text-gray-400">
+              <div v-else-if="playbooks.length === 0" class="slot p-5 text-sm text-gray-500 dark:text-gray-400">
                 Create a structured profile first, then return here to score this trade against it.
               </div>
 
               <div v-else class="space-y-6">
-                <div class="rounded-lg border border-gray-200 dark:border-gray-700 p-4 space-y-5">
+                <div class="panel p-4 space-y-5">
                   <div>
                     <h4 class="heading-sub">Playbook Assessment</h4>
                     <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
@@ -732,7 +714,7 @@
                     </p>
                   </div>
 
-                  <div v-if="adherencePlaybooks.length === 0" class="rounded-lg border border-dashed border-gray-300 dark:border-gray-700 p-4 text-sm text-gray-500 dark:text-gray-400">
+                  <div v-if="adherencePlaybooks.length === 0" class="slot p-4 text-sm text-gray-500 dark:text-gray-400">
                     Create a checklist profile to track playbook adherence.
                   </div>
 
@@ -756,7 +738,7 @@
                     </div>
 
                     <div v-if="selectedAdherencePlaybook" class="grid gap-4 lg:grid-cols-[1.2fr_0.8fr]">
-                      <div class="rounded-lg border border-gray-200 dark:border-gray-700 p-4">
+                      <div class="panel p-4">
                         <div class="flex items-center justify-between mb-3">
                           <div>
                             <h5 class="text-sm font-semibold text-gray-900 dark:text-white">Checklist</h5>
@@ -801,7 +783,7 @@
                         </div>
                       </div>
 
-                      <div class="rounded-lg border border-gray-200 dark:border-gray-700 p-4 space-y-4">
+                      <div class="panel p-4 space-y-4">
                         <div>
                           <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Followed plan?</label>
                           <BaseSelect
@@ -837,7 +819,7 @@
                       </div>
                     </div>
 
-                    <div v-if="selectedAdherencePlaybook" class="rounded-lg border border-gray-200 dark:border-gray-700 p-4">
+                    <div v-if="selectedAdherencePlaybook" class="panel p-4">
                       <div class="flex items-center justify-between mb-3">
                         <div>
                           <h5 class="text-sm font-semibold text-gray-900 dark:text-white">Hard Rule Results</h5>
@@ -865,7 +847,7 @@
                           </div>
                           <div class="mt-2 text-xs text-gray-600 dark:text-gray-400">
                             <div><span class="font-medium">Expected:</span> {{ Array.isArray(rule.expected) ? rule.expected.join(', ') : (rule.expected || 'N/A') }}</div>
-                            <div><span class="font-medium">Actual:</span> {{ Array.isArray(rule.actual) ? rule.actual.join(', ') : (rule.actual || 'N/A') }}</div> <div v-if="rule.violationMessage" class="mt-1 text-red-600 dark:text-red-300">{{ rule.violationMessage }}</div> </div> </div> </div> <p v-else class="text-sm text-gray-500 dark:text-gray-400"> Save a playbook review to evaluate stop loss, target R, side, timeframe, and configured strategy/setup/tag rules. </p> </div> </template> </div> <div class="rounded-lg border border-gray-200 dark:border-gray-700 p-4 space-y-5"> <div> <h4 class="heading-sub">Manual Grading Profile</h4> <p class="mt-1 text-xs text-gray-500 dark:text-gray-400"> Use structured 0-5 criteria when you want a setup score that is independent from automated market-data coverage. </p> </div> <div v-if="manualGradingProfiles.length === 0" class="rounded-lg border border-dashed border-gray-300 dark:border-gray-700 p-4 text-sm text-gray-500 dark:text-gray-400"> Create a 0-5 grading profile to score setup quality manually. </div> <template v-else> <div> <div class="mb-1 flex items-center justify-between gap-3"> <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">Grading Profile</label> <span v-if="trade.suggestedManualGradingProfileId && selectedManualGradingProfileId === trade.suggestedManualGradingProfileId && !trade.manualGradingReview" class="text-xs font-medium text-primary-700 dark:text-primary-300" > Suggested from trade rules </span> </div> <BaseSelect v-model="selectedManualGradingProfileId" :options="manualGradingProfileOptions" placeholder="Select a grading profile" @change="onManualGradingProfileChange" /> </div> <div v-if="selectedManualGradingProfile" class="grid gap-4 lg:grid-cols-[1.2fr_0.8fr]"> <div class="rounded-lg border border-gray-200 dark:border-gray-700 p-4"> <div class="flex items-center justify-between mb-3"> <div> <h5 class="text-sm font-semibold text-gray-900 dark:text-white">Grading Criteria</h5> <p class="text-xs text-gray-500 dark:text-gray-400"> {{ getReviewCompletion(selectedManualGradingProfile, manualGradingReviewForm).label }} </p> </div> <span v-if="selectedManualGradingReview" class="badge" :class="selectedManualGradingReview.adherenceScore >= 80 ?'bg-green-100 text-green-800 dark:bg-green-900/20 dark:text-green-400'
+                            <div><span class="font-medium">Actual:</span> {{ Array.isArray(rule.actual) ? rule.actual.join(', ') : (rule.actual || 'N/A') }}</div> <div v-if="rule.violationMessage" class="mt-1 text-red-600 dark:text-red-300">{{ rule.violationMessage }}</div> </div> </div> </div> <p v-else class="text-sm text-gray-500 dark:text-gray-400"> Save a playbook review to evaluate stop loss, target R, side, timeframe, and configured strategy/setup/tag rules. </p> </div> </template> </div> <div class="panel p-4 space-y-5"> <div> <h4 class="heading-sub">Manual Grading Profile</h4> <p class="mt-1 text-xs text-gray-500 dark:text-gray-400"> Use structured 0-5 criteria when you want a setup score that is independent from automated market-data coverage. </p> </div> <div v-if="manualGradingProfiles.length === 0" class="slot p-4 text-sm text-gray-500 dark:text-gray-400"> Create a 0-5 grading profile to score setup quality manually. </div> <template v-else> <div> <div class="mb-1 flex items-center justify-between gap-3"> <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">Grading Profile</label> <span v-if="trade.suggestedManualGradingProfileId && selectedManualGradingProfileId === trade.suggestedManualGradingProfileId && !trade.manualGradingReview" class="text-xs font-medium text-primary-700 dark:text-primary-300" > Suggested from trade rules </span> </div> <BaseSelect v-model="selectedManualGradingProfileId" :options="manualGradingProfileOptions" placeholder="Select a grading profile" @change="onManualGradingProfileChange" /> </div> <div v-if="selectedManualGradingProfile" class="grid gap-4 lg:grid-cols-[1.2fr_0.8fr]"> <div class="panel p-4"> <div class="flex items-center justify-between mb-3"> <div> <h5 class="text-sm font-semibold text-gray-900 dark:text-white">Grading Criteria</h5> <p class="text-xs text-gray-500 dark:text-gray-400"> {{ getReviewCompletion(selectedManualGradingProfile, manualGradingReviewForm).label }} </p> </div> <span v-if="selectedManualGradingReview" class="badge" :class="selectedManualGradingReview.adherenceScore >= 80 ?'bg-green-100 text-green-800 dark:bg-green-900/20 dark:text-green-400'
                               : selectedManualGradingReview.adherenceScore >= 60
                               ? 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900/20 dark:text-yellow-400'
                               : 'bg-red-100 text-red-800 dark:bg-red-900/20 dark:text-red-400'"
@@ -878,7 +860,7 @@
                           <div
                             v-for="item in manualGradingReviewForm.checklistResponses"
                             :key="item.checklistItemId"
-                            class="rounded-lg border border-gray-200 dark:border-gray-700 px-3 py-3"
+                            class="panel px-3 py-3"
                           >
                             <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                               <div class="min-w-0">
@@ -913,7 +895,7 @@
                         </div>
                       </div>
 
-                      <div class="rounded-lg border border-gray-200 dark:border-gray-700 p-4 space-y-4">
+                      <div class="panel p-4 space-y-4">
                         <div>
                           <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Grading notes</label>
                           <textarea
@@ -937,7 +919,7 @@
                       </div>
                     </div>
 
-                    <div v-if="selectedManualGradingProfile" class="rounded-lg border border-gray-200 dark:border-gray-700 p-4">
+                    <div v-if="selectedManualGradingProfile" class="panel p-4">
                       <div class="flex items-center justify-between mb-3">
                         <div>
                           <h5 class="text-sm font-semibold text-gray-900 dark:text-white">Profile Rule Results</h5>
@@ -985,8 +967,8 @@
               </div>
               
               <!-- Desktop Table View -->
-              <div class="hidden md:block overflow-x-auto">
-                <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
+              <div class="hidden md:block h-scroll-fade -mx-card">
+                <table class="card-table min-w-full divide-y divide-gray-200 dark:divide-gray-700">
                   <thead class="table-head">
                     <tr>
                       <th v-if="splitMode" class="w-10 table-th px-3 py-2"></th>
@@ -1022,7 +1004,7 @@
                       </th>
                     </tr>
                   </thead>
-                  <tbody class="bg-white dark:bg-gray-900 divide-y divide-gray-200 dark:divide-gray-700">
+                  <tbody class="dark:bg-gray-900 divide-y divide-gray-200 dark:divide-gray-700">
                     <tr v-for="(execution, index) in processedExecutions" :key="index"
                         class="hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors">
                       <td v-if="splitMode" class="whitespace-nowrap px-4 py-3">
@@ -1103,7 +1085,7 @@
               <!-- Mobile Card View -->
               <div class="md:hidden space-y-3">
                 <div v-for="(execution, index) in processedExecutions" :key="index"
-                     class="bg-gray-50 dark:bg-gray-800 rounded-lg p-4 border border-gray-200 dark:border-gray-700">
+                     class="panel p-4">
                   <div class="flex items-center justify-between mb-3">
                     <div class="flex items-center space-x-2">
                       <input
@@ -1267,15 +1249,10 @@
                 class="w-full flex items-center justify-between text-left"
               >
                 <h3 class="heading-card">Chart Visualization</h3>
-                <svg
+                <ChevronDownIcon
                   class="h-5 w-5 text-gray-500 dark:text-gray-400 transition-transform duration-200"
                   :class="{ 'rotate-180': !chartSectionCollapsed }"
-                  fill="none"
-                  stroke="currentColor"
-                  viewBox="0 0 24 24"
-                >
-                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
-                </svg>
+                />
               </button>
               <div v-show="!chartSectionCollapsed" class="mt-4">
                 <TradeChartVisualization :trade-id="trade.id" />
@@ -1318,15 +1295,10 @@
                 <h3 class="heading-card">
                   Comments ({{ comments.length }})
                 </h3>
-                <svg
+                <ChevronDownIcon
                   class="h-5 w-5 text-gray-500 dark:text-gray-400 transition-transform duration-200"
                   :class="{ 'rotate-180': !commentsSectionCollapsed }"
-                  fill="none"
-                  stroke="currentColor"
-                  viewBox="0 0 24 24"
-                >
-                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
-                </svg>
+                />
               </button>
 
               <div v-show="!commentsSectionCollapsed" class="mt-4">
@@ -1336,7 +1308,7 @@
 
                 <div v-else>
                   <div v-if="comments.length === 0" class="text-center py-8">
-                    <ChatBubbleLeftIcon class="mx-auto h-12 w-12 text-gray-400" />
+                    <ChatBubbleLeftIcon class="mx-auto h-6 w-6 text-gray-400" />
                     <p class="mt-2 text-sm text-gray-500 dark:text-gray-400">
                       No comments yet. Be the first to comment!
                     </p>
@@ -1346,7 +1318,7 @@
                     <div
                       v-for="comment in comments"
                     :key="comment.id"
-                    class="bg-gray-50 dark:bg-gray-700 rounded-lg p-4"
+                    class="well p-4"
                   >
                     <div class="flex items-start space-x-3">
                       <div class="flex-shrink-0">
@@ -1584,9 +1556,7 @@
                        rel="noopener noreferrer"
                        class="inline-flex items-center text-xs text-primary-700 hover:text-primary-800 dark:text-primary-400 dark:hover:text-primary-300">
                       Read full article
-                      <svg class="w-3 h-3 ml-1" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"/>
-                      </svg>
+                      <ArrowTopRightOnSquareIcon class="w-4 h-4 ml-1" />
                     </a>
                   </div>
                 </div>
@@ -1612,6 +1582,7 @@
 </template>
 
 <script setup>
+import PageBack from '@/components/common/PageBack.vue'
 import IBKRReconciliationStatus from '@/components/trades/IBKRReconciliationStatus.vue'
 import ExcursionUnitSelect from '@/components/trades/ExcursionUnitSelect.vue'
 import { useExcursionDisplay } from '@/composables/useExcursionDisplay'
@@ -1625,7 +1596,7 @@ import { useTradesStore } from '@/stores/trades'
 import { useNotification } from '@/composables/useNotification'
 import { useUserTimezone } from '@/composables/useUserTimezone'
 import { format, formatDistanceToNow, formatDistance } from 'date-fns'
-import { ChartPieIcon, DocumentIcon, ChatBubbleLeftIcon, SparklesIcon, ShareIcon, TrashIcon, PlayIcon, EllipsisHorizontalIcon, ExclamationTriangleIcon } from '@heroicons/vue/24/outline'
+import { ChartPieIcon, ChatBubbleLeftIcon, SparklesIcon, ShareIcon, TrashIcon, PlayIcon, EllipsisHorizontalIcon, ExclamationTriangleIcon, ArrowTopRightOnSquareIcon, ChevronDownIcon } from '@heroicons/vue/24/outline'
 import ConfidenceMeter from '@/components/common/ConfidenceMeter.vue'
 import { getTradeImportWarnings, importWarningsHeading, verdictLabel, verdictTone } from '@/utils/importWarnings'
 import { useCurrencyFormatter } from '@/composables/useCurrencyFormatter'

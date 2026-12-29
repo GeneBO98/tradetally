@@ -1,25 +1,15 @@
 <template>
   <div class="content-wrapper py-8">
     <!-- Header -->
-    <div class="flex flex-wrap items-center justify-between gap-3 mb-6">
-      <div class="flex items-center space-x-3">
-        <router-link
-          :to="`/trades/${route.params.id}`"
-          class="text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
-          title="Back to trade"
-        >
-          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7" />
-          </svg>
-        </router-link>
-        <h1 class="heading-page">
+    <PageBack :to="`/trades/${route.params.id}`" label="Trade" />
+    <div class="page-header">
+      <h1 class="heading-page">
           Trade Replay
           <span v-if="replayData" class="text-gray-500 dark:text-gray-400 font-medium">
             {{ replayData.symbol }}
             <span class="text-sm">{{ sessionDateLabel }}</span>
           </span>
         </h1>
-      </div>
       <div v-if="replayData" class="flex items-center space-x-2">
         <span
           v-if="replayData.trade.side"
@@ -60,9 +50,7 @@
     <!-- Error -->
     <div v-else-if="error" class="card">
       <div class="card-body text-center py-16">
-        <svg class="w-16 h-16 mx-auto text-red-500 dark:text-red-400 mb-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
-        </svg>
+        <ExclamationTriangleIcon class="w-6 h-6 mx-auto text-red-500 dark:text-red-400 mb-4" />
         <p class="text-red-600 dark:text-red-400 font-medium mb-2">{{ error }}</p>
         <button @click="loadReplay" class="btn-secondary mt-2">Try Again</button>
       </div>
@@ -87,7 +75,7 @@
       <!-- Split-adjustment notice -->
       <div
         v-if="replayData.price_scale && replayData.price_scale !== 1"
-        class="mb-4 p-3 rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60"
+        class="mb-4 p-3 well"
       >
         <p class="text-sm text-gray-600 dark:text-gray-400">
           The provider's chart data for this day is split-adjusted; prices have been rescaled
@@ -193,6 +181,8 @@
 </template>
 
 <script setup>
+import { ExclamationTriangleIcon } from '@heroicons/vue/24/outline'
+import PageBack from '@/components/common/PageBack.vue'
 import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
 import { useRoute } from 'vue-router'
 import api from '@/services/api'

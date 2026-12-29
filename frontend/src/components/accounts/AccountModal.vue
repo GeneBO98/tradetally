@@ -1,7 +1,7 @@
 <template>
   <div class="modal-overlay flex items-center justify-center p-4">
     <div role="dialog" aria-modal="true" class="modal-panel max-w-md w-full max-h-[90vh] overflow-y-auto">
-      <div class="p-6">
+      <div class="modal-body">
         <!-- Header -->
         <div class="flex items-center justify-between mb-6">
           <h3 class="modal-title">
@@ -11,9 +11,7 @@
             @click="$emit('close')"
             class="btn-ghost btn-sm"
           >
-            <svg class="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
-            </svg>
+            <XMarkIcon class="h-5 w-5" />
           </button>
         </div>
 
@@ -145,6 +143,7 @@
 </template>
 
 <script setup>
+import { XMarkIcon } from '@heroicons/vue/24/outline'
 import BaseDatePicker from '@/components/common/BaseDatePicker.vue'
 import { ref, computed, onMounted } from 'vue'
 import { useAccountsStore } from '@/stores/accounts'

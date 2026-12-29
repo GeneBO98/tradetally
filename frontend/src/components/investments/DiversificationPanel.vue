@@ -21,7 +21,7 @@
       <div class="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_360px] gap-6 mb-6">
         <!-- Verdict and suggestions -->
         <section class="card overflow-hidden" data-testid="diversification-summary">
-          <div class="px-6 py-5">
+          <div class="px-card py-5">
             <div class="flex flex-wrap items-center gap-3">
               <h2 class="heading-card">Sector Diversification</h2>
               <span v-if="concentration" :class="LEVELS[concentration.level].badge">{{ LEVELS[concentration.level].label }}</span>
@@ -33,7 +33,7 @@
           <div v-if="data.suggestions.length" class="border-t border-gray-200 dark:border-gray-700">
             <h3 class="px-6 pt-4 text-label">Sectors to look at next</h3>
             <ul class="divide-y divide-gray-200 dark:divide-gray-700">
-              <li v-for="item in data.suggestions" :key="item.sector" class="px-6 py-4" data-testid="diversification-suggestion">
+              <li v-for="item in data.suggestions" :key="item.sector" class="px-card py-4" data-testid="diversification-suggestion">
                 <div class="flex flex-wrap items-center justify-between gap-2">
                   <span class="font-medium text-gray-900 dark:text-white">{{ item.sector }}</span>
                   <span :class="VALUATIONS[item.valuation].badge">{{ VALUATIONS[item.valuation].label }}</span>
@@ -68,14 +68,14 @@
 
       <!-- Sector table -->
       <section class="card overflow-hidden mb-6">
-        <div class="px-6 py-4 border-b border-gray-200 dark:border-gray-700">
+        <div class="card-header">
           <h2 class="heading-card">Your Sectors and Their P/E Ratios</h2>
           <p class="text-sm text-gray-500 dark:text-gray-400 mt-1">
             Based on {{ formatWeight(data.coverage_percent) }} of your stock holdings by value.<span class="hidden sm:inline"> The vertical mark on each bar is the S&amp;P 500 weight.</span>
           </p>
         </div>
-        <div class="overflow-x-auto">
-          <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
+        <div class="h-scroll-fade">
+          <table class="card-table min-w-full divide-y divide-gray-200 dark:divide-gray-700">
             <thead class="table-head">
               <tr>
                 <th scope="col" class="text-left table-th px-4 py-2">Sector</th>
@@ -121,12 +121,12 @@
 
       <!-- Holdings left out -->
       <section v-if="data.excluded.length" class="card overflow-hidden mb-6" data-testid="excluded-holdings">
-        <div class="px-6 py-4 border-b border-gray-200 dark:border-gray-700">
+        <div class="card-header">
           <h2 class="heading-card">Not Counted</h2>
           <p class="text-sm text-gray-500 dark:text-gray-400 mt-1">These holdings are left out of the sector weights above.</p>
         </div>
         <ul class="divide-y divide-gray-200 dark:divide-gray-700">
-          <li v-for="item in data.excluded" :key="`${item.symbol}-${item.reason}`" class="px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+          <li v-for="item in data.excluded" :key="`${item.symbol}-${item.reason}`" class="px-card py-3 flex flex-wrap items-center justify-between gap-3">
             <div class="min-w-0">
               <p class="text-sm font-medium text-gray-900 dark:text-white">
                 {{ item.symbol }}
@@ -153,12 +153,12 @@
 
       <!-- Sectors chosen by hand stay editable, so a wrong pick can be undone -->
       <section v-if="data.overrides.length" class="card overflow-hidden mb-6" data-testid="sector-overrides">
-        <div class="px-6 py-4 border-b border-gray-200 dark:border-gray-700">
+        <div class="card-header">
           <h2 class="heading-card">Sectors Set by Hand</h2>
           <p class="text-sm text-gray-500 dark:text-gray-400 mt-1">These replace the detected sector. Clear one to detect it automatically.</p>
         </div>
         <ul class="divide-y divide-gray-200 dark:divide-gray-700">
-          <li v-for="item in data.overrides" :key="item.holding_id" class="px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+          <li v-for="item in data.overrides" :key="item.holding_id" class="px-card py-3 flex flex-wrap items-center justify-between gap-3">
             <p class="text-sm font-medium text-gray-900 dark:text-white">{{ item.symbol }}</p>
             <BaseSelect
               class="w-56"

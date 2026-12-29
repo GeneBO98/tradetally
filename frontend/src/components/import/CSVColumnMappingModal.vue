@@ -1,11 +1,11 @@
 <template>
   <div v-if="isOpen" class="fixed inset-0 z-50 overflow-y-auto" aria-labelledby="modal-title" role="dialog" aria-modal="true">
-    <div class="flex items-end justify-center min-h-screen pt-4 px-4 pb-20 text-center ">
+    <div class="flex min-h-screen items-center justify-center p-4">
       <!-- Background overlay -->
       <div class="modal-backdrop" aria-hidden="true" @click="$emit('close')"></div>
 
       <!-- Modal panel -->
-      <div class="modal-panel w-full p-6 max-w-3xl">
+      <div class="modal-panel w-full modal-body max-w-3xl">
         <div class="absolute top-0 right-0 pt-4 pr-4">
           <button
             type="button"
@@ -30,7 +30,7 @@
              required column unmatched; otherwise it is offered, not run. -->
         <div
           v-if="aiStatus !== 'idle'"
-          class="mt-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-md border border-gray-200 bg-gray-50 px-4 py-2.5 text-sm dark:border-gray-700 dark:bg-gray-900/40"
+          class="mt-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 well px-4 py-2.5 text-sm"
           data-testid="ai-match-status"
           role="status"
         >
@@ -48,7 +48,7 @@
 
         <form @submit.prevent="saveMapping" class="mt-5 space-y-4">
           <!-- Column mapper table -->
-          <div class="overflow-hidden rounded-lg border border-gray-200 dark:border-gray-700">
+          <div class="overflow-hidden panel">
             <div class="text-label grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.2fr)] gap-3 bg-gray-50 dark:bg-gray-900/40 px-4 py-2">
               <div>Your column</div>
               <div>Sample value</div>
@@ -90,7 +90,7 @@
           </div>
 
           <!-- CSV settings (collapsed by default) -->
-          <details class="rounded-md border border-gray-200 dark:border-gray-700">
+          <details class="panel">
             <summary class="cursor-pointer px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 dark:text-gray-300 dark:hover:bg-gray-700/50">
               CSV settings
             </summary>

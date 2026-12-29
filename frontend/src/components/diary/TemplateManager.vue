@@ -18,7 +18,7 @@
     </div>
 
     <div v-else-if="!hasTemplates" class="text-center py-8">
-      <DocumentTextIcon class="w-12 h-12 text-gray-400 mx-auto mb-3" />
+      <DocumentTextIcon class="w-6 h-6 text-gray-400 mx-auto mb-3" />
       <p class="text-gray-500 dark:text-gray-400 mb-4">
         No templates yet. Create your first template to speed up journal entry creation.
       </p>
@@ -28,7 +28,7 @@
       <div
         v-for="template in templates"
         :key="template.id"
-        class="card card-body transition-shadow duration-200"
+        class="card card-body"
       >
         <div class="flex flex-col space-y-4">
           <!-- Header -->
@@ -141,7 +141,7 @@
         class="modal-panel max-w-2xl w-full max-h-[90vh] overflow-y-auto"
         @click.stop
       >
-        <div class="p-6">
+        <div class="modal-body">
           <h3 class="modal-title mb-4">
             {{ editingTemplate ? 'Edit Template' : 'Create New Template' }}
           </h3>
@@ -337,7 +337,7 @@
         class="modal-panel max-w-md w-full"
         @click.stop
       >
-        <div class="p-6">
+        <div class="modal-body">
           <h3 class="modal-title mb-4">
             Delete Template
           </h3>

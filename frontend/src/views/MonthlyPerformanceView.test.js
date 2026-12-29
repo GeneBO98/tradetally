@@ -98,8 +98,8 @@ describe('MonthlyPerformanceView', () => {
     const wrapper = await mountView()
     const worst = wrapper.get('[data-testid="year-worst-trade"]')
     expect(worst.text()).toBe('$43.89')
-    expect(worst.classes()).toContain('text-success')
-    expect(worst.classes()).not.toContain('text-danger')
+    expect(worst.classes()).toContain('text-green-700')
+    expect(worst.classes()).not.toContain('text-red-600')
   })
 
   it('colours a negative best trade red when every trade was a loss', async () => {
@@ -110,8 +110,8 @@ describe('MonthlyPerformanceView', () => {
     const wrapper = await mountView()
     const best = wrapper.get('[data-testid="year-best-trade"]')
     expect(best.text()).toBe('$-15.00')
-    expect(best.classes()).toContain('text-danger')
-    expect(best.classes()).not.toContain('text-success')
+    expect(best.classes()).toContain('text-red-600')
+    expect(best.classes()).not.toContain('text-green-700')
   })
 
   it('shows chart skeletons until the charts are drawn', async () => {
@@ -127,6 +127,28 @@ describe('MonthlyPerformanceView', () => {
     await waitForCharts()
     expect(wrapper.find('[data-testid="pnl-chart-skeleton"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="winrate-chart-skeleton"]').exists()).toBe(false)
+  })
+
+  it('keeps the result in the row and opens the rest under the month', async () => {
+    const monthly = MONTH_NAMES.map((_, i) => month(i))
+    monthly[2] = month(2, { total: 3, wins: 2, losses: 1, pnl: 200 })
+    getMonthlyPerformance.mockResolvedValue(response({ best: 120, worst: -20, monthly }))
+
+    const wrapper = await mountView()
+    const headers = wrapper.findAll('thead th')
+    const alwaysShown = headers.filter(th => !th.classes().includes('hidden')).map(th => th.text())
+    expect(alwaysShown).toEqual(['Month', 'Win Rate', 'Total P&L'])
+
+    // Only months with trades have something to open.
+    const toggles = wrapper.findAll('tbody button')
+    expect(toggles).toHaveLength(1)
+    await toggles[0].trigger('click')
+    expect(toggles[0].attributes('aria-expanded')).toBe('true')
+    expect(wrapper.get('[data-testid="month-detail"]').text()).toContain('Avg Loss')
+    await toggles[0].trigger('click')
+    expect(wrapper.find('[data-testid="month-detail"]').exists()).toBe(false)
+    // Let this view's delayed chart draw finish before the next test reads configs.
+    await waitForCharts()
   })
 
   it('leaves gaps in the win rate line for months without trades', async () => {

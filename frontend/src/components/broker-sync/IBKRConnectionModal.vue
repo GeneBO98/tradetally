@@ -7,7 +7,7 @@
       <!-- Modal -->
       <div role="dialog" aria-modal="true" class="modal-panel w-full max-w-2xl">
         <!-- Header -->
-        <div class="flex items-center justify-between p-6 border-b border-gray-200 dark:border-gray-700">
+        <div class="flex items-center justify-between modal-header">
           <h3 class="modal-title">
             {{ props.reconnecting ? 'Reconnect Interactive Brokers' : 'Connect Interactive Brokers' }}
           </h3>
@@ -15,14 +15,12 @@
             @click="emit('close')"
             class="btn-ghost btn-sm"
           >
-            <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
-            </svg>
+            <XMarkIcon class="w-6 h-6" />
           </button>
         </div>
 
         <!-- Body -->
-        <div class="p-6">
+        <div class="modal-body">
           <!-- Instructions: the ten required steps lead; the separate Trade
                Confirmation query for same-day fills is optional and collapsed. -->
           <div class="mb-6 space-y-4 text-sm text-gray-700 dark:text-gray-300">
@@ -49,7 +47,7 @@
             </section>
 
             <details
-              class="rounded-lg border border-gray-200 dark:border-gray-700"
+              class="panel"
               :open="Boolean(existing?.ibkr_trade_confirmation_query_id)"
               data-testid="ibkr-optional-steps"
             >
@@ -69,7 +67,7 @@
             </details>
           </div>
 
-          <!-- Error Message --> <div v-if="props.reconnecting" class="callout-warning mb-6"> Your Flex token no longer works. Generate a new token in IBKR (Performance &amp; Reports &gt; Flex Queries &gt; Flex Web Service Configuration), set "Should Expire After" to 1 Year, and paste it below. Your query ID, trades and sync settings are kept. </div> <div v-if="props.error" class="callout-danger mb-6"> <div class="flex"> <svg class="h-5 w-5 text-red-600 dark:text-red-400 flex-shrink-0" viewBox="0 0 20 20" fill="currentColor"> <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clip-rule="evenodd" /> </svg> <p class="ml-3 text-sm text-red-600 dark:text-red-300">{{ props.error }}</p> </div> </div> <form @submit.prevent="handleSubmit" class="space-y-4"> <div> <label for="accountLabel" class="label">Account Label</label> <input id="accountLabel" v-model="form.accountLabel" type="text" class="input" placeholder="e.g., Main Account, Paper Trading" /> <p class="mt-1 text-sm text-gray-500 dark:text-gray-400"> Optional name to identify this account </p> </div> <div> <label for="flexToken" class="label">Flex Token</label> <input id="flexToken" v-model="form.flexToken" type="password" class="input" placeholder="Enter your Flex Token" required /> </div> <div> <label for="flexQueryId" class="label">Activity Flex Query ID</label> <input id="flexQueryId" v-model="form.flexQueryId" type="text" class="input" placeholder="e.g., 123456" :readonly="Boolean(props.reconnecting)" :class="{'opacity-70 cursor-not-allowed': props.reconnecting }"
+          <!-- Error Message --> <div v-if="props.reconnecting" class="callout-warning mb-6"> Your Flex token no longer works. Generate a new token in IBKR (Performance &amp; Reports &gt; Flex Queries &gt; Flex Web Service Configuration), set "Should Expire After" to 1 Year, and paste it below. Your query ID, trades and sync settings are kept. </div> <div v-if="props.error" class="callout-danger mb-6"> <div class="flex"> <XCircleIcon class="h-5 w-5 text-red-600 dark:text-red-400 flex-shrink-0" /> <p class="ml-3 text-sm text-red-600 dark:text-red-300">{{ props.error }}</p> </div> </div> <form @submit.prevent="handleSubmit" class="space-y-4"> <div> <label for="accountLabel" class="label">Account Label</label> <input id="accountLabel" v-model="form.accountLabel" type="text" class="input" placeholder="e.g., Main Account, Paper Trading" /> <p class="mt-1 text-sm text-gray-500 dark:text-gray-400"> Optional name to identify this account </p> </div> <div> <label for="flexToken" class="label">Flex Token</label> <input id="flexToken" v-model="form.flexToken" type="password" class="input" placeholder="Enter your Flex Token" required /> </div> <div> <label for="flexQueryId" class="label">Activity Flex Query ID</label> <input id="flexQueryId" v-model="form.flexQueryId" type="text" class="input" placeholder="e.g., 123456" :readonly="Boolean(props.reconnecting)" :class="{'opacity-70 cursor-not-allowed': props.reconnecting }"
                 required
               />
             </div>
@@ -80,7 +78,7 @@
               <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">Uses the same Flex token. Choose how often Auto-Sync checks confirmations below.</p>
             </div>
             <IBKRConfirmationInterval v-if="form.ibkr_trade_confirmation_query_id.trim()" id="newConfirmationInterval" v-model="form.ibkr_confirmation_interval_minutes" />
-            <div class="flex items-center justify-between p-4 bg-gray-50 dark:bg-gray-700/50 rounded-lg">
+            <div class="flex items-center justify-between p-4 panel">
               <div>
                 <label class="block text-sm font-medium text-gray-900 dark:text-white">
                   Auto-Sync
@@ -134,7 +132,7 @@
         </div>
 
         <!-- Footer -->
-        <div class="flex items-center justify-end space-x-3 p-6 border-t border-gray-200 dark:border-gray-700">
+        <div class="flex items-center justify-end space-x-3 card-footer">
           <button
             type="button"
             @click="emit('close')"
@@ -160,6 +158,7 @@
 </template>
 
 <script setup>
+import { XCircleIcon, XMarkIcon } from '@heroicons/vue/24/outline'
 import BaseDatePicker from '@/components/common/BaseDatePicker.vue'
 import BaseTimePicker from '@/components/common/BaseTimePicker.vue'
 import IBKRConfirmationInterval from './IBKRConfirmationInterval.vue'

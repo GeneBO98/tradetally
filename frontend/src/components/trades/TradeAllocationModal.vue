@@ -4,7 +4,7 @@
       <div class="modal-overlay" aria-hidden="true" @click="emit('close')"></div>
 
       <section class="modal-panel w-full max-w-2xl" role="dialog" aria-modal="true" aria-labelledby="allocation-title">
-        <header class="flex items-start justify-between gap-4 border-b border-gray-200 px-6 py-5 dark:border-gray-700">
+        <header class="flex items-start justify-between gap-4 modal-header">
           <div>
             <h2 id="allocation-title" class="modal-title">
               Allocate {{ trade?.symbol || 'trade' }}
@@ -18,20 +18,20 @@
           </button>
         </header>
 
-        <div class="px-6 py-5">
+        <div class="px-card py-5">
           <div v-if="initialLoading" class="flex justify-center py-12">
             <div class="spinner spinner-lg"></div>
           </div>
 
           <template v-else>
-            <div v-if="groups.length < 2" class="rounded-lg border border-gray-200 bg-gray-50 p-5 text-center dark:border-gray-700 dark:bg-gray-900/40">
+            <div v-if="groups.length < 2" class="well p-4 text-center">
               <p class="text-sm font-medium text-gray-900 dark:text-white">Two allocation groups are required</p>
               <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">Create groups in Trading settings, then return to this trade.</p>
               <router-link to="/settings" class="btn-primary mt-4 inline-flex" @click="emit('close')">Open settings</router-link>
             </div>
 
             <template v-else>
-              <div class="flex flex-col gap-4 rounded-lg bg-gray-50 p-4 dark:bg-gray-900/40 sm:flex-row sm:items-center sm:justify-between">
+              <div class="flex flex-col gap-4 well p-4 sm:flex-row sm:items-center sm:justify-between">
                 <div>
                   <div class="text-label">Allocation basis</div>
                   <div class="mt-1 text-sm font-semibold text-gray-900 dark:text-white">
@@ -46,7 +46,7 @@
               </div>
 
               <div class="mt-5 space-y-3">
-                <div v-for="(row, index) in rows" :key="row.key" class="grid gap-3 rounded-lg border border-gray-200 p-4 dark:border-gray-700 sm:grid-cols-[minmax(0,1fr)_9rem_auto] sm:items-end">
+                <div v-for="(row, index) in rows" :key="row.key" class="grid gap-3 panel p-4 sm:grid-cols-[minmax(0,1fr)_9rem_auto] sm:items-end">
                   <div>
                     <label :for="`allocation-group-${index}`" class="label">Group</label>
                     <BaseSelect :id="`allocation-group-${index}`" v-model="row.allocation_group_id" :options="availableGroups(row.allocation_group_id)"
@@ -95,7 +95,7 @@
           </template>
         </div>
 
-        <footer v-if="!loading && groups.length >= 2" class="flex flex-col-reverse gap-3 border-t border-gray-200 px-6 py-4 dark:border-gray-700 sm:flex-row sm:justify-between">
+        <footer v-if="!loading && groups.length >= 2" class="flex flex-col-reverse gap-3 card-footer sm:flex-row sm:justify-between">
           <button v-if="hasExisting" type="button" class="btn-ghost" :disabled="saving" @click="clearAllocation">Clear allocation</button>
           <div v-else></div>
           <div class="modal-footer">

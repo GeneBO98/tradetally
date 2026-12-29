@@ -1,25 +1,16 @@
 <template>
   <div class="content-wrapper py-8">
     <!-- Header -->
-    <div class="mb-8">
-      <div class="flex items-center justify-between">
-        <div>
+    <PageBack to="/diary" label="Journal" />
+    <div class="page-header">
+      <div>
           <h1 class="heading-page">
             {{ isEditing ? 'Edit Entry' : 'New Journal Entry' }}
           </h1>
-          <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
+          <p class="page-subtitle">
             {{ isEditing ? 'Update your journal entry' : 'Document your trading thoughts and plans' }}
           </p>
         </div>
-        
-        <router-link
-          to="/diary"
-          class="btn-secondary"
-        >
-          <ArrowLeftIcon class="w-4 h-4 mr-2" />
-          Back to Journal
-        </router-link>
-      </div>
     </div>
 
     <!-- Loading State -->
@@ -208,9 +199,9 @@
             <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
               {{ form.entryType === 'diary' ? 'Journal Entry' : 'Setup Description' }}
             </label>
-            <div class="border border-gray-300 dark:border-gray-600 rounded-lg">
+            <div class="panel">
               <!-- Enhanced markdown toolbar -->
-              <div class="flex items-center flex-wrap gap-1 p-3 border-b border-gray-300 dark:border-gray-600 bg-gray-50 dark:bg-gray-700 rounded-t-lg">
+              <div class="flex items-center flex-wrap gap-1 p-3 border-b border-gray-300 dark:border-gray-600 bg-gray-50 dark:bg-gray-900/40 rounded-t-lg">
                 <!-- Text formatting -->
                 <div class="flex items-center space-x-1 mr-3 border-r border-gray-300 dark:border-gray-600 pr-3">
                   <button
@@ -381,7 +372,7 @@
                   @click="removeWatchlistSymbol(index)"
                   class="btn-link ml-2"
                 >
-                  <XMarkIcon class="w-3 h-3" />
+                  <XMarkIcon class="w-4 h-4" />
                 </button>
               </span>
             </div>
@@ -450,7 +441,7 @@
                   @click="removeTag(index)"
                   class="btn-ghost btn-sm ml-2"
                 >
-                  <XMarkIcon class="w-3 h-3" />
+                  <XMarkIcon class="w-4 h-4" />
                 </button>
               </span>
             </div>
@@ -518,7 +509,7 @@
 
         <!-- Attachments -->
         <div class="card card-body">
-          <div class="flex items-start justify-between gap-4 mb-3">
+          <div class="flex items-start justify-between gap-4 mb-4">
             <div>
               <h2 class="heading-card">Attachments</h2>
               <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
@@ -573,6 +564,7 @@
 </template>
 
 <script setup>
+import PageBack from '@/components/common/PageBack.vue'
 import BaseDatePicker from '@/components/common/BaseDatePicker.vue'
 import { ref, computed, onMounted, nextTick, watch, defineAsyncComponent } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -582,7 +574,6 @@ import { getLocalToday } from '@/utils/date'
 import SymbolAutocomplete from '@/components/common/SymbolAutocomplete.vue'
 import BaseSelect from '@/components/common/BaseSelect.vue'
 import {
-  ArrowLeftIcon,
   PlusIcon,
   XMarkIcon,
   ArrowTrendingUpIcon,
@@ -593,7 +584,6 @@ import {
   CodeBracketIcon,
   LinkIcon,
   ChatBubbleLeftRightIcon,
-  HashtagIcon,
   DocumentTextIcon
 } from '@heroicons/vue/24/outline'
 

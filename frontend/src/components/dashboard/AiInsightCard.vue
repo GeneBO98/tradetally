@@ -7,7 +7,7 @@
             class="flex items-center justify-center w-7 h-7 rounded-md shrink-0"
             :class="iconTintClass"
           >
-            <MdiIcon :icon="iconPath" :size="18" />
+            <component :is="iconPath" class="h-5 w-5" />
           </div>
           <div class="min-w-0">
             <div class="flex items-center gap-1.5">
@@ -20,7 +20,7 @@
                 class="badge bg-primary-50 text-primary-700 dark:bg-primary-900/40 dark:text-primary-300"
                 title="Refined with your configured AI provider"
               >
-                <MdiIcon :icon="mdiAutoFix" :size="10" />
+                <SparklesIcon class="h-4 w-4" />
                 AI
               </span>
             </div>
@@ -39,7 +39,7 @@
               title="Previous insight"
               @click="prev"
             >
-              <MdiIcon :icon="mdiChevronLeft" :size="18" />
+              <ChevronLeftIcon class="h-5 w-5" />
             </button>
             <span class="text-xs text-mono-num text-gray-500 dark:text-gray-400 tabular-nums">
               {{ index + 1 }} / {{ insights.length }}
@@ -50,7 +50,7 @@
               title="Next insight"
               @click="next"
             >
-              <MdiIcon :icon="mdiChevronRight" :size="18" />
+              <ChevronRightIcon class="h-5 w-5" />
             </button>
           </template>
           <button
@@ -60,7 +60,7 @@
             title="Refresh insights"
             @click="$emit('refresh')"
           >
-            <MdiIcon :icon="mdiRefresh" :size="16" />
+            <ArrowPathIcon class="h-4 w-4" />
           </button>
         </div>
       </div>
@@ -95,7 +95,7 @@
             class="inline-flex items-center gap-1 text-sm font-medium text-primary-700 dark:text-primary-400 hover:text-primary-800 dark:hover:text-primary-300 transition-colors"
           >
             {{ current.action_label }}
-            <MdiIcon :icon="mdiOpenInNew" :size="14" />
+            <ArrowTopRightOnSquareIcon class="h-4 w-4" />
           </a>
           <router-link
             v-else-if="current.action_url && current.action_label"
@@ -103,7 +103,7 @@
             class="inline-flex items-center gap-1 text-sm font-medium text-primary-700 dark:text-primary-400 hover:text-primary-800 dark:hover:text-primary-300 transition-colors"
           >
             {{ current.action_label }}
-            <MdiIcon :icon="mdiArrowRight" :size="14" />
+            <ArrowRightIcon class="h-4 w-4" />
           </router-link>
         </div>
 
@@ -133,26 +133,25 @@
 </template>
 
 <script setup>
-import { computed, ref, watch } from 'vue'
-import MdiIcon from '@/components/MdiIcon.vue'
 import {
-  mdiLightbulbOnOutline,
-  mdiCalendarClockOutline,
-  mdiNewspaperVariantOutline,
-  mdiTrendingUp,
-  mdiTrendingDown,
-  mdiRefresh,
-  mdiArrowRight,
-  mdiOpenInNew,
-  mdiChevronLeft,
-  mdiChevronRight,
-  mdiInformationOutline,
-  mdiAutoFix,
-  mdiAccountAlertOutline,
-  mdiClipboardCheckOutline,
-  mdiFire,
-  mdiClockAlertOutline
-} from '@mdi/js'
+  ArrowPathIcon,
+  ArrowRightIcon,
+  ArrowTopRightOnSquareIcon,
+  ArrowTrendingDownIcon,
+  ArrowTrendingUpIcon,
+  CalendarDaysIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  ClipboardDocumentCheckIcon,
+  ClockIcon,
+  FireIcon,
+  InformationCircleIcon,
+  LightBulbIcon,
+  NewspaperIcon,
+  SparklesIcon,
+  UserCircleIcon
+} from '@heroicons/vue/24/outline'
+import { computed, ref, watch } from 'vue'
 
 const props = defineProps({
   // Array of insight objects, ordered by backend priority (most urgent first).
@@ -194,20 +193,20 @@ function next() {
 // via a trending-up/-down icon and green/red tint.
 const iconPath = computed(() => {
   const c = current.value
-  if (!c) return mdiLightbulbOnOutline
+  if (!c) return LightBulbIcon
   if (c.type === 'news') {
-    if (c.tone === 'positive') return mdiTrendingUp
-    if (c.tone === 'negative') return mdiTrendingDown
-    return mdiNewspaperVariantOutline
+    if (c.tone === 'positive') return ArrowTrendingUpIcon
+    if (c.tone === 'negative') return ArrowTrendingDownIcon
+    return NewspaperIcon
   }
   switch (c.type) {
-    case 'earnings':   return mdiCalendarClockOutline
-    case 'system':     return mdiInformationOutline
-    case 'behavior':   return mdiAccountAlertOutline
-    case 'discipline': return mdiClipboardCheckOutline
-    case 'streak':     return mdiFire
-    case 'position':   return mdiClockAlertOutline
-    default:           return mdiLightbulbOnOutline
+    case 'earnings':   return CalendarDaysIcon
+    case 'system':     return InformationCircleIcon
+    case 'behavior':   return UserCircleIcon
+    case 'discipline': return ClipboardDocumentCheckIcon
+    case 'streak':     return FireIcon
+    case 'position':   return ClockIcon
+    default:           return LightBulbIcon
   }
 })
 const iconTintClass = computed(() => {

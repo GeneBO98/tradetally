@@ -1,71 +1,43 @@
 <template>
     <div class="content-wrapper py-8">
-        <!-- Breadcrumbs -->
-        <nav class="flex mb-6" aria-label="Breadcrumb">
-            <ol class="inline-flex items-center space-x-1 md:space-x-3">
-                <li class="inline-flex items-center">
-                    <router-link
-                        to="/import"
-                        class="inline-flex items-center text-sm font-medium text-gray-700 dark:text-gray-300 hover:text-primary-800 dark:hover:text-primary-400"
-                    >
-                        <ArrowUpTrayIcon class="w-4 h-4 mr-2" />
-                        Import
-                    </router-link>
-                </li>
-                <li>
-                    <div class="flex items-center">
-                        <ChevronRightIcon class="w-5 h-5 text-gray-400" />
-                        <span
-                            class="ml-1 text-sm font-medium text-gray-500 dark:text-gray-400 md:ml-2"
-                        >
-                            CUSIP Mappings
-                        </span>
-                    </div>
-                </li>
-            </ol>
-        </nav>
+        <PageBack to="/import" label="Import" />
+        <div class="page-header">
+            <div>
+                <h1 class="heading-page">CUSIP Mappings</h1>
+                <p
+                    class="page-subtitle"
+                >
+                    Manage how CUSIPs are mapped to ticker symbols. User
+                    overrides take priority over global mappings.
+                </p>
+            </div>
+            <div class="flex items-center space-x-3">
+                <button
+                    @click="showCreateModal = true"
+                    class="btn-primary"
+                >
+                    <PlusIcon class="h-4 w-4 mr-2" />
+                    Add Mapping
+                </button>
+                <button
+                    @click="refreshData"
+                    :disabled="loading"
+                    class="btn-secondary"
+                >
+                    <ArrowPathIcon
+                        class="h-4 w-4 mr-2"
+                        :class="{ 'animate-spin': loading }"
+                    />
+                    Refresh
+                </button>
+            </div>
+        </div>
 
         <div class="card">
-            <!-- Header -->
-            <div
-                class="px-6 py-4 border-b border-gray-200 dark:border-gray-700"
-            >
-                <div class="flex items-center justify-between">
-                    <div>
-                        <h1 class="heading-page">CUSIP Mappings</h1>
-                        <p
-                            class="mt-1 text-sm text-gray-500 dark:text-gray-400"
-                        >
-                            Manage how CUSIPs are mapped to ticker symbols. User
-                            overrides take priority over global mappings.
-                        </p>
-                    </div>
-                    <div class="flex items-center space-x-3">
-                        <button
-                            @click="showCreateModal = true"
-                            class="btn-primary"
-                        >
-                            <PlusIcon class="h-4 w-4 mr-2" />
-                            Add Mapping
-                        </button>
-                        <button
-                            @click="refreshData"
-                            :disabled="loading"
-                            class="btn-secondary"
-                        >
-                            <ArrowPathIcon
-                                class="h-4 w-4 mr-2"
-                                :class="{ 'animate-spin': loading }"
-                            />
-                            Refresh
-                        </button>
-                    </div>
-                </div>
-            </div>
 
             <!-- Filters and Search -->
             <div
-                class="px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-700"
+                class="px-card py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900/40"
             >
                 <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
                     <div>
@@ -131,7 +103,7 @@
             <!-- Quick Actions -->
             <div
                 v-if="unmappedCusips.length > 0"
-                class="px-6 py-3 bg-yellow-50 dark:bg-yellow-900/20 border-b border-yellow-200 dark:border-yellow-800"
+                class="px-card py-3 bg-yellow-50 dark:bg-yellow-900/20 border-b border-yellow-200 dark:border-yellow-800"
             >
                 <div class="flex items-center justify-between">
                     <div class="flex items-center">
@@ -157,7 +129,7 @@
             <!-- Loading State -->
             <div
                 v-if="loading && mappings.length === 0"
-                class="p-8 text-center"
+                class="card-body text-center"
             >
                 <div
                     class="spinner spinner-md mx-auto"
@@ -170,7 +142,7 @@
             <!-- Empty State -->
             <div v-else-if="mappings.length === 0" class="p-12 text-center">
                 <DocumentMagnifyingGlassIcon
-                    class="h-16 w-16 text-gray-400 mx-auto mb-4"
+                    class="h-6 w-6 text-gray-400 mx-auto mb-4"
                 />
                 <h3
                     class="heading-card mb-2"
@@ -194,9 +166,9 @@
             </div>
 
             <!-- Mappings Table -->
-            <div v-else class="overflow-x-auto">
+            <div v-else class="h-scroll-fade">
                 <table
-                    class="min-w-full divide-y divide-gray-200 dark:divide-gray-700"
+                    class="card-table min-w-full divide-y divide-gray-200 dark:divide-gray-700"
                 >
                     <thead class="table-head">
                         <tr>
@@ -228,7 +200,7 @@
                         </tr>
                     </thead>
                     <tbody
-                        class="bg-white dark:bg-gray-800 divide-y divide-gray-200 dark:divide-gray-700"
+                        class="divide-y divide-gray-200 dark:divide-gray-700"
                     >
                         <tr
                             v-for="mapping in mappings"
@@ -347,7 +319,7 @@
                                     <button
                                         v-if="mapping.is_user_override"
                                         @click="deleteMapping(mapping.cusip)"
-                                        class="text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
+                                        class="btn-link-danger"
                                         title="Delete user override (revert to global)"
                                     >
                                         <TrashIcon class="h-4 w-4" />
@@ -362,7 +334,7 @@
             <!-- Pagination -->
             <div
                 v-if="pagination && pagination.totalPages > 1"
-                class="px-6 py-4 border-t border-gray-200 dark:border-gray-700"
+                class="card-footer"
             >
                 <div class="flex items-center justify-between">
                     <div class="text-sm text-gray-700 dark:text-gray-300">
@@ -426,6 +398,7 @@
 </template>
 
 <script setup>
+import PageBack from '@/components/common/PageBack.vue'
 import { ref, onMounted, computed } from "vue";
 import { useRouter } from "vue-router";
 import { useNotification } from "@/composables/useNotification";
@@ -439,8 +412,6 @@ import {
     TrashIcon,
     ExclamationTriangleIcon,
     DocumentMagnifyingGlassIcon,
-    ArrowUpTrayIcon,
-    ChevronRightIcon,
 } from "@heroicons/vue/24/outline";
 import { useAuthStore } from "@/stores/auth";
 import CusipMappingModal from "@/components/cusip/CusipMappingModal.vue";

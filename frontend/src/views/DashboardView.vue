@@ -14,11 +14,11 @@
     </StickyFilterBar>
 
     <!-- Header with Filters -->
-    <div ref="dashboardHeaderRef" class="mb-8">
-      <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between">
+    <div ref="dashboardHeaderRef">
+      <div class="page-header">
         <div>
           <h1 class="heading-page">Dashboard</h1>
-          <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
+          <p class="page-subtitle">
             Trading performance analytics and insights
           </p>
           <div
@@ -48,37 +48,39 @@
           </div>
         </div>
         
-        <!-- Filters and Customization Controls — icon-only to keep the header
-             clean. Filter button shows a dot when a non-default range is
-             active. Customize button highlights primary when in edit mode. -->
-        <div class="mt-4 sm:mt-0 flex flex-wrap gap-2 items-center justify-end">
+        <!-- Filters and customization. The date control names its current range;
+             phones show the icon alone, with a dot when a range is set. The
+             customize button fills with the accent in edit mode. -->
+        <div class="flex flex-wrap gap-2 items-center sm:justify-end">
           <div class="relative" data-dropdown="timeRange">
             <button
               @click.stop="showTimeRangeDropdown = !showTimeRangeDropdown"
-              class="btn-icon-outline relative"
+              class="btn-secondary relative gap-2"
               type="button"
-              :title="`Date range: ${getSelectedTimeRangeText()}`"
-              aria-label="Date range filter"
+              aria-haspopup="true"
+              :aria-expanded="showTimeRangeDropdown"
+              :aria-label="`Date range: ${getSelectedTimeRangeText()}`"
             >
-              <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 4h18M6 8h12M10 12h4M11 16h2" />
-              </svg>
+              <CalendarDaysIcon class="w-4 h-4" />
               <span
                 v-if="filters.timeRange !== 'all'"
-                class="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-primary-500 ring-2 ring-white dark:ring-gray-900"
+                class="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-primary-500 ring-2 ring-white dark:ring-gray-900 sm:hidden"
                 aria-hidden="true"
               />
+              <span class="hidden sm:inline">{{ getSelectedTimeRangeText() }}</span>
             </button>
             <div v-if="showTimeRangeDropdown" class="dropdown-menu absolute right-0 z-10 mt-1 w-44 max-h-60 overflow-auto focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500">
-              <div
+              <button
                 v-for="option in timeRangeOptions"
                 :key="option.value"
+                type="button"
+                class="menu-item"
+                :class="{ 'menu-item-active': filters.timeRange === option.value }"
+                :aria-pressed="filters.timeRange === option.value"
                 @click="selectTimeRange(option.value)"
-                class="px-3 py-2 cursor-pointer text-sm"
-                :class="filters.timeRange === option.value ? 'bg-primary-50 dark:bg-primary-900/20 text-primary-700 dark:text-primary-300' : 'text-gray-900 dark:text-white hover:bg-gray-100 dark:hover:bg-gray-700'"
               >
                 {{ option.label }}
-              </div>
+              </button>
             </div>
           </div>
 
@@ -106,21 +108,19 @@
           <button
             data-tour="session-wrap-up"
             @click="showSessionWrapUp = true"
-            class="h-10 px-3 inline-flex items-center justify-center gap-1.5 rounded-md border bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300 border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors text-sm font-medium"
+            class="btn-secondary justify-center gap-1.5 px-3"
             type="button"
             title="Wrap up today's session in 60 seconds"
             aria-label="Wrap up today's session"
           >
-            <svg class="w-4 h-4 text-primary-700 dark:text-primary-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
-            </svg>
+            <CheckCircleIcon class="w-4 h-4 text-primary-700 dark:text-primary-400" />
             <span class="hidden sm:inline">Wrap up</span>
           </button>
 
           <button
             v-if="isCustomizing"
             @click="resetDashboardLayout"
-            class="px-3 h-10 text-sm font-medium border rounded-md transition-colors bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300 border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-700"
+            class="btn-secondary px-3"
             title="Reset layout to defaults"
           >
             Reset
@@ -132,11 +132,7 @@
             :title="isCustomizing ? 'Exit customize mode' : 'Customize dashboard'"
             :aria-label="isCustomizing ? 'Exit customize mode' : 'Customize dashboard'"
           >
-            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path v-if="!isCustomizing" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
-              <path v-if="!isCustomizing" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-              <path v-else stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" />
-            </svg>
+            <component :is="isCustomizing ? CheckIcon : Cog6ToothIcon" class="h-5 w-5" />
           </button>
           <!-- Account filter is now global in the navbar -->
         </div>
@@ -187,10 +183,10 @@
          always remove sample trades sitting beside their own. -->
     <div
       v-if="!initialLoading && hasSampleData && !isDemoAccount"
-      class="card bg-yellow-50 dark:bg-yellow-900/20 border-yellow-200 dark:border-yellow-800 mb-6"
+      class="card-dense bg-yellow-50 dark:bg-yellow-900/20 border-yellow-200 dark:border-yellow-800 mb-6"
       data-testid="sample-data-banner"
     >
-      <div class="card-body">
+      <div class="card-dense-body">
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div v-if="onboardingStatus?.has_imported">
             <p class="text-sm font-medium text-yellow-900 dark:text-yellow-100">Sample trades are mixed in with yours.</p>
@@ -229,14 +225,12 @@
     <!-- Step one stays actionable until a trade or sample exists. -->
     <div
       v-if="activePrompt === 'activation'"
-      class="card bg-primary-50 dark:bg-primary-900/20 border-primary-200 dark:border-primary-800 mb-6"
+      class="card-dense bg-primary-50 dark:bg-primary-900/20 border-primary-200 dark:border-primary-800 mb-6"
     >
-      <div class="card-body">
+      <div class="card-dense-body">
         <div class="flex items-start gap-3">
           <div class="flex-shrink-0 p-2 rounded-lg bg-primary-100 dark:bg-primary-900/40">
-            <svg class="w-5 h-5 text-primary-700 dark:text-primary-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
-            </svg>
+            <CloudArrowUpIcon class="w-5 h-5 text-primary-700 dark:text-primary-400" />
           </div>
           <div class="flex-1 min-w-0">
             <p v-if="activating" class="text-xs font-medium mb-1">Step 1 of 5</p>
@@ -290,9 +284,7 @@
             aria-label="Dismiss"
             @click="dismissActivation"
           >
-            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
-            </svg>
+            <XMarkIcon class="w-5 h-5" />
           </button>
         </div>
       </div>
@@ -304,9 +296,9 @@
     <!-- Trial countdown: show when on active trial -->
     <div
       v-if="activePrompt === 'trial'"
-      class="card bg-primary-50 dark:bg-primary-900/20 border-primary-200 dark:border-primary-800 mb-6"
+      class="card-dense bg-primary-50 dark:bg-primary-900/20 border-primary-200 dark:border-primary-800 mb-6"
     >
-      <div class="card-body">
+      <div class="card-dense-body">
         <div class="flex items-center justify-between gap-3">
           <div class="flex items-center gap-3">
             <span class="badge-primary">
@@ -329,9 +321,7 @@
               aria-label="Dismiss"
               @click="trialBannerDismissed = true"
             >
-              <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
-              </svg>
+              <XMarkIcon class="w-5 h-5" />
             </button>
           </div>
         </div>
@@ -341,9 +331,9 @@
     <!-- Post-trial expiry: show when trial ended and user is on free tier -->
     <div
       v-if="activePrompt === 'post-trial'"
-      class="card bg-gray-50 dark:bg-gray-800/80 border-gray-200 dark:border-gray-700 mb-6"
+      class="card-dense bg-gray-50 dark:bg-gray-800/80 border-gray-200 dark:border-gray-700 mb-6"
     >
-      <div class="card-body">
+      <div class="card-dense-body">
         <div class="flex items-center justify-between gap-3">
           <div>
             <p class="text-sm font-medium text-gray-900 dark:text-white">Your trial ended</p>
@@ -364,9 +354,7 @@
               aria-label="Dismiss"
               @click="postTrialBannerDismissed = true"
             >
-              <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
-              </svg>
+              <XMarkIcon class="w-5 h-5" />
             </button>
           </div>
         </div>
@@ -379,12 +367,12 @@
     </div>
 
     <!-- Content with optional refresh indicator -->
-    <div v-else class="space-y-8">
+    <div v-else class="space-y-6">
       <div
         v-if="!hasVisibleDashboardSections"
-        class="card border-primary-200 bg-primary-50 dark:border-primary-800 dark:bg-primary-900/20"
+        class="card-dense border-primary-200 bg-primary-50 dark:border-primary-800 dark:bg-primary-900/20"
       >
-        <div class="card-body flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div class="card-dense-body flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h2 class="heading-card">Dashboard Sections Hidden</h2>
             <p class="mt-1 text-sm text-primary-700 dark:text-primary-300">
@@ -415,12 +403,10 @@
         v-if="isCustomizing"
         class="mb-4 card bg-primary-50 dark:bg-primary-900/20 border border-primary-200 dark:border-primary-800"
       >
-        <div class="card-body py-3">
+        <div class="card-dense-body py-3">
           <div class="flex items-center justify-between gap-3">
             <div class="flex items-center gap-2 text-sm text-primary-900 dark:text-primary-100">
-              <svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-              </svg>
+              <InformationCircleIcon class="w-4 h-4 flex-shrink-0" />
               <span>Drag sections by the handle to reorder · click the eye to show or hide</span>
             </div>
             <button
@@ -471,14 +457,7 @@
                 class="drag-handle flex items-center gap-2 cursor-grab active:cursor-grabbing text-gray-500 hover:text-gray-900 dark:hover:text-white"
                 title="Drag to reorder"
               >
-                <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
-                  <circle cx="7" cy="5" r="1.5" />
-                  <circle cx="13" cy="5" r="1.5" />
-                  <circle cx="7" cy="10" r="1.5" />
-                  <circle cx="13" cy="10" r="1.5" />
-                  <circle cx="7" cy="15" r="1.5" />
-                  <circle cx="13" cy="15" r="1.5" />
-                </svg>
+                <Bars3Icon class="h-4 w-4" />
                 <span class="text-xs font-medium">{{ getSectionDefinition(element.id)?.title || element.id }}</span>
               </button>
               <button
@@ -488,13 +467,8 @@
                 :title="element.visible ? 'Hide section' : 'Show section'"
                 @click="toggleSectionVisibility(element.id)"
               >
-                <svg v-if="element.visible" class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
-                </svg>
-                <svg v-else class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 5.411m0 0L21 21" />
-                </svg>
+                <EyeIcon v-if="element.visible" class="w-4 h-4" />
+                <EyeSlashIcon v-else class="w-4 h-4" />
                 <span class="hidden sm:inline">{{ element.visible ? 'Visible' : 'Hidden' }}</span>
               </button>
             </div>
@@ -518,8 +492,8 @@
 
             <!-- AI Insight of the Day -->
             <template v-if="element.id === 'ai-insight'">
-              <div v-if="showProLock" class="card" data-testid="ai-insight-locked">
-                <div class="card-body">
+              <div v-if="showProLock" class="card-dense" data-testid="ai-insight-locked">
+                <div class="card-dense-body">
                   <h3 class="heading-card">AI Insight</h3>
                   <ProUpgradePrompt
                     variant="compact"
@@ -542,7 +516,7 @@
               <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
                 <div class="lg:col-span-2">
                   <div class="card-dense h-full flex flex-col">
-                    <div class="px-4 py-3 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between">
+                    <div class="card-header flex items-center justify-between">
                       <h3 class="heading-card">Cumulative P&amp;L</h3>
                       <span class="text-xs text-gray-500 dark:text-gray-400 text-mono-num">
                         {{ analytics?.dailyPnL?.length || 0 }} {{ analytics?.dailyPnL?.length === 1 ? 'day' : 'days' }}
@@ -626,9 +600,8 @@
 
             <!-- Open Trades Section -->
             <template v-if="element.id === 'open-positions'">
-              <div v-if="openTrades.length > 0" class="card">
-                <div class="card-body">
-                  <div class="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div v-if="openTrades.length > 0" class="card-dense">
+                <div class="card-header flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                     <div class="flex items-center">
                       <h3 class="heading-card">Open Positions</h3>
                       <button 
@@ -660,7 +633,8 @@
                         {{ openTrades.length }} {{ openTrades.length === 1 ? 'position' : 'positions' }}
                       </span>
                     </div>
-                  </div>
+                </div>
+                <div class="card-dense-body lg:py-0">
                   <!-- Mobile Card View -->
                   <div class="block lg:hidden space-y-3">
             <div v-for="position in displayedOpenTrades" :key="getOpenPositionKey(position)" class="table-card-item">
@@ -791,7 +765,7 @@
                 </div>
                 <div class="space-y-2">
                   <div v-for="trade in position.trades" :key="trade.id"
-                       class="flex justify-between items-center text-sm bg-gray-50 dark:bg-gray-900 rounded px-3 py-2">
+                       class="flex justify-between items-center text-sm well px-3 py-2">
                     <div class="flex items-center space-x-2">
                       <span class="text-xs text-gray-500">Trade #{{ trade.id }}</span>
                       <span class="badge"
@@ -827,7 +801,7 @@
             </div>
 
             <!-- Total Summary Card -->
-            <div class="bg-gray-50 dark:bg-gray-800 rounded-lg p-4 border-2 border-gray-300 dark:border-gray-600">
+            <div class="well p-4">
               <div class="flex justify-between items-center">
                 <div class="text-sm font-bold text-gray-900 dark:text-white">Total Position</div>
                 <div class="text-right">
@@ -851,8 +825,8 @@
                   </div>
 
                   <!-- Desktop Table View -->
-                  <div class="hidden lg:block overflow-x-auto">
-            <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
+                  <div class="hidden lg:block h-scroll-fade -mx-card">
+            <table class="card-table min-w-full divide-y divide-gray-200 dark:divide-gray-700">
               <thead class="table-head">
                 <tr class="table-th whitespace-nowrap">
                   <th class="px-3 py-2 text-left table-th">Symbol</th>
@@ -1057,7 +1031,7 @@
                   </tr>
                 </template>
               </tbody>
-              <tfoot class="border-t-2 border-gray-300 dark:border-gray-600 text-sm whitespace-nowrap tabular-nums">
+              <tfoot class="border-t border-gray-200 dark:border-gray-700 text-sm whitespace-nowrap tabular-nums">
                 <tr>
                   <td colspan="5" class="text-left font-semibold text-gray-900 dark:text-white px-3 py-2">
                     Total
@@ -1117,15 +1091,11 @@
                     >
                       <template v-if="showAllOpenTrades">
                         Show less
-                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 15l7-7 7 7" />
-                        </svg>
+                        <ChevronUpIcon class="w-4 h-4" />
                       </template>
                       <template v-else>
                         Show all {{ openTrades.length }} positions
-                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
-                        </svg>
+                        <ChevronDownIcon class="w-4 h-4" />
                       </template>
                     </button>
                   </div>
@@ -1137,8 +1107,8 @@
             <template v-if="element.id === 'key-metrics'">
               <!-- Skeleton while analytics loads -->
               <div v-if="analyticsLoading" class="flex-card-container">
-                <div v-for="n in 4" :key="n" class="card card-mobile-safe flex-1">
-                  <div class="card-body">
+                <div v-for="n in 4" :key="n" class="card-dense card-mobile-safe flex-1">
+                  <div class="card-dense-body">
                     <div class="skeleton h-4 w-20"></div>
                     <div class="skeleton mt-3 h-8 w-28"></div>
                     <div class="skeleton mt-3 h-3 w-24"></div>
@@ -1146,8 +1116,8 @@
                 </div>
               </div>
               <div v-else class="flex-card-container">
-                <div class="card card-mobile-safe flex-1">
-                  <div class="card-body">
+                <div class="card-dense card-mobile-safe flex-1">
+                  <div class="card-dense-body">
                     <dt class="text-data-secondary truncate">
                       Total P&L
                     </dt>
@@ -1175,8 +1145,8 @@
                   </div>
                 </div>
 
-                <div class="card card-mobile-safe flex-1">
-                  <div class="card-body">
+                <div class="card-dense card-mobile-safe flex-1">
+                  <div class="card-dense-body">
                     <dt class="text-data-secondary truncate">
                       Win Rate
                     </dt>
@@ -1191,8 +1161,8 @@
                   </div>
                 </div>
 
-                <div class="card card-mobile-safe flex-1">
-                  <div class="card-body">
+                <div class="card-dense card-mobile-safe flex-1">
+                  <div class="card-dense-body">
                     <dt class="text-data-secondary truncate">
                       Profit Factor
                     </dt>
@@ -1208,7 +1178,7 @@
                 </div>
 
                 <div
-                  class="card card-mobile-safe flex-1 cursor-pointer transition-shadow focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2 dark:focus:ring-offset-gray-900"
+                  class="card-dense card-interactive card-mobile-safe flex-1"
                   role="button"
                   tabindex="0"
                   aria-label="View max drawdown trades"
@@ -1216,7 +1186,7 @@
                   @keydown.enter.prevent="navigateToAnalytics('drawdown')"
                   @keydown.space.prevent="navigateToAnalytics('drawdown')"
                 >
-                  <div class="card-body">
+                  <div class="card-dense-body">
                     <dt class="text-data-secondary truncate">
                       Max Drawdown
                     </dt>
@@ -1234,8 +1204,8 @@
             <!-- Additional Metrics Row -->
             <template v-if="element.id === 'additional-metrics'">
               <div v-if="analyticsLoading" class="flex-card-container">
-                <div v-for="n in 4" :key="n" class="card card-mobile-safe flex-1">
-                  <div class="card-body">
+                <div v-for="n in 4" :key="n" class="card-dense card-mobile-safe flex-1">
+                  <div class="card-dense-body">
                     <div class="skeleton h-4 w-20"></div>
                     <div class="skeleton mt-3 h-7 w-24"></div>
                   </div>
@@ -1243,7 +1213,7 @@
               </div>
               <div v-else class="flex-card-container">
                 <div
-                  class="card card-mobile-safe flex-1 cursor-pointer transition-shadow focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2 dark:focus:ring-offset-gray-900"
+                  class="card-dense card-interactive card-mobile-safe flex-1"
                   role="button"
                   tabindex="0"
                   :aria-label="`View ${calculationMethod} winning trades`"
@@ -1251,7 +1221,7 @@
                   @keydown.enter.prevent="navigateToTradesFiltered('avgWin')"
                   @keydown.space.prevent="navigateToTradesFiltered('avgWin')"
                 >
-                  <div class="card-body">
+                  <div class="card-dense-body">
                     <dt class="text-data-secondary truncate">
                       {{ calculationMethod }} Win
                     </dt>
@@ -1262,7 +1232,7 @@
                 </div>
 
                 <div
-                  class="card card-mobile-safe flex-1 cursor-pointer transition-shadow focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2 dark:focus:ring-offset-gray-900"
+                  class="card-dense card-interactive card-mobile-safe flex-1"
                   role="button"
                   tabindex="0"
                   :aria-label="`View ${calculationMethod} losing trades`"
@@ -1270,7 +1240,7 @@
                   @keydown.enter.prevent="navigateToTradesFiltered('avgLoss')"
                   @keydown.space.prevent="navigateToTradesFiltered('avgLoss')"
                 >
-                  <div class="card-body">
+                  <div class="card-dense-body">
                     <dt class="text-data-secondary truncate">
                       {{ calculationMethod }} Loss
                     </dt>
@@ -1281,7 +1251,7 @@
                 </div>
 
                 <div
-                  class="card card-mobile-safe flex-1 cursor-pointer transition-shadow focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2 dark:focus:ring-offset-gray-900"
+                  class="card-dense card-interactive card-mobile-safe flex-1"
                   role="button"
                   tabindex="0"
                   aria-label="View best trade"
@@ -1289,7 +1259,7 @@
                   @keydown.enter.prevent="navigateToTradesFiltered('best')"
                   @keydown.space.prevent="navigateToTradesFiltered('best')"
                 >
-                  <div class="card-body">
+                  <div class="card-dense-body">
                     <dt class="text-data-secondary truncate">
                       Best Trade
                     </dt>
@@ -1300,7 +1270,7 @@
                 </div>
 
                 <div
-                  class="card card-mobile-safe flex-1 cursor-pointer transition-shadow focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2 dark:focus:ring-offset-gray-900"
+                  class="card-dense card-interactive card-mobile-safe flex-1"
                   role="button"
                   tabindex="0"
                   aria-label="View worst trade"
@@ -1308,7 +1278,7 @@
                   @keydown.enter.prevent="navigateToTradesFiltered('worst')"
                   @keydown.space.prevent="navigateToTradesFiltered('worst')"
                 >
-                  <div class="card-body">
+                  <div class="card-dense-body">
                     <dt class="text-data-secondary truncate">
                       Worst Trade
                     </dt>
@@ -1325,8 +1295,8 @@
               <!-- Equity curve moved to the equity-and-calendar section.
                    This section now hosts just the Win/Loss Distribution. -->
               <div v-if="analyticsLoading" class="grid grid-cols-1 gap-6">
-                <div class="card">
-                  <div class="card-body">
+                <div class="card-dense">
+                  <div class="card-dense-body">
                     <div class="skeleton h-4 w-40 mb-4"></div>
                     <div class="skeleton h-64"></div>
                   </div>
@@ -1334,8 +1304,8 @@
               </div>
               <div v-else class="grid grid-cols-1">
                 <!-- Win/Loss Distribution -->
-                <div class="card">
-                  <div class="card-body">
+                <div class="card-dense">
+                  <div class="card-dense-body">
                     <h3 class="heading-card mb-4">
                       Win/Loss Distribution
                     </h3>
@@ -1387,9 +1357,9 @@
 
             <!-- Daily Win Rate Chart Row -->
             <template v-if="element.id === 'win-rate-chart'">
-              <div class="grid grid-cols-1 gap-8">
-                <div class="card">
-                  <div class="card-body">
+              <div class="grid grid-cols-1 gap-6">
+                <div class="card-dense">
+                  <div class="card-dense-body">
                     <h3 class="heading-card mb-4">
                       Daily Win Rate &amp; P/L Ratio
                     </h3>
@@ -1406,15 +1376,17 @@
 
             <!-- Performance Tables Row -->
             <template v-if="element.id === 'performance-tables'">
-              <div class="grid grid-cols-1 lg:grid-cols-2 gap-8">
+              <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
                 <!-- Performance by Symbol -->
-                <div class="card min-w-0">
-                  <div class="card-body">
-                    <h3 class="heading-card mb-4">
+                <div class="card-dense min-w-0">
+                  <div class="card-header">
+                    <h3 class="heading-card">
                       Performance by Symbol
                     </h3>
-                    <div class="overflow-x-auto">
-                      <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
+                    </div>
+                    <div class="card-body-table">
+                    <div class="h-scroll-fade -mx-card">
+                      <table class="card-table min-w-full divide-y divide-gray-200 dark:divide-gray-700">
                         <thead class="table-head">
                           <tr>
                             <th class="px-3 py-2 text-left table-th">
@@ -1463,8 +1435,8 @@
                 </div>
 
                 <!-- Best and Worst Trades -->
-                <div class="card">
-                  <div class="card-body">
+                <div class="card-dense">
+                  <div class="card-dense-body">
                     <h3 class="heading-card mb-4">
                       Top Trades
                     </h3>
@@ -1514,14 +1486,14 @@
                             </span>
                           </div>
                           <div v-else class="text-sm text-gray-500 dark:text-gray-400 italic py-2 flex items-center">
-                            <MdiIcon :icon="mdiCheckCircle" :size="16" class="mr-1 text-green-700 dark:text-green-400" />
+                            <CheckCircleIcon class="h-4 w-4 mr-1 text-green-700 dark:text-green-400" />
                             No losing trades found
                           </div>
                         </div>
                       </div>
 
                       <!-- Net P&L Difference -->
-                      <div v-if="analytics.topTrades.best?.length && analytics.topTrades.worst?.length" class="border-t border-gray-200 dark:border-gray-600 pt-3">
+                      <div v-if="analytics.topTrades.best?.length && analytics.topTrades.worst?.length" class="border-t border-gray-200 dark:border-gray-700 pt-3">
                         <div class="flex justify-between items-center px-2">
                           <span class="text-sm font-semibold text-gray-900 dark:text-white">Net Difference</span>
                           <span class="text-sm font-semibold" :class="pnlClass(topTradesNetPnl)">
@@ -1537,8 +1509,8 @@
 
             <!-- Additional Stats -->
             <template v-if="element.id === 'additional-stats'">
-              <div class="card">
-                <div class="card-body">
+              <div class="card-dense">
+                <div class="card-dense-body">
                   <h3 class="heading-card mb-4">
                     Additional Statistics
                   </h3>
@@ -1550,7 +1522,7 @@
                       <dt class="text-sm font-medium text-gray-500 dark:text-gray-400">
                         Sharpe Ratio
                       </dt>
-                      <dd class="mt-auto pt-1 text-lg font-semibold text-gray-900 dark:text-white">
+                      <dd class="mt-auto pt-1 stat-value stat-value-sm text-gray-900 dark:text-white">
                         {{ formatNumber(analytics.summary.sharpeRatio) }}
                       </dd>
                     </div>
@@ -1558,7 +1530,7 @@
                       <dt class="text-sm font-medium text-gray-500 dark:text-gray-400">
                         Commissions
                       </dt>
-                      <dd class="mt-auto pt-1 text-lg font-semibold text-gray-900 dark:text-white">
+                      <dd class="mt-auto pt-1 stat-value stat-value-sm text-gray-900 dark:text-white">
                         {{ formatCurrency(analytics.summary.totalCosts) }}
                       </dd>
                     </div>
@@ -1566,7 +1538,7 @@
                       <dt class="text-sm font-medium text-gray-500 dark:text-gray-400">
                         Symbols Traded
                       </dt>
-                      <dd class="mt-auto pt-1 text-lg font-semibold text-gray-900 dark:text-white">
+                      <dd class="mt-auto pt-1 stat-value stat-value-sm text-gray-900 dark:text-white">
                         {{ analytics.summary.symbolsTraded }}
                       </dd>
                     </div>
@@ -1574,7 +1546,7 @@
                       <dt class="text-sm font-medium text-gray-500 dark:text-gray-400">
                         Trading Days
                       </dt>
-                      <dd class="mt-auto pt-1 text-lg font-semibold text-gray-900 dark:text-white">
+                      <dd class="mt-auto pt-1 stat-value stat-value-sm text-gray-900 dark:text-white">
                         {{ analytics.summary.tradingDays }}
                       </dd>
                     </div>
@@ -1613,13 +1585,8 @@
                 :title="newsRailUserVisible ? 'Hide news rail' : 'Show news rail'"
                 @click="toggleSectionVisibility('news-rail')"
               >
-                <svg v-if="newsRailUserVisible" class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
-                </svg>
-                <svg v-else class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 5.411m0 0L21 21" />
-                </svg>
+                <EyeIcon v-if="newsRailUserVisible" class="w-4 h-4" />
+                <EyeSlashIcon v-else class="w-4 h-4" />
                 <span class="hidden sm:inline">{{ newsRailUserVisible ? 'Visible' : 'Hidden' }}</span>
               </button>
             </div>
@@ -1649,6 +1616,20 @@
 </template>
 
 <script setup>
+import {
+  CalendarDaysIcon,
+  CheckCircleIcon,
+  ChevronDownIcon,
+  ChevronUpIcon,
+  CloudArrowUpIcon,
+  EyeIcon,
+  EyeSlashIcon,
+  InformationCircleIcon,
+  XMarkIcon,
+  Bars3Icon,
+  CheckIcon,
+  Cog6ToothIcon
+} from '@heroicons/vue/24/outline'
 import BaseDatePicker from '@/components/common/BaseDatePicker.vue'
 import { winRateClass, profitFactorClass, pnlClass } from '@/utils/metricTone'
 import { tradePriceFractionDigits } from '@/composables/useTradePriceFormatter'
@@ -1672,8 +1653,6 @@ import TodaysJournalEntry from '@/components/diary/TodaysJournalEntry.vue'
 import HeroMetricsRibbon from '@/components/dashboard/HeroMetricsRibbon.vue'
 import PositionRangeBar from '@/components/dashboard/PositionRangeBar.vue'
 import AiInsightCard from '@/components/dashboard/AiInsightCard.vue'
-import MdiIcon from '@/components/MdiIcon.vue'
-import { mdiCheckCircle } from '@mdi/js'
 import { getRefreshInterval, shouldRefreshPrices, getMarketStatus } from '@/utils/marketHours'
 import PracticeReview from '@/components/dashboard/PracticeReview.vue'
 import YearWrappedBanner from '@/components/yearWrapped/YearWrappedBanner.vue'

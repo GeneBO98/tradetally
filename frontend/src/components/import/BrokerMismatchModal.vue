@@ -1,11 +1,11 @@
 <template>
   <div v-if="isOpen" class="fixed inset-0 z-50 overflow-y-auto" aria-labelledby="modal-title" role="dialog" aria-modal="true">
     <!-- Background overlay -->
-    <div class="flex items-end justify-center min-h-screen pt-4 px-4 pb-20 text-center ">
+    <div class="flex min-h-screen items-center justify-center p-4">
       <div class="modal-backdrop" aria-hidden="true" @click="$emit('close')"></div>
 
       <!-- Modal panel -->
-      <div class="modal-panel w-full p-6 max-w-lg">
+      <div class="modal-panel w-full modal-body max-w-lg">
         <div>
           <!-- Warning Icon -->
           <div class="mx-auto flex items-center justify-center h-12 w-12 rounded-full bg-yellow-100 dark:bg-yellow-900">
@@ -24,7 +24,7 @@
           </div>
 
           <!-- Mismatch Details -->
-          <div class="mt-4 bg-gray-50 dark:bg-gray-700 rounded-lg p-4">
+          <div class="mt-4 well p-4">
             <div class="grid grid-cols-2 gap-4">
               <div>
                 <p class="text-label">You Selected</p>
@@ -53,15 +53,7 @@
               class="flex items-center space-x-2 text-sm text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white"
             >
               <span>{{ showHeaders ? 'Hide' : 'Show' }} detected columns ({{ detectedHeaders.length }})</span>
-              <svg
-                class="w-4 h-4 transition-transform duration-200"
-                :class="{ 'rotate-180': showHeaders }"
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
-              >
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
-              </svg>
+              <ChevronDownIcon class="w-4 h-4 transition-transform duration-200" :class="{ 'rotate-180': showHeaders }" />
             </button>
             <div v-if="showHeaders" class="mt-2 max-h-32 overflow-y-auto bg-gray-100 dark:bg-gray-900 rounded p-2">
               <p class="text-xs font-mono text-gray-600 dark:text-gray-400">
@@ -102,7 +94,7 @@
 
 <script setup>
 import { ref, watch, onBeforeUnmount } from 'vue'
-import { ExclamationTriangleIcon } from '@heroicons/vue/24/outline'
+import { ExclamationTriangleIcon, ChevronDownIcon } from '@heroicons/vue/24/outline'
 
 const props = defineProps({
   isOpen: {

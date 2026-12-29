@@ -1,6 +1,6 @@
 <template>
   <div class="card mt-6">
-    <div class="px-6 py-4 border-b border-gray-200 dark:border-gray-700">
+    <div class="card-header">
       <h3 class="heading-card">
         Set Risk Levels for {{ trade.symbol }}
       </h3>
@@ -9,9 +9,9 @@
       </p>
     </div>
 
-    <div class="p-6">
+    <div class="card-body">
       <!-- Trade Info Summary -->
-      <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6 p-4 bg-gray-50 dark:bg-gray-700/50 rounded-lg">
+      <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6 p-4 well">
         <div>
           <div class="text-xs text-gray-500 dark:text-gray-400 uppercase">Entry Price</div>
           <div class="text-lg font-medium text-gray-900 dark:text-white">

@@ -8,12 +8,12 @@
       <input v-model="applyDefaults" type="checkbox" class="checkbox" />
       Fill remaining missing stops from my default risk setting
     </label>
-    <div class="max-h-[55vh] overflow-auto rounded-lg border border-gray-200 dark:border-gray-700">
+    <div class="max-h-[55vh] overflow-auto panel">
       <table class="w-full min-w-[650px] text-sm">
         <thead class="sticky top-0 table-head text-left">
           <tr><th class="px-3 py-2 table-th">Trade</th><th class="px-3 py-2 table-th">Entry</th><th class="px-3 py-2 table-th">Current stop</th><th class="px-3 py-2 table-th">New stop</th><th class="px-3 py-2 table-th">Proposed R</th></tr>
         </thead>
-        <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
+        <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
           <tr v-for="row in rows" :key="row.id" class="text-gray-800 dark:text-gray-200">
             <td class="px-3 py-2 font-medium">{{ row.symbol }} <span class="font-normal text-gray-500">{{ row.side }}</span></td>
             <td class="px-3 py-2">{{ row.entry_price ?? row.entryPrice }}</td>

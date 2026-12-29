@@ -1,10 +1,10 @@
 <template>
   <div class="content-wrapper py-8">
     <!-- Header -->
-    <div class="mb-8 flex items-center justify-between">
+    <div class="page-header">
       <div>
         <h1 class="heading-page">Health Analytics</h1>
-        <p class="mt-2 text-sm text-gray-600 dark:text-gray-400">
+        <p class="page-subtitle">
           Analyze how your health metrics correlate with trading performance
         </p>
         <router-link
@@ -37,9 +37,7 @@
               </p>
               <p class="text-xs text-gray-500 dark:text-gray-400">BPM</p>
             </div>
-            <svg class="w-10 h-10 text-red-600 dark:text-red-400" fill="currentColor" viewBox="0 0 24 24">
-              <path d="M12,21.35L10.55,20.03C5.4,15.36 2,12.27 2,8.5C2,5.41 4.42,3 7.5,3C9.24,3 10.91,3.81 12,5.08C13.09,3.81 14.76,3 16.5,3C19.58,3 22,5.41 22,8.5C22,12.27 18.6,15.36 13.45,20.03L12,21.35Z" />
-            </svg>
+            <HeartIcon class="w-6 h-6 text-red-600 dark:text-red-400" />
           </div>
           <div class="mt-3">
             <div class="flex items-center text-xs">
@@ -66,9 +64,7 @@
               </p>
               <p class="text-xs text-gray-500 dark:text-gray-400">/ 100</p>
             </div>
-            <svg class="w-10 h-10 text-primary-700 dark:text-primary-400" fill="currentColor" viewBox="0 0 24 24">
-              <path d="M23,12H17V10L20.39,6H17V4H23V6L19.62,10H23V12M15,16H9V14L12.39,10H9V8H15V10L11.62,14H15V16M7,20H1V18L4.39,14H1V12H7V14L3.62,18H7V20Z" />
-            </svg>
+            <MoonIcon class="w-6 h-6 text-primary-700 dark:text-primary-400" />
           </div>
           <div class="mt-3">
             <div class="flex items-center text-xs">
@@ -95,9 +91,7 @@
               </p>
               <p class="text-xs text-gray-500 dark:text-gray-400">hours</p>
             </div>
-            <svg class="w-10 h-10 text-primary-700 dark:text-primary-400" fill="currentColor" viewBox="0 0 24 24">
-              <path d="M19,7H11V14H3V5H1V20H3V17H21V20H23V11A4,4 0 0,0 19,7M7,10H5V8H7V10Z" />
-            </svg>
+            <ClockIcon class="w-6 h-6 text-primary-700 dark:text-primary-400" />
           </div>
           <div class="mt-3">
             <div class="flex items-center text-xs">
@@ -124,9 +118,7 @@
               </p>
               <p class="text-xs text-gray-500 dark:text-gray-400">calculated</p>
             </div>
-            <svg class="w-10 h-10 text-yellow-500" fill="currentColor" viewBox="0 0 24 24">
-              <path d="M12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12A10,10 0 0,0 12,2M12,20A8,8 0 0,1 4,12A8,8 0 0,1 12,4A8,8 0 0,1 20,12A8,8 0 0,1 12,20M10,9.5C10,10.3 9.3,11 8.5,11C7.7,11 7,10.3 7,9.5C7,8.7 7.7,8 8.5,8C9.3,8 10,8.7 10,9.5M15,13H9V14.5H15V13M17,9.5C17,10.3 16.3,11 15.5,11C14.7,11 14,10.3 14,9.5C14,8.7 14.7,8 15.5,8C16.3,8 17,8.7 17,9.5Z" />
-            </svg>
+            <FaceSmileIcon class="w-6 h-6 text-yellow-500" />
           </div>
           <div class="mt-3">
             <div class="flex items-center text-xs">
@@ -149,13 +141,14 @@
 
     <!-- Performance by Health Condition -->
     <div class="card mt-6">
-      <div class="card-body">
-        <h3 class="heading-card mb-4">
+      <div class="card-header">
+        <h3 class="heading-card">
           Performance by Health Condition
         </h3>
-        
-        <div class="overflow-x-auto">
-          <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
+        </div>
+        <div class="card-body-table">
+        <div class="h-scroll-fade -mx-card">
+          <table class="card-table min-w-full divide-y divide-gray-200 dark:divide-gray-700">
             <thead class="table-head">
               <tr>
                 <th class="text-left table-th px-4 py-2">
@@ -175,13 +168,11 @@
                 </th>
               </tr>
             </thead>
-            <tbody class="bg-white dark:bg-gray-900 divide-y divide-gray-200 dark:divide-gray-700">
+            <tbody class="dark:bg-gray-900 divide-y divide-gray-200 dark:divide-gray-700">
               <tr v-for="condition in healthConditions" :key="condition.name">
                 <td class="whitespace-nowrap px-4 py-3">
                   <div class="flex items-center">
-                    <svg class="w-8 h-8 mr-3" :class="condition.iconColor" fill="currentColor" viewBox="0 0 24 24">
-                      <path :d="condition.iconPath" />
-                    </svg>
+                    <component :is="condition.icon" class="h-5 w-5 mr-3 shrink-0" :class="condition.iconColor" />
                     <div>
                       <div class="text-sm font-medium text-gray-900 dark:text-white">
                         {{ condition.name }}
@@ -239,9 +230,7 @@
         </div>
 
         <div v-if="healthInsights.length === 0" class="text-center py-8">
-          <svg class="mx-auto h-12 w-12 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z" />
-          </svg>
+          <LightBulbIcon class="mx-auto h-6 w-6 text-gray-400" />
           <p class="mt-2 text-sm text-gray-500 dark:text-gray-400">
             Collecting health data to generate insights...
           </p>
@@ -253,9 +242,7 @@
                :class="getInsightTypeClass(insight.insightType)">
             <div class="flex items-start">
               <div class="flex-shrink-0">
-                <svg class="h-5 w-5 mt-0.5" fill="currentColor" viewBox="0 0 20 20">
-                  <path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z" clip-rule="evenodd" />
-                </svg>
+                <InformationCircleIcon class="h-5 w-5 mt-0.5" />
               </div>
               <div class="ml-3 flex-1">
                 <h4 class="heading-sub">{{ insight.title }}</h4>
@@ -278,8 +265,17 @@
 </template>
 
 <script setup>
+import {
+  ClockIcon,
+  FaceSmileIcon,
+  HeartIcon,
+  InformationCircleIcon,
+  LightBulbIcon,
+  MoonIcon,
+  FaceFrownIcon
+} from '@heroicons/vue/24/outline'
 import { pnlClass } from '@/utils/metricTone'
-import { ref, onMounted, computed, watch } from 'vue'
+import { ref, onMounted, computed, watch, shallowRef } from 'vue'
 import { useAuthStore } from '@/stores/auth'
 import { useNotification } from '@/composables/useNotification'
 import { useGlobalAccountFilter } from '@/composables/useGlobalAccountFilter'
@@ -305,7 +301,7 @@ const healthSummary = ref({
   stressLevelTrend: 0
 })
 
-const healthConditions = ref([])
+const healthConditions = shallowRef([])
 const healthInsights = ref([])
 const loadingCorrelation = ref(false)
 
@@ -465,7 +461,7 @@ function calculateHealthConditions(trades) {
   const conditions = [
     {
       name: 'Well Rested',
-      iconPath: 'M23,12H17V10L20.39,6H17V4H23V6L19.62,10H23V12M15,16H9V14L12.39,10H9V8H15V10L11.62,14H15V16M7,20H1V18L4.39,14H1V12H7V14L3.62,18H7V20Z',
+      icon: MoonIcon,
       iconColor: 'text-primary-500',
       description: 'Sleep > 7 hours',
       filter: t => {
@@ -475,7 +471,7 @@ function calculateHealthConditions(trades) {
     },
     {
       name: 'Sleep Deprived',
-      iconPath: 'M2,21H20V19H2M20,8H18V5H20M20,3H4V13A4,4 0 0,0 8,17H14A4,4 0 0,0 18,13V10H20A2,2 0 0,0 22,8V5C22,3.89 21.1,3 20,3Z',
+      icon: ClockIcon,
       iconColor: 'text-yellow-500',
       description: 'Sleep < 6 hours',
       filter: t => {
@@ -485,7 +481,7 @@ function calculateHealthConditions(trades) {
     },
     {
       name: 'Low Stress',
-      iconPath: 'M12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12A10,10 0 0,0 12,2M12,20A8,8 0 0,1 4,12A8,8 0 0,1 12,4A8,8 0 0,1 20,12A8,8 0 0,1 12,20M10,9.5C10,10.3 9.3,11 8.5,11C7.7,11 7,10.3 7,9.5C7,8.7 7.7,8 8.5,8C9.3,8 10,8.7 10,9.5M17,9.5C17,10.3 16.3,11 15.5,11C14.7,11 14,10.3 14,9.5C14,8.7 14.7,8 15.5,8C16.3,8 17,8.7 17,9.5M12,17.5C10.07,17.5 8.5,16.5 7.5,15H16.5C15.5,16.5 13.93,17.5 12,17.5Z',
+      icon: FaceSmileIcon,
       iconColor: 'text-green-700 dark:text-green-400',
       description: 'Stress < 30%',
       filter: t => {
@@ -495,7 +491,7 @@ function calculateHealthConditions(trades) {
     },
     {
       name: 'High Stress',
-      iconPath: 'M12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12A10,10 0 0,0 12,2M12,20A8,8 0 0,1 4,12A8,8 0 0,1 12,4A8,8 0 0,1 20,12A8,8 0 0,1 12,20M10,9.5C10,10.3 9.3,11 8.5,11C7.7,11 7,10.3 7,9.5C7,8.7 7.7,8 8.5,8C9.3,8 10,8.7 10,9.5M15,13H9V14.5H15V13M17,9.5C17,10.3 16.3,11 15.5,11C14.7,11 14,10.3 14,9.5C14,8.7 14.7,8 15.5,8C16.3,8 17,8.7 17,9.5Z',
+      icon: FaceFrownIcon,
       iconColor: 'text-red-600 dark:text-red-400',
       description: 'Stress > 60%',
       filter: t => {
@@ -505,7 +501,7 @@ function calculateHealthConditions(trades) {
     },
     {
       name: 'Normal Heart Rate',
-      iconPath: 'M12,21.35L10.55,20.03C5.4,15.36 2,12.27 2,8.5C2,5.41 4.42,3 7.5,3C9.24,3 10.91,3.81 12,5.08C13.09,3.81 14.76,3 16.5,3C19.58,3 22,5.41 22,8.5C22,12.27 18.6,15.36 13.45,20.03L12,21.35Z',
+      icon: HeartIcon,
       iconColor: 'text-green-700 dark:text-green-400',
       description: '60-80 BPM',
       filter: t => {
@@ -515,7 +511,7 @@ function calculateHealthConditions(trades) {
     },
     {
       name: 'Elevated Heart Rate',
-      iconPath: 'M12,21.35L10.55,20.03C5.4,15.36 2,12.27 2,8.5C2,5.41 4.42,3 7.5,3C9.24,3 10.91,3.81 12,5.08C13.09,3.81 14.76,3 16.5,3C19.58,3 22,5.41 22,8.5C22,12.27 18.6,15.36 13.45,20.03L12,21.35Z',
+      icon: HeartIcon,
       iconColor: 'text-red-600 dark:text-red-400',
       description: '> 80 BPM',
       filter: t => {

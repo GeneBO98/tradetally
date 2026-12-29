@@ -11,9 +11,7 @@
         @click="addTarget"
         class="text-sm text-primary-700 hover:text-primary-800 dark:text-primary-400 dark:hover:text-primary-300 flex items-center"
       >
-        <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
-        </svg>
+        <PlusIcon class="h-4 w-4 mr-1" />
         Add Target
       </button>
     </div>
@@ -44,7 +42,7 @@
     </div>
 
     <!-- Target List -->
-    <div v-for="(target, index) in targets" :key="target.id" class="relative p-4 border border-gray-200 dark:border-gray-600 rounded-lg">
+    <div v-for="(target, index) in targets" :key="target.id" class="relative p-4 panel">
       <!-- Target Header -->
       <div class="flex items-center justify-between mb-3">
         <span class="text-sm font-medium text-gray-900 dark:text-white">
@@ -77,9 +75,7 @@
             class="text-gray-400 hover:text-red-500 dark:hover:text-red-400"
             title="Remove target"
           >
-            <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
-            </svg>
+            <XMarkIcon class="h-4 w-4" />
           </button>
         </div>
       </div>
@@ -139,7 +135,7 @@
     </div>
 
     <!-- Quantity Summary -->
-    <div v-if="targets.length > 0 && tradeQuantity" class="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700/50 rounded-lg text-sm">
+    <div v-if="targets.length > 0 && tradeQuantity" class="flex items-center justify-between p-3 well text-sm">
       <span class="text-gray-600 dark:text-gray-400">
         Total Quantity Allocated:
       </span>
@@ -176,6 +172,7 @@
 </template>
 
 <script setup>
+import { PlusIcon, XMarkIcon } from '@heroicons/vue/24/outline'
 import { ref, computed, watch } from 'vue'
 import { useCurrencyFormatter } from '@/composables/useCurrencyFormatter'
 import { toTradePriceInput } from '@/composables/useTradePriceFormatter'

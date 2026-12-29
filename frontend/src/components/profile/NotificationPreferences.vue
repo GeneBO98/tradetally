@@ -1,14 +1,14 @@
 <template>
   <div class="card">
     <div class="card-body">
-      <div class="flex items-center justify-between mb-6">
+      <div class="flex items-center justify-between mb-4">
         <div>
           <h3 class="heading-card">Notification Preferences</h3>
           <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
             Choose what types of notifications you want to receive
           </p>
         </div>
-        <MdiIcon :icon="bellIcon" :size="24" class="text-gray-400" />
+        <BellIcon class="h-6 w-6 text-gray-400" />
       </div>
 
       <!-- Loading State -->
@@ -18,7 +18,7 @@
 
       <!-- Error State -->
       <div v-else-if="error" class="text-center py-8">
-        <MdiIcon :icon="alertIcon" :size="48" class="mx-auto text-red-600 dark:text-red-400 mb-4" />
+        <ExclamationTriangleIcon class="h-6 w-6 mx-auto text-red-600 dark:text-red-400 mb-4" />
         <p class="text-red-600 dark:text-red-400 mb-4">{{ error }}</p>
         <button
           @click="fetchPreferences"
@@ -37,8 +37,8 @@
               Trading Notifications
             </h4>
           </div>
-          <div class="divide-y divide-gray-100 dark:divide-gray-800 pl-4">
-            <div class="flex items-center justify-between py-4 px-2 -mx-2 rounded-md hover:bg-gray-50 dark:hover:bg-gray-800/40 transition-colors">
+          <div class="divide-y divide-gray-200 dark:divide-gray-700 pl-4">
+            <div class="flex items-center justify-between py-4">
               <div class="flex-1 pr-6">
                 <label class="text-sm font-medium text-gray-900 dark:text-gray-100 flex items-center gap-2">
                   News on Open Positions
@@ -68,7 +68,7 @@
               </label>
             </div>
 
-            <div class="flex items-center justify-between py-4 px-2 -mx-2 rounded-md hover:bg-gray-50 dark:hover:bg-gray-800/40 transition-colors">
+            <div class="flex items-center justify-between py-4">
               <div class="flex-1 pr-6">
                 <label class="text-sm font-medium text-gray-900 dark:text-gray-100 flex items-center gap-2">
                   Earnings Announcements
@@ -98,7 +98,7 @@
               </label>
             </div>
 
-            <div class="flex items-center justify-between py-4 px-2 -mx-2 rounded-md hover:bg-gray-50 dark:hover:bg-gray-800/40 transition-colors">
+            <div class="flex items-center justify-between py-4">
               <div class="flex-1 pr-6">
                 <label class="text-sm font-medium text-gray-900 dark:text-gray-100 flex items-center gap-2">
                   Trade Reminders
@@ -137,8 +137,8 @@
               Alert Notifications
             </h4>
           </div>
-          <div class="divide-y divide-gray-100 dark:divide-gray-800 pl-4">
-            <div class="flex items-center justify-between py-4 px-2 -mx-2 rounded-md hover:bg-gray-50 dark:hover:bg-gray-800/40 transition-colors">
+          <div class="divide-y divide-gray-200 dark:divide-gray-700 pl-4">
+            <div class="flex items-center justify-between py-4">
               <div class="flex-1 pr-6">
                 <label class="text-sm font-medium text-gray-900 dark:text-gray-100 flex items-center gap-2">
                   Price Alerts
@@ -192,8 +192,8 @@
               Email Preferences
             </h4>
           </div>
-          <div class="divide-y divide-gray-100 dark:divide-gray-800 pl-4">
-            <div class="flex items-center justify-between py-4 px-2 -mx-2 rounded-md hover:bg-gray-50 dark:hover:bg-gray-800/40 transition-colors">
+          <div class="divide-y divide-gray-200 dark:divide-gray-700 pl-4">
+            <div class="flex items-center justify-between py-4">
               <div class="flex-1 pr-6">
                 <label class="text-sm font-medium text-gray-900 dark:text-gray-100 block">
                   Marketing Emails
@@ -227,11 +227,7 @@
             }"
           >
             <div class="flex items-center">
-              <MdiIcon 
-                :icon="updateStatus.type === 'success' ? checkIcon : alertIcon" 
-                :size="16" 
-                class="mr-2" 
-              />
+              <component :is="updateStatus.type === 'success' ? CheckIcon : ExclamationTriangleIcon" class="h-4 w-4 mr-2" />
               {{ updateStatus.message }}
             </div>
           </div>
@@ -240,7 +236,7 @@
         <!-- Additional Info -->
         <div class="callout-info mt-6">
           <div class="flex items-start">
-            <MdiIcon :icon="infoIcon" :size="16" class="mr-2 text-primary-700 mt-0.5 dark:text-primary-400" />
+            <InformationCircleIcon class="h-4 w-4 mr-2 text-primary-700 mt-0.5 dark:text-primary-400" />
             <div class="text-sm text-primary-800 dark:text-primary-300">
               <p class="font-medium mb-1">About Notifications</p>
               <p class="text-xs">
@@ -256,15 +252,18 @@
 </template>
 
 <script setup>
+import {
+  BellIcon,
+  CheckIcon,
+  ExclamationTriangleIcon,
+  InformationCircleIcon
+} from '@heroicons/vue/24/outline'
 import { ref, computed, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { useProAccess } from '@/composables/useProAccess'
-import MdiIcon from '@/components/MdiIcon.vue'
-import { mdiBell, mdiAlert, mdiCheck, mdiInformation } from '@mdi/js'
 import api from '@/services/api'
 
 // Icons
-const bellIcon = mdiBell
 
 // News, earnings, behavioral reminders and price alerts are Pro features.
 // Locked (disabled) until the user is confirmed Pro; the Pro label only shows
@@ -279,9 +278,6 @@ const PRO_PREFERENCE_KEYS = new Set([
   'notify_price_alerts'
 ])
 const pricingLink = computed(() => `/pricing?redirect=${encodeURIComponent(route?.fullPath || '/profile')}`)
-const alertIcon = mdiAlert
-const checkIcon = mdiCheck
-const infoIcon = mdiInformation
 
 // Data
 const inAppOptions = [

@@ -1,6 +1,6 @@
 <template>
   <div class="card-dense h-full">
-    <div class="px-4 py-3 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between">
+    <div class="card-header flex items-center justify-between">
       <h3 class="heading-card">Momentum</h3>
       <span class="text-xs text-gray-500 dark:text-gray-400">
         <template v-if="scope === 'day'">Last {{ stripCells.length }} days</template>
@@ -82,22 +82,22 @@
 
         <!-- Best / worst -->
         <div class="mt-4 grid grid-cols-2 gap-3 text-xs">
-          <div class="rounded-md border border-gray-200 dark:border-gray-700 px-3 py-2">
+          <div class="panel px-3 py-2">
             <div class="text-label">Best streak</div>
-            <div class="text-mono-num text-lg font-semibold text-green-700 dark:text-green-400" data-testid="momentum-best">
+            <div class="stat-value stat-value-sm text-green-700 dark:text-green-400" data-testid="momentum-best">
               {{ bestWinStreak }}W
             </div>
           </div>
-          <div class="rounded-md border border-gray-200 dark:border-gray-700 px-3 py-2">
+          <div class="panel px-3 py-2">
             <div class="text-label">Worst streak</div>
-            <div class="text-mono-num text-lg font-semibold text-red-600 dark:text-red-400" data-testid="momentum-worst">
+            <div class="stat-value stat-value-sm text-red-600 dark:text-red-400" data-testid="momentum-worst">
               {{ worstLossStreak }}L
             </div>
           </div>
         </div>
 
         <!-- Today vs avg -->
-        <div v-if="hasToday" class="mt-3 flex items-center justify-between text-xs px-3 py-2 rounded-md bg-gray-50 dark:bg-gray-700/40">
+        <div v-if="hasToday" class="mt-3 flex items-center justify-between text-xs px-3 py-2 well">
           <div>
             <div class="text-label">Today</div>
             <div class="text-mono-num font-medium" :class="todayPnlClass">

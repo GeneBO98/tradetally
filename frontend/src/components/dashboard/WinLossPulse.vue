@@ -1,6 +1,6 @@
 <template>
   <div class="card-dense h-full flex flex-col">
-    <div class="px-4 py-3 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between">
+    <div class="card-header flex items-center justify-between">
       <h3 class="heading-card">Win Rate</h3>
       <span class="text-xs text-gray-500 dark:text-gray-400 text-mono-num">
         {{ totalTrades }} {{ totalTrades === 1 ? 'trade' : 'trades' }}

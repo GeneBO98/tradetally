@@ -10,7 +10,7 @@
             <!-- Modal -->
             <div class="flex min-h-full items-center justify-center p-4">
                 <div role="dialog" aria-modal="true"
-                    class="modal-panel p-6 w-full p-6 max-w-2xl"
+                    class="modal-panel modal-body w-full max-w-2xl"
                     @click.stop
                 >
                     <!-- Title -->
@@ -25,19 +25,7 @@
                             @click="closeDialog"
                             class="btn-ghost btn-sm"
                         >
-                            <svg
-                                class="h-6 w-6"
-                                fill="none"
-                                stroke="currentColor"
-                                viewBox="0 0 24 24"
-                            >
-                                <path
-                                    stroke-linecap="round"
-                                    stroke-linejoin="round"
-                                    stroke-width="2"
-                                    d="M6 18L18 6M6 6l12 12"
-                                />
-                            </svg>
+                            <XMarkIcon class="h-6 w-6" />
                         </button>
                     </div>
 
@@ -60,7 +48,7 @@
                             <div
                                 v-for="comment in comments"
                                 :key="comment.id"
-                                class="flex space-x-3 p-3 bg-gray-50 dark:bg-gray-700 rounded-lg"
+                                class="flex space-x-3 p-3 well"
                             >
                                 <div class="flex-shrink-0">
                                     <div
@@ -182,7 +170,7 @@
 
                     <!-- Add Comment Form -->
                     <div
-                        class="mt-6 border-t border-gray-200 dark:border-gray-600 pt-4"
+                        class="mt-6 border-t border-gray-200 dark:border-gray-700 pt-4"
                     >
                         <form @submit.prevent="submitComment">
                             <div>
@@ -219,7 +207,7 @@
 
 <script setup>
 import { ref, watch, computed, nextTick } from "vue";
-import { ChatBubbleLeftIcon } from "@heroicons/vue/24/outline";
+import { ChatBubbleLeftIcon, XMarkIcon } from "@heroicons/vue/24/outline";
 import api from "@/services/api";
 import { useNotification } from "@/composables/useNotification";
 import { useAuthStore } from "@/stores/auth";

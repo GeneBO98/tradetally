@@ -1,7 +1,7 @@
 <template>
   <div class="card overflow-hidden">
     <!-- Header strip: title, inline stats, refresh -->
-    <div class="border-b border-gray-200 px-4 py-3 dark:border-gray-700 sm:px-5">
+    <div class="card-header">
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div class="flex items-center gap-3">
           <h3 class="heading-card">Plaid Review</h3>
@@ -27,13 +27,11 @@
         </div>
         <button
           type="button"
-          class="btn-link"
+          class="btn-secondary btn-sm shrink-0 gap-2"
           :disabled="!accountId || store.reviewLoading"
           @click="refresh"
         >
-          <span v-if="store.reviewLoading" class="spinner spinner-xs spinner-current mr-2"></span><svg v-else class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h5M20 20v-5h-5M4 9a9 9 0 0114.2-4.5L20 7M20 15a9 9 0 01-14.2 4.5L4 17"/>
-          </svg>
+          <span v-if="store.reviewLoading" class="spinner spinner-xs spinner-current mr-2"></span><ArrowPathIcon v-else class="h-4 w-4" />
           Refresh
         </button>
       </div>
@@ -50,14 +48,15 @@
       </div>
 
       <!-- Tab filter -->
-      <div v-if="accountId" class="mt-3 -mb-1 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <div class="-m-1 flex items-center gap-1 overflow-x-auto p-1">
+      <div v-if="accountId" class="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <div class="segmented self-start">
           <button
             v-for="tab in tabs"
             :key="tab.id"
             type="button"
-            class="inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-colors"
-            :class="activeTab === tab.id ? 'segment-active' : 'text-gray-600 hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-gray-700/50'"
+            class="segment"
+            :class="{ 'segment-active': activeTab === tab.id }"
+            :aria-pressed="activeTab === tab.id"
             @click="activeTab = tab.id"
           >
             {{ tab.label }}
@@ -77,9 +76,7 @@
             placeholder="Search transactions"
             aria-label="Search transactions"
           />
-          <svg class="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-gray-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35M10.5 18a7.5 7.5 0 110-15 7.5 7.5 0 010 15z"/>
-          </svg>
+          <MagnifyingGlassIcon class="pointer-events-none absolute left-2.5 top-2 h-4 w-4 text-gray-400" />
           <button
             v-if="searchQuery"
             type="button"
@@ -87,20 +84,16 @@
             title="Clear search"
             @click="searchQuery = ''"
           >
-            <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/>
-            </svg>
+            <XMarkIcon class="h-4 w-4" />
           </button>
         </div>
       </div>
     </div>
 
     <!-- No account selected -->
-    <div v-if="!accountId" class="flex items-center justify-center px-6 py-10 text-center">
+    <div v-if="!accountId" class="flex items-center justify-center px-card py-10 text-center">
       <div>
-        <svg class="mx-auto h-8 w-8 text-gray-300 dark:text-gray-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-          <path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>
-        </svg>
+        <DocumentTextIcon class="mx-auto h-6 w-6 text-gray-300 dark:text-gray-600" />
         <p class="mt-2 text-sm text-gray-500 dark:text-gray-400">
           Select an account to review Plaid activity
         </p>
@@ -108,21 +101,21 @@
     </div>
 
     <!-- Loading state -->
-    <div v-else-if="store.reviewLoading && visibleItems.length === 0" class="px-5 py-8 text-center text-sm text-gray-500 dark:text-gray-400">
+    <div v-else-if="store.reviewLoading && visibleItems.length === 0" class="px-card py-8 text-center text-sm text-gray-500 dark:text-gray-400">
       <div class="spinner spinner-sm mx-auto"></div>
       <p class="mt-2">Loading Plaid activity…</p>
     </div>
 
     <!-- Empty state for current tab -->
-    <div v-else-if="visibleItems.length === 0" class="px-5 py-8 text-center text-sm text-gray-500 dark:text-gray-400">
+    <div v-else-if="visibleItems.length === 0" class="px-card py-8 text-center text-sm text-gray-500 dark:text-gray-400">
       {{ emptyMessage }}
     </div>
 
     <!-- Activity list -->
-    <div v-else class="divide-y divide-gray-100 dark:divide-gray-700/60">
+    <div v-else class="divide-y divide-gray-200 dark:divide-gray-700">
       <div
         v-if="selectedActionableCount"
-        class="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2 border-b border-primary-100 bg-primary-50 px-4 py-2 dark:border-primary-900/40 dark:bg-primary-900/20 sm:px-5"
+        class="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2 border-b border-primary-100 bg-primary-50 px-card py-2 dark:border-primary-900/40 dark:bg-primary-900/20"
       >
         <div class="text-xs font-medium text-primary-700 dark:text-primary-300">
           <span class="tabular-nums">{{ selectedActionableCount }}</span> selected
@@ -163,7 +156,7 @@
       >
         <!-- Primary row -->
         <div
-          class="flex items-center gap-3 px-4 py-2.5 hover:bg-gray-50 dark:hover:bg-gray-800/40 sm:px-5"
+          class="flex items-center gap-3 px-card py-2.5 hover:bg-gray-50 dark:hover:bg-gray-800/40"
           :class="canAct(item) ? 'cursor-pointer' : ''"
           @click="toggleRowSelection(item, (currentPage - 1) * PAGE_SIZE + pageIndex, $event)"
         >
@@ -224,9 +217,7 @@
               :title="`Approve as ${transactionTypes[item.id] || 'deposit'}`"
               @click.stop="requestAction(item, 'approve')"
             >
-              <svg v-if="actingId !== item.id" class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/>
-              </svg>
+              <CheckIcon v-if="actingId !== item.id" class="h-4 w-4" />
               <span v-else class="spinner spinner-xs spinner-current mr-2"></span>
             </button>
             <button
@@ -236,9 +227,7 @@
               title="Reject"
               @click.stop="requestAction(item, 'reject')"
             >
-              <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/>
-              </svg>
+              <XMarkIcon class="h-4 w-4" />
             </button>
             <button
               type="button"
@@ -247,13 +236,7 @@
               title="Customize"
               @click.stop="toggleExpand(item.id)"
             >
-              <svg
-                class="h-4 w-4 transition-transform"
-                :class="{ 'rotate-180': expanded[item.id] }"
-                viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-              >
-                <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/>
-              </svg>
+              <ChevronDownIcon class="h-4 w-4 transition-transform" :class="{ 'rotate-180': expanded[item.id] }" />
             </button>
           </div>
 
@@ -266,9 +249,7 @@
             title="Revert decision and return to pending"
             @click.stop="requestAction(item, 'revert')"
           >
-            <svg v-if="actingId !== item.id" class="h-3 w-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M3 10h10a5 5 0 015 5v2M3 10l4-4M3 10l4 4"/>
-            </svg>
+            <ArrowUturnLeftIcon v-if="actingId !== item.id" class="h-4 w-4" />
             <span v-else class="spinner spinner-xs spinner-current mr-2"></span>
             Untrack
           </button>
@@ -277,7 +258,7 @@
         <!-- Expanded customize drawer -->
         <div
           v-if="canAct(item) && expanded[item.id]"
-          class="border-t border-gray-100 px-4 py-3 dark:border-gray-700/60 sm:px-5"
+          class="card-footer"
           @click.stop
         >
           <div class="flex flex-col gap-2.5 sm:flex-row sm:items-center">
@@ -289,9 +270,7 @@
                 :class="transactionTypes[item.id] === 'deposit' ? 'segment-active' : ''"
                 @click="transactionTypes[item.id] = 'deposit'"
               >
-                <svg class="h-3 w-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-                  <path stroke-linecap="round" stroke-linejoin="round" d="M19 14l-7 7m0 0l-7-7m7 7V3"/>
-                </svg>
+                <ArrowDownIcon class="h-4 w-4" />
                 Deposit
               </button>
               <button
@@ -300,9 +279,7 @@
                 :class="transactionTypes[item.id] === 'withdrawal' ? 'segment-active' : ''"
                 @click="transactionTypes[item.id] = 'withdrawal'"
               >
-                <svg class="h-3 w-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-                  <path stroke-linecap="round" stroke-linejoin="round" d="M5 10l7-7m0 0l7 7m-7-7v18"/>
-                </svg>
+                <ArrowUpIcon class="h-4 w-4" />
                 Withdrawal
               </button>
             </div>
@@ -332,7 +309,7 @@
     <!-- Pagination -->
     <div
       v-if="totalPages > 1"
-      class="flex items-center justify-between border-t border-gray-200 px-4 py-3 dark:border-gray-700 sm:px-5"
+      class="flex items-center justify-between card-footer"
     >
       <div class="text-xs text-gray-500 dark:text-gray-400">
         {{ pageRangeStart }}–{{ pageRangeEnd }} of {{ visibleItems.length }}
@@ -368,8 +345,8 @@
       class="modal-overlay flex items-center justify-center px-4"
       @click.self="closeConfirm"
     >
-      <div role="dialog" aria-modal="true" class="modal-panel w-full p-6 max-w-md">
-        <div class="border-b border-gray-200 px-5 py-4 dark:border-gray-700">
+      <div role="dialog" aria-modal="true" class="modal-panel w-full max-w-md">
+        <div class="modal-header">
           <h3 class="heading-card">
             {{ actionTitle }}
           </h3>
@@ -383,7 +360,7 @@
           </div>
         </div>
 
-        <div class="space-y-1.5 px-5 py-4">
+        <div class="space-y-1.5 modal-body">
           <label
             class="flex cursor-pointer items-start gap-3 rounded-lg border p-3 transition-colors"
             :class="confirmState.scope === 'single' ? 'border-primary-500 bg-primary-50 dark:border-primary-400 dark:bg-primary-900/20' : 'border-gray-200 hover:bg-gray-50 dark:border-gray-700 dark:hover:bg-gray-700/40'"
@@ -429,7 +406,7 @@
 
         </div>
 
-        <div class="flex items-center justify-end gap-2 border-t border-gray-200 bg-gray-50 px-5 py-3 dark:border-gray-700 dark:bg-gray-900/40">
+        <div class="flex items-center justify-end gap-2 card-footer">
           <button
             type="button"
             class="btn-secondary btn-sm dark:text-gray-200"
@@ -455,6 +432,17 @@
 </template>
 
 <script setup>
+import {
+  ArrowDownIcon,
+  ArrowPathIcon,
+  ArrowUpIcon,
+  ArrowUturnLeftIcon,
+  CheckIcon,
+  ChevronDownIcon,
+  DocumentTextIcon,
+  MagnifyingGlassIcon,
+  XMarkIcon
+} from '@heroicons/vue/24/outline'
 import { computed, reactive, ref, watch } from 'vue'
 import { usePlaidFundingStore } from '@/stores/plaidFunding'
 import { useNotification } from '@/composables/useNotification'

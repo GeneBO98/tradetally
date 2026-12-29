@@ -1,7 +1,7 @@
 <template>
   <div
     v-if="normalizedSymbol"
-    class="mb-4 flex min-h-12 items-center justify-between gap-3 rounded-md border border-gray-200 bg-gray-50 px-3 py-2 dark:border-gray-700 dark:bg-gray-900/40"
+    class="mb-4 flex min-h-12 items-center justify-between gap-3 well px-3 py-2"
     role="status"
     aria-live="polite"
   >

@@ -33,9 +33,7 @@
             type="button"
           >
             <span class="truncate">{{ getSelectedTimePeriodText() }}</span>
-            <svg class="h-4 w-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
-            </svg>
+            <ChevronDownIcon class="h-4 w-4 text-gray-400" />
           </button>
           <div v-if="showTimePeriodDropdown" class="dropdown-menu absolute z-10 mt-1 w-full max-h-60 overflow-auto focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500">
             <div
@@ -78,9 +76,7 @@
             <span class="truncate">
               {{ getSelectedStrategyText() }}
             </span>
-            <svg class="h-4 w-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
-            </svg>
+            <ChevronDownIcon class="h-4 w-4 text-gray-400" />
           </button>
 
           <div v-if="showStrategyDropdown" class="dropdown-menu absolute z-10 mt-1 w-full max-h-60 overflow-auto focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500">
@@ -95,7 +91,7 @@
                 <span class="ml-3 text-sm text-gray-900 dark:text-white">All Strategies</span>
               </label>
             </div>
-            <div class="border-t border-gray-200 dark:border-gray-600">
+            <div class="border-t border-gray-200 dark:border-gray-700">
               <div v-for="strategy in visibleStrategyOptions" :key="strategy.value" class="p-1">
                 <label class="flex items-center w-full px-3 py-2 hover:bg-gray-100 dark:hover:bg-gray-700 rounded cursor-pointer">
                   <input
@@ -108,7 +104,7 @@
                 </label>
               </div>
             </div>
-            <div v-if="strategyUsage.length" class="border-t border-gray-200 dark:border-gray-600 p-1">
+            <div v-if="strategyUsage.length" class="border-t border-gray-200 dark:border-gray-700 p-1">
               <button
                 @click.stop="openStrategyManager"
                 type="button"
@@ -130,9 +126,7 @@
             type="button"
           >
             <span class="truncate">{{ getSelectedSetupText() }}</span>
-            <svg class="h-4 w-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
-            </svg>
+            <ChevronDownIcon class="h-4 w-4 text-gray-400" />
           </button>
 
           <div v-if="showSetupDropdown" class="dropdown-menu absolute z-10 mt-1 w-full max-h-60 overflow-auto focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500">
@@ -147,7 +141,7 @@
                 <span class="ml-3 text-sm text-gray-900 dark:text-white">All Setups</span>
               </label>
             </div>
-            <div class="border-t border-gray-200 dark:border-gray-600">
+            <div class="border-t border-gray-200 dark:border-gray-700">
               <div v-for="setup in visibleSetupOptions" :key="setup" class="p-1">
                 <label class="flex items-center w-full px-3 py-2 hover:bg-gray-100 dark:hover:bg-gray-700 rounded cursor-pointer">
                   <input
@@ -160,7 +154,7 @@
                 </label>
               </div>
             </div>
-            <div v-if="setupUsage.length" class="border-t border-gray-200 dark:border-gray-600 p-1">
+            <div v-if="setupUsage.length" class="border-t border-gray-200 dark:border-gray-700 p-1">
               <button
                 @click.stop="openSetupManager"
                 type="button"
@@ -204,9 +198,7 @@
             type="button"
           >
             <span class="truncate">{{ getSelectedStatusText() }}</span>
-            <svg class="h-4 w-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
-            </svg>
+            <ChevronDownIcon class="h-4 w-4 text-gray-400" />
           </button>
           <div v-if="showStatusDropdown" class="dropdown-menu absolute z-10 mt-1 w-full max-h-60 overflow-auto focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500">
             <div
@@ -231,9 +223,7 @@
             type="button"
           >
             <span class="truncate">{{ getSelectedSideText() }}</span>
-            <svg class="h-4 w-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
-            </svg>
+            <ChevronDownIcon class="h-4 w-4 text-gray-400" />
           </button>
           <div v-if="showSideDropdown" class="dropdown-menu absolute z-10 mt-1 w-full max-h-60 overflow-auto focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500">
             <div
@@ -260,9 +250,7 @@
             <span class="truncate">
               {{ getSelectedInstrumentTypeText() }}
             </span>
-            <svg class="h-4 w-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
-            </svg>
+            <ChevronDownIcon class="h-4 w-4 text-gray-400" />
           </button>
 
           <div v-if="showInstrumentTypeDropdown" class="dropdown-menu absolute z-10 mt-1 w-full max-h-60 overflow-auto focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500">
@@ -277,7 +265,7 @@
                 <span class="ml-3 text-sm text-gray-900 dark:text-white">All Types</span>
               </label>
             </div>
-            <div class="border-t border-gray-200 dark:border-gray-600">
+            <div class="border-t border-gray-200 dark:border-gray-700">
               <div v-for="type in instrumentTypeOptions" :key="type.value" class="p-1">
                 <label class="flex items-center w-full px-3 py-2 hover:bg-gray-100 dark:hover:bg-gray-700 rounded cursor-pointer">
                   <input
@@ -334,7 +322,7 @@
       <!-- Range Filters and Timing & Options - Side by Side -->
       <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <!-- Range Filters Group -->
-        <div class="bg-gray-50 dark:bg-gray-800/50 rounded-lg p-4">
+        <div class="panel p-4">
           <h4 class="text-label mb-3">Range Filters</h4>
           <div class="space-y-4">
             <!-- Price Range -->
@@ -414,7 +402,7 @@
         </div>
 
         <!-- Timing & Options Group -->
-        <div class="bg-gray-50 dark:bg-gray-800/50 rounded-lg p-4">
+        <div class="panel p-4">
           <h4 class="text-label mb-3">Timing & Options</h4>
           <div class="space-y-4">
             <!-- Hold Time -->
@@ -427,9 +415,7 @@
                   type="button"
                 >
                   <span class="truncate">{{ getSelectedHoldTimeText() }}</span>
-                  <svg class="h-4 w-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
-                  </svg>
+                  <ChevronDownIcon class="h-4 w-4 text-gray-400" />
                 </button>
                 <div v-if="showHoldTimeDropdown" class="dropdown-menu absolute z-10 mt-1 w-full max-h-60 overflow-auto focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500">
                   <div
@@ -479,9 +465,7 @@
                   <span class="truncate">
                     {{ getSelectedDayOfWeekText() }}
                   </span>
-                  <svg class="h-4 w-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
-                  </svg>
+                  <ChevronDownIcon class="h-4 w-4 text-gray-400" />
                 </button>
 
                 <div v-if="showDayOfWeekDropdown" class="dropdown-menu absolute z-10 mt-1 w-full max-h-60 overflow-auto focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500">
@@ -496,7 +480,7 @@
                       <span class="ml-3 text-sm text-gray-900 dark:text-white">All Days</span>
                     </label>
                   </div>
-                  <div class="border-t border-gray-200 dark:border-gray-600">
+                  <div class="border-t border-gray-200 dark:border-gray-700">
                     <div v-for="day in dayOfWeekOptions" :key="day.value" class="p-1">
                       <label class="flex items-center w-full px-3 py-2 hover:bg-gray-100 dark:hover:bg-gray-700 rounded cursor-pointer">
                         <input
@@ -525,9 +509,7 @@
                   <span class="truncate">
                     {{ getSelectedOptionTypeText() }}
                   </span>
-                  <svg class="h-4 w-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
-                  </svg>
+                  <ChevronDownIcon class="h-4 w-4 text-gray-400" />
                 </button>
 
                 <div v-if="showOptionTypeDropdown" class="dropdown-menu absolute z-10 mt-1 w-full max-h-60 overflow-auto focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500">
@@ -542,7 +524,7 @@
                       <span class="ml-3 text-sm text-gray-900 dark:text-white">All Option Types</span>
                     </label>
                   </div>
-                  <div class="border-t border-gray-200 dark:border-gray-600">
+                  <div class="border-t border-gray-200 dark:border-gray-700">
                     <div v-for="type in optionTypeOptions" :key="type.value" class="p-1">
                       <label class="flex items-center w-full px-3 py-2 hover:bg-gray-100 dark:hover:bg-gray-700 rounded cursor-pointer">
                         <input
@@ -563,7 +545,7 @@
       </div>
 
       <!-- Trade Characteristics Group -->
-      <div class="bg-gray-50 dark:bg-gray-800/50 rounded-lg p-4">
+      <div class="panel p-4">
         <h4 class="text-label mb-3">Trade Characteristics</h4>
         <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <!-- Sector -->
@@ -579,9 +561,7 @@
                 <span class="truncate">
                   {{ getSelectedSectorText() }}
                 </span>
-                <svg class="h-4 w-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
-                </svg>
+                <ChevronDownIcon class="h-4 w-4 text-gray-400" />
               </button>
 
               <div v-if="showSectorDropdown && !loadingSectors" class="dropdown-menu absolute z-10 mt-1 w-full max-h-60 overflow-auto focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500">
@@ -596,7 +576,7 @@
                     <span class="ml-3 text-sm text-gray-900 dark:text-white">All Sectors</span>
                   </label>
                 </div>
-                <div class="border-t border-gray-200 dark:border-gray-600">
+                <div class="border-t border-gray-200 dark:border-gray-700">
                   <div v-for="sector in availableSectors" :key="sector" class="p-1">
                     <label class="flex items-center w-full px-3 py-2 hover:bg-gray-100 dark:hover:bg-gray-700 rounded cursor-pointer">
                       <input
@@ -623,9 +603,7 @@
                 type="button"
               >
                 <span class="truncate">{{ getSelectedNewsText() }}</span>
-                <svg class="h-4 w-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
-                </svg>
+                <ChevronDownIcon class="h-4 w-4 text-gray-400" />
               </button>
               <div v-if="showNewsDropdown" class="dropdown-menu absolute z-10 mt-1 w-full max-h-60 overflow-auto focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500">
                 <div
@@ -654,9 +632,7 @@
                 <span class="truncate">
                   {{ getSelectedBrokerText() }}
                 </span>
-                <svg class="h-4 w-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
-                </svg>
+                <ChevronDownIcon class="h-4 w-4 text-gray-400" />
               </button>
 
               <div v-if="showBrokerDropdown && !loadingBrokers" class="dropdown-menu absolute z-10 mt-1 w-full max-h-60 overflow-auto focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500">
@@ -671,7 +647,7 @@
                     <span class="ml-3 text-sm text-gray-900 dark:text-white">All Brokers</span>
                   </label>
                 </div>
-                <div class="border-t border-gray-200 dark:border-gray-600">
+                <div class="border-t border-gray-200 dark:border-gray-700">
                   <div v-for="broker in availableBrokers" :key="broker" class="p-1">
                     <label class="flex items-center w-full px-3 py-2 hover:bg-gray-100 dark:hover:bg-gray-700 rounded cursor-pointer">
                       <input
@@ -698,9 +674,7 @@
                 type="button"
               >
                 <span class="truncate">{{ getSelectedPnlTypeText() }}</span>
-                <svg class="h-4 w-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
-                </svg>
+                <ChevronDownIcon class="h-4 w-4 text-gray-400" />
               </button>
               <div v-if="showPnlTypeDropdown" class="dropdown-menu absolute z-10 mt-1 w-full max-h-60 overflow-auto focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500">
                 <div
@@ -728,9 +702,7 @@
                 <span class="truncate">
                   {{ getSelectedQualityGradeText() }}
                 </span>
-                <svg class="h-4 w-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
-                </svg>
+                <ChevronDownIcon class="h-4 w-4 text-gray-400" />
               </button>
 
               <div v-if="showQualityGradeDropdown" class="dropdown-menu absolute z-10 mt-1 w-full max-h-60 overflow-auto focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500">
@@ -745,7 +717,7 @@
                     <span class="ml-3 text-sm text-gray-900 dark:text-white">All Grades</span>
                   </label>
                 </div>
-                <div class="border-t border-gray-200 dark:border-gray-600">
+                <div class="border-t border-gray-200 dark:border-gray-700">
                   <div v-for="grade in qualityGradeOptions" :key="grade.value" class="p-1">
                     <label class="flex items-center w-full px-3 py-2 hover:bg-gray-100 dark:hover:bg-gray-700 rounded cursor-pointer">
                       <input
@@ -774,9 +746,7 @@
                 data-tour="playbook-review-filter"
               >
                 <span class="truncate">{{ getSelectedPlaybookReviewText() }}</span>
-                <svg class="h-4 w-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
-                </svg>
+                <ChevronDownIcon class="h-4 w-4 text-gray-400" />
               </button>
               <div v-if="showPlaybookReviewDropdown" class="dropdown-menu absolute z-10 mt-1 w-full max-h-60 overflow-auto focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500">
                 <div
@@ -834,7 +804,7 @@ import BaseSelect from '@/components/common/BaseSelect.vue'
 import { resolveDatePreset, monthPresetOptions } from '@/utils/datePresets'
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ChevronRightIcon } from '@heroicons/vue/24/outline'
+import { ChevronRightIcon, ChevronDownIcon } from '@heroicons/vue/24/outline'
 import api from '@/services/api'
 import TagManagement from './TagManagement.vue'
 import DropdownItemManager from './DropdownItemManager.vue'

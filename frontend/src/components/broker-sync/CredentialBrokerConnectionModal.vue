@@ -4,16 +4,14 @@
       <div class="modal-backdrop" @click="emit('close')"></div>
 
       <div role="dialog" aria-modal="true" :aria-labelledby="titleId" class="modal-panel w-full max-w-lg">
-        <div class="flex items-center justify-between border-b border-gray-200 p-6 dark:border-gray-700">
+        <div class="flex items-center justify-between modal-header">
           <h3 :id="titleId" class="modal-title">{{ reconnecting ? 'Reconnect' : 'Connect' }} {{ provider.displayName }}</h3>
           <button type="button" class="btn-ghost btn-sm" aria-label="Close" @click="emit('close')">
-            <svg class="h-6 w-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
-            </svg>
+            <XMarkIcon class="h-6 w-6" />
           </button>
         </div>
 
-        <div class="p-6">
+        <div class="modal-body">
           <div v-if="provider.setupSteps?.length || provider.docsUrl" class="callout-info mb-6">
             <h4 class="heading-sub mb-2 text-primary-800 dark:text-primary-300">Setup instructions</h4>
             <ol v-if="provider.setupSteps?.length" class="list-inside list-decimal space-y-2 text-sm text-primary-700 dark:text-primary-400">
@@ -81,7 +79,7 @@
               Credentials are checked with {{ provider.displayName }} and encrypted before they are stored. Use read-only keys where the provider offers them.
             </p>
 
-            <div v-if="!reconnecting" class="flex items-center justify-between rounded-lg bg-gray-50 p-4 dark:bg-gray-700/50">
+            <div v-if="!reconnecting" class="flex items-center justify-between panel p-4">
               <div>
                 <span class="block text-sm font-medium text-gray-900 dark:text-white">Auto-sync</span>
                 <span class="text-sm text-gray-500 dark:text-gray-400">Retrieve new trades every day</span>
@@ -121,7 +119,7 @@
           </form>
         </div>
 
-        <div class="flex items-center justify-end space-x-3 border-t border-gray-200 p-6 dark:border-gray-700">
+        <div class="flex items-center justify-end space-x-3 card-footer">
           <button type="button" class="btn-secondary" @click="emit('close')">Cancel</button>
           <button type="button" class="btn-primary" :disabled="props.loading || !isValid" @click="handleSubmit">
             <span v-if="props.loading" class="flex items-center">
@@ -137,6 +135,7 @@
 </template>
 
 <script setup>
+import { XMarkIcon } from '@heroicons/vue/24/outline'
 import BaseDatePicker from '@/components/common/BaseDatePicker.vue'
 import BaseTimePicker from '@/components/common/BaseTimePicker.vue'
 import BaseSelect from '@/components/common/BaseSelect.vue'

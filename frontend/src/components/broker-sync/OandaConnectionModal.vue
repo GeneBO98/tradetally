@@ -3,7 +3,7 @@
     <div class="flex min-h-full items-center justify-center p-4">
       <div class="modal-backdrop" @click="close"></div>
       <div role="dialog" aria-modal="true" aria-labelledby="oanda-title" class="modal-panel w-full max-w-lg text-gray-900 dark:text-white">
-        <form class="space-y-5 p-6" @submit.prevent="save">
+        <form class="space-y-5 modal-body" @submit.prevent="save">
           <div class="flex items-center justify-between">
             <h2 id="oanda-title" class="modal-title">Connect OANDA</h2>
             <button type="button" class="btn-link" @click="close">Close</button>
@@ -13,7 +13,7 @@
             Connect an eligible v20 account to import forex, metals, and CFDs available in your region.
             <a href="https://developer.oanda.com/rest-live-v20/introduction/" target="_blank" rel="noopener noreferrer" class="text-primary-700 underline dark:text-primary-400">OANDA setup guide</a>
           </p>
-          <p class="rounded-lg border border-gray-200 p-3 text-sm dark:border-gray-600">
+          <p class="panel p-3 text-sm">
             TradeTally only reads your account. OANDA personal tokens also permit trading and access to your other subaccounts.
             Your token is encrypted when saved. You can revoke it in OANDA at any time.
           </p>

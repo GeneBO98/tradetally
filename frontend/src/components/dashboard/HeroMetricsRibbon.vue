@@ -173,7 +173,7 @@
               <div class="mt-0.5 flex items-center gap-1 text-xs text-gray-500 dark:text-gray-400">
                 <template v-if="scoreReady">
                   <span class="truncate group-hover:text-gray-700 dark:group-hover:text-gray-200">{{ score.bandLabel }}</span>
-                  <ChevronDownIcon class="h-3 w-3 shrink-0 transition-transform" :class="scoreOpen ? 'rotate-180' : ''" aria-hidden="true" />
+                  <ChevronDownIcon class="h-4 w-4 shrink-0 transition-transform" :class="scoreOpen ? 'rotate-180' : ''" aria-hidden="true" />
                 </template>
                 <span v-else class="text-mono-num truncate">{{ scorePendingLabel }}</span>
               </div>
@@ -185,7 +185,7 @@
       <div
         v-if="scoreReady && scoreOpen"
         id="performance-score-details"
-        class="mt-4 pt-3 border-t border-dashed border-gray-200 dark:border-gray-700"
+        class="mt-4 pt-3 border-t border-gray-200 dark:border-gray-700"
       >
         <PerformanceScoreBreakdown :score="score" />
       </div>
@@ -193,7 +193,7 @@
       <!-- Today strip (when there is activity today) -->
       <div
         v-if="todayTradeCount > 0"
-        class="mt-4 pt-3 border-t border-dashed border-gray-200 dark:border-gray-700 flex flex-wrap items-center gap-x-6 gap-y-1 text-xs"
+        class="mt-4 pt-3 border-t border-gray-200 dark:border-gray-700 flex flex-wrap items-center gap-x-6 gap-y-1 text-xs"
       >
         <span class="text-label">Today</span>
         <span class="text-data-secondary text-mono-num">
@@ -211,9 +211,9 @@
 </template>
 
 <script setup>
+import { ChevronDownIcon } from '@heroicons/vue/24/outline'
 import { winRateClass as winRateTone, profitFactorClass as profitFactorTone } from '@/utils/metricTone'
 import { computed, ref } from 'vue'
-import { ChevronDownIcon } from '@heroicons/vue/20/solid'
 import MiniBarChart from '@/components/common/MiniBarChart.vue'
 import PerformanceScoreBreakdown from '@/components/dashboard/PerformanceScoreBreakdown.vue'
 import { useCurrencyFormatter } from '@/composables/useCurrencyFormatter'

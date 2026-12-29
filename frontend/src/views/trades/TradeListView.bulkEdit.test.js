@@ -134,7 +134,6 @@ describe('TradeListView bulk edit', () => {
           ColumnCustomizer: true,
           TagManagement: true,
           StockLogo: true,
-          MdiIcon: true,
           TradeMarketSessionBadge: true,
           TradeFilters: true,
           BulkTradeAllocationModal: true,

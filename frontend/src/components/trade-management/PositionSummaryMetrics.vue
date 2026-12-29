@@ -1,6 +1,6 @@
 <template>
   <div class="card text-mono-num">
-    <div class="px-6 py-4 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between">
+    <div class="card-header flex items-center justify-between">
       <div>
         <h3 class="heading-card">Position Summary</h3>
         <p class="text-sm text-gray-500 dark:text-gray-400 mt-1">
@@ -9,12 +9,12 @@
       </div>
     </div>
 
-    <div class="p-6">
+    <div class="card-body">
       <!-- Combined metrics -->
       <div class="grid grid-cols-2 md:grid-cols-4 gap-6">
         <div>
           <div class="text-label mb-1">Risk Amount</div>
-          <div class="text-lg font-semibold text-gray-900 dark:text-white">
+          <div class="stat-value stat-value-sm text-gray-900 dark:text-white">
             {{ formatCurrency(analysis.risk_amount) }}
           </div>
           <div class="text-xs text-gray-500 dark:text-gray-400">
@@ -24,7 +24,7 @@
 
         <div>
           <div class="text-label mb-1">Net P&L</div>
-          <div class="text-lg font-semibold" :class="trade_pnl_class">
+          <div class="stat-value stat-value-sm" :class="trade_pnl_class">
             {{ formatCurrency(trade.pnl) }}
           </div>
           <div class="text-xs text-gray-500 dark:text-gray-400">
@@ -34,7 +34,7 @@
 
         <div v-if="analysis.target_pl_amount !== null && analysis.target_pl_amount !== undefined">
           <div class="text-label mb-1">Target P&L</div>
-          <div class="text-lg font-semibold text-primary-700 dark:text-primary-400">
+          <div class="stat-value stat-value-sm text-primary-700 dark:text-primary-400">
             {{ formatCurrency(analysis.target_pl_amount) }}
           </div>
           <div class="text-xs text-gray-500 dark:text-gray-400">
@@ -53,7 +53,7 @@
 
         <div>
           <div class="text-label mb-1">Risk:Reward</div>
-          <div class="text-lg font-semibold text-gray-900 dark:text-white">
+          <div class="stat-value stat-value-sm text-gray-900 dark:text-white">
             {{ riskRewardActual }}
           </div>
           <div v-if="riskRewardPlanned" class="text-xs text-gray-500 dark:text-gray-400">
@@ -68,15 +68,15 @@
       <div class="grid grid-cols-2 md:grid-cols-4 gap-6">
         <div>
           <div class="text-label mb-1">Symbol</div>
-          <div class="text-lg font-semibold text-gray-900 dark:text-white">{{ trade.symbol }}</div>
+          <div class="stat-value stat-value-sm text-gray-900 dark:text-white">{{ trade.symbol }}</div>
         </div>
         <div>
           <div class="text-label mb-1">Legs</div>
-          <div class="text-lg font-semibold text-gray-900 dark:text-white">{{ trade.leg_count }}</div>
+          <div class="stat-value stat-value-sm text-gray-900 dark:text-white">{{ trade.leg_count }}</div>
         </div>
         <div>
           <div class="text-label mb-1">Total Quantity</div>
-          <div class="text-lg font-semibold text-gray-900 dark:text-white">{{ formatQuantity(trade.quantity) }}</div>
+          <div class="stat-value stat-value-sm text-gray-900 dark:text-white">{{ formatQuantity(trade.quantity) }}</div>
         </div>
         <div>
           <div class="text-label mb-1">Opened / Closed</div>
@@ -109,7 +109,7 @@
                 <th class="pb-2 table-th"></th>
               </tr>
             </thead>
-            <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
+            <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
               <tr v-for="leg in trade.legs" :key="leg.id">
                 <td class="pr-4 font-medium text-gray-900 dark:text-white whitespace-nowrap px-4 py-3">{{ leg.symbol }}</td>
                 <td class="pr-4 px-4 py-3">

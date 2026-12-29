@@ -1,10 +1,10 @@
 <template>
   <div class="content-wrapper py-8">
-    <div class="mb-8 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+    <PageBack to="/metrics" label="Analytics" />
+    <div class="page-header">
       <div>
-        <router-link to="/metrics" class="text-sm font-medium text-primary-700 hover:text-primary-800 dark:text-primary-400">Back to analytics</router-link>
-        <h1 class="heading-page mt-2">Allocation report</h1>
-        <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
+        <h1 class="heading-page">Allocation report</h1>
+        <p class="page-subtitle">
           Proportional results for your private allocation groups. Normal analytics and tags are unchanged.
         </p>
       </div>
@@ -25,7 +25,7 @@
       </div>
     </div>
 
-    <div v-else class="relative space-y-8">
+    <div v-else class="relative space-y-6">
       <div v-if="loading" class="absolute right-0 top-0 z-10 flex items-center gap-2 rounded-full border border-gray-200 bg-white/90 px-3 py-1.5 shadow-sm backdrop-blur-sm dark:border-gray-700 dark:bg-gray-800/90">
         <div class="spinner spinner-xs"></div>
         <span class="text-xs text-gray-600 dark:text-gray-400">Updating...</span>
@@ -77,13 +77,13 @@
         </section>
 
         <section class="card">
-          <div class="card-body">
-            <div class="mb-5">
+          <div class="card-header">
               <h2 class="heading-card">Group performance</h2>
               <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">Each trade is counted once in every group participating in its split; monetary totals are proportional.</p>
-            </div>
-            <div class="overflow-x-auto">
-              <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
+          </div>
+          <div class="card-body-table">
+            <div class="h-scroll-fade -mx-card">
+              <table class="card-table min-w-full divide-y divide-gray-200 dark:divide-gray-700">
                 <thead class="table-head">
                   <tr class="text-left text-xs font-medium uppercase tracking-wider text-gray-500 dark:text-gray-400">
                     <th class="table-th px-3 py-2">Group</th>
@@ -93,7 +93,7 @@
                     <th class="text-right table-th px-3 py-2">P&amp;L</th>
                   </tr>
                 </thead>
-                <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
+                <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
                   <tr v-for="group in visibleGroups" :key="group.id">
                     <td class="px-4 py-3">
                       <div class="flex items-center gap-2">
@@ -114,11 +114,13 @@
         </section>
 
         <section v-if="monthlyRows.length > 0" class="card">
-          <div class="card-body">
+          <div class="card-header">
             <h2 class="heading-card">Monthly allocation history</h2>
             <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">A compact reconciliation view of allocated P&amp;L by month.</p>
-            <div class="mt-5 overflow-x-auto">
-              <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
+          </div>
+          <div class="card-body-table">
+            <div class="h-scroll-fade -mx-card">
+              <table class="card-table min-w-full divide-y divide-gray-200 dark:divide-gray-700">
                 <thead class="table-head">
                   <tr class="text-left text-xs font-medium uppercase tracking-wider text-gray-500 dark:text-gray-400">
                     <th class="table-th px-3 py-2">Month</th>
@@ -126,7 +128,7 @@
                     <th class="text-right table-th px-3 py-2">Total</th>
                   </tr>
                 </thead>
-                <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
+                <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
                   <tr v-for="row in monthlyRows" :key="row.month">
                     <td class="whitespace-nowrap text-sm font-medium text-gray-900 dark:text-white px-4 py-3">{{ formatMonth(row.month) }}</td>
                     <td v-for="group in visibleGroups" :key="group.id" class="whitespace-nowrap text-right text-sm text-gray-700 dark:text-gray-300 px-4 py-3">{{ formatCurrency(row.values[group.id] || 0) }}</td>
@@ -143,6 +145,7 @@
 </template>
 
 <script setup>
+import PageBack from '@/components/common/PageBack.vue'
 import BaseSelect from '@/components/common/BaseSelect.vue'
 import { pnlClass } from '@/utils/metricTone'
 import { computed, onMounted, ref, watch } from 'vue'

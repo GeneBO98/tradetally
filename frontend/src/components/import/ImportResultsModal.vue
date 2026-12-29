@@ -1,11 +1,11 @@
 <template>
   <div v-if="isOpen" class="fixed inset-0 z-50 overflow-y-auto" aria-labelledby="modal-title" role="dialog" aria-modal="true">
     <!-- Background overlay -->
-    <div class="flex items-end justify-center min-h-screen pt-4 px-4 pb-20 text-center ">
+    <div class="flex min-h-screen items-center justify-center p-4">
       <div class="modal-backdrop" aria-hidden="true" @click="$emit('close')"></div>
 
       <!-- Modal panel -->
-      <div class="modal-panel w-full p-6 max-w-2xl">
+      <div class="modal-panel w-full modal-body max-w-2xl">
         <div>
           <!-- Success/Warning Icon -->
           <div class="mx-auto flex items-center justify-center h-12 w-12 rounded-full" :class="iconBgClass">
@@ -30,7 +30,7 @@
               <p class="stat-value text-primary-700 dark:text-primary-400">{{ duplicatesSkipped }}</p>
               <p class="text-xs text-primary-700 dark:text-primary-300">Duplicates</p>
             </div>
-            <div v-else class="bg-gray-50 dark:bg-gray-700 rounded-lg p-3 text-center">
+            <div v-else class="well p-3 text-center">
               <p class="stat-value text-gray-400">0</p>
               <p class="text-xs text-gray-500 dark:text-gray-400">Duplicates</p>
             </div>
@@ -38,7 +38,7 @@
               <p class="stat-value text-yellow-600 dark:text-yellow-400">{{ rowsSkipped }}</p>
               <p class="text-xs text-yellow-700 dark:text-yellow-300">Skipped</p>
             </div>
-            <div v-else class="bg-gray-50 dark:bg-gray-700 rounded-lg p-3 text-center">
+            <div v-else class="well p-3 text-center">
               <p class="stat-value text-gray-400">0</p>
               <p class="text-xs text-gray-500 dark:text-gray-400">Skipped</p>
             </div>
@@ -98,7 +98,7 @@
             </div>
           </div>
 
-          <div v-if="reasonBreakdown.length > 0" class="mt-4 rounded-lg border border-gray-200 bg-gray-50 p-3 dark:border-gray-700 dark:bg-gray-900/40">
+          <div v-if="reasonBreakdown.length > 0" class="mt-4 well p-3">
             <p class="text-sm font-medium text-gray-900 dark:text-white">Top row issues</p>
             <ul class="mt-2 space-y-1 text-sm text-gray-600 dark:text-gray-400">
               <li v-for="item in displayedReasonBreakdown" :key="item.reason" class="flex items-start justify-between gap-3">
@@ -187,7 +187,7 @@
             </div>
           </div>
 
-          <div v-if="orderLevelsText" class="mt-4 rounded-lg border border-gray-200 bg-gray-50 p-3 dark:border-gray-700 dark:bg-gray-900/40" data-testid="order-levels">
+          <div v-if="orderLevelsText" class="mt-4 well p-3" data-testid="order-levels">
             <p class="text-sm font-medium text-gray-900 dark:text-white">{{ orderLevelsText }}</p>
             <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
               They come from the orders you placed with the trade. If you moved a stop, your file may only show its last price, so check those trades before relying on their R-multiple.
@@ -233,25 +233,17 @@
           <div v-if="skippedReasons && skippedReasons.length > 0" class="mt-4">
             <button
               @click="showSkippedDetails = !showSkippedDetails"
-              class="flex items-center justify-between w-full text-left text-sm text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white bg-gray-50 dark:bg-gray-700 rounded-lg p-3"
+              class="flex items-center justify-between w-full text-left text-sm text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white bg-gray-50 dark:bg-gray-900/40 rounded-lg p-3"
             >
               <span class="flex items-center">
                 <InformationCircleIcon class="h-5 w-5 mr-2" />
                 View skipped row details ({{ skippedReasons.length }})
               </span>
-              <svg
-                class="w-4 h-4 transition-transform duration-200"
-                :class="{ 'rotate-180': showSkippedDetails }"
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
-              >
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
-              </svg>
+              <ChevronDownIcon class="w-4 h-4 transition-transform duration-200" :class="{ 'rotate-180': showSkippedDetails }" />
             </button>
 
-            <div v-if="showSkippedDetails" class="mt-2 max-h-48 overflow-y-auto border border-gray-200 dark:border-gray-600 rounded-lg">
-              <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-600">
+            <div v-if="showSkippedDetails" class="mt-2 max-h-48 overflow-y-auto panel">
+              <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
                 <thead class="table-head sticky top-0">
                   <tr>
                     <th class="px-3 py-2 text-left table-th">Row</th>
@@ -265,7 +257,7 @@
                   </tr>
                 </tbody>
               </table>
-              <div v-if="skippedReasons.length > maxDisplayedReasons" class="px-3 py-2 text-xs text-gray-500 dark:text-gray-400 bg-gray-50 dark:bg-gray-700 border-t border-gray-200 dark:border-gray-600">
+              <div v-if="skippedReasons.length > maxDisplayedReasons" class="px-3 py-2 text-xs text-gray-500 dark:text-gray-400 bg-gray-50 dark:bg-gray-900/40 border-t border-gray-200 dark:border-gray-700">
                 Showing first {{ maxDisplayedReasons }} of {{ skippedReasons.length }} skipped rows
               </div>
             </div>
@@ -281,15 +273,7 @@
                 <XCircleIcon class="h-5 w-5 mr-2" />
                 View failed trades ({{ failedTrades.length }})
               </span>
-              <svg
-                class="w-4 h-4 transition-transform duration-200"
-                :class="{ 'rotate-180': showFailedDetails }"
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
-              >
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
-              </svg>
+              <ChevronDownIcon class="w-4 h-4 transition-transform duration-200" :class="{ 'rotate-180': showFailedDetails }" />
             </button>
 
             <div v-if="showFailedDetails" class="mt-2 max-h-48 overflow-y-auto border border-red-200 dark:border-red-800 rounded-lg">
@@ -345,9 +329,7 @@
                     class="inline-flex items-center justify-center px-3 py-1.5 text-sm font-medium text-primary-700 dark:text-primary-300 bg-white dark:bg-gray-800 border border-primary-300 dark:border-primary-600 rounded-md hover:bg-primary-50 dark:hover:bg-primary-900/30"
                   >
                     View Import Documentation
-                    <svg class="ml-1.5 h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
-                    </svg>
+                    <ArrowTopRightOnSquareIcon class="ml-1.5 h-4 w-4" />
                   </a>
                   <a
                     :href="supportMailtoLink"
@@ -355,9 +337,7 @@
                     @click="$emit('support-clicked', { source: 'results_modal', detectedBroker: effectiveBroker, headerCount: diagnostics?.headerAnalysis?.foundHeaders?.length || 0 })"
                   >
                     Open a Support Ticket
-                    <svg class="ml-1.5 h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
-                    </svg>
+                    <EnvelopeIcon class="ml-1.5 h-4 w-4" />
                   </a>
                 </div>
               </div>
@@ -396,7 +376,7 @@
 
 <script setup>
 import { ref, computed, watch, onBeforeUnmount } from 'vue'
-import { CheckCircleIcon, ExclamationTriangleIcon, XCircleIcon, InformationCircleIcon, TrophyIcon } from '@heroicons/vue/24/outline'
+import { CheckCircleIcon, ExclamationTriangleIcon, XCircleIcon, InformationCircleIcon, TrophyIcon, ArrowTopRightOnSquareIcon, ChevronDownIcon, EnvelopeIcon } from '@heroicons/vue/24/outline'
 import { useAuthStore } from '@/stores/auth'
 import { verdictLabel, verdictTone } from '@/utils/importWarnings'
 import { formatQuantity } from '@/utils/formatters'

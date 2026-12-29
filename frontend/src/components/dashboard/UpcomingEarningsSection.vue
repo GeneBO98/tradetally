@@ -1,7 +1,6 @@
 <template>
-  <div class="card">
-    <div class="card-body">
-      <div class="flex items-start justify-between gap-3 mb-4">
+  <div class="card-dense">
+      <div class="card-header flex items-start justify-between gap-3">
         <div class="min-w-0">
           <h3 class="heading-card">Upcoming Earnings</h3>
           <p class="text-xs text-gray-500 dark:text-gray-400">Next 2 weeks</p>
@@ -12,33 +11,19 @@
             :disabled="loading"
             class="btn-secondary btn-sm"
           >
-            <span v-if="loading" class="spinner spinner-xs spinner-current mr-2"></span><svg v-else
-              class="w-4 h-4 mr-1.5"
-              fill="none"
-              stroke="currentColor"
-              viewBox="0 0 24 24"
-            >
-              <path
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                stroke-width="2"
-                d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
-              />
-            </svg>
+            <span v-if="loading" class="spinner spinner-xs spinner-current mr-2"></span><ArrowPathIcon v-else class="w-4 h-4 mr-1.5" />
             Refresh
           </button>
         </div>
       </div>
-
+    <div class="card-dense-body">
       <div v-if="loading && !earnings.length" class="flex justify-center py-8">
         <div class="spinner spinner-md"></div>
       </div>
 
       <div v-else-if="error" class="text-center py-8">
         <div class="text-red-500 dark:text-red-400 mb-2">
-          <svg class="w-12 h-12 mx-auto mb-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
-          </svg>
+          <ExclamationTriangleIcon class="w-6 h-6 mx-auto mb-3" />
           {{ error }}
         </div>
         <button
@@ -49,8 +34,8 @@
         </button>
       </div>
 
-      <div v-else-if="!earnings.length" class="text-center py-8">
-        <p class="text-gray-500 dark:text-gray-400">No upcoming earnings for your open positions in the next 2 weeks.</p>
+      <div v-else-if="!earnings.length" class="text-center py-4">
+        <p class="text-sm text-gray-500 dark:text-gray-400">No upcoming earnings for your open positions in the next 2 weeks.</p>
       </div>
 
       <!-- Compact two-line list: reads cleanly in the narrow dashboard rail
@@ -93,6 +78,7 @@
 </template>
 
 <script setup>
+import { ArrowPathIcon, ExclamationTriangleIcon } from '@heroicons/vue/24/outline'
 import { ref, onMounted, watch } from 'vue'
 import api from '@/services/api'
 import { useCurrencyFormatter } from '@/composables/useCurrencyFormatter'

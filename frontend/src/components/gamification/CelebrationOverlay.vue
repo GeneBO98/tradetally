@@ -46,7 +46,7 @@
               </div>
             </div>
             <div>
-              <div class="pop-in text-2xl font-extrabold text-gray-900 dark:text-white" style="animation-delay: 480ms">{{ sortedAchievements[0].name }}</div>
+              <div class="pop-in text-2xl font-bold text-gray-900 dark:text-white" style="animation-delay: 480ms">{{ sortedAchievements[0].name }}</div>
               <div class="rise-in mt-1 text-sm text-gray-600 dark:text-gray-400" style="animation-delay: 620ms">{{ sortedAchievements[0].description }}</div>
               <div v-if="hasUnlockPct(sortedAchievements[0])" class="rise-in mt-2 text-xs font-medium text-gray-500 dark:text-gray-400" style="animation-delay: 720ms">
                 Earned by <span :class="['font-semibold', `rarity-text-${rarityFromUnlockPct(sortedAchievements[0].unlock_percentage)}`]">{{ formatUnlockPct(sortedAchievements[0].unlock_percentage) }}</span> of traders
@@ -85,7 +85,7 @@
           <!-- 6+ achievements: compact 2-column grid, count is the focal point -->
           <div v-else>
             <div class="text-center">
-              <div class="pop-in font-mono text-5xl font-extrabold text-primary-700 dark:text-primary-400 leading-none">{{ currentItem.achievements.length }}</div>
+              <div class="pop-in font-mono text-5xl font-bold text-primary-700 dark:text-primary-400 leading-none">{{ currentItem.achievements.length }}</div>
               <div class="mt-1 text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">unlocked at once</div>
             </div>
             <div class="mt-4 grid max-h-64 grid-cols-2 gap-1.5 overflow-y-auto pr-1">
@@ -183,7 +183,7 @@
                   <div ref="levelBadge" class="badge-3d badge-level relative flex h-28 w-28 items-center justify-center rounded-full">
                     <span
                       :key="`lvl-num-${shownLevel}`"
-                      :class="['relative z-10 text-5xl font-extrabold text-white drop-shadow', shownLevel === currentItem.payload.newLevel ? 'level-num-in' : '']"
+                      :class="['relative z-10 text-5xl font-bold text-white drop-shadow', shownLevel === currentItem.payload.newLevel ? 'level-num-in' : '']"
                     >{{ shownLevel }}</span>
                   </div>
                 </div>
@@ -191,7 +191,7 @@
             </div>
           </div>
           <div>
-            <div class="pop-in text-3xl font-extrabold tracking-tight text-gray-900 dark:text-white" style="animation-delay: 900ms">Level Up!</div>
+            <div class="pop-in text-3xl font-bold tracking-tight text-gray-900 dark:text-white" style="animation-delay: 900ms">Level Up!</div>
             <div class="rise-in mt-2 text-sm text-gray-500 dark:text-gray-400" style="animation-delay: 1050ms">
               Level {{ currentItem.payload.oldLevel }}
               <span class="mx-1.5 text-gray-300 dark:text-gray-600">→</span>

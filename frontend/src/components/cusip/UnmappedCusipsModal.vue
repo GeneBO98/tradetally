@@ -1,6 +1,6 @@
 <template>
   <div v-if="isOpen" class="fixed inset-0 z-50 overflow-y-auto">
-    <div class="flex items-center justify-center min-h-screen pt-4 px-4 pb-20 text-center ">
+    <div class="flex min-h-screen items-center justify-center p-4">
       <!-- Background overlay -->
       <div
         class="modal-backdrop"
@@ -8,9 +8,9 @@
       ></div>
 
       <!-- Modal -->
-      <div role="dialog" aria-modal="true" class="modal-panel w-full p-6 max-w-4xl">
+      <div role="dialog" aria-modal="true" class="modal-panel w-full max-w-4xl">
         <!-- Header -->
-        <div class="px-4 pt-5 pb-4 sm:p-6">
+        <div class="modal-body">
           <div class="flex items-center justify-between">
             <div>
               <h3 class="modal-title">
@@ -30,10 +30,10 @@
         </div>
 
         <!-- Content -->
-        <div class="px-4 pb-4 sm:px-6 sm:pb-6">
+        <div class="px-card pb-6">
           <!-- Empty State -->
           <div v-if="unmappedCusips.length === 0" class="text-center py-8">
-            <CheckCircleIcon class="h-16 w-16 text-green-700 dark:text-green-400 mx-auto mb-4" />
+            <CheckCircleIcon class="h-6 w-6 text-green-700 dark:text-green-400 mx-auto mb-4" />
             <h3 class="heading-card mb-2">
               All CUSIPs Mapped!
             </h3>
@@ -75,7 +75,7 @@
               <div
                 v-for="cusip in unmappedCusips"
                 :key="cusip.cusip"
-                class="border border-gray-200 dark:border-gray-700 rounded-lg p-4"
+                class="panel p-4"
               >
                 <div class="flex items-center justify-between">
                   <div class="flex-1">
@@ -180,7 +180,7 @@
         </div>
 
         <!-- Footer -->
-        <div class="bg-gray-50 dark:bg-gray-700 px-4 py-3 sm:px-6 sm:flex sm:flex-row-reverse">
+        <div class="card-footer sm:flex sm:flex-row-reverse">
           <button
             @click="$emit('close')"
             class="btn-secondary w-full sm:w-auto"

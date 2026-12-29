@@ -66,11 +66,11 @@ describe('BrokerSyncView OAuth cancellation', () => {
   }
 
   function card_titled(title) {
-    return wrapper.findAll('div.p-6.border-2').find(card => card.find('h4').exists() && card.find('h4').text() === title)
+    return wrapper.findAll('[data-testid="broker-option"]').find(card => card.find('h4').exists() && card.find('h4').text() === title)
   }
 
   function webull_card() {
-    return wrapper.findAll('div.p-6.border-2').find(card => card.text().includes('Webull'))
+    return wrapper.findAll('[data-testid="broker-option"]').find(card => card.text().includes('Webull'))
   }
 
   // Broker cards explain the sign-in before leaving for the broker.
@@ -84,7 +84,7 @@ describe('BrokerSyncView OAuth cancellation', () => {
   it('hides the TradeStation and Alpaca cards when the server is not configured for them', async () => {
     await mount_page()
 
-    const titles = wrapper.findAll('div.p-6.border-2 h4').map(title => title.text())
+    const titles = wrapper.findAll('[data-testid="broker-option"] h4').map(title => title.text())
     expect(titles).not.toContain('TradeStation')
     expect(titles).not.toContain('Alpaca Live')
     expect(titles).not.toContain('Alpaca Paper')
@@ -95,7 +95,7 @@ describe('BrokerSyncView OAuth cancellation', () => {
     mocks.store.providers = { tradestation: { configured: true }, alpaca: { configured: true } }
     await flushPromises()
 
-    const titles = wrapper.findAll('div.p-6.border-2 h4').map(title => title.text())
+    const titles = wrapper.findAll('[data-testid="broker-option"] h4').map(title => title.text())
     expect(titles).toEqual(expect.arrayContaining(['TradeStation', 'Alpaca Live', 'Alpaca Paper']))
   })
 

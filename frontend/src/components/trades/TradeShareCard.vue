@@ -61,7 +61,7 @@
       <div class="relative">
         <button type="button" class="btn-secondary inline-flex items-center gap-1.5" @click="showCopyMenu = !showCopyMenu">
           Copy
-          <ChevronUpIcon class="h-3.5 w-3.5" />
+          <ChevronUpIcon class="h-4 w-4" />
         </button>
         <div v-if="showCopyMenu" class="fixed inset-0 z-10" @click="showCopyMenu = false"></div>
         <div

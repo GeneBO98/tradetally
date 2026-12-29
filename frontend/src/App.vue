@@ -78,10 +78,8 @@
 
     <!-- Passkey registration prompt (shown after login if user has no passkeys) -->
     <div v-if="showPasskeyPrompt" class="modal-overlay flex items-center justify-center">
-      <div role="dialog" aria-modal="true" class="modal-panel max-w-md w-full mx-4 p-6 text-center">
-        <svg class="w-12 h-12 mx-auto mb-4 text-primary-700 dark:text-primary-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z" />
-        </svg>
+      <div role="dialog" aria-modal="true" class="modal-panel max-w-md w-full mx-4 modal-body text-center">
+        <KeyIcon class="w-6 h-6 mx-auto mb-4 text-primary-700 dark:text-primary-400" />
         <h3 class="modal-title mb-2">Add a passkey?</h3>
         <p class="text-sm text-gray-600 dark:text-gray-400 mb-6">
           Sign in faster next time using your device's biometrics, security key, or PIN. No password needed.
@@ -107,20 +105,16 @@
 
     <!-- Contact Support Modal -->
     <div v-if="showSupportModal" class="modal-overlay flex items-center justify-center" @click.self="showSupportModal = false">
-      <div role="dialog" aria-modal="true" class="modal-panel max-w-lg w-full mx-4 p-6">
+      <div role="dialog" aria-modal="true" class="modal-panel max-w-lg w-full mx-4 modal-body">
         <div class="flex items-center justify-between mb-4">
           <h3 class="modal-title">Contact Support</h3>
           <button @click="showSupportModal = false" class="btn-ghost btn-sm">
-            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
-            </svg>
+            <XMarkIcon class="w-5 h-5" />
           </button>
         </div>
 
         <div v-if="supportSent" class="text-center py-6">
-          <svg class="w-12 h-12 mx-auto text-green-700 dark:text-green-400 mb-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
-          </svg>
+          <CheckCircleIcon class="w-6 h-6 mx-auto text-green-700 dark:text-green-400 mb-3" />
           <h4 class="heading-card mb-1">Message Sent</h4>
           <p class="text-sm text-gray-600 dark:text-gray-400">We'll get back to you as soon as possible.</p>
           <button @click="showSupportModal = false; supportSent = false" class="mt-4 btn btn-primary">Close</button>
@@ -175,7 +169,7 @@ import Sidebar from '@/components/layout/Sidebar.vue'
 import FeatureTourHost from '@/components/onboarding/FeatureTourHost.vue'
 import AppFooter from '@/components/layout/AppFooter.vue'
 import NotificationBell from '@/components/common/NotificationBell.vue'
-import { Bars3Icon } from '@heroicons/vue/24/outline'
+import { Bars3Icon, CheckCircleIcon, KeyIcon, XMarkIcon } from '@heroicons/vue/24/outline'
 import { useSidebar } from '@/composables/useSidebar'
 import Notification from '@/components/common/Notification.vue'
 import ModalAlert from '@/components/common/ModalAlert.vue'

@@ -1,10 +1,10 @@
 <template>
   <div class="content-wrapper py-8">
     <!-- Header -->
-    <div class="mb-6 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+    <div class="page-header">
       <div>
         <h1 class="heading-page">Tax Report</h1>
-        <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
+        <p class="page-subtitle">
           Realized gains and losses for a tax year, laid out for Form 8949 and Schedule D.
         </p>
       </div>
@@ -83,12 +83,12 @@
 
       <!-- Schedule D style totals -->
       <div class="card-dense">
-        <div class="flex items-center justify-between border-b border-gray-200 px-4 py-3 dark:border-gray-700">
+        <div class="flex items-center justify-between card-header">
           <h2 class="heading-card">Totals for Schedule D</h2>
         </div>
         <!-- Phones: one block per category so the gain is never off-screen. -->
         <ul class="divide-y divide-gray-200 dark:divide-gray-700 sm:hidden" data-testid="tax-totals-mobile">
-          <li v-for="line in totalLines" :key="line.label" class="px-4 py-3">
+          <li v-for="line in totalLines" :key="line.label" class="px-card py-3">
             <div class="flex items-baseline justify-between gap-3">
               <span class="text-sm font-medium text-gray-900 dark:text-white">{{ line.label }}</span>
               <span class="text-mono-num text-sm font-medium" :class="toneClass(line.gainLoss)">{{ signedMoney(line.gainLoss) }}</span>
@@ -102,7 +102,7 @@
           </li>
         </ul>
         <div class="hidden overflow-x-auto sm:block">
-          <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700" data-testid="tax-totals">
+          <table class="card-table min-w-full divide-y divide-gray-200 dark:divide-gray-700" data-testid="tax-totals">
             <thead class="table-head">
               <tr>
                 <th class="table-th px-4 py-2 text-left">Category</th>
@@ -132,7 +132,7 @@
         </div>
         <p
           v-if="summary.section1256.count > 0"
-          class="border-t border-gray-200 px-4 py-3 text-xs text-gray-500 dark:border-gray-700 dark:text-gray-400"
+          class="card-footer text-xs text-gray-500 dark:text-gray-400"
           data-testid="tax-1256"
         >
           Futures and broad-based index options (such as SPX, NDX, RUT and VIX) are section 1256
@@ -151,7 +151,7 @@
 
       <!-- Export -->
       <div class="card-dense">
-        <div class="border-b border-gray-200 px-4 py-3 dark:border-gray-700">
+        <div class="card-header">
           <h2 class="heading-card">Export {{ report.year }}</h2>
         </div>
         <!-- Free plans see the whole report; the files are the Pro part. -->
@@ -211,7 +211,7 @@
 
       <!-- Form 8949 lines -->
       <div class="card-dense">
-        <div class="flex flex-col gap-3 border-b border-gray-200 px-4 py-3 dark:border-gray-700 sm:flex-row sm:items-center sm:justify-between">
+        <div class="flex flex-col gap-3 card-header sm:flex-row sm:items-center sm:justify-between">
           <h2 class="heading-card">Form 8949 lines</h2>
           <div class="segmented" role="group" aria-label="Filter sales">
             <button
@@ -228,7 +228,7 @@
           </div>
         </div>
 
-        <div v-if="report.rows.length === 0" class="px-4 py-10 text-center text-sm text-gray-500 dark:text-gray-400">
+        <div v-if="report.rows.length === 0" class="px-card py-10 text-center text-sm text-gray-500 dark:text-gray-400">
           {{ rowFilter === 'all' ? `No stock, option or crypto sales in ${report.year}.` : 'No sales match this filter.' }}
         </div>
         <ul
@@ -237,7 +237,7 @@
           :class="loading ? 'opacity-60' : ''"
           data-testid="tax-rows-mobile"
         >
-          <li v-for="(row, index) in report.rows" :key="`m-${row.tradeId}-${index}`" class="px-4 py-3">
+          <li v-for="(row, index) in report.rows" :key="`m-${row.tradeId}-${index}`" class="px-card py-3">
             <div class="flex items-baseline justify-between gap-3">
               <router-link
                 :to="`/trades/${row.tradeId}`"
@@ -259,7 +259,7 @@
           </li>
         </ul>
         <div v-if="report.rows.length > 0" class="hidden overflow-x-auto sm:block" :class="loading ? 'opacity-60' : ''">
-          <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700" data-testid="tax-rows">
+          <table class="card-table min-w-full divide-y divide-gray-200 dark:divide-gray-700" data-testid="tax-rows">
             <thead class="table-head">
               <tr>
                 <th class="table-th px-4 py-2 text-left">Description</th>
@@ -315,7 +315,7 @@
 
         <div
           v-if="report.pagination.totalPages > 1"
-          class="flex items-center justify-between border-t border-gray-200 px-4 py-3 text-sm dark:border-gray-700"
+          class="flex items-center justify-between card-footer text-sm"
         >
           <span class="text-gray-500 dark:text-gray-400">
             {{ pageStart }}–{{ pageEnd }} of {{ report.pagination.totalRows.toLocaleString('en-US') }}
@@ -332,7 +332,7 @@
         <summary class="cursor-pointer px-4 py-3 text-sm font-medium text-gray-900 dark:text-white">
           How this is calculated, and what it leaves out
         </summary>
-        <div class="space-y-3 border-t border-gray-200 px-4 py-4 text-sm text-gray-600 dark:border-gray-700 dark:text-gray-400">
+        <div class="space-y-3 card-footer text-sm text-gray-600 dark:text-gray-400">
           <p>
             <span class="font-medium text-gray-900 dark:text-white">Lots.</span>
             Within each trade, closing fills are matched to opening fills first in, first out. Commissions and

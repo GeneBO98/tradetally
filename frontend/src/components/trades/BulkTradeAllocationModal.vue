@@ -3,7 +3,7 @@
     <div class="flex min-h-full items-center justify-center p-4">
       <div class="modal-overlay" aria-hidden="true" @click="emit('close')"></div>
       <section class="modal-panel w-full max-w-lg" role="dialog" aria-modal="true" aria-labelledby="bulk-allocation-title">
-        <header class="flex items-start justify-between gap-4 border-b border-gray-200 px-6 py-5 dark:border-gray-700">
+        <header class="flex items-start justify-between gap-4 modal-header">
           <div>
             <h2 id="bulk-allocation-title" class="modal-title">Allocate {{ tradeCount }} trades</h2>
             <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">Apply the same proportional split to every selected trade.</p>
@@ -13,7 +13,7 @@
           </button>
         </header>
 
-        <div class="space-y-3 px-6 py-5">
+        <div class="space-y-3 px-card py-5">
           <div v-for="(row, index) in rows" :key="row.key" class="grid grid-cols-[minmax(0,1fr)_7rem_auto] items-end gap-3">
             <div>
               <label :for="`bulk-group-${index}`" class="label">Group</label>
@@ -39,13 +39,13 @@
             <div class="ml-auto text-sm" :class="Math.abs(remaining) <= 0.01 ? 'text-green-700 dark:text-green-400' : 'text-gray-600 dark:text-gray-300'">{{ formatPercent(remaining) }} remaining</div>
           </div>
 
-          <p class="rounded-md bg-gray-50 px-4 py-3 text-sm leading-relaxed text-gray-600 dark:bg-gray-900/40 dark:text-gray-300">
+          <p class="well px-4 py-3 text-sm leading-relaxed text-gray-600 dark:text-gray-300">
             Existing allocations on the selected trades will be replaced. Trades, tags, and broker data are not modified.
           </p>
           <div v-if="error" class="callout-danger">{{ error }}</div>
         </div>
 
-        <footer class="flex justify-end gap-3 border-t border-gray-200 px-6 py-4 dark:border-gray-700">
+        <footer class="flex justify-end gap-3 card-footer">
           <button type="button" class="btn-secondary" @click="emit('close')">Cancel</button>
           <button type="button" class="btn-primary" :disabled="saving || !canSave" @click="save">{{ saving ? 'Saving...' : 'Apply allocation' }}</button>
         </footer>

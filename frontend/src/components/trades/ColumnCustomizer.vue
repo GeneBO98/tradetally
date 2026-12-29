@@ -24,10 +24,10 @@
           v-if="showMenu"
           ref="menuRef"
           :style="dropdownStyle"
-          class="modal-panel fixed sm:w-96 z-[60] flex flex-col w-full p-6 max-w-sm"
+          class="modal-panel fixed sm:w-96 z-[60] flex flex-col w-full max-w-sm"
         >
           <!-- Header (Fixed) -->
-          <div class="p-4 flex-shrink-0 border-b border-gray-200 dark:border-gray-700">
+          <div class="modal-header flex-shrink-0">
             <div class="flex items-center justify-between">
               <h3 class="heading-sub">Customize Columns</h3>
               <button
@@ -40,7 +40,7 @@
           </div>
 
           <!-- Column List (Scrollable) -->
-          <div class="overflow-y-auto flex-1 p-4">
+          <div class="overflow-y-auto flex-1 modal-body">
             <div class="space-y-2">
             <div
               v-for="(column, index) in localColumns"
@@ -82,7 +82,7 @@
           </div>
 
           <!-- Quick Actions & Buttons (Sticky Footer) -->
-          <div class="p-4 border-t border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 flex-shrink-0">
+          <div class="card-footer flex-shrink-0">
             <div class="flex items-center justify-between text-xs mb-4">
               <button
                 @click="selectAll"
@@ -129,8 +129,7 @@
 
 <script setup>
 import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
-import { AdjustmentsHorizontalIcon } from '@heroicons/vue/24/outline'
-import { Bars3Icon } from '@heroicons/vue/24/solid'
+import { AdjustmentsHorizontalIcon, Bars3Icon } from '@heroicons/vue/24/outline'
 import { useUiPreferencesStore } from '@/stores/uiPreferences'
 import { moveItem, serializeColumns } from '@/utils/columnOrder'
 

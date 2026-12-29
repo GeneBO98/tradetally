@@ -193,7 +193,13 @@ export const useAccountsStore = defineStore('accounts', () => {
   // CASHFLOW
   // ========================================
 
+  // Only the latest request may fill the page: switching accounts quickly must
+  // not leave one account's figures under another's name.
+  let cashflowRequest = 0
+  let transactionsRequest = 0
+
   async function fetchCashflow(accountId, options = {}) {
+    const request = ++cashflowRequest
     cashflowLoading.value = true
     error.value = null
 
@@ -201,6 +207,7 @@ export const useAccountsStore = defineStore('accounts', () => {
       const response = await api.get(`/accounts/${accountId}/cashflow`, {
         params: options
       })
+      if (request !== cashflowRequest) return null
       cashflow.value = response.data.data
       currentAccount.value = response.data.data?.account
       return response.data.data
@@ -208,11 +215,13 @@ export const useAccountsStore = defineStore('accounts', () => {
       error.value = err.response?.data?.message || 'Failed to fetch cashflow'
       throw err
     } finally {
-      cashflowLoading.value = false
+      if (request === cashflowRequest) cashflowLoading.value = false
     }
   }
 
   function clearCashflow() {
+    cashflowRequest++
+    cashflowLoading.value = false
     cashflow.value = null
     currentAccount.value = null
   }
@@ -229,10 +238,12 @@ export const useAccountsStore = defineStore('accounts', () => {
   // ========================================
 
   async function fetchTransactions(accountId, options = {}) {
+    const request = ++transactionsRequest
     try {
       const response = await api.get(`/accounts/${accountId}/transactions`, {
         params: options
       })
+      if (request !== transactionsRequest) return transactions.value
       transactions.value = response.data.data || []
       return transactions.value
     } catch (err) {

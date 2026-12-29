@@ -17,7 +17,7 @@
 
         <!-- Error State -->
         <div v-else-if="error" class="text-center py-8">
-          <ExclamationTriangleIcon class="w-16 h-16 text-red-600 dark:text-red-400 mx-auto mb-4" />
+          <ExclamationTriangleIcon class="w-6 h-6 text-red-600 dark:text-red-400 mx-auto mb-4" />
           <h2 class="heading-section mb-2">Authorization Error</h2>
           <p class="text-red-600 dark:text-red-400 mb-4">{{ error }}</p>
           <button @click="$router.push('/')" class="btn-secondary">
@@ -58,7 +58,7 @@
           </div>
 
           <!-- Where the authorization is sent -->
-          <div class="mb-6 rounded-lg border border-gray-200 dark:border-gray-700 p-4 text-sm" data-testid="oauth-redirect-info">
+          <div class="mb-6 panel p-4 text-sm" data-testid="oauth-redirect-info">
             <p class="text-gray-700 dark:text-gray-300">
               After you approve, you will be sent to
               <strong class="font-mono break-all">{{ consentData.client.redirect_host }}</strong>.
@@ -79,7 +79,7 @@
           </div>
 
           <!-- Description -->
-          <div v-if="consentData.client.description" class="mb-6 p-4 bg-gray-50 dark:bg-gray-700/50 rounded-lg">
+          <div v-if="consentData.client.description" class="mb-6 p-4 well">
             <p class="text-sm text-gray-700 dark:text-gray-300">
               {{ consentData.client.description }}
             </p>

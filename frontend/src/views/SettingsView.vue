@@ -1,14 +1,14 @@
 <template>
     <div class="content-wrapper py-8">
-        <div class="mb-8">
+        <div class="page-header">
             <h1 class="heading-page">App Settings</h1>
-            <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
+            <p class="page-subtitle">
                 Configure your application preferences and AI provider settings.
             </p>
         </div>
 
         <!-- Tabs Navigation -->
-        <div class="border-b border-gray-200 dark:border-gray-700 mb-8">
+        <div class="border-b border-gray-200 dark:border-gray-700 mb-6">
             <nav class="-mb-px flex space-x-8 overflow-x-auto" aria-label="Tabs">
                 <button
                     v-for="tab in tabs"
@@ -29,7 +29,7 @@
                 <div class="card">
                     <div class="card-body">
                         <h3
-                            class="heading-card mb-6"
+                            class="heading-card mb-4"
                         >
                             Analytics Preferences
                         </h3>
@@ -42,7 +42,7 @@
 
                         <form
                             @submit.prevent="updateAnalyticsSettings"
-                            class="divide-y divide-gray-100 dark:divide-gray-700"
+                            class="divide-y divide-gray-200 dark:divide-gray-700"
                         >
                             <div class="pb-6">
                                 <label for="statisticsCalculation" class="label"
@@ -73,7 +73,7 @@
 
                             <div class="py-6">
                                 <div
-                                    class="flex items-start justify-between gap-6 p-4 bg-gray-50 dark:bg-gray-800/60 rounded-lg border border-gray-200 dark:border-gray-700"
+                                    class="flex items-start justify-between gap-6 p-4 panel"
                                 >
                                     <div class="flex-1 min-w-0">
                                         <label
@@ -119,7 +119,7 @@
 
                             <div class="py-6">
                                 <div
-                                    class="flex items-start justify-between gap-6 p-4 bg-gray-50 dark:bg-gray-800/60 rounded-lg border border-gray-200 dark:border-gray-700"
+                                    class="flex items-start justify-between gap-6 p-4 panel"
                                 >
                                     <div class="flex-1 min-w-0">
                                         <div class="flex items-center gap-2">
@@ -267,7 +267,7 @@
                                         analyticsForm.breakeven_tolerance_mode ===
                                         'ticks'
                                     "
-                                    class="mt-5 rounded-lg border border-gray-200 bg-gray-50 p-4 dark:border-gray-700 dark:bg-gray-800/60"
+                                    class="mt-5 panel p-4"
                                 >
                                     <p class="text-sm font-semibold text-gray-900 dark:text-white mb-1">Per-Instrument Overrides</p>
                                     <p
@@ -378,7 +378,7 @@
 
                             <div class="py-6">
                                 <div
-                                    class="flex items-start justify-between gap-6 p-4 bg-gray-50 dark:bg-gray-800/60 rounded-lg border border-gray-200 dark:border-gray-700"
+                                    class="flex items-start justify-between gap-6 p-4 panel"
                                 >
                                     <div class="flex-1 min-w-0">
                                         <label
@@ -546,7 +546,7 @@
                                         Applies to new and imported trades without a stop. A 1.5-point stop on a long entry at 6000 is 5998.5, regardless of quantity.
                                     </p>
                                 </div>
-                                <fieldset class="rounded-lg border border-gray-200 p-4 dark:border-gray-700">
+                                <fieldset class="panel p-4">
                                     <legend class="px-1 text-sm font-semibold text-gray-900 dark:text-white">Per-instrument defaults</legend>
                                     <p class="mb-3 text-sm text-gray-500 dark:text-gray-400">Use futures roots such as ES, MES, NQ, or MNQ. These override the default above; contracts such as ESZ6 use ES.</p>
                                     <div v-for="(row, index) in stop_points_rows" :key="index" class="mb-3 flex items-end gap-3">
@@ -713,7 +713,7 @@
                 <div class="card">
                     <div class="card-body">
                         <h3
-                            class="heading-card mb-6"
+                            class="heading-card mb-4"
                         >
                             Privacy Settings
                         </h3>
@@ -729,7 +729,7 @@
                             class="space-y-6"
                         >
                             <div
-                                class="flex items-center justify-between p-4 bg-gray-50 dark:bg-gray-800 rounded-lg"
+                                class="flex items-center justify-between p-4 panel"
                             >
                                 <div class="flex-1">
                                     <label
@@ -793,7 +793,7 @@
                 <div class="card">
                     <div class="card-body">
                         <h3
-                            class="heading-card mb-6"
+                            class="heading-card mb-4"
                         >
                             Broker Sync
                         </h3>
@@ -806,7 +806,7 @@
                             connections and auto-sync settings.
                         </p>
 
-                        <div class="p-4 bg-gray-50 dark:bg-gray-800 rounded-lg">
+                        <div class="p-4 well">
                             <h4
                                 class="heading-sub mb-2"
                             >
@@ -824,19 +824,7 @@
                                     to="/broker-sync"
                                     class="btn-primary"
                                 >
-                                    <svg
-                                        class="w-4 h-4 mr-2"
-                                        fill="none"
-                                        stroke="currentColor"
-                                        viewBox="0 0 24 24"
-                                    >
-                                        <path
-                                            stroke-linecap="round"
-                                            stroke-linejoin="round"
-                                            stroke-width="2"
-                                            d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"
-                                        />
-                                    </svg>
+                                    <ArrowsRightLeftIcon class="w-4 h-4 mr-2" />
                                     Manage Broker Sync
                                 </router-link>
                             </div>
@@ -848,7 +836,7 @@
                 <div class="card">
                     <div class="card-body">
                         <h3
-                            class="heading-card mb-6"
+                            class="heading-card mb-4"
                         >
                             API Documentation
                         </h3>
@@ -859,7 +847,7 @@
                             integrating with TradeTally programmatically.
                         </p>
 
-                        <div class="p-4 bg-gray-50 dark:bg-gray-800 rounded-lg">
+                        <div class="p-4 well">
                             <h4
                                 class="heading-sub mb-2"
                             >
@@ -879,11 +867,7 @@
                                     rel="noopener noreferrer"
                                     class="btn-primary"
                                 >
-                                    <MdiIcon
-                                        :icon="apiIcon"
-                                        :size="16"
-                                        class="mr-2"
-                                    />
+                                    <CodeBracketIcon class="h-4 w-4 mr-2" />
                                     Open API Docs
                                 </a>
                             </div>
@@ -895,7 +879,7 @@
                 <div class="card">
                     <div class="card-body">
                         <h3
-                            class="heading-card mb-6"
+                            class="heading-card mb-4"
                         >
                             About TradeTally
                         </h3>
@@ -1074,7 +1058,7 @@
             <!-- Trading Tab -->
             <template v-if="activeTab === 'trading'">
                 <!-- Trading Accounts -->
-                <div class="card mb-8">
+                <div class="card mb-6">
                     <div class="card-body">
                         <h3
                             class="heading-card mb-4"
@@ -1093,19 +1077,7 @@
                             to="/accounts"
                             class="btn-primary inline-flex items-center"
                         >
-                            <svg
-                                class="w-5 h-5 mr-2"
-                                fill="none"
-                                stroke="currentColor"
-                                viewBox="0 0 24 24"
-                            >
-                                <path
-                                    stroke-linecap="round"
-                                    stroke-linejoin="round"
-                                    stroke-width="2"
-                                    d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4"
-                                />
-                            </svg>
+                            <BuildingOfficeIcon class="w-5 h-5 mr-2" />
                             Manage Accounts
                         </router-link>
                     </div>
@@ -1197,7 +1169,7 @@
                             </div>
 
                             <div
-                                class="rounded-md border border-gray-200 dark:border-gray-700 p-4"
+                                class="panel p-4"
                             >
                                 <div
                                     class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"
@@ -1311,7 +1283,7 @@
                 <div class="card">
                     <div class="card-body">
                         <h3
-                            class="heading-card mb-6"
+                            class="heading-card mb-4"
                         >
                             Trade Import Settings
                         </h3>
@@ -1579,11 +1551,12 @@ import {
     TRADE_CHART_RESOLUTION_OPTIONS,
 } from "@/utils/tradeChartPreferences";
 import { CURRENCY_OPTIONS } from "@/composables/useCurrencyFormatter";
-import MdiIcon from "@/components/MdiIcon.vue";
-import { mdiApi } from "@mdi/js";
 import {
     ArrowPathIcon,
     ArrowTopRightOnSquareIcon,
+    ArrowsRightLeftIcon,
+    BuildingOfficeIcon,
+    CodeBracketIcon
 } from "@heroicons/vue/24/outline";
 import LogsViewer from "@/components/admin/LogsViewer.vue";
 import ErrorReportingSettings from "@/components/admin/ErrorReportingSettings.vue";
@@ -1647,7 +1620,6 @@ async function toggleEdgeReport() {
 }
 
 // Icons
-const apiIcon = mdiApi;
 
 // Active tab
 const activeTab = ref("general");

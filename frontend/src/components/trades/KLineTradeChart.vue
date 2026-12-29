@@ -117,7 +117,7 @@
       <div class="flex items-center gap-2" aria-label="Chart candle resolution">
         <span class="font-medium text-gray-500 dark:text-gray-400">Candles</span>
         <div
-          class="inline-flex rounded-md border border-gray-200 bg-gray-50 p-0.5 dark:border-gray-700 dark:bg-gray-800"
+          class="inline-flex rounded-md border border-gray-200 bg-white p-0.5 dark:border-gray-700 dark:bg-gray-900"
           role="group"
         >
           <button

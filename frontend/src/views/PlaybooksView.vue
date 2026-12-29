@@ -1,17 +1,17 @@
 <template>
-  <div class="content-wrapper py-8 space-y-8">
-    <div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+  <div class="content-wrapper py-8">
+    <div class="page-header">
       <div>
         <h1 class="heading-page">Playbooks & Grading Profiles</h1>
-        <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
+        <p class="page-subtitle">
           Define structured setups, self-grade trades, and measure plan adherence.
         </p>
       </div>
       <div class="flex gap-3">
-        <button @click="resetForm" class="btn-secondary">
+        <button @click="resetForm" class="btn-primary">
           New Profile
         </button>
-        <button @click="loadData" class="btn-primary" :disabled="loading">
+        <button @click="loadData" class="btn-secondary" :disabled="loading">
           {{ loading ? 'Refreshing...' : 'Refresh' }}
         </button>
       </div>
@@ -25,7 +25,7 @@
       </div>
     </div>
 
-    <div v-else class="grid gap-8 xl:grid-cols-[1.1fr_1.2fr]">
+    <div v-else class="grid gap-6 xl:grid-cols-[1.1fr_1.2fr]">
       <div class="space-y-6">
         <div class="card">
           <div class="card-body">
@@ -34,7 +34,7 @@
               <span class="text-sm text-gray-500 dark:text-gray-400">{{ playbooks.length }} total</span>
             </div>
 
-            <div v-if="playbooks.length === 0" class="rounded-lg border border-dashed border-gray-300 dark:border-gray-700 p-6 text-sm text-gray-500 dark:text-gray-400">
+            <div v-if="playbooks.length === 0" class="slot p-6 text-sm text-gray-500 dark:text-gray-400">
               No structured profiles yet. Create one to start scoring trades against a defined setup.
             </div>
 
@@ -112,19 +112,19 @@
             </div>
 
             <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-              <div class="rounded-lg border border-gray-200 dark:border-gray-700 p-4">
+              <div class="panel p-4">
                 <div class="text-label">Active profiles</div>
                 <div class="stat-value mt-2 text-gray-900 dark:text-white">{{ analytics.overview.active_playbook_count || 0 }}</div>
               </div>
-              <div class="rounded-lg border border-gray-200 dark:border-gray-700 p-4">
+              <div class="panel p-4">
                 <div class="text-label">Reviewed trades</div>
                 <div class="stat-value mt-2 text-gray-900 dark:text-white">{{ analytics.overview.reviewed_trade_count || 0 }}</div>
               </div>
-              <div class="rounded-lg border border-gray-200 dark:border-gray-700 p-4">
+              <div class="panel p-4">
                 <div class="text-label">Avg adherence</div>
                 <div class="stat-value mt-2 text-gray-900 dark:text-white">{{ analytics.overview.adherence_average || '0.00' }}</div>
               </div>
-              <div class="rounded-lg border border-gray-200 dark:border-gray-700 p-4">
+              <div class="panel p-4">
                 <div class="text-label">Followed vs broken</div>
                 <div class="mt-2 text-sm font-semibold text-gray-900 dark:text-white">
                   {{ analytics.overview.followed_trade_count || 0 }} / {{ analytics.overview.broken_trade_count || 0 }}
@@ -144,7 +144,7 @@
                     <th class="table-th py-2">Adherence</th>
                   </tr>
                 </thead>
-                <tbody class="divide-y divide-gray-200 dark:divide-gray-800 text-sm text-gray-700 dark:text-gray-300">
+                <tbody class="divide-y divide-gray-200 dark:divide-gray-700 text-sm text-gray-700 dark:text-gray-300">
                   <tr v-for="row in analytics.playbooks" :key="row.id">
                     <td class="pr-4 font-medium text-gray-900 dark:text-white px-4 py-3">{{ row.name }}</td>
                     <td class="pr-4 px-4 py-3">{{ row.reviewed_trade_count }}</td>
@@ -163,7 +163,7 @@
                 <div
                   v-for="review in analytics.recentTrades"
                   :key="review.trade_id"
-                  class="flex items-center justify-between rounded-lg border border-gray-200 dark:border-gray-700 px-4 py-3 text-sm"
+                  class="flex items-center justify-between panel px-4 py-3 text-sm"
                 >
                   <div>
                     <router-link :to="`/trades/${review.trade_id}`" class="font-medium text-gray-900 dark:text-white hover:text-primary-800 dark:hover:text-primary-400">
@@ -387,7 +387,7 @@
                 <div
                   v-for="(item, index) in form.checklistItems"
                   :key="`${item.localId}-${index}`"
-                  class="rounded-lg border border-gray-200 dark:border-gray-700 p-4"
+                  class="panel p-4"
                 >
                   <div class="grid gap-3 md:grid-cols-[1fr_120px_120px_auto]">
                     <div>

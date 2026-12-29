@@ -1,26 +1,15 @@
 <template>
   <div class="content-wrapper py-8">
     <!-- Header -->
-    <div class="flex flex-wrap items-center justify-between gap-3 mb-6" data-tour="backtest-chart-tools">
-      <div class="flex items-center space-x-3">
-        <button
-          v-if="mode !== 'setup'"
-          @click="exitSession"
-          class="btn-ghost btn-sm"
-          title="Back to session setup"
-        >
-          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7" />
-          </svg>
-        </button>
-        <h1 class="heading-page">
+    <PageBack v-if="mode !== 'setup'" label="Session setup" @click="exitSession" />
+    <div class="page-header" data-tour="backtest-chart-tools">
+      <h1 class="heading-page">
           Backtest Sandbox
           <span v-if="sessionData" class="text-gray-500 dark:text-gray-400 font-medium">
             {{ sessionData.symbol }}
             <span class="text-sm">{{ sessionDateLabel }}</span>
           </span>
         </h1>
-      </div>
       <div class="flex items-center space-x-2">
         <span
           v-if="mode === 'review'"
@@ -116,15 +105,17 @@
       </div>
 
       <div class="card">
-        <div class="card-body">
-          <h2 class="heading-card mb-4">Saved Sessions</h2>
+        <div class="card-header">
+          <h2 class="heading-card">Saved Sessions</h2>
+        </div>
+        <div class="card-body-table">
           <div v-if="sessions.length === 0" class="text-center py-8">
             <p class="text-gray-500 dark:text-gray-400 text-sm">
               No saved sessions yet. Load a symbol and day above to run your first backtest.
             </p>
           </div>
-          <div v-else class="overflow-x-auto">
-            <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
+          <div v-else class="h-scroll-fade -mx-card">
+            <table class="card-table min-w-full divide-y divide-gray-200 dark:divide-gray-700">
               <thead class="table-head">
                 <tr>
                   <th class="text-left table-th px-4 py-2">Symbol</th>
@@ -448,6 +439,7 @@
 </template>
 
 <script setup>
+import PageBack from '@/components/common/PageBack.vue'
 import BaseDatePicker from '@/components/common/BaseDatePicker.vue'
 import { ref, reactive, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import api from '@/services/api'

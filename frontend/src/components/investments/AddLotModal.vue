@@ -2,13 +2,13 @@
   <div class="modal-overlay flex items-center justify-center">
     <div role="dialog" aria-modal="true" class="modal-panel max-w-md w-full mx-4 max-h-[calc(100vh-2rem)] flex flex-col">
       <!-- Header -->
-      <div class="px-6 py-4 border-b border-gray-200 dark:border-gray-700">
+      <div class="modal-header">
         <h3 class="modal-title">Add Shares</h3>
         <p class="text-sm text-gray-500 dark:text-gray-400">Record a new purchase lot</p>
       </div>
 
       <!-- Form -->
-      <form @submit.prevent="handleSubmit" class="p-6 space-y-4 overflow-y-auto">
+      <form @submit.prevent="handleSubmit" class="modal-body space-y-4 overflow-y-auto">
         <!-- Shares -->
         <div>
           <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
@@ -69,7 +69,7 @@
             @change="handleAccountChange"
           />
           <p v-if="accountsWithoutIdentifiers" class="mt-1 text-xs text-gray-500 dark:text-gray-400">
-            {{ accountsWithoutIdentifiers }} account{{ accountsWithoutIdentifiers === 1 ? '' : 's'}} need an account identifier before holdings can be linked. </p> </div> <!-- Broker or custodian --> <div> <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"> Broker or custodian (optional) </label> <input v-model="form.broker" type="text" placeholder="e.g., Cold storage, Schwab" class="input" /> </div> <!-- Notes (optional) --> <div> <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"> Notes (optional) </label> <input v-model="form.notes" type="text" placeholder="e.g., Bought on dip" class="input" /> </div> <!-- Total Cost Display --> <div v-if="totalCost" class="bg-gray-50 dark:bg-gray-700 rounded-md p-3"> <div class="flex justify-between text-sm"> <span class="text-gray-600 dark:text-gray-400">Total Cost</span> <span class="font-medium text-gray-900 dark:text-white">{{ formatCurrency(totalCost) }}</span> </div> </div> <!-- Error --> <div v-if="error" class="callout-danger"> <p class="text-sm text-red-600 dark:text-red-400">{{ error }}</p> </div> <!-- Actions --> <div class="modal-footer"> <button type="button" @click="$emit('close')"
+            {{ accountsWithoutIdentifiers }} account{{ accountsWithoutIdentifiers === 1 ? '' : 's'}} need an account identifier before holdings can be linked. </p> </div> <!-- Broker or custodian --> <div> <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"> Broker or custodian (optional) </label> <input v-model="form.broker" type="text" placeholder="e.g., Cold storage, Schwab" class="input" /> </div> <!-- Notes (optional) --> <div> <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"> Notes (optional) </label> <input v-model="form.notes" type="text" placeholder="e.g., Bought on dip" class="input" /> </div> <!-- Total Cost Display --> <div v-if="totalCost" class="well p-3"> <div class="flex justify-between text-sm"> <span class="text-gray-600 dark:text-gray-400">Total Cost</span> <span class="font-medium text-gray-900 dark:text-white">{{ formatCurrency(totalCost) }}</span> </div> </div> <!-- Error --> <div v-if="error" class="callout-danger"> <p class="text-sm text-red-600 dark:text-red-400">{{ error }}</p> </div> <!-- Actions --> <div class="modal-footer"> <button type="button" @click="$emit('close')"
             class="btn-secondary"
           >
             Cancel

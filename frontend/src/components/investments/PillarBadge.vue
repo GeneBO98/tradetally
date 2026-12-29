@@ -4,24 +4,8 @@
   >
     <!-- Pass/Fail Icon -->
     <div class="flex justify-center mb-2">
-      <svg
-        v-if="passed"
-        class="w-6 h-6 text-primary-700 dark:text-primary-400"
-        fill="none"
-        stroke="currentColor"
-        viewBox="0 0 24 24"
-      >
-        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path>
-      </svg>
-      <svg
-        v-else
-        class="w-6 h-6 text-gray-400 dark:text-gray-500"
-        fill="none"
-        stroke="currentColor"
-        viewBox="0 0 24 24"
-      >
-        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path>
-      </svg>
+      <CheckIcon v-if="passed" class="w-6 h-6 text-primary-700 dark:text-primary-400" />
+      <XMarkIcon v-else class="w-6 h-6 text-gray-400 dark:text-gray-500" />
     </div>
 
     <!-- Name -->
@@ -35,6 +19,7 @@
 </template>
 
 <script setup>
+import { CheckIcon, XMarkIcon } from '@heroicons/vue/24/outline'
 defineProps({
   passed: {
     type: Boolean,

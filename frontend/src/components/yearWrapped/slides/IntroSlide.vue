@@ -6,7 +6,7 @@
       </p>
 
       <div class="wr-float">
-        <div class="flex items-center justify-center text-7xl sm:text-9xl font-black tracking-tight text-white tabular-nums leading-none" :aria-label="String(data.year)">
+        <div class="flex items-center justify-center text-7xl sm:text-9xl font-bold tracking-tight text-white tabular-nums leading-none" :aria-label="String(data.year)">
           <span
             v-for="(digit, i) in String(data.year).split('')"
             :key="i"

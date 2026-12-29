@@ -1,7 +1,7 @@
 <template>
   <div class="card card-body">
     <!-- Header -->
-    <div class="flex items-center justify-between mb-6">
+    <div class="flex items-center justify-between mb-4">
       <div>
         <h3 class="heading-card flex items-center">
           <SparklesIcon class="w-5 h-5 mr-2 text-primary-700" />
@@ -23,7 +23,7 @@
 
     <!-- Date Range Selection Form -->
     <div v-if="showAnalysisForm && !analyzing" class="mb-6">
-      <div class="bg-gray-50 dark:bg-gray-700 p-4 rounded-lg">
+      <div class="panel p-4">
         <h4 class="heading-card mb-4">Select Analysis Period</h4>
         
         <!-- Quick Date Presets -->
@@ -76,7 +76,7 @@
             @click="startAnalysis"
             :disabled="!startDate || !endDate"
             class="btn-primary flex items-center"
-            :class="{ 'opacity-50 cursor-not-allowed': !startDate || !endDate }" > <SparklesIcon class="w-4 h-4 mr-2" /> Start Analysis </button> </div> </div> </div> <!-- Loading State --> <div v-if="analyzing" class="text-center py-8"> <div class="spinner spinner-lg mx-auto mb-4"></div> <h3 class="heading-card mb-2">Analyzing Your Journal</h3> <p class="text-gray-600 dark:text-gray-400"> AI is reviewing your entries from {{ startDate }} to {{ endDate }}... </p> <div class="mt-4 text-sm text-gray-500 dark:text-gray-400"> Complex analyses can take several minutes. You can leave this page and come back to it. </div> </div> <!-- Analysis Results --> <div v-if="analysis && !analyzing" class="space-y-6"> <!-- Analysis Header --> <div class="flex items-center justify-between"> <div> <h4 class="heading-card"> Analysis Results </h4> <p class="text-sm text-gray-600 dark:text-gray-400"> Period: {{ formatDate(startDate) }} - {{ formatDate(endDate) }} ({{ entriesAnalyzed }} entries analyzed) </p> </div> <button @click="startNewAnalysis" class="btn-secondary" > New Analysis </button> </div> <!-- Analysis Content --> <AIReportRenderer :content="analysis" /> <!-- Actions --> <div class="flex justify-end space-x-3 pt-4 border-t border-gray-200 dark:border-gray-600"> <button @click="shareAnalysis" class="btn-secondary flex items-center" > <ShareIcon class="w-4 h-4 mr-2" /> Share </button> <button @click="saveAnalysis" class="btn-primary flex items-center" > <BookmarkIcon class="w-4 h-4 mr-2" /> Save Analysis </button> </div> </div> <!-- Error State --> <div v-if="error" class="callout-danger"> <div class="flex items-start"> <ExclamationTriangleIcon class="w-5 h-5 text-red-600 dark:text-red-400 mt-0.5 mr-3 flex-shrink-0" /> <div> <h3 class="heading-sub text-red-600 dark:text-red-200"> Analysis Failed </h3> <p class="text-sm text-red-600 dark:text-red-400 mt-1"> {{ error }} </p> <button @click="clearError" class="text-sm text-red-600 dark:text-red-400 underline mt-2" > Try Again </button> </div> </div> </div> </div> </template> <script setup> 
+            :class="{ 'opacity-50 cursor-not-allowed': !startDate || !endDate }" > <SparklesIcon class="w-4 h-4 mr-2" /> Start Analysis </button> </div> </div> </div> <!-- Loading State --> <div v-if="analyzing" class="text-center py-8"> <div class="spinner spinner-lg mx-auto mb-4"></div> <h3 class="heading-card mb-2">Analyzing Your Journal</h3> <p class="text-gray-600 dark:text-gray-400"> AI is reviewing your entries from {{ startDate }} to {{ endDate }}... </p> <div class="mt-4 text-sm text-gray-500 dark:text-gray-400"> Complex analyses can take several minutes. You can leave this page and come back to it. </div> </div> <!-- Analysis Results --> <div v-if="analysis && !analyzing" class="space-y-6"> <!-- Analysis Header --> <div class="flex items-center justify-between"> <div> <h4 class="heading-card"> Analysis Results </h4> <p class="text-sm text-gray-600 dark:text-gray-400"> Period: {{ formatDate(startDate) }} - {{ formatDate(endDate) }} ({{ entriesAnalyzed }} entries analyzed) </p> </div> <button @click="startNewAnalysis" class="btn-secondary" > New Analysis </button> </div> <!-- Analysis Content --> <AIReportRenderer :content="analysis" /> <!-- Actions --> <div class="flex justify-end space-x-3 pt-4 border-t border-gray-200 dark:border-gray-700"> <button @click="shareAnalysis" class="btn-secondary flex items-center" > <ShareIcon class="w-4 h-4 mr-2" /> Share </button> <button @click="saveAnalysis" class="btn-primary flex items-center" > <BookmarkIcon class="w-4 h-4 mr-2" /> Save Analysis </button> </div> </div> <!-- Error State --> <div v-if="error" class="callout-danger"> <div class="flex items-start"> <ExclamationTriangleIcon class="w-5 h-5 text-red-600 dark:text-red-400 mt-0.5 mr-3 flex-shrink-0" /> <div> <h3 class="heading-sub text-red-600 dark:text-red-200"> Analysis Failed </h3> <p class="text-sm text-red-600 dark:text-red-400 mt-1"> {{ error }} </p> <button @click="clearError" class="text-sm text-red-600 dark:text-red-400 underline mt-2" > Try Again </button> </div> </div> </div> </div> </template> <script setup>
 import BaseDatePicker from '@/components/common/BaseDatePicker.vue'
 import { resolveDatePreset, monthPresetOptions } from'@/utils/datePresets'
 import { formatLocalDate } from '@/utils/date'

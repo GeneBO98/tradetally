@@ -1,5 +1,5 @@
 <template>
-  <section v-if="shown" class="mt-3 rounded-lg border border-gray-200 p-4 dark:border-gray-700">
+  <section v-if="shown" class="mt-3 panel p-4">
     <div class="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
       <div class="min-w-0">
         <h3 class="heading-card flex items-center gap-1.5">
@@ -14,7 +14,7 @@
     </div>
     <p v-if="writing" class="text-data-secondary mt-2">You can leave this page. The summary will be here when you come back.</p>
     <ul v-if="items" class="mt-3 space-y-3" data-summary-items>
-      <li v-for="item in items" :key="item.key" class="border-t border-gray-100 pt-3 text-sm dark:border-gray-700">
+      <li v-for="item in items" :key="item.key" class="border-t border-gray-200 pt-3 text-sm dark:border-gray-700">
         <p class="font-medium text-gray-900 dark:text-white">{{ item.title }}</p>
         <p class="mt-1 text-gray-700 dark:text-gray-300">{{ item.reading }} {{ item.tip }}</p>
         <p v-if="item.caution" class="text-data-secondary mt-1">{{ item.caution }}</p>
@@ -25,8 +25,8 @@
 </template>
 
 <script setup>
+import { SparklesIcon } from '@heroicons/vue/24/outline'
 import { computed, ref, watch } from 'vue'
-import { SparklesIcon } from '@heroicons/vue/20/solid'
 import { useAnalytics } from '@/composables/useAnalytics'
 import { useBackgroundTask } from '@/composables/useBackgroundTask'
 

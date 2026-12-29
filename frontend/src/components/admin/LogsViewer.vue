@@ -56,9 +56,7 @@
         class="input pr-10"
       />
       <div class="absolute inset-y-0 right-0 flex items-center pr-3">
-        <svg class="h-5 w-5 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-        </svg>
+        <MagnifyingGlassIcon class="h-5 w-5 text-gray-400" />
       </div>
     </div>
 
@@ -114,7 +112,7 @@
         </div>
 
         <!-- Stats footer -->
-        <div class="border-t border-gray-200 dark:border-gray-700 px-4 py-3 bg-gray-50 dark:bg-gray-800">
+        <div class="border-t border-gray-200 dark:border-gray-700 px-4 py-3 bg-gray-50 dark:bg-gray-900/40">
           <div class="flex items-center justify-between text-xs text-gray-600 dark:text-gray-400">
             <div class="space-x-4">
               <span>Total: {{ logs.length }}</span>
@@ -132,6 +130,7 @@
 </template>
 
 <script setup>
+import { MagnifyingGlassIcon } from '@heroicons/vue/24/outline'
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import api from '@/services/api'
 import { useUserTimezone } from '@/composables/useUserTimezone'

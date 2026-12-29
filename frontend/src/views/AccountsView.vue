@@ -1,8 +1,8 @@
 <template>
   <div class="content-wrapper py-8">
-    <div class="mb-8">
+    <div class="page-header">
       <h1 class="heading-page">Trading Accounts</h1>
-      <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
+      <p class="page-subtitle">
         Manage your brokerage accounts for trade imports and cashflow tracking.
       </p>
     </div>
@@ -34,9 +34,9 @@
 
     <template v-else>
       <!-- Add Account Form -->
-      <div class="card mb-8">
+      <div class="card mb-6">
         <div class="card-body">
-          <h3 class="heading-card mb-6">
+          <h3 class="heading-card mb-4">
             {{ editingAccount ? 'Edit Account' : 'Add New Account' }}
           </h3>
 
@@ -167,7 +167,7 @@
       <!-- Accounts List -->
       <div class="card">
         <div class="card-body">
-          <div class="flex items-start justify-between gap-4 mb-6">
+          <div class="flex items-start justify-between gap-4 mb-4">
             <div>
               <h3 class="heading-card">Your Accounts</h3>
               <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
@@ -187,7 +187,7 @@
             <div
               v-for="account in activeAccounts"
               :key="account.id"
-              class="flex items-center justify-between p-4 bg-gray-50 dark:bg-gray-800 rounded-lg"
+              class="flex flex-wrap items-center justify-between gap-3 p-4 well"
             >
               <div class="flex-1">
                 <div class="flex items-center gap-2">
@@ -218,9 +218,7 @@
                   class="btn-icon"
                   title="Edit"
                 >
-                  <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
-                  </svg>
+                  <PencilIcon class="w-5 h-5" />
                 </button>
                 <button
                   @click="confirmArchive(account)"
@@ -234,9 +232,7 @@
                   class="btn-icon hover:!text-red-600 dark:hover:!text-red-400"
                   title="Delete"
                 >
-                  <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-                  </svg>
+                  <TrashIcon class="w-5 h-5" />
                 </button>
               </div>
             </div>
@@ -251,7 +247,7 @@
               <div
                 v-for="account in archivedAccounts"
                 :key="account.id"
-                class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 p-4 rounded-lg border border-dashed border-gray-300 dark:border-gray-600 bg-gray-50/70 dark:bg-gray-800/60"
+                class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 p-4 panel"
               >
                 <div class="min-w-0">
                   <div class="flex flex-wrap items-center gap-2">
@@ -289,9 +285,7 @@
                     class="btn-icon hover:!text-red-600 dark:hover:!text-red-400"
                     title="Delete"
                   >
-                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4v3M4 7h16" />
-                    </svg>
+                    <TrashIcon class="w-5 h-5" />
                   </button>
                 </div>
               </div>
@@ -300,7 +294,7 @@
         </div>
       </div>
       <!-- Unlinked Account Identifiers -->
-      <div v-if="unlinkedIdentifiers.length > 0" class="card mt-8">
+      <div v-if="unlinkedIdentifiers.length > 0" class="card mt-6">
         <div class="card-body">
           <h3 class="heading-card mb-2">Unmanaged Account Identifiers</h3>
           <p class="text-sm text-gray-500 dark:text-gray-400 mb-6">
@@ -311,7 +305,7 @@
             <div
               v-for="item in unlinkedIdentifiers"
               :key="item.accountIdentifier"
-              class="flex items-center justify-between p-4 bg-gray-50 dark:bg-gray-800 rounded-lg border border-dashed border-gray-300 dark:border-gray-600"
+              class="flex items-center justify-between p-4 panel"
             >
               <div>
                 <span class="font-medium text-gray-900 dark:text-white">{{ redactAccountId(item.accountIdentifier) }}</span>
@@ -333,11 +327,10 @@
 
     <!-- Archive / restore confirmation modal -->
     <div v-if="showArchiveModal" class="fixed inset-0 z-50 overflow-y-auto" aria-labelledby="archive-modal-title" role="dialog" aria-modal="true">
-      <div class="flex items-end justify-center min-h-screen pt-4 px-4 pb-20 text-center ">
+      <div class="flex min-h-screen items-center justify-center p-4">
         <div class="modal-backdrop" @click="showArchiveModal = false"></div>
-        <span class="hidden sm:inline-block sm:align-middle sm:h-screen">&#8203;</span>
-        <div class="modal-panel w-full p-6 max-w-lg">
-          <div class="px-4 pt-5 pb-4 sm:p-6 sm:pb-4">
+        <div class="modal-panel w-full max-w-lg">
+          <div class="modal-body">
             <h3 id="archive-modal-title" class="modal-title">
               {{ accountToArchive?.isArchived ? 'Restore account' : 'Archive account' }}
             </h3>
@@ -350,7 +343,7 @@
               </template>
             </p>
           </div>
-          <div class="bg-gray-50 dark:bg-gray-800 px-4 py-3 sm:px-6 sm:flex sm:flex-row-reverse">
+          <div class="card-footer sm:flex sm:flex-row-reverse">
             <button
               type="button"
               @click="updateArchiveState"
@@ -373,16 +366,13 @@
 
     <!-- Delete Confirmation Modal -->
     <div v-if="showDeleteModal" class="fixed inset-0 z-50 overflow-y-auto" aria-labelledby="modal-title" role="dialog" aria-modal="true">
-      <div class="flex items-end justify-center min-h-screen pt-4 px-4 pb-20 text-center ">
+      <div class="flex min-h-screen items-center justify-center p-4">
         <div class="modal-backdrop" @click="closeDeleteModal()"></div>
-        <span class="hidden sm:inline-block sm:align-middle sm:h-screen">&#8203;</span>
-        <div class="modal-panel w-full p-6 max-w-lg">
-          <div class="bg-white dark:bg-gray-900 px-4 pt-5 pb-4 sm:p-6 sm:pb-4">
+        <div class="modal-panel w-full max-w-lg">
+          <div class="modal-body">
             <div class="sm:flex sm:items-start">
               <div class="mx-auto flex-shrink-0 flex items-center justify-center h-12 w-12 rounded-full bg-red-100 dark:bg-red-900 sm:mx-0 sm:h-10 sm:w-10">
-                <svg class="h-6 w-6 text-red-600 dark:text-red-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
-                </svg>
+                <ExclamationTriangleIcon class="h-6 w-6 text-red-600 dark:text-red-400" />
               </div>
               <div class="mt-3 text-center sm:mt-0 sm:ml-4 sm:text-left">
                 <h3 class="modal-title" id="modal-title">
@@ -408,7 +398,7 @@
               </div>
             </div>
           </div>
-          <div class="bg-gray-50 dark:bg-gray-800 px-4 py-3 sm:px-6 sm:flex sm:flex-row-reverse">
+          <div class="card-footer sm:flex sm:flex-row-reverse">
             <button
               type="button"
               @click="deleteAccount"
@@ -433,6 +423,7 @@
 </template>
 
 <script setup>
+import { ExclamationTriangleIcon, PencilIcon, TrashIcon } from '@heroicons/vue/24/outline'
 import BaseDatePicker from '@/components/common/BaseDatePicker.vue'
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'

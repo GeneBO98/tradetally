@@ -59,7 +59,7 @@
         <!-- Pending link instructions -->
         <div
           v-if="!platform.link && pending[platform.key]"
-          class="mt-4 rounded-lg border border-gray-200 p-4 dark:border-gray-700"
+          class="mt-4 panel p-4"
           :data-testid="`chat-bots-${platform.key}-pending`"
         >
           <template v-if="platform.key === 'telegram'">

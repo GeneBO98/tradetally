@@ -5,7 +5,7 @@
     role="status"
     aria-live="polite"
   >
-    <div class="flex items-center gap-3 px-4 py-3">
+    <div class="flex items-center gap-3 px-card py-3">
       <div class="spinner spinner-xs flex-shrink-0"></div>
 
       <div class="min-w-0 flex-1">
@@ -22,7 +22,7 @@
           class="btn-ghost btn-sm gap-1"
           title="Sync enrichment status with completed jobs"
         >
-          <ArrowPathIcon class="h-3.5 w-3.5" />
+          <ArrowPathIcon class="h-4 w-4" />
           Sync
         </button>
         <button
@@ -43,7 +43,7 @@
     </div>
 
     <!-- Progress -->
-    <div class="px-4 pb-3">
+    <div class="px-card pb-3">
       <div class="flex items-center gap-3">
         <div class="h-1.5 flex-1 overflow-hidden rounded-full bg-gray-100 dark:bg-gray-700">
           <div
@@ -58,7 +58,7 @@
     <!-- CUSIP resolution issues -->
     <div
       v-if="enrichmentStatus?.cusipErrors?.length > 0"
-      class="border-t border-gray-200 dark:border-gray-700 px-4 py-3"
+      class="card-footer"
     >
       <div class="flex items-start gap-2">
         <ExclamationTriangleIcon class="mt-0.5 h-4 w-4 flex-shrink-0 text-yellow-500" />

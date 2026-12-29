@@ -15,7 +15,7 @@
         <div v-if="discipline.diaryEntries > 0" :class="cardClass('journaling')" class="wr-card rounded-xl p-5 space-y-1.5">
           <div class="text-xs uppercase tracking-wider text-white/55">Journal Entries</div>
           <VerdictBadge :verdict="verdict('journaling')" />
-          <div class="text-3xl font-black text-white tabular-nums">
+          <div class="text-3xl font-bold text-white tabular-nums">
             <AnimatedNumber :value="discipline.diaryEntries" :delay="500" />
           </div>
           <div class="text-xs text-white/55 tabular-nums">
@@ -27,7 +27,7 @@
         <div v-if="discipline.planFollowedRate !== null && discipline.planFollowedRate !== undefined" :class="cardClass('planFollowed')" class="wr-card rounded-xl p-5 space-y-1.5">
           <div class="text-xs uppercase tracking-wider text-white/55">Plan Followed</div>
           <VerdictBadge :verdict="verdict('planFollowed')" />
-          <div class="text-3xl font-black text-primary-400 tabular-nums">
+          <div class="text-3xl font-bold text-primary-400 tabular-nums">
             <AnimatedNumber :value="Number(discipline.planFollowedRate) || 0" :decimals="1" :delay="550" :format="v => formatPercent(v, { digits: 1 })" />
           </div>
           <div class="text-xs text-white/55 tabular-nums">
@@ -39,7 +39,7 @@
         <div v-if="discipline.stopLossUsagePercent > 0" :class="cardClass('stopLoss')" class="wr-card rounded-xl p-5 space-y-1.5">
           <div class="text-xs uppercase tracking-wider text-white/55">Stop-Loss Usage</div>
           <VerdictBadge :verdict="verdict('stopLoss')" />
-          <div class="text-3xl font-black text-white tabular-nums">
+          <div class="text-3xl font-bold text-white tabular-nums">
             <AnimatedNumber :value="Number(discipline.stopLossUsagePercent) || 0" :decimals="1" :delay="600" :format="v => formatPercent(v, { digits: 1 })" />
           </div>
           <div class="text-xs text-white/55">of trades had a defined stop</div>
@@ -48,7 +48,7 @@
         <!-- Achievements Earned -->
         <div v-if="discipline.achievementsEarned > 0" class="wr-card rounded-xl p-5 space-y-1.5">
           <div class="text-xs uppercase tracking-wider text-white/55">Achievements Unlocked</div>
-          <div class="text-3xl font-black text-primary-400 tabular-nums">
+          <div class="text-3xl font-bold text-primary-400 tabular-nums">
             <AnimatedNumber :value="discipline.achievementsEarned" :delay="650" />
           </div>
           <div v-if="discipline.recentAchievements?.length" class="text-xs text-white/55 truncate">

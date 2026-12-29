@@ -1,9 +1,9 @@
 <template>
-  <div v-if="enabled && summary" class="card text-mono-num">
-    <div class="card-body">
+  <div v-if="enabled && summary" class="card-dense text-mono-num">
+    <div class="card-dense-body">
       <div class="flex items-center justify-between mb-4">
         <h3 class="heading-card flex items-center">
-          <MdiIcon :icon="newspaperIcon" :size="20" class="mr-2 text-primary-700 dark:text-primary-400" />
+          <NewspaperIcon class="h-5 w-5 mr-2 text-primary-700 dark:text-primary-400" />
           News Sentiment Impact
         </h3>
         <router-link
@@ -77,7 +77,7 @@
       <!-- Quick Insight -->
       <div v-if="bestSentiment" class="mt-4 pt-4 border-t border-gray-200 dark:border-gray-700">
         <div class="flex items-start">
-          <MdiIcon :icon="bulbIcon" :size="16" class="mr-2 text-yellow-500 mt-0.5" />
+          <LightBulbIcon class="h-4 w-4 mr-2 text-yellow-500 mt-0.5" />
           <div class="text-sm text-gray-600 dark:text-gray-400">
             <span class="font-medium">Quick Insight:</span>
             Your best performance is on
@@ -90,9 +90,9 @@
   </div>
 
   <!-- Not Enabled State -->
-  <div v-else-if="enabled === false" class="card">
-    <div class="card-body text-center py-6">
-      <MdiIcon :icon="lockIcon" :size="32" class="mx-auto text-gray-400 mb-3" />
+  <div v-else-if="enabled === false" class="card-dense">
+    <div class="card-dense-body text-center py-6">
+      <LockClosedIcon class="h-6 w-6 mx-auto text-gray-400 mb-3" />
       <h3 class="heading-sub mb-1">News Analytics</h3>
       <p class="text-xs text-gray-600 dark:text-gray-400 mb-3">
         Available for Pro users and self-hosters
@@ -108,16 +108,12 @@
 </template>
 
 <script setup>
+import { LightBulbIcon, LockClosedIcon, NewspaperIcon } from '@heroicons/vue/24/outline'
 import { ref, onMounted, computed } from 'vue'
-import MdiIcon from '@/components/MdiIcon.vue'
-import { mdiNewspaper, mdiLightbulb, mdiLock } from '@mdi/js'
 import api from '@/services/api'
 import { formatPercent } from '@/utils/formatters'
 
 // Icons
-const newspaperIcon = mdiNewspaper
-const bulbIcon = mdiLightbulb
-const lockIcon = mdiLock
 
 // Data
 const summary = ref(null)

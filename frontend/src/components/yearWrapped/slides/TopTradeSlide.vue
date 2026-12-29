@@ -16,7 +16,7 @@
           aria-label="Reveal your best trade"
         >
           <span class="text-xs uppercase tracking-wider font-semibold text-primary-400">Best Trade of {{ data.year }}</span>
-          <span class="text-5xl sm:text-6xl font-black text-white/90 select-none mystery">???</span>
+          <span class="text-5xl sm:text-6xl font-bold text-white/90 select-none mystery">???</span>
           <span class="inline-flex items-center gap-2 text-sm font-semibold text-white">
             <svg class="w-4 h-4 tap-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 15l-2 5L9 9l11 4-5 2zm0 0l5 5" />
@@ -37,12 +37,12 @@
             </span>
           </div>
 
-          <div class="text-4xl sm:text-5xl font-black text-white tracking-tight">
+          <div class="text-4xl sm:text-5xl font-bold text-white tracking-tight">
             {{ data.bestTrade.symbol }}
           </div>
 
           <div
-            class="text-5xl sm:text-6xl font-black tabular-nums leading-none wr-glow"
+            class="text-5xl sm:text-6xl font-bold tabular-nums leading-none wr-glow"
             :class="data.bestTrade.pnl >= 0 ? 'text-green-400' : 'text-red-400'"
           >
             <AnimatedNumber :value="Number(data.bestTrade.pnl) || 0" :decimals="2" :duration="1500" :delay="250" :format="v => formatSignedCurrency(v)" />

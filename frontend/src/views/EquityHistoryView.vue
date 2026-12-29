@@ -1,10 +1,9 @@
 <template>
     <div class="content-wrapper py-8">
-        <div class="mb-8">
-            <div class="flex items-center justify-between">
+        <div class="page-header">
                 <div>
                     <h1 class="heading-page">Equity History</h1>
-                    <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
+                    <p class="page-subtitle">
                         Track your account equity over time. Click on any day to
                         add or edit your equity amount.
                     </p>
@@ -13,7 +12,6 @@
                     Account &amp; Cashflow
                 </router-link>
             </div>
-        </div>
 
         <div v-if="initialLoading" class="flex justify-center py-12">
             <div
@@ -30,19 +28,7 @@
                             @click="previousMonth"
                             class="btn-icon p-2"
                         >
-                            <svg
-                                class="w-5 h-5 text-gray-600 dark:text-gray-400"
-                                fill="none"
-                                stroke="currentColor"
-                                viewBox="0 0 24 24"
-                            >
-                                <path
-                                    stroke-linecap="round"
-                                    stroke-linejoin="round"
-                                    stroke-width="2"
-                                    d="M15 19l-7-7 7-7"
-                                />
-                            </svg>
+                            <ChevronLeftIcon class="w-5 h-5 text-gray-600 dark:text-gray-400" />
                         </button>
 
                         <h2
@@ -55,19 +41,7 @@
                             @click="nextMonth"
                             class="btn-icon p-2"
                         >
-                            <svg
-                                class="w-5 h-5 text-gray-600 dark:text-gray-400"
-                                fill="none"
-                                stroke="currentColor"
-                                viewBox="0 0 24 24"
-                            >
-                                <path
-                                    stroke-linecap="round"
-                                    stroke-linejoin="round"
-                                    stroke-width="2"
-                                    d="M9 5l7 7-7 7"
-                                />
-                            </svg>
+                            <ChevronRightIcon class="w-5 h-5 text-gray-600 dark:text-gray-400" />
                         </button>
                     </div>
 
@@ -132,7 +106,7 @@
                             Month Start
                         </dt>
                         <dd
-                            class="mt-1 text-lg font-semibold text-gray-900 dark:text-white"
+                            class="stat-value stat-value-sm mt-1 text-gray-900 dark:text-white"
                         >
                             {{
                                 monthStartEquity
@@ -151,7 +125,7 @@
                             Month End
                         </dt>
                         <dd
-                            class="mt-1 text-lg font-semibold text-gray-900 dark:text-white"
+                            class="stat-value stat-value-sm mt-1 text-gray-900 dark:text-white"
                         >
                             {{
                                 monthEndEquity
@@ -170,7 +144,7 @@
                             Monthly Change
                         </dt>
                         <dd
-                            class="mt-1 text-lg font-semibold"
+                            class="stat-value stat-value-sm mt-1"
                             :class="monthlyChangeClass"
                         >
                             {{ monthlyChange }}
@@ -188,7 +162,7 @@
             <div role="dialog" aria-modal="true"
                 class="modal-panel max-w-md w-full"
             >
-                <div class="p-6">
+                <div class="modal-body">
                     <h3
                         class="modal-title mb-4"
                     >
@@ -242,7 +216,7 @@
                                 v-if="selectedDayEquity"
                                 @click="deleteEquity"
                                 type="button"
-                                class="text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-300 text-sm font-medium"
+                                class="btn-link-danger"
                             >
                                 Delete Entry
                             </button>
@@ -273,6 +247,7 @@
 </template>
 
 <script setup>
+import { ChevronLeftIcon, ChevronRightIcon } from "@heroicons/vue/24/outline";
 import { ref, onMounted } from "vue";
 import { useNotification } from "@/composables/useNotification";
 import api from "@/services/api";

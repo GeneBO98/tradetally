@@ -1,14 +1,9 @@
 <template>
-  <div class="content-wrapper py-6">
+  <div class="content-wrapper py-8">
     <!-- Toolbar -->
-    <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+    <PageBack label="Investments" @click="goBack" />
+    <div class="page-header">
       <div class="flex items-center gap-3">
-        <button
-          @click="goBack"
-          class="btn-link"
-        >
-          ← Back to Investments
-        </button>
         <h1 class="heading-page">
           Compare Accounts
           <span v-if="selectedAccountLabels.length > 0" class="ml-2 text-sm font-normal text-gray-500 dark:text-gray-400">
@@ -51,11 +46,11 @@
          with a Difference column when exactly two accounts are being compared. -->
     <div v-else class="space-y-4">
       <section class="card overflow-hidden">
-        <div class="px-4 py-3 border-b border-gray-200 dark:border-gray-700">
+        <div class="card-header">
           <h2 class="heading-sub">Comparison</h2>
         </div>
-        <div class="overflow-x-auto">
-          <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700 text-sm">
+        <div class="h-scroll-fade">
+          <table class="card-table min-w-full divide-y divide-gray-200 dark:divide-gray-700 text-sm">
             <thead class="table-head">
               <tr>
                 <th class="px-4 py-2 text-left table-th">Metric</th>
@@ -79,7 +74,7 @@
                 </th>
               </tr>
             </thead>
-            <tbody class="bg-white dark:bg-gray-800 divide-y divide-gray-200 dark:divide-gray-700">
+            <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
               <tr v-for="metric in comparisonMetricRows" :key="metric.key">
                 <td class="text-gray-700 dark:text-gray-300 px-4 py-3">{{ metric.label }}</td>
                 <td
@@ -127,7 +122,7 @@
             class="card overflow-hidden"
           >
           <!-- Account header -->
-          <div class="px-4 py-3 border-b border-gray-200 dark:border-gray-700">
+          <div class="card-header">
             <div class="flex items-center justify-between gap-2">
               <h2 class="heading-sub">
                 {{ accountLabels[account] || account }}
@@ -151,7 +146,7 @@
 
           <template v-else>
             <!-- Performance chart -->
-            <div class="p-4 border-b border-gray-200 dark:border-gray-700">
+            <div class="card-header">
               <h3 class="text-label mb-3">Performance vs {{ benchmark }}</h3>
               <div
                 v-if="perAccountData[account]?.performance?.series?.length"
@@ -168,10 +163,10 @@
             </div>
 
             <!-- Holdings table (read-only) -->
-            <div class="p-4">
+            <div class="card-body">
               <h3 class="text-label mb-3">Holdings</h3>
-              <div v-if="perAccountData[account]?.rebalance?.positions?.length" class="overflow-x-auto">
-                <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700 text-xs">
+              <div v-if="perAccountData[account]?.rebalance?.positions?.length" class="h-scroll-fade -mx-card">
+                <table class="card-table min-w-full divide-y divide-gray-200 dark:divide-gray-700 text-xs">
                   <thead class="table-head">
                     <tr>
                       <th class="px-2 py-1.5 text-left table-th">Symbol</th>
@@ -181,7 +176,7 @@
                       <th class="px-2 py-1.5 text-right table-th">Drift</th>
                     </tr>
                   </thead>
-                  <tbody class="bg-white dark:bg-gray-800 divide-y divide-gray-200 dark:divide-gray-700">
+                  <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
                     <tr v-for="position in perAccountData[account].rebalance.positions" :key="position.symbol">
                       <td class="font-medium text-gray-900 dark:text-white px-4 py-3">{{ position.symbol }}</td>
                       <td class="text-right text-gray-900 dark:text-gray-100 px-4 py-3">
@@ -214,6 +209,7 @@
 </template>
 
 <script setup>
+import PageBack from '@/components/common/PageBack.vue'
 import { pnlClass } from '@/utils/metricTone'
 import { resolveDatePreset, monthPresetOptions } from '@/utils/datePresets'
 import { ref, computed, watch, onMounted } from 'vue'

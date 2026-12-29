@@ -1,25 +1,22 @@
 <template>
   <div class="card text-mono-num">
-    <div class="px-6 py-4 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between">
+    <div class="card-header flex items-center justify-between">
       <h3 class="heading-card">Trade Summary</h3>
       <router-link
         :to="{ name: 'trade-detail', params: { id: trade.id } }"
         class="inline-flex items-center px-3 py-1.5 text-sm font-medium text-primary-700 dark:text-primary-400 hover:text-primary-800 dark:hover:text-primary-300 border border-primary-300 dark:border-primary-600 rounded-md hover:bg-primary-50 dark:hover:bg-primary-900/20 transition-colors"
       >
-        <svg class="w-4 h-4 mr-1.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
-        </svg>
+        <EyeIcon class="w-4 h-4 mr-1.5" />
         View Details
       </router-link>
     </div>
 
-    <div class="p-6">
+    <div class="card-body">
       <div class="grid grid-cols-2 md:grid-cols-4 gap-6">
         <!-- Entry Price -->
         <div>
           <div class="text-label mb-1">Entry Price</div>
-          <div class="text-lg font-semibold text-gray-900 dark:text-white">
+          <div class="stat-value stat-value-sm text-gray-900 dark:text-white">
             {{ formatCurrency(trade.entry_price) }}
           </div>
         </div>
@@ -27,7 +24,7 @@
         <!-- Exit Price -->
         <div>
           <div class="text-label mb-1">Exit Price</div>
-          <div class="text-lg font-semibold" :class="trade_pnl_class">
+          <div class="stat-value stat-value-sm" :class="trade_pnl_class">
             {{ formatCurrency(trade.exit_price) }}
           </div>
         </div>
@@ -53,9 +50,7 @@
             </div>
             <div class="flex items-center gap-2">
               <button @click="saveStopLoss" :disabled="saving" class="btn-primary btn-sm gap-1">
-                <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path>
-                </svg>
+                <CheckIcon class="w-4 h-4" />
                 Save
               </button>
               <button @click="cancelEditingStopLoss" class="text-xs px-2 py-1 text-gray-600 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200">
@@ -64,7 +59,7 @@
             </div>
           </div>
           <div v-else>
-            <div class="text-lg font-semibold text-red-600 dark:text-red-400">
+            <div class="stat-value stat-value-sm text-red-600 dark:text-red-400">
               {{ formatCurrency(trade.stop_loss) }}
             </div>
             <div class="text-xs text-gray-500 dark:text-gray-400">
@@ -110,9 +105,7 @@
               </div>
               <div class="flex items-center gap-2">
                 <button @click="saveTakeProfit" :disabled="saving" class="btn-primary btn-sm gap-1">
-                  <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path>
-                  </svg>
+                  <CheckIcon class="w-4 h-4" />
                   Save
                 </button>
                 <button @click="cancelEditingTakeProfit" class="text-xs px-2 py-1 text-gray-600 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200">
@@ -122,7 +115,7 @@
             </div>
             <div v-else>
               <div v-if="trade.take_profit">
-                <div class="text-lg font-semibold text-primary-700 dark:text-primary-400">
+                <div class="stat-value stat-value-sm text-primary-700 dark:text-primary-400">
                   {{ formatCurrency(trade.take_profit) }}
                   <span v-if="tp1R" class="text-sm font-medium ml-1">({{ formatR(Number(tp1R)) }})</span>
                 </div>
@@ -153,9 +146,7 @@
                 class="btn-icon ml-auto hover:!text-red-600 dark:hover:!text-red-400"
                 title="Remove target"
               >
-                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
-                </svg>
+                <XMarkIcon class="w-4 h-4" />
               </button>
             </div>
             <div class="flex items-center gap-2">
@@ -192,9 +183,7 @@
             @click="addTakeProfitTarget"
             class="text-xs text-primary-700 hover:text-primary-800 dark:text-primary-400 dark:hover:text-primary-300 flex items-center gap-1"
           >
-            <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
-            </svg>
+            <PlusIcon class="w-4 h-4" />
             Add Target
           </button>
         </div>
@@ -211,7 +200,7 @@
         <!-- Risk Amount -->
         <div>
           <div class="text-label mb-1">Risk Amount</div>
-          <div class="text-lg font-semibold text-gray-900 dark:text-white">
+          <div class="stat-value stat-value-sm text-gray-900 dark:text-white">
             {{ formatCurrency(analysis.risk_amount) }}
           </div>
           <div class="text-xs text-gray-500 dark:text-gray-400">
@@ -222,7 +211,7 @@
         <!-- Actual P&L -->
         <div>
           <div class="text-label mb-1">Actual P&L</div>
-          <div class="text-lg font-semibold" :class="trade_pnl_class">
+          <div class="stat-value stat-value-sm" :class="trade_pnl_class">
             {{ formatCurrency(analysis.actual_pl_amount) }}
           </div>
           <div class="text-xs" :class="trade_pnl_class">
@@ -233,7 +222,7 @@
         <!-- Target P&L -->
         <div v-if="potentialPL !== null">
           <div class="text-label mb-1">Target P&L</div>
-          <div class="text-lg font-semibold text-primary-700 dark:text-primary-400">
+          <div class="stat-value stat-value-sm text-primary-700 dark:text-primary-400">
             {{ formatCurrency(potentialPL) }}
           </div>
           <div class="text-xs text-gray-500 dark:text-gray-400">
@@ -250,7 +239,7 @@
         <!-- Risk:Reward -->
         <div>
           <div class="text-label mb-1">Risk:Reward</div>
-          <div class="text-lg font-semibold text-gray-900 dark:text-white">
+          <div class="stat-value stat-value-sm text-gray-900 dark:text-white">
             {{ riskRewardActual }}
           </div>
           <div v-if="riskRewardPlanned" class="text-xs text-gray-500 dark:text-gray-400">
@@ -265,21 +254,21 @@
       <div class="grid grid-cols-2 md:grid-cols-4 gap-6">
         <div>
           <div class="text-label mb-1">Symbol</div>
-          <div class="text-lg font-semibold text-gray-900 dark:text-white">{{ trade.symbol }}</div>
+          <div class="stat-value stat-value-sm text-gray-900 dark:text-white">{{ trade.symbol }}</div>
         </div>
         <div>
           <div class="text-label mb-1">Side</div>
-          <div class="text-lg font-semibold capitalize" :class="trade.side === 'long' ? 'text-green-700 dark:text-green-400' : 'text-red-600 dark:text-red-400'">
+          <div class="stat-value stat-value-sm capitalize" :class="trade.side === 'long' ? 'text-green-700 dark:text-green-400' : 'text-red-600 dark:text-red-400'">
             {{ trade.side }}
           </div>
         </div>
         <div>
           <div class="text-label mb-1">Quantity</div>
-          <div class="text-lg font-semibold text-gray-900 dark:text-white">{{ formatQuantity(trade.quantity) }}</div>
+          <div class="stat-value stat-value-sm text-gray-900 dark:text-white">{{ formatQuantity(trade.quantity) }}</div>
         </div>
         <div>
           <div class="text-label mb-1">Trade Date & Time</div>
-          <div class="text-lg font-semibold text-gray-900 dark:text-white">{{ formatDateWithTime(trade) }}</div>
+          <div class="stat-value stat-value-sm text-gray-900 dark:text-white">{{ formatDateWithTime(trade) }}</div>
         </div>
       </div>
 
@@ -297,7 +286,7 @@
         <div class="flex items-center justify-between p-4 rounded-lg" :class="getManagementRBgClass">
           <div>
             <div class="text-label mb-1">Trade Management Impact</div>
-            <div class="text-lg font-semibold" :class="getManagementRTextClass">
+            <div class="stat-value stat-value-sm" :class="getManagementRTextClass">
               {{ analysis?.management_r > 0 ? '+' : '' }}{{ analysis?.management_r }}R
             </div>
           </div>
@@ -319,6 +308,7 @@
 </template>
 
 <script setup>
+import { CheckIcon, EyeIcon, PlusIcon, XMarkIcon } from '@heroicons/vue/24/outline'
 import { ref, computed, nextTick, watch } from 'vue'
 import { pnlClass } from '@/utils/metricTone'
 import { formatTradeDate } from '@/utils/date'

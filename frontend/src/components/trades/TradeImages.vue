@@ -52,9 +52,7 @@
           @click.stop="deleteImage(image)"
           class="absolute top-2 right-2 bg-red-500 text-white rounded-full w-8 h-8 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity hover:bg-red-600 shadow-lg"
         >
-          <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
-            <path fill-rule="evenodd" d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z" clip-rule="evenodd" />
-          </svg>
+          <XMarkIcon class="w-4 h-4" />
         </button>
       </div>
     </div>
@@ -73,20 +71,17 @@
       class="fixed inset-0 z-50 overflow-y-auto"
       @click="cancelDelete"
     >
-      <div class="flex min-h-screen items-end justify-center px-4 pt-4 pb-20 text-center ">
+      <div class="flex min-h-screen items-center justify-center p-4">
         <div class="modal-backdrop"></div>
         
-        <span class="hidden sm:inline-block sm:align-middle sm:h-screen" aria-hidden="true">&#8203;</span>
         
         <div role="dialog" aria-modal="true"
-          class="modal-panel w-full p-6 max-w-lg"
+          class="modal-panel w-full modal-body max-w-lg"
           @click.stop
         >
           <div class="sm:flex sm:items-start">
             <div class="mx-auto flex-shrink-0 flex items-center justify-center h-12 w-12 rounded-full bg-red-100 dark:bg-red-900/20 sm:mx-0 sm:h-10 sm:w-10">
-              <svg class="h-6 w-6 text-red-600 dark:text-red-400" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z" />
-              </svg>
+              <ExclamationTriangleIcon class="h-6 w-6 text-red-600 dark:text-red-400" />
             </div>
             <div class="mt-3 text-center sm:mt-0 sm:ml-4 sm:text-left">
               <h3 class="modal-title">
@@ -122,6 +117,7 @@
 </template>
 
 <script setup>
+import { ExclamationTriangleIcon, XMarkIcon } from '@heroicons/vue/24/outline'
 import { ref, toRef } from 'vue'
 import { useNotification } from '@/composables/useNotification'
 import { useAuthedImage } from '@/composables/useAuthedImage'

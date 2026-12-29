@@ -118,7 +118,6 @@ describe('TradeListView P&L sorting', () => {
           EnrichmentStatus: true,
           TagManagement: true,
           StockLogo: true,
-          MdiIcon: true,
           TradeFilters: true,
           BulkTradeAllocationModal: true,
           BulkTradeEditModal: true

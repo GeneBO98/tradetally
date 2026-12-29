@@ -12,7 +12,7 @@
         @dragover.prevent="isDragOver = true"
         @dragleave="isDragOver = false"
         @dragenter.prevent
-        class="border-2 border-dashed border-gray-300 dark:border-gray-600 rounded-lg p-6 text-center hover:border-primary-500 transition-colors"
+        class="slot p-6 text-center hover:border-primary-500 transition-colors"
         :class="{ 'border-primary-500 bg-primary-50 dark:bg-primary-900/10': isDragOver }"
       >
         <input
@@ -25,9 +25,7 @@
         />
 
         <div class="space-y-2">
-          <svg class="mx-auto h-12 w-12 text-gray-400" stroke="currentColor" fill="none" viewBox="0 0 48 48">
-            <path d="M28 8H12a4 4 0 00-4 4v20m32-12v8m0 0v8a4 4 0 01-4 4H12a4 4 0 01-4-4v-4m32-4l-3.172-3.172a4 4 0 00-5.656 0L28 28M8 32l9.172-9.172a4 4 0 015.656 0L28 28m0 0l4 4m4-24h8m-4-4v8m-12 4h.02" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
-          </svg>
+          <PhotoIcon class="mx-auto h-6 w-6 text-gray-400" />
           <div>
             <button
               type="button"
@@ -69,9 +67,7 @@
               class="w-full h-full object-cover"
             />
             <div v-else class="w-full h-full flex items-center justify-center">
-              <svg class="h-8 w-8 text-gray-400" fill="currentColor" viewBox="0 0 20 20">
-                <path fill-rule="evenodd" d="M4 3a2 2 0 00-2 2v10a2 2 0 002 2h12a2 2 0 002-2V5a2 2 0 00-2-2H4zm12 12H4l4-8 3 6 2-4 3 6z" clip-rule="evenodd" />
-              </svg>
+              <PhotoIcon class="h-6 w-6 text-gray-400" />
             </div>
           </div>
 
@@ -87,9 +83,7 @@
             @click="removePendingFile(index)"
             class="absolute -top-2 -right-2 bg-red-500 text-white rounded-full w-6 h-6 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
           >
-            <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
-              <path fill-rule="evenodd" d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z" clip-rule="evenodd" />
-            </svg>
+            <XMarkIcon class="w-4 h-4" />
           </button>
         </div>
       </div>
@@ -139,9 +133,7 @@
             :disabled="deleting === image.id"
             class="absolute -top-2 -right-2 bg-red-500 text-white rounded-full w-6 h-6 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity disabled:opacity-50"
           >
-            <svg v-if="deleting !== image.id" class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
-              <path fill-rule="evenodd" d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z" clip-rule="evenodd" />
-            </svg>
+            <XMarkIcon v-if="deleting !== image.id" class="w-4 h-4" />
             <span v-else class="spinner spinner-xs spinner-current mr-2"></span>
           </button>
         </div>
@@ -164,12 +156,8 @@
               {{ formatPercent(result.compressionRatio) }} compressed
             </span>
             <span v-if="result.error" class="text-xs">{{ result.error }}</span>
-            <svg v-if="!result.error" class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
-              <path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd" />
-            </svg>
-            <svg v-else class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
-              <path fill-rule="evenodd" d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z" clip-rule="evenodd" />
-            </svg>
+            <CheckIcon v-if="!result.error" class="w-4 h-4" />
+            <XMarkIcon v-else class="w-4 h-4" />
           </div>
         </div>
       </div>
@@ -186,9 +174,7 @@
           @click="previewImage = null"
           class="absolute top-2 right-2 bg-white dark:bg-gray-800 rounded-full p-2 shadow-lg hover:bg-gray-100 dark:hover:bg-gray-700 z-10"
         >
-          <svg class="w-6 h-6 text-gray-600 dark:text-gray-400" fill="currentColor" viewBox="0 0 20 20">
-            <path fill-rule="evenodd" d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z" clip-rule="evenodd" />
-          </svg>
+          <XMarkIcon class="w-6 h-6 text-gray-600 dark:text-gray-400" />
         </button>
         <img
           :src="authedImage.urlFor(previewImage)"
@@ -202,6 +188,7 @@
 </template>
 
 <script setup>
+import { CheckIcon, PhotoIcon, XMarkIcon } from '@heroicons/vue/24/outline'
 import { ref, computed, watch, onMounted, onBeforeUnmount, toRef } from 'vue'
 import { useNotification } from '@/composables/useNotification'
 import { useAuthedImage } from '@/composables/useAuthedImage'

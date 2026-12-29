@@ -1,57 +1,54 @@
 <template>
   <div class="content-wrapper py-8">
-    <div class="card">
-      <!-- Header -->
-      <div class="px-6 py-4 border-b border-gray-200 dark:border-gray-700">
-        <div class="flex items-center justify-between">
-          <h1 class="heading-page">
-            Notifications
-          </h1>
-          <div class="flex items-center space-x-4">
-            <button
-              v-if="notifications.length > 0 && selectedNotifications.length > 0"
-              @click="deleteSelected"
-              :disabled="deleting"
-              class="btn-danger text-sm"
-            >
-              {{ deleting ? 'Deleting...' : `Delete ${selectedNotifications.length}` }}
-            </button>
-            <button
-              v-if="notifications.length > 0 && notifications.some(n => !n.is_read)"
-              @click="markAllAsRead"
-              :disabled="markingRead"
-              class="btn-secondary text-sm"
-            >
-              {{ markingRead ? 'Marking...' : 'Mark all read' }}
-            </button>
-            <button
-              v-if="notifications.length > 0"
-              @click="clearAllNotifications"
-              :disabled="deleting"
-              class="btn-secondary text-sm"
-            >
-              {{ deleting ? 'Clearing...' : 'Clear all' }}
-            </button>
-            <button
-              @click="() => fetchNotifications(currentPage)"
-              :disabled="loading"
-              class="btn-primary text-sm"
-            >
-              {{ loading ? 'Refreshing...' : 'Refresh' }}
-            </button>
-          </div>
-        </div>
+    <div class="page-header">
+      <h1 class="heading-page">
+        Notifications
+      </h1>
+      <div class="flex items-center flex-wrap gap-3">
+        <button
+          v-if="notifications.length > 0 && selectedNotifications.length > 0"
+          @click="deleteSelected"
+          :disabled="deleting"
+          class="btn-danger"
+        >
+          {{ deleting ? 'Deleting...' : `Delete ${selectedNotifications.length}` }}
+        </button>
+        <button
+          v-if="notifications.length > 0 && notifications.some(n => !n.is_read)"
+          @click="markAllAsRead"
+          :disabled="markingRead"
+          class="btn-secondary"
+        >
+          {{ markingRead ? 'Marking...' : 'Mark all read' }}
+        </button>
+        <button
+          v-if="notifications.length > 0"
+          @click="clearAllNotifications"
+          :disabled="deleting"
+          class="btn-secondary"
+        >
+          {{ deleting ? 'Clearing...' : 'Clear all' }}
+        </button>
+        <button
+          @click="() => fetchNotifications(currentPage)"
+          :disabled="loading"
+          class="btn-secondary"
+        >
+          {{ loading ? 'Refreshing...' : 'Refresh' }}
+        </button>
       </div>
+    </div>
 
+    <div class="card">
       <!-- Loading State -->
-      <div v-if="loading && notifications.length === 0" class="p-8 text-center">
+      <div v-if="loading && notifications.length === 0" class="card-body text-center">
         <div class="spinner spinner-md mx-auto"></div>
         <p class="text-gray-500 dark:text-gray-400 mt-4">Loading notifications...</p>
       </div>
 
       <!-- Empty State -->
       <div v-else-if="notifications.length === 0" class="p-12 text-center">
-        <BellSlashIcon class="h-16 w-16 text-gray-400 mx-auto mb-4" />
+        <BellSlashIcon class="h-6 w-6 text-gray-400 mx-auto mb-4" />
         <h3 class="heading-card mb-2">
           No notifications yet
         </h3>
@@ -65,11 +62,11 @@
         <div
           v-for="notification in notifications"
           :key="notification.id"
-          class="p-6 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
+          class="relative px-card py-4 hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors"
         >
           <div class="flex items-start space-x-4">
             <!-- Checkbox for selection -->
-            <div class="flex-shrink-0 mt-1">
+            <div class="relative z-10 flex-shrink-0 mt-1">
               <input
                 type="checkbox"
                 :checked="selectedNotifications.includes(notification.id)"
@@ -79,47 +76,14 @@
             </div>
             <!-- Icon -->
             <div class="flex-shrink-0 mt-1">
-              <div class="p-2 rounded-full" :class="getIconBgClass(notification.type)">
-                <BellIcon
-                  v-if="notification.type === 'price_alert'"
-                  class="h-5 w-5"
-                  :class="getIconColorClass(notification.type)"
-                />
-                <ChatBubbleLeftRightIcon
-                  v-else-if="notification.type === 'trade_comment'"
-                  class="h-5 w-5"
-                  :class="getIconColorClass(notification.type)"
-                />
-                <TrophyIcon
-                  v-else-if="notification.type === 'achievement_earned'"
-                  class="h-5 w-5"
-                  :class="getIconColorClass(notification.type)"
-                />
-                <ArrowTrendingUpIcon
-                  v-else-if="notification.type === 'level_up' || (notification.type === 'portfolio_alert' && notification.metadata?.category !== 'thesis')"
-                  class="h-5 w-5"
-                  :class="getIconColorClass(notification.type)"
-                />
-                <BellIcon
-                  v-else-if="notification.type === 'web_mention_alert'"
-                  class="h-5 w-5"
-                  :class="getIconColorClass(notification.type)"
-                />
-                <ArrowPathIcon
-                  v-else-if="['broker_reauth_expiring', 'broker_reauth_required'].includes(notification.type)"
-                  class="h-5 w-5"
-                  :class="getIconColorClass(notification.type)"
-                />
-                <BellIcon
-                  v-else
-                  class="h-5 w-5 text-gray-400"
-                />
+              <div class="p-2 rounded-full" :class="notificationIcon(notification).background">
+                <component :is="notificationIcon(notification).icon" class="h-5 w-5" :class="notificationIcon(notification).color" />
               </div>
             </div>
 
             <!-- Content -->
             <div
-              class="flex-1 min-w-0 cursor-pointer focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2 dark:focus:ring-offset-gray-900 rounded"
+              class="link-cover flex-1 min-w-0 cursor-pointer"
               role="button"
               tabindex="0"
               :aria-label="`Open notification: ${notification.symbol || 'Notification'}`"
@@ -151,7 +115,7 @@
                     </div>
                   </div>
                   
-                  <div v-if="notification.type === 'trade_comment' && notification.comment_text" class="mt-2 p-3 bg-gray-50 dark:bg-gray-600 rounded text-sm">
+                  <div v-if="notification.type === 'trade_comment' && notification.comment_text" class="mt-2 p-3 well text-sm">
                     <p class="text-gray-700 dark:text-gray-300 italic">
                       "{{ notification.comment_text }}"
                     </p>
@@ -179,7 +143,7 @@
       </div>
 
       <!-- Pagination -->
-      <div v-if="pagination && pagination.totalPages > 1" class="px-6 py-4 border-t border-gray-200 dark:border-gray-700">
+      <div v-if="pagination && pagination.totalPages > 1" class="card-footer">
         <div class="flex items-center justify-between">
           <div class="text-sm text-gray-700 dark:text-gray-300">
             Showing {{ Math.min((pagination.page - 1) * pagination.limit + 1, pagination.total) }} to {{ Math.min(pagination.page * pagination.limit, pagination.total) }} of {{ pagination.total }} notifications
@@ -212,13 +176,9 @@ import { ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import api from '@/services/api'
 import { 
-  BellIcon, 
-  BellSlashIcon, 
-  ChatBubbleLeftRightIcon,
-  TrophyIcon,
-  ArrowTrendingUpIcon,
-  ArrowPathIcon
+  BellSlashIcon
 } from '@heroicons/vue/24/outline'
+import { notificationIcon } from '@/utils/notificationIcon'
 import { useUserTimezone } from '@/composables/useUserTimezone'
 import { useNotification } from '@/composables/useNotification'
 import { useNotificationCenter } from '@/composables/useNotificationCenter'
@@ -451,52 +411,6 @@ const getTypeBadgeClass = (type) => {
       return 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-200'
     default:
       return 'bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-200'
-  }
-}
-
-const getIconBgClass = (type) => {
-  switch (type) {
-    case 'price_alert':
-      return 'bg-yellow-50 dark:bg-yellow-900/20'
-    case 'trade_comment':
-      return 'bg-primary-50 dark:bg-primary-900/20'
-    case 'achievement_earned':
-      return 'bg-yellow-50 dark:bg-yellow-900/20'
-    case 'level_up':
-      return 'bg-green-50 dark:bg-green-900/20'
-    case 'behavioral_alert':
-      return 'bg-red-50 dark:bg-red-900/20'
-    case 'portfolio_alert':
-    case 'web_mention_alert':
-      return 'bg-primary-50 dark:bg-primary-900/20'
-    case 'broker_reauth_expiring':
-    case 'broker_reauth_required':
-      return 'bg-yellow-50 dark:bg-yellow-900/20'
-    default:
-      return 'bg-gray-50 dark:bg-gray-700'
-  }
-}
-
-const getIconColorClass = (type) => {
-  switch (type) {
-    case 'price_alert':
-      return 'text-yellow-600 dark:text-yellow-400'
-    case 'trade_comment':
-      return 'text-primary-700 dark:text-primary-400'
-    case 'achievement_earned':
-      return 'text-yellow-600 dark:text-yellow-400'
-    case 'level_up':
-      return 'text-green-700 dark:text-green-400'
-    case 'behavioral_alert':
-      return 'text-red-600 dark:text-red-400'
-    case 'portfolio_alert':
-    case 'web_mention_alert':
-      return 'text-primary-700 dark:text-primary-300'
-    case 'broker_reauth_expiring':
-    case 'broker_reauth_required':
-      return 'text-yellow-600 dark:text-yellow-400'
-    default:
-      return 'text-gray-400'
   }
 }
 

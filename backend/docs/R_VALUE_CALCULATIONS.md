@@ -216,6 +216,16 @@ When you enter a trade with a stop loss, your **expected outcome if stopped out*
 
 This is different from Weighted Target R (which assumes all targets hit) - it reflects the **actual expected outcome** based on what happened.
 
+### How the page shows it
+
+Target figures cover only the trades that have a target, so the page keeps them
+apart from the all-trades totals. The comparison group shows Actual R and Target R
+for that same subset, and **Actual vs Target** = Actual R - Target R over it (the
+API's `r_left_on_table` with the sign reversed, so a plus means the plan was
+beaten). When only some trades have a target, the chart shows either all trades
+(Actual only) or the subset, with its cumulative lines summed from the per-trade
+`actual_r`, `target_r` and `management_r`.
+
 ---
 
 ## Implementation Files

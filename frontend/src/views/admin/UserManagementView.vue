@@ -2,10 +2,10 @@
     <div class="content-wrapper py-8">
         <AdminNav />
         <!-- Page Header + Stats -->
-        <div class="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between mb-6">
+        <div class="page-header">
             <div>
                 <h1 class="heading-page">User Management</h1>
-                <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
+                <p class="page-subtitle">
                     {{ statistics.totalUsers || totalUsers }} total users &middot; {{ activeUserCount }} active &middot; {{ pendingApprovalCount }} pending &middot; {{ proUserCount }} pro
                 </p>
             </div>
@@ -44,15 +44,13 @@
             <!-- Filters & Table Card -->
             <div class="card">
                 <!-- Filters -->
-                <div class="border-b border-gray-200 dark:border-gray-700 px-4 py-3 sm:px-6">
+                <div class="border-b border-gray-200 dark:border-gray-700 px-card py-3">
                     <div class="grid gap-3 items-end grid-cols-2 md:grid-cols-3 xl:grid-cols-7">
                         <div class="col-span-2 md:col-span-3 xl:col-span-1">
                             <label class="label">Search</label>
                             <div class="relative">
                                 <div class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-gray-400">
-                                    <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-4.35-4.35m1.85-5.15a7 7 0 11-14 0 7 7 0 0114 0z" />
-                                    </svg>
+                                    <MagnifyingGlassIcon class="h-4 w-4" />
                                 </div>
                                 <input
                                     v-model="searchQuery"
@@ -66,9 +64,7 @@
                                     @click="clearSearch"
                                     class="absolute inset-y-0 right-0 flex items-center pr-2.5 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
                                 >
-                                    <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
-                                    </svg>
+                                    <XMarkIcon class="h-4 w-4" />
                                 </button>
                             </div>
                         </div>
@@ -132,7 +128,7 @@
                 </div>
 
                 <!-- Result Summary Bar -->
-                <div class="border-b border-gray-200 dark:border-gray-700 px-4 py-2 sm:px-6">
+                <div class="border-b border-gray-200 dark:border-gray-700 px-card py-2">
                     <div class="flex items-center justify-between text-xs text-gray-500 dark:text-gray-400">
                         <span>Showing {{ startIndex }}-{{ endIndex }} of {{ totalUsers }}<span v-if="activeFiltersCount > 0"> ({{ activeFiltersCount }} filter{{ activeFiltersCount === 1 ? "" : "s" }})</span></span>
                         <span>{{ formatNumber(pageTradeCount) }} trades &middot; {{ formatNumber(pageImportCount) }} imports &middot; {{ recentlyActiveCount }} active this week</span>
@@ -140,8 +136,8 @@
                 </div>
 
                 <!-- Table -->
-                <div class="overflow-x-auto">
-                    <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
+                <div class="h-scroll-fade">
+                    <table class="card-table min-w-full divide-y divide-gray-200 dark:divide-gray-700">
                         <thead class="table-head">
                             <tr>
                                 <th class="text-left table-th px-4 py-2">User</th>
@@ -203,15 +199,15 @@
                                 <td class="px-4 py-3">
                                     <div class="flex flex-wrap gap-1 max-w-[220px]">
                                         <span :class="user.is_active ? successPillClass : dangerPillClass" class="badge">
-                                            <MdiIcon :icon="user.is_active ? mdiCheckCircle : mdiCloseCircle" :size="12" />
+                                            <component :is="user.is_active ? CheckCircleIcon : XCircleIcon" class="h-4 w-4" />
                                             {{ user.is_active ? "Active" : "Inactive" }}
                                         </span>
                                         <span :class="user.is_verified ? successPillClass : warnPillClass" class="badge">
-                                            <MdiIcon :icon="user.is_verified ? mdiCheckCircle : mdiCloseCircle" :size="12" />
+                                            <component :is="user.is_verified ? CheckCircleIcon : XCircleIcon" class="h-4 w-4" />
                                             {{ user.is_verified ? "Verified" : "Unverified" }}
                                         </span>
                                         <span :class="user.admin_approved ? successPillClass : pendingPillClass" class="badge">
-                                            <MdiIcon :icon="user.admin_approved ? mdiCheckCircle : mdiCloseCircle" :size="12" />
+                                            <component :is="user.admin_approved ? CheckCircleIcon : XCircleIcon" class="h-4 w-4" />
                                             {{ user.admin_approved ? "Approved" : "Pending" }}
                                         </span>
                                         <button
@@ -220,7 +216,7 @@
                                             :class="user.marketing_consent ? successPillClass : mutedPillClass"
                                             class="badge transition hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-50"
                                         >
-                                            <MdiIcon :icon="user.marketing_consent ? mdiCheckCircle : mdiCloseCircle" :size="12" />
+                                            <component :is="user.marketing_consent ? CheckCircleIcon : XCircleIcon" class="h-4 w-4" />
                                             Mktg
                                         </button>
                                     </div>
@@ -307,7 +303,7 @@
                 </div>
 
                 <!-- Pagination -->
-                <div class="flex flex-col gap-3 border-t border-gray-200 dark:border-gray-700 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+                <div class="flex flex-col gap-3 card-footer sm:flex-row sm:items-center sm:justify-between">
                     <div class="text-sm text-gray-600 dark:text-gray-300">Page {{ currentPage }} of {{ totalPages }}</div>
                     <div class="flex items-center gap-1">
                         <button
@@ -342,11 +338,9 @@
 
     <!-- Delete Confirmation Modal -->
     <div v-if="showDeleteConfirm" class="modal-overlay flex items-center justify-center px-4">
-        <div role="dialog" aria-modal="true" class="modal-panel w-full max-w-md p-6">
+        <div role="dialog" aria-modal="true" class="modal-panel w-full max-w-md modal-body">
             <div class="flex h-10 w-10 items-center justify-center rounded-full bg-red-100 dark:bg-red-900/20 text-red-600 dark:text-red-400">
-                <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.964-.833-2.732 0L4.082 16.5c-.77.833.192 2.5 1.732 2.5z" />
-                </svg>
+                <ExclamationTriangleIcon class="h-5 w-5" />
             </div>
             <h3 class="modal-title mt-3">Delete {{ userToDelete?.username }}?</h3>
             <p class="mt-2 text-sm text-gray-600 dark:text-gray-400">
@@ -363,23 +357,21 @@
 
     <!-- Tier Modal -->
     <div v-if="showTierModal" class="modal-overlay flex items-center justify-center px-4 py-8">
-        <div role="dialog" aria-modal="true" class="modal-panel w-full max-w-2xl p-6 max-h-[90vh] overflow-y-auto">
+        <div role="dialog" aria-modal="true" class="modal-panel w-full max-w-2xl modal-body max-h-[90vh] overflow-y-auto">
             <div class="flex items-start justify-between gap-4">
                 <div>
                     <p class="table-th">Tier Controls</p>
                     <h3 class="modal-title mt-1">Manage {{ selectedUser?.username }}</h3>
                 </div>
                 <button @click="closeTierModal" class="btn-icon">
-                    <svg class="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
-                    </svg>
+                    <XMarkIcon class="h-5 w-5" />
                 </button>
             </div>
 
             <div v-if="tierInfo" class="mt-5 space-y-4">
                 <!-- Tier Info Cards -->
                 <div class="grid gap-3 md:grid-cols-3">
-                    <div class="rounded-md bg-gray-50 dark:bg-gray-900/50 border border-gray-200 dark:border-gray-700 p-3">
+                    <div class="well p-3">
                         <p class="table-th">Current Tier</p>
                         <div class="mt-2 flex items-center gap-2">
                             <span :class="getTierBadgeClass(tierInfo.tier)" class="badge">
@@ -449,16 +441,15 @@
 </template>
 
 <script setup>
+import { ExclamationTriangleIcon, MagnifyingGlassIcon, XMarkIcon, CheckCircleIcon, XCircleIcon } from "@heroicons/vue/24/outline";
 import BaseDatePicker from '@/components/common/BaseDatePicker.vue'
 import { computed, onMounted, ref } from "vue";
 import api from "@/services/api";
 import { useNotification } from "@/composables/useNotification";
 import { useAuthStore } from "@/stores/auth";
-import MdiIcon from "@/components/MdiIcon.vue";
 import AdminNav from "@/components/admin/AdminNav.vue";
 import BaseSelect from "@/components/common/BaseSelect.vue";
 import { debounce } from "@/utils/debounce";
-import { mdiCheckCircle, mdiCloseCircle } from "@mdi/js";
 
 const { showError, showSuccess } = useNotification();
 const authStore = useAuthStore();

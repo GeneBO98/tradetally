@@ -63,10 +63,10 @@
       </form>
     </StickyFilterBar>
 
-    <div ref="titleRowRef" class="mb-4 flex flex-wrap items-end justify-between gap-4">
+    <div ref="titleRowRef" class="page-header">
       <div>
         <h1 class="heading-page">Trading Journal</h1>
-        <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
+        <p class="page-subtitle">
           Track your daily market thoughts, trading plans, and reflections
         </p>
       </div>
@@ -148,7 +148,7 @@
 
       <!-- Error State -->
       <div v-else-if="error" class="text-center py-12">
-        <ExclamationTriangleIcon class="w-12 h-12 text-red-600 dark:text-red-400 mx-auto mb-4" />
+        <ExclamationTriangleIcon class="w-6 h-6 text-red-600 dark:text-red-400 mx-auto mb-4" />
         <p class="text-red-600 dark:text-red-400">{{ error }}</p>
         <button @click="loadEntries" class="btn-primary mt-4">Try Again</button>
       </div>
@@ -165,7 +165,7 @@
           v-for="entry in entries"
           :key="entry.id"
           :style="getDateCardStyle(entry.entry_date)"
-          class="date-group-card p-6 rounded-lg shadow-sm border hover:shadow-md transition-all"
+          class="date-group-card card-body rounded-lg border shadow-sm"
         >
           <div class="flex items-start justify-between mb-4">
             <div class="flex-1">
@@ -230,7 +230,7 @@
             <div
               v-for="(contentPart, idx) in splitContent(entry.content)"
               :key="idx"
-              :class="[ 'text-sm text-gray-700 dark:text-gray-300 prose prose-sm max-w-none dark:prose-invert', splitContent(entry.content).length > 1 ? 'bg-gray-50 dark:bg-gray-700/30 p-4 rounded-lg mb-3 last:mb-0' : '' ]"
+              :class="[ 'text-sm text-gray-700 dark:text-gray-300 prose prose-sm max-w-none dark:prose-invert', splitContent(entry.content).length > 1 ? 'bg-gray-50 dark:bg-gray-900/40 p-4 rounded-lg mb-3 last:mb-0' : '' ]"
               v-html="previewHtml(contentPart, CONTENT_PREVIEW_LENGTH, entry)"
             ></div>
           </div>
@@ -320,7 +320,7 @@
 
         <!-- No Entries State -->
         <div v-if="!loading && entries.length === 0" class="text-center py-12">
-          <BookOpenIcon class="w-16 h-16 text-gray-400 mx-auto mb-4" />
+          <BookOpenIcon class="w-6 h-6 text-gray-400 mx-auto mb-4" />
           <h3 class="heading-card mb-2">No journal entries found</h3>
           <p class="text-gray-500 dark:text-gray-400 mb-6">
             {{ hasActiveFilters ? 'Try adjusting your filters or' : '' }}
@@ -336,7 +336,7 @@
         <!-- Calendar View -->
         <div v-else-if="currentView === 'calendar'" class="card card-body">
         <!-- Calendar Header -->
-        <div class="flex justify-between items-center mb-6">
+        <div class="flex justify-between items-center mb-4">
           <h2 class="heading-section">
             {{ format(calendarDate, 'MMMM yyyy') }}
           </h2>
@@ -377,7 +377,7 @@
           <div
             v-for="day in calendarDays"
             :key="`${day.date.getMonth()}-${day.date.getDate()}`"
-            class="relative min-h-[100px] p-2 border border-gray-200 dark:border-gray-600"
+            class="relative min-h-[100px] p-2 border border-gray-200 dark:border-gray-700"
             :class="{ 'bg-gray-50 dark:bg-gray-700': !day.isCurrentMonth, 'bg-primary-50 dark:bg-primary-900': day.isToday, 'cursor-pointer hover:bg-gray-100 dark:hover:bg-gray-700': day.isCurrentMonth }"
             @click="selectDate(day.date)"
           >
@@ -399,7 +399,7 @@
                 @click.stop="goToEntry(entry)"
                 :title="getEntryTooltip(entry)"
               >
-                <component :is="getEntryIcon(entry)" class="w-3 h-3 inline mr-1" />
+                <component :is="getEntryIcon(entry)" class="w-4 h-4 inline mr-1" />
                 <span class="font-medium">{{ getEntryDisplayText(entry) }}</span>
                 <div v-if="entry.market_bias" class="text-xs opacity-75">
                   {{ entry.market_bias }} bias
@@ -418,7 +418,7 @@
 
         <!-- Empty State for Calendar -->
         <div v-if="entries.length === 0" class="text-center py-12">
-          <BookOpenIcon class="w-16 h-16 text-gray-400 mx-auto mb-4" />
+          <BookOpenIcon class="w-6 h-6 text-gray-400 mx-auto mb-4" />
           <h3 class="heading-card mb-2">No Diary Entries</h3>
           <p class="text-gray-500 dark:text-gray-400 mb-4">
             Create your first entry to see it on the calendar.
@@ -482,7 +482,7 @@
       @click="showDeleteModal = false"
     >
       <div role="dialog" aria-modal="true"
-        class="modal-panel p-6 max-w-md w-full mx-4"
+        class="modal-panel modal-body max-w-md w-full mx-4"
         @click.stop
       >
         <h3 class="modal-title mb-4">Delete Entry</h3>
@@ -518,9 +518,7 @@
           @click="previewImage = null"
           class="absolute top-2 right-2 bg-white dark:bg-gray-800 rounded-full p-2 shadow-lg hover:bg-gray-100 dark:hover:bg-gray-700 z-10"
         >
-          <svg class="w-6 h-6 text-gray-600 dark:text-gray-400" fill="currentColor" viewBox="0 0 20 20">
-            <path fill-rule="evenodd" d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z" clip-rule="evenodd" />
-          </svg>
+          <XMarkIcon class="w-6 h-6 text-gray-600 dark:text-gray-400" />
         </button>
         <img
           :src="getImageUrl(previewImage)"
@@ -570,7 +568,8 @@ import {
   ChevronLeftIcon,
   ChevronRightIcon,
   SparklesIcon,
-  DocumentTextIcon
+  DocumentTextIcon,
+  XMarkIcon
 } from '@heroicons/vue/24/outline'
 
 const authStore = useAuthStore()

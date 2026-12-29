@@ -1,13 +1,13 @@
 <template>
   <div class="card overflow-hidden">
-    <div class="px-6 py-4 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between">
+    <div class="card-header flex items-center justify-between">
       <h2 class="heading-card">Key Metrics</h2>
       <span v-if="metrics?.latest_year" class="text-xs text-gray-500 dark:text-gray-400">
         Latest fiscal year: {{ metrics.latest_year }}
       </span>
     </div>
 
-    <div v-if="!metrics" class="p-6 text-sm text-gray-500 dark:text-gray-400">
+    <div v-if="!metrics" class="card-body text-sm text-gray-500 dark:text-gray-400">
       Loading key metrics...
     </div>
 
@@ -15,12 +15,12 @@
       <dl
         v-for="(group, groupIndex) in groups"
         :key="groupIndex"
-        class="divide-y divide-gray-100 dark:divide-gray-700"
+        class="divide-y divide-gray-200 dark:divide-gray-700"
       >
         <div
           v-for="item in group"
           :key="item.label"
-          class="flex items-center justify-between px-6 py-3"
+          class="flex items-center justify-between px-card py-3"
         >
           <dt class="text-sm text-gray-600 dark:text-gray-400" :title="item.hint || null">{{ item.label }}</dt>
           <dd class="text-sm font-medium text-gray-900 dark:text-white tabular-nums">

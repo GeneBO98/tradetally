@@ -1,35 +1,34 @@
 <template>
   <div class="card">
     <!-- Header -->
-    <div class="px-6 py-4 border-b border-gray-200 dark:border-gray-700">
+    <div class="card-header">
       <h2 class="heading-card">Select a Trade to Analyze</h2>
       <p class="text-sm text-gray-500 dark:text-gray-400 mt-1">Use the Filters panel above to narrow this list.</p>
     </div>
 
     <!-- Loading State -->
-    <div v-if="loading && trades.length === 0" class="p-8 text-center">
+    <div v-if="loading && trades.length === 0" class="card-body text-center">
       <div class="spinner spinner-md mx-auto mb-4"></div>
       <p class="text-gray-600 dark:text-gray-400">Loading trades...</p>
     </div>
 
     <!-- Empty State -->
-    <div v-else-if="!loading && trades.length === 0" class="p-8 text-center">
-      <svg class="mx-auto h-12 w-12 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path>
-      </svg>
+    <div v-else-if="!loading && trades.length === 0" class="card-body text-center">
+      <DocumentTextIcon class="mx-auto h-6 w-6 text-gray-400" />
       <p class="mt-2 text-gray-600 dark:text-gray-400">No closed trades found</p>
       <p class="text-sm text-gray-500 dark:text-gray-500">Try adjusting your filters</p>
     </div>
 
     <!-- Trade List -->
-    <div v-else class="divide-y divide-gray-200 dark:divide-gray-700 max-h-96 overflow-y-auto">
+    <div v-else class="divide-y divide-gray-200 dark:divide-gray-700" :aria-busy="loading">
       <button
         v-for="trade in trades"
         :key="trade.id"
+        type="button"
         @click="selectTrade(trade)"
-        :class="[ 'focus-inset w-full px-6 py-4 flex items-center justify-between hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors text-left', selectedTradeId === trade.id ? 'bg-primary-50 dark:bg-primary-900/20' : '' ]"
+        :class="[ 'focus-inset w-full px-card py-4 flex items-center justify-between gap-3 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors text-left', selectedTradeId === trade.id ? 'bg-primary-50 dark:bg-primary-900/20' : '' ]"
       >
-        <div class="flex items-center space-x-4">
+        <div class="flex min-w-0 items-center space-x-4">
           <!-- Trade Number (matches R-Performance chart) -->
           <div
             v-if="trade.trade_number"
@@ -40,16 +39,16 @@
           </div>
           <div
             v-else
-            class="flex-shrink-0 w-8 h-8 flex items-center justify-center bg-gray-50 dark:bg-gray-800 rounded-full text-sm text-gray-400 dark:text-gray-500"
+            class="flex-shrink-0 w-8 h-8 flex items-center justify-center bg-gray-50 dark:bg-gray-900/40 rounded-full text-sm text-gray-400 dark:text-gray-500"
             title="No trade number - stop loss not set"
           >
             -
           </div>
 
           <!-- Symbol & Date -->
-          <div>
-            <div class="flex items-center space-x-2">
-              <span class="font-medium text-gray-900 dark:text-white">{{ trade.symbol }}</span>
+          <div class="min-w-0">
+            <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span class="max-w-full truncate font-medium text-gray-900 dark:text-white">{{ trade.symbol }}</span>
               <!-- Instrument Type Badge -->
               <span
                 v-if="trade.instrument_type && trade.instrument_type !== 'stock'"
@@ -83,80 +82,91 @@
           </div>
         </div>
 
-        <div class="flex items-center space-x-6">
-          <!-- P&L -->
-          <div class="text-right">
-            <div
-              :class="[
-                'font-medium',
-                pnlClass(parseFloat(trade.pnl))
-              ]"
-            >
-              {{ formatCurrency(trade.pnl) }}
+        <div class="flex shrink-0 items-center gap-3">
+          <div class="flex flex-col items-end gap-1 sm:flex-row sm:items-center sm:gap-6">
+            <!-- P&L -->
+            <div class="text-right">
+              <div
+                :class="[
+                  'font-medium',
+                  pnlClass(parseFloat(trade.pnl))
+                ]"
+              >
+                {{ formatCurrency(trade.pnl) }}
+              </div>
+              <div
+                :class="[
+                  'text-sm',
+                  trade.pnl_percent == null
+                    ? 'text-gray-400 dark:text-gray-500'
+                    : pnlClass(parseFloat(trade.pnl_percent))
+                ]"
+              >
+                {{ formatPercent(trade.pnl_percent) }}
+              </div>
             </div>
-            <div
-              :class="[
-                'text-sm',
-                trade.pnl_percent == null
-                  ? 'text-gray-400 dark:text-gray-500'
-                  : pnlClass(parseFloat(trade.pnl_percent))
-              ]"
-            >
-              {{ formatPercent(trade.pnl_percent) }}
+
+            <!-- Data Status -->
+            <div>
+              <span
+                v-if="!trade.can_analyze"
+                class="badge-warning"
+                title="Stop loss required for analysis"
+              >
+                Needs SL
+              </span>
+              <span
+                v-else-if="trade.needs_take_profit"
+                class="badge-neutral"
+                title="Take profit not set"
+              >
+                No TP
+              </span>
+              <span
+                v-else
+                class="badge-primary"
+              >
+                Ready
+              </span>
             </div>
           </div>
 
-          <!-- Data Status -->
-          <div class="flex items-center space-x-2">
-            <span
-              v-if="!trade.can_analyze"
-              class="badge-warning"
-              title="Stop loss required for analysis"
-            >
-              Needs SL
-            </span>
-            <span
-              v-else-if="trade.needs_take_profit"
-              class="badge-neutral"
-              title="Take profit not set"
-            >
-              No TP
-            </span>
-            <span
-              v-else
-              class="badge-primary"
-            >
-              Ready
-            </span>
-
-            <!-- Selection Arrow -->
-            <svg
-              :class="[ 'w-5 h-5 transition-transform', selectedTradeId === trade.id ? 'text-primary-700 rotate-90' : 'text-gray-400' ]"
-              fill="none"
-              stroke="currentColor"
-              viewBox="0 0 24 24"
-            >
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path>
-            </svg>
-          </div>
+          <!-- Selection Arrow -->
+          <ChevronRightIcon :class="[ 'w-5 h-5 shrink-0 transition-transform', selectedTradeId === trade.id ? 'text-primary-700 rotate-90' : 'text-gray-400' ]" />
         </div>
       </button>
     </div>
 
-    <!-- Load More -->
-    <div v-if="pagination.has_more" class="px-6 py-4 border-t border-gray-200 dark:border-gray-700">
-      <button
-        @click="$emit('load-more')"
-        :disabled="loading"
-        class="w-full py-2 text-sm text-primary-700 dark:text-primary-400 hover:text-primary-800 dark:hover:text-primary-300 disabled:opacity-50"
-      >
-        {{ loading ? 'Loading...' : `Load more (${pagination.total - trades.length} remaining)` }}
-      </button>
+    <!-- Pages, not an inner scroll box: every row on the page is in view. -->
+    <div v-if="pagination.total > pagination.limit" class="card-footer flex flex-wrap items-center justify-between gap-3">
+      <div class="text-sm text-gray-700 dark:text-gray-300" aria-live="polite">
+        Showing {{ rangeStart }} to {{ rangeEnd }} of {{ pagination.total }} trades
+      </div>
+      <div class="flex items-center gap-2">
+        <button
+          type="button"
+          class="btn-secondary"
+          :disabled="loading || pagination.offset <= 0"
+          @click="$emit('page', Math.max(0, pagination.offset - pagination.limit))"
+        >
+          Previous
+        </button>
+        <button
+          type="button"
+          class="btn-secondary"
+          :disabled="loading || !pagination.has_more"
+          @click="$emit('page', pagination.offset + pagination.limit)"
+        >
+          Next
+        </button>
+      </div>
     </div>
   </div>
 </template>
 
 <script setup>
+import { ChevronRightIcon, DocumentTextIcon } from '@heroicons/vue/24/outline'
+import { computed } from 'vue'
 import { pnlClass } from '@/utils/metricTone'
 import { formatTradeDate } from '@/utils/date'
 import { formatPercent as formatPercentBase } from '@/utils/formatters'
@@ -166,7 +176,7 @@ import { useCurrencyFormatter } from '@/composables/useCurrencyFormatter'
 const { formatDateTime: formatDateTimeTz } = useUserTimezone()
 const { formatCurrency } = useCurrencyFormatter()
 
-defineProps({
+const props = defineProps({
   trades: {
     type: Array,
     default: () => []
@@ -177,7 +187,7 @@ defineProps({
   },
   pagination: {
     type: Object,
-    default: () => ({ total: 0, limit: 50, offset: 0, has_more: false })
+    default: () => ({ total: 0, limit: 10, offset: 0, has_more: false })
   },
   selectedTradeId: {
     type: String,
@@ -185,7 +195,10 @@ defineProps({
   }
 })
 
-const emit = defineEmits(['trade-selected', 'load-more'])
+const emit = defineEmits(['trade-selected', 'page'])
+
+const rangeStart = computed(() => props.pagination.offset + 1)
+const rangeEnd = computed(() => props.pagination.offset + props.trades.length)
 
 function selectTrade(trade) {
   emit('trade-selected', trade)

@@ -1,6 +1,6 @@
 <template>
   <div ref="card_element" class="card-dense h-full flex flex-col">
-    <div class="px-4 py-3 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between">
+    <div class="card-header flex items-center justify-between">
       <h3 class="heading-card">Market Risk</h3>
       <router-link
         to="/market-risk"
@@ -37,7 +37,7 @@
             v-for="indicator in availableIndicators"
             :key="indicator.key"
             :data-market-risk-indicator="indicator.key"
-            class="relative rounded-md border border-gray-200 dark:border-gray-700 px-3 py-2"
+            class="relative panel px-3 py-2"
             @mouseenter="active_indicator = indicator.key"
             @mouseleave="active_indicator = null"
           >
@@ -51,10 +51,10 @@
               @click="active_indicator = indicator.key"
             >
               <span class="truncate">{{ indicator.name }}</span>
-              <InformationCircleIcon class="h-3.5 w-3.5 shrink-0 text-primary-700 dark:text-primary-400" aria-hidden="true" />
+              <InformationCircleIcon class="h-4 w-4 shrink-0 text-primary-700 dark:text-primary-400" aria-hidden="true" />
             </button>
             <div class="mt-0.5 flex items-baseline gap-1">
-              <span class="text-lg font-semibold text-mono-num text-gray-900 dark:text-white">
+              <span class="stat-value stat-value-sm text-gray-900 dark:text-white">
                 {{ indicator.display_value }}</span>
               <span v-if="indicator.unit" class="text-xs text-gray-500 dark:text-gray-400">{{ indicator.unit }}</span>
             </div>

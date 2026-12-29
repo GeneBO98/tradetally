@@ -5,7 +5,7 @@
     :class="badgeClass"
     :title="tooltipText"
   >
-    <SparklesIcon class="h-3.5 w-3.5" />
+    <SparklesIcon class="h-4 w-4" />
     <span>
       {{ aiStore.credits.remaining ?? 0 }}/{{ aiStore.credits.allocated ?? 100 }}
     </span>
@@ -15,15 +15,15 @@
     class="badge-primary gap-1.5"
     :title="aiStore.credits.own_provider ? 'Using your own AI provider. No TradeTally credits are used.' : 'Unlimited AI credits (self-hosted)'"
   >
-    <SparklesIcon class="h-3.5 w-3.5" />
+    <SparklesIcon class="h-4 w-4" />
     <span>{{ aiStore.credits.own_provider ? 'Your AI' : 'Unlimited' }}</span>
   </div>
 </template>
 
 <script setup>
+import { SparklesIcon } from '@heroicons/vue/24/outline'
 import { computed } from 'vue'
 import { useAIStore } from '@/stores/ai'
-import { SparklesIcon } from '@heroicons/vue/24/solid'
 
 const aiStore = useAIStore()
 

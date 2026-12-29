@@ -14,7 +14,7 @@
         <div :class="cardClass('winStreak')" class="wr-card rounded-xl p-5 space-y-1.5">
           <div class="text-xs uppercase tracking-wider text-white/55">Best Win Streak</div>
           <VerdictBadge :verdict="verdict('winStreak')" />
-          <div class="text-3xl sm:text-4xl font-black text-green-400 tabular-nums">
+          <div class="text-3xl sm:text-4xl font-bold text-green-400 tabular-nums">
             <AnimatedNumber :value="data.streaks?.longestWinStreak || 0" :delay="500" />
           </div>
           <div class="text-xs text-white/50">wins in a row</div>
@@ -31,7 +31,7 @@
         <div :class="cardClass('lossStreak')" class="wr-card rounded-xl p-5 space-y-1.5">
           <div class="text-xs uppercase tracking-wider text-white/55">Worst Loss Streak</div>
           <VerdictBadge :verdict="verdict('lossStreak')" />
-          <div class="text-3xl sm:text-4xl font-black text-red-400 tabular-nums">
+          <div class="text-3xl sm:text-4xl font-bold text-red-400 tabular-nums">
             <AnimatedNumber :value="data.streaks?.longestLossStreak || 0" :delay="500" />
           </div>
           <div class="text-xs text-white/50">losses in a row</div>
@@ -39,7 +39,7 @@
 
         <div class="wr-card rounded-xl p-5 space-y-1.5">
           <div class="text-xs uppercase tracking-wider text-white/55">Trading Streak</div>
-          <div class="text-3xl sm:text-4xl font-black text-primary-400 tabular-nums">
+          <div class="text-3xl sm:text-4xl font-bold text-primary-400 tabular-nums">
             <AnimatedNumber :value="data.streaks?.longestTradingStreak || 0" :delay="500" />
           </div>
           <div class="text-xs text-white/50">market days straight</div>
@@ -47,7 +47,7 @@
 
         <div class="wr-card rounded-xl p-5 space-y-1.5">
           <div class="text-xs uppercase tracking-wider text-white/55">Trading Days</div>
-          <div class="text-3xl sm:text-4xl font-black text-white tabular-nums">
+          <div class="text-3xl sm:text-4xl font-bold text-white tabular-nums">
             <AnimatedNumber :value="data.streaks?.tradingDaysTotal || data.tradingDays || 0" :delay="500" />
           </div>
           <div class="text-xs text-white/50">active in {{ data.year }}</div>
@@ -55,7 +55,7 @@
 
         <div class="wr-card rounded-xl p-5 space-y-1.5">
           <div class="text-xs uppercase tracking-wider text-white/55">Days Logged In</div>
-          <div class="text-3xl sm:text-4xl font-black text-white tabular-nums">
+          <div class="text-3xl sm:text-4xl font-bold text-white tabular-nums">
             <AnimatedNumber :value="data.streaks?.loginDaysTotal || 0" :delay="500" />
           </div>
           <div class="text-xs text-white/50">in TradeTally</div>
@@ -63,7 +63,7 @@
 
         <div class="wr-card rounded-xl p-5 space-y-1.5">
           <div class="text-xs uppercase tracking-wider text-white/55">Login Streak</div>
-          <div class="text-3xl sm:text-4xl font-black text-primary-400 tabular-nums">
+          <div class="text-3xl sm:text-4xl font-bold text-primary-400 tabular-nums">
             <AnimatedNumber :value="data.streaks?.longestLoginStreak || 0" :delay="500" />
           </div>
           <div class="text-xs text-white/50">consecutive days</div>

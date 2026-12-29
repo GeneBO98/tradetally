@@ -3,7 +3,7 @@
     <div class="card">
         <div class="card-body">
             <h3
-                class="heading-card mb-6"
+                class="heading-card mb-4"
             >
                 Data Export & Import
             </h3>
@@ -48,19 +48,7 @@
                             Preparing Export...
                         </span>
                         <span v-else class="flex items-center">
-                            <svg
-                                class="w-4 h-4 mr-2"
-                                fill="none"
-                                stroke="currentColor"
-                                viewBox="0 0 24 24"
-                            >
-                                <path
-                                    stroke-linecap="round"
-                                    stroke-linejoin="round"
-                                    stroke-width="2"
-                                    d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
-                                ></path>
-                            </svg>
+                            <DocumentArrowDownIcon class="w-4 h-4 mr-2" />
                             Export All Data
                         </span>
                     </button>
@@ -101,19 +89,7 @@
                             Exporting...
                         </span>
                         <span v-else class="flex items-center">
-                            <svg
-                                class="w-4 h-4 mr-2"
-                                fill="none"
-                                stroke="currentColor"
-                                viewBox="0 0 24 24"
-                            >
-                                <path
-                                    stroke-linecap="round"
-                                    stroke-linejoin="round"
-                                    stroke-width="2"
-                                    d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
-                                ></path>
-                            </svg>
+                            <DocumentArrowDownIcon class="w-4 h-4 mr-2" />
                             Export Trades CSV
                         </span>
                     </button>
@@ -149,19 +125,7 @@
                             @click="fileInput?.click()"
                             class="btn-secondary"
                         >
-                            <svg
-                                class="w-4 h-4 mr-2"
-                                fill="none"
-                                stroke="currentColor"
-                                viewBox="0 0 24 24"
-                            >
-                                <path
-                                    stroke-linecap="round"
-                                    stroke-linejoin="round"
-                                    stroke-width="2"
-                                    d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M9 19l3 3m0 0l3-3m-3 3V10"
-                                ></path>
-                            </svg>
+                            <CloudArrowDownIcon class="w-4 h-4 mr-2" />
                             Choose File
                         </button>
                     </div>
@@ -180,7 +144,7 @@
                 <!-- Selected File and Import Button -->
                 <div
                     v-if="selectedFile"
-                    class="flex items-center justify-between p-4 bg-gray-50 dark:bg-gray-800 rounded-lg"
+                    class="flex items-center justify-between p-4 well"
                 >
                     <span
                         class="text-sm text-gray-600 dark:text-gray-400 truncate mr-4"
@@ -202,19 +166,7 @@
                             Importing...
                         </span>
                         <span v-else class="flex items-center">
-                            <svg
-                                class="w-4 h-4 mr-2"
-                                fill="none"
-                                stroke="currentColor"
-                                viewBox="0 0 24 24"
-                            >
-                                <path
-                                    stroke-linecap="round"
-                                    stroke-linejoin="round"
-                                    stroke-width="2"
-                                    d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"
-                                ></path>
-                            </svg>
+                            <CloudArrowUpIcon class="w-4 h-4 mr-2" />
                             Import Data
                         </span>
                     </button>
@@ -225,6 +177,7 @@
 </template>
 
 <script setup>
+import { CloudArrowDownIcon, CloudArrowUpIcon, DocumentArrowDownIcon } from "@heroicons/vue/24/outline";
 import { ref } from "vue";
 
 defineProps({

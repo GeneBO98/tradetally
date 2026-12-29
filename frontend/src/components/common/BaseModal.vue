@@ -19,7 +19,7 @@
                 >
                 <div
                     ref="modalRef"
-                    class="modal-panel p-6"
+                    class="modal-panel modal-body"
                     :class="[sizeClass, panelClass]"
                     tabindex="-1"
                 >
@@ -41,9 +41,7 @@
                             aria-label="Close"
                             @click="close"
                         >
-                            <svg class="h-5 w-5" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
-                            </svg>
+                            <XMarkIcon class="h-5 w-5" />
                         </button>
                     </div>
 
@@ -59,6 +57,7 @@
 </template>
 
 <script setup>
+import { XMarkIcon } from "@heroicons/vue/24/outline";
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 
 const props = defineProps({

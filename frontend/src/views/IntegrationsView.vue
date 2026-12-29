@@ -1,8 +1,8 @@
 <template>
   <div class="content-wrapper py-8">
-    <div class="mb-8">
+    <div class="page-header">
       <h1 class="heading-page">Integrations</h1>
-      <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
+      <p class="page-subtitle">
         Connect TradeTally to the tools you already use. Brokerage accounts are on
         <router-link :to="{ name: 'broker-sync' }" class="font-medium text-primary-700 hover:underline dark:text-primary-400">Broker Sync</router-link>.
       </p>

@@ -45,14 +45,14 @@
           :key="list.key"
           class="card overflow-hidden flex flex-col"
         >
-          <header class="px-5 py-4 border-b border-gray-200 dark:border-gray-700">
+          <header class="card-header">
             <h3 class="heading-sub">{{ list.title }}</h3>
             <p class="text-xs text-gray-500 dark:text-gray-400 mt-0.5">{{ list.subtitle }}</p>
           </header>
 
           <ul
             v-if="list.items.length > 0"
-            class="divide-y divide-gray-100 dark:divide-gray-700/60 flex-1"
+            class="divide-y divide-gray-200 dark:divide-gray-700 flex-1"
           >
             <li v-for="item in list.items" :key="item.symbol">
               <button
@@ -86,7 +86,7 @@
             </li>
           </ul>
 
-          <div v-else class="px-5 py-8 text-center flex-1">
+          <div v-else class="px-card py-8 text-center flex-1">
             <p class="text-sm text-gray-500 dark:text-gray-400">{{ list.emptyText }}</p>
           </div>
         </section>
