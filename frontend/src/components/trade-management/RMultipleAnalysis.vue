@@ -390,6 +390,11 @@ const getAssessmentTextClass = computed(() => {
   }
 })
 
+function reducedLossDescription(actualR) {
+  if (Math.abs(actualR) < 0.05) return 'You closed this trade for a small loss, well under the 1R you planned to risk.'
+  return `You reduced your planned loss by exiting at ${formatR(actualR)} instead of -1R.`
+}
+
 const getAssessmentDescription = computed(() => {
   const score = props.analysis.management_score?.score
   const actualR = props.analysis.actual_r
@@ -455,22 +460,25 @@ const getAssessmentDescription = computed(() => {
       return `Great R-Multiple achieved without a defined target.`
     case 'good':
       return `Solid profit relative to risk taken.`
+    case 'small_profit':
+      if (actualR < 0.05) return 'You closed this trade for a small profit, well under the 1R you risked.'
+      return `You made ${formatR(actualR)}, less than the 1R you risked.`
     case 'breakeven':
       return `Trade closed at breakeven - no damage, no gain.`
+    case 'reduced_loss':
+      return reducedLossDescription(actualR)
     case 'stopped_out':
       if (hitExactStopLoss) {
         return `You hit your stop loss exactly at -1R - you stuck to your plans.`
-      }
-      if (reducedLoss) {
-        return `You reduced your planned loss by exiting at ${formatR(actualR)} instead of -1R.`
       }
       return `Stopped out at planned risk level - this is proper risk management.`
     case 'loss':
       if (hitExactStopLoss) {
         return `You hit your stop loss exactly at -1R - you stuck to your plans.`
       }
-      if (reducedLoss) {
-        return `You reduced your planned loss by exiting at ${formatR(actualR)} instead of -1R.`
+      // A tiny loss can round to 0R, so compare with the stop, not with zero.
+      if (actualR > -1) {
+        return reducedLossDescription(actualR)
       }
       return `Loss exceeded planned risk - review your stop loss placement.`
     default:

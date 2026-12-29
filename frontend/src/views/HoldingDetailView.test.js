@@ -88,4 +88,21 @@ describe('HoldingDetailView', () => {
       dividendPerShare: 0.45, sharesHeld: 100, paymentDate: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/)
     }))
   })
+
+  it('explains a missing holding and offers a way back instead of a retry', async () => {
+    store.getHolding.mockRejectedValue({ message: 'Request failed', response: { status: 404, data: { error: 'Holding not found' } } })
+    const text = (await mountView()).text()
+
+    expect(text).toContain('This holding was not found')
+    expect(text).toContain('Investments')
+    expect(text).not.toContain('Try Again')
+  })
+
+  it('keeps the retry for other errors', async () => {
+    store.getHolding.mockRejectedValue({ message: 'Network Error' })
+    const text = (await mountView()).text()
+
+    expect(text).toContain('Network Error')
+    expect(text).toContain('Try Again')
+  })
 })

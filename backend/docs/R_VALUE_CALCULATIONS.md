@@ -226,6 +226,20 @@ beaten). When only some trades have a target, the chart shows either all trades
 (Actual only) or the subset, with its cumulative lines summed from the per-trade
 `actual_r`, `target_r` and `management_r`.
 
+### How a result without a target is labelled
+
+| Actual R | Label |
+|----------|-------|
+| 2R or more | Excellent Exit |
+| 1R to 2R | Good Exit |
+| Profit below 1R | Profit Under 1R |
+| Exactly zero net P&L | Breakeven |
+| Loss above -0.99R | Loss Under 1R |
+| -0.99R to -1.01R | Stopped Out |
+| Below -1.01R | Loss Beyond Stop |
+
+Net P&L decides profit or loss, because a small result can round to 0R.
+
 ---
 
 ## Implementation Files

@@ -550,7 +550,7 @@ function calculateRMultiples(trade, options = {}) {
     target_pl_amount: targetPLAmount !== null ? Math.round(targetPLAmount * 100) / 100 : null,
 
     // Trade management assessment
-    management_score: calculateManagementScore(actualR, targetR, rLost),
+    management_score: calculateManagementScore(actualR, targetR, pnl ?? actualPLAmount),
 
     // Data completeness
     has_stop_loss: true,
@@ -562,16 +562,22 @@ function calculateRMultiples(trade, options = {}) {
  * Calculate a management score based on R-Multiple performance
  * @param {number} actualR - Actual R achieved
  * @param {number} targetR - Target R (if take profit set)
- * @param {number} rLost - R left on the table
+ * @param {number|null} plAmount - Net P&L, which decides profit or loss when R rounds to zero
  * @returns {Object} Management score and assessment
  */
-function calculateManagementScore(actualR, targetR, rLost) {
+function calculateManagementScore(actualR, targetR, plAmount) {
+  const amount = plAmount === null || plAmount === undefined ? NaN : Number(plAmount);
+  const result = Number.isFinite(amount) ? Math.round(amount * 100) / 100 : actualR;
+
   // If no take profit, we can only assess based on actual R
   if (targetR === undefined || targetR === null) {
     if (actualR >= 2) return { score: 'excellent', label: 'Excellent Exit', color: 'green' };
     if (actualR >= 1) return { score: 'good', label: 'Good Exit', color: 'green' };
-    if (actualR >= 0) return { score: 'breakeven', label: 'Breakeven', color: 'yellow' };
-    // Use -1.01 tolerance for floating-point precision (e.g., -1.001R from exact stop loss exit)
+    if (result === 0) return { score: 'breakeven', label: 'Breakeven', color: 'yellow' };
+    if (result > 0) return { score: 'small_profit', label: 'Profit Under 1R', color: 'yellow' };
+    // Closed for less than the planned risk, so the stop was not what ended it
+    if (actualR > -0.99) return { score: 'reduced_loss', label: 'Loss Under 1R', color: 'red' };
+    // Allow 0.01R either side of -1R for rounding (e.g., -1.001R from an exact stop loss exit)
     if (actualR >= -1.01) return { score: 'stopped_out', label: 'Stopped Out', color: 'red' };
     return { score: 'loss', label: 'Loss Beyond Stop', color: 'red' };
   }
@@ -588,7 +594,7 @@ function calculateManagementScore(actualR, targetR, rLost) {
   if (captureRatio >= 0.5) {
     return { score: 'partial', label: 'Partial Capture', color: 'yellow' };
   }
-  if (actualR >= 0) {
+  if (actualR >= 0 && result >= 0) {
     return { score: 'early_exit', label: 'Early Exit', color: 'yellow' };
   }
   return { score: 'loss', label: 'Loss', color: 'red' };
@@ -854,7 +860,7 @@ function combineLegAnalyses(analyzableEntries, allLegs, dollarRisk = null) {
     actual_pl_amount: actualPlAmount,
     target_pl_per_share: null,
     target_pl_amount: targetPlAmount,
-    management_score: calculateManagementScore(actualR, targetR ?? undefined, rLost ?? undefined),
+    management_score: calculateManagementScore(actualR, targetR ?? undefined, actualPlAmount),
     has_stop_loss: true,
     has_take_profit: targetR !== null,
     target_capped_at_max_profit: targetCapped,
