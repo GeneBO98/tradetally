@@ -6,7 +6,7 @@
 
 **Dominate With Data**
 
-<img alt="TradeTally dashboard" src=".github/assets/screenshots/dashboard.png" />
+<img alt="TradeTally dashboard with key metrics, cumulative P&L, and a trading calendar" src=".github/assets/screenshots/dashboard.png" />
 
 A comprehensive trading journal and analytics platform built with Vue.js frontend and Node.js backend. Track your trades, analyze performance, and gain insights into your trading patterns across multiple brokers.
 
@@ -126,34 +126,34 @@ Comprehensive documentation is available at [docs.tradetally.io](https://docs.tr
 
 **Analytics**
 
-<img alt="Analytics overview" src=".github/assets/screenshots/analytics.png" />
+<img alt="Analytics overview with trading statistics and top performing symbols" src=".github/assets/screenshots/analytics.png" />
 
 **Trades**
 
-<img alt="Trade list" src=".github/assets/screenshots/trades.png" />
+<img alt="Trade list with entry and exit prices, net P&L, and quality grades" src=".github/assets/screenshots/trades.png" />
 
 **Trading Calendar**
 
-<img alt="Trading calendar" src=".github/assets/screenshots/calendar.png" />
+<img alt="Monthly trading calendar with trade counts, daily P&L, and weekly totals" src=".github/assets/screenshots/calendar.png" />
 
 **Trading Journal**
 
-<img alt="Trading journal" src=".github/assets/screenshots/journal.png" />
+<img alt="Trading journal with a pinned note, daily reflections, and watchlists" src=".github/assets/screenshots/journal.png" />
 
 **Trade Management (R-Multiple)**
 
-<img alt="Trade management R-multiple analysis" src=".github/assets/screenshots/trade-management.png" />
+<img alt="R-multiple chart comparing actual performance, target performance, and trade management impact" src=".github/assets/screenshots/trade-management.png" />
 
 **Behavioral Analytics**
 
-<img alt="Revenge trading detection" src=".github/assets/screenshots/behavioral-revenge.png" />
-<img alt="Loss aversion analysis" src=".github/assets/screenshots/behavioral-loss.png" />
-<img alt="Missed profit opportunities" src=".github/assets/screenshots/behavioral-missed.png" />
+<img alt="Behavioral overview showing revenge trades and performance by holding time" src=".github/assets/screenshots/behavioral-overview.png" />
+<img alt="What-If Simulator comparing actual P&L with results under different trading rules" src=".github/assets/screenshots/behavioral-simulator.png" />
+<img alt="Trading patterns with average wins, average losses, and examples of quick reentries after losses" src=".github/assets/screenshots/behavioral-patterns.png" />
 
 **Leaderboard & Achievements**
 
-<img alt="Leaderboard" src=".github/assets/screenshots/leaderboard.png" />
-<img alt="Achievements" src=".github/assets/screenshots/achievements.png" />
+<img alt="Leaderboard overview with rank, trading streak, and recent achievements" src=".github/assets/screenshots/leaderboard.png" />
+<img alt="Earned and locked trading achievements with XP rewards" src=".github/assets/screenshots/achievements.png" />
 
 ## Star History
 
