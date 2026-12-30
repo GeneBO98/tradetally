@@ -428,8 +428,18 @@ class TradeQueries {
     // Playbook.getTradeReviewSummaries (the trade list's Playbook Review
     // column), so the filter and the column always agree.
     if (filters.playbook_review === 'reviewed' || filters.playbook_review === 'unreviewed') {
+      const { isPositionGroupingEnabled, positionGroupKeySql } = require('../utils/positionGrouping');
       const existence = filters.playbook_review === 'reviewed' ? 'EXISTS' : 'NOT EXISTS';
-      whereClause += ` AND ${existence} (SELECT 1 FROM trade_playbook_reviews tpr WHERE tpr.trade_id = t.id AND tpr.user_id = t.user_id AND tpr.review_type = 'adherence')`;
+      if (await isPositionGroupingEnabled(userId)) {
+        whereClause += ` AND ${existence} (
+          SELECT 1 FROM trade_playbook_reviews tpr
+          INNER JOIN trades leg ON leg.id = tpr.trade_id AND leg.user_id = tpr.user_id
+          WHERE tpr.user_id = t.user_id AND tpr.review_type = 'adherence'
+            AND ${positionGroupKeySql('leg')} = ${positionGroupKeySql('t')}
+        )`;
+      } else {
+        whereClause += ` AND ${existence} (SELECT 1 FROM trade_playbook_reviews tpr WHERE tpr.trade_id = t.id AND tpr.user_id = t.user_id AND tpr.review_type = 'adherence')`;
+      }
     }
 
     if (filters.holdTime) {

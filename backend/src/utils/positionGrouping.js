@@ -26,8 +26,18 @@ function hasBrokerageOrder(trade) {
     execution?.brokerage_order_id != null && execution.brokerage_order_id !== '');
 }
 
-const POSITION_GROUP_KEY =
-  `COALESCE(position_group_id::text, CASE WHEN ${brokerageOrderSql()} THEN id::text ELSE CONCAT_WS('|', COALESCE(account_identifier, ''), COALESCE(NULLIF(underlying_symbol, ''), symbol), COALESCE(entry_time::text, id::text)) END)`;
+// Qualify the same key on both sides of a trade self-join. Aliases are
+// supplied by the query builder, never by request data.
+function positionGroupKeySql(alias = '') {
+  const prefix = alias ? `${alias}.` : '';
+  return `COALESCE(${prefix}position_group_id::text, ` +
+    `CASE WHEN ${brokerageOrderSql(alias)} THEN ${prefix}id::text ELSE CONCAT_WS('|', ` +
+    `COALESCE(${prefix}account_identifier, ''), ` +
+    `COALESCE(NULLIF(${prefix}underlying_symbol, ''), ${prefix}symbol), ` +
+    `COALESCE(${prefix}entry_time::text, ${prefix}id::text)) END)`;
+}
+
+const POSITION_GROUP_KEY = positionGroupKeySql();
 
 // Read the user's whole-trade grouping preference. Defaults to false (per-leg)
 // if settings can't be read.
@@ -42,4 +52,10 @@ async function isPositionGroupingEnabled(userId) {
   }
 }
 
-module.exports = { POSITION_GROUP_KEY, isPositionGroupingEnabled, brokerageOrderSql, hasBrokerageOrder };
+module.exports = {
+  POSITION_GROUP_KEY,
+  isPositionGroupingEnabled,
+  brokerageOrderSql,
+  hasBrokerageOrder,
+  positionGroupKeySql
+};
