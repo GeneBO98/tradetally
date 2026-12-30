@@ -3,6 +3,7 @@
 // changes for users who keep per-leg analytics.
 const { randomUUID } = require('crypto');
 
+const { legacy_playbook_spread } = require('../../../tests/fixtures/trading-calculation-contracts.json');
 const db = require('../../src/config/database');
 const Playbook = require('../../src/models/Playbook');
 const TradeQueries = require('../../src/services/tradeQueries');
@@ -134,6 +135,31 @@ test('the trade list column and filter cover every leg of a reviewed position', 
   // A leg's own review wins over a sibling's.
   await review(reviewed[1], 90);
   expect(await scores()).toEqual({ [reviewed[0]]: 60, [reviewed[1]]: 90 });
+});
+
+test('legacy legs share a review only within the same analytics position', async () => {
+  const { symbol, leg_pnls, position_pnl, adherence_score } = legacy_playbook_spread;
+  const legs = await insertSpread(symbol, leg_pnls);
+  const other_account = await insertSpread(symbol, [10, 20], 'B');
+  const [ordered, later] = await insertSpread(symbol, [30, 40]);
+  await db.query('UPDATE trades SET position_group_id = NULL WHERE user_id = $1', [user.id]);
+  await db.query('UPDATE trades SET executions = $1 WHERE id = $2', [
+    JSON.stringify([{ brokerage_order_id: 'separate-order' }]), ordered
+  ]);
+  await db.query("UPDATE trades SET entry_time = entry_time + interval '1 second' WHERE id = $1", [later]);
+  await review(legs[0], adherence_score);
+
+  const { playbooks: [stats] } = await Playbook.getAnalytics(user.id);
+  expect(Number(stats.avg_pnl)).toBe(position_pnl);
+  const unrelated = [...other_account, ordered, later];
+  expect(await listIds('reviewed')).toEqual([...legs].sort());
+  expect(await listIds('unreviewed')).toEqual([...unrelated].sort());
+  const summaries = await Playbook.getTradeReviewSummaries(user.id, [legs[1], ...unrelated]);
+  expect(summaries.map(row => [row.trade_id, Number(row.adherence_score)])).toEqual([[legs[1], adherence_score]]);
+
+  await setGrouping(false);
+  expect(await listIds('reviewed')).toEqual([legs[0]]);
+  expect(await Playbook.getTradeReviewSummaries(user.id, [legs[1]])).toEqual([]);
 });
 
 test('per-leg analytics are unchanged when grouping is off', async () => {

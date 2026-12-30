@@ -2,7 +2,7 @@ const db = require('../config/database');
 const { fxUsd } = require('../utils/tradeFx');
 const { NO_LOSS_PROFIT_FACTOR } = require('../utils/profitFactor');
 const { riskAmountSql, weightedRSql } = require('../utils/riskSql');
-const { POSITION_GROUP_KEY, isPositionGroupingEnabled, sharesReviewsSql } = require('../utils/positionGrouping');
+const { POSITION_GROUP_KEY, isPositionGroupingEnabled, positionGroupKeySql } = require('../utils/positionGrouping');
 
 class Playbook {
   static getReviewTypeForPlaybook(playbook) {
@@ -377,6 +377,9 @@ class Playbook {
       return [];
     }
 
+    const leg_match = await isPositionGroupingEnabled(userId)
+      ? `${positionGroupKeySql('leg')} = ${positionGroupKeySql('t')}`
+      : 'leg.id = t.id';
     const result = await db.query(
       `
         SELECT DISTINCT ON (t.id)
@@ -388,8 +391,7 @@ class Playbook {
           r.followed_plan,
           r.reviewed_at
         FROM trades t
-        INNER JOIN trades leg ON leg.user_id = t.user_id
-          AND (leg.id = t.id OR (leg.position_group_id = t.position_group_id AND ${sharesReviewsSql('t')}))
+        INNER JOIN trades leg ON leg.user_id = t.user_id AND ${leg_match}
         INNER JOIN trade_playbook_reviews r ON r.trade_id = leg.id AND r.user_id = t.user_id
         INNER JOIN playbooks p ON p.id = r.playbook_id
         WHERE t.user_id = $1

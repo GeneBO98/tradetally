@@ -27,6 +27,12 @@
     { "quantity": 4, "price": 101, "fees": 1 },
     { "quantity": 8, "price": 102, "fees": 4 }
   ],
+  "legacy_playbook_spread": {
+    "symbol": "AAA",
+    "leg_pnls": [300, 600],
+    "position_pnl": 900,
+    "adherence_score": 85
+  },
   "report_series": {
     "pnl": [20, -5, 0, 15],
     "total_pnl": 30, "avg_pnl": 7.5, "win_rate": 50,
