@@ -4,12 +4,13 @@ packages:
 
 minimumReleaseAge: 20160
 
-# Security patches (Aikido, Sep 2026) exempted from the release-age gate.
+# Security patches (Aikido) exempted from the release-age gate.
 # Pinned to exact versions so later releases are still gated.
 minimumReleaseAgeExclude:
   - proxy-addr@2.0.8
   - compression@1.8.2
   - nodemailer@10.0.10
+  - node-forge@1.7.0
 
 overrides:
   yaml: ^2.8.3
@@ -25,7 +26,7 @@ overrides:
   proxy-addr: ^2.0.8
   ip-address: ^10.7.4
   'postcss-selector-parser@^6': ^6.1.5
-  node-forge: ^1.4.3
+  node-forge: ^1.7.0
   body-parser: ^2.4.0
   postcss: ^8.5.23
   'nanoid@^3': ^3.3.18

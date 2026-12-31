@@ -18,7 +18,7 @@ overrides:
   proxy-addr: ^2.0.8
   ip-address: ^10.7.4
   postcss-selector-parser@^6: ^6.1.5
-  node-forge: ^1.4.3
+  node-forge: ^1.7.0
   body-parser: ^2.4.0
   postcss: ^8.5.23
   nanoid@^3: ^3.3.18
@@ -2961,8 +2961,8 @@ packages:
       encoding:
         optional: true
 
-  node-forge@1.4.3:
-    resolution: {integrity: sha512-P6wzfh6t70avmV8FrVEAd/36sOPJQ+hkaJVX1Laap9J/77m7M0eyozDvc8SwnDf4P7MP94gwbAAo0rg3YVXT+g==}
+  node-forge@1.7.0:
+    resolution: {integrity: sha512-eE8X2Vwr9PRJiSjqY5fNwHJDOd5YWiCYv9x72Ur0NnK5NtqfMdgoKePqTZLgz59fOwdEzM/a/S9IK83AXN08XQ==}
     engines: {node: '>= 6.13.0'}
 
   node-gyp-build@4.8.4:
@@ -4842,7 +4842,7 @@ snapshots:
     dependencies:
       debug: 4.4.3(supports-color@5.5.0)
       jsonwebtoken: 9.0.3
-      node-forge: 1.4.3
+      node-forge: 1.7.0
       verror: 1.10.1
     transitivePeerDependencies:
       - supports-color
@@ -7024,7 +7024,7 @@ snapshots:
     dependencies:
       whatwg-url: 5.0.0
 
-  node-forge@1.4.3: {}
+  node-forge@1.7.0: {}
 
   node-gyp-build@4.8.4: {}
 
