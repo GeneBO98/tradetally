@@ -221,12 +221,53 @@ function normalizeWealthsimpleRecord(record) {
   };
 }
 
+const ROBINHOOD_SIDES = { BUY: 'Buy', BTO: 'Buy', BTC: 'Buy', SELL: 'Sell', STO: 'Sell', STC: 'Sell' };
+// Expired, assigned and exercised contracts leave the account without a price.
+const ROBINHOOD_OPTION_ENDINGS = new Set(['OEXP', 'OASGN', 'OEXCS']);
+
+function hasRobinhoodHeaders(headers = []) {
+  const names = headers.map(header => cleanString(header).toLowerCase());
+  return ['activity date', 'process date', 'settle date', 'instrument', 'description', 'trans code']
+    .every(header => names.includes(header));
+}
+
+// Robinhood account history. Instrument only holds the underlying of an option;
+// the contract is in Description ("AAPL 1/20/2023 Put $130.00"). In expired,
+// assigned and exercised rows "3S" ends a long position and "3" a short one.
+function normalizeRobinhoodRecord(record) {
+  const code = cleanString(record['Trans Code']).toUpperCase();
+  const ending = ROBINHOOD_OPTION_ENDINGS.has(code);
+  const side = ending
+    ? (/s$/i.test(cleanString(record.Quantity)) ? 'Sell' : 'Buy')
+    : ROBINHOOD_SIDES[code];
+  const option = cleanString(record.Description).match(
+    /^(?:Option Expiration for )?([A-Z0-9.]+)\s+(\d{1,2})\/(\d{1,2})\/\d{2}(\d{2})\s+(Call|Put)\s+\$([\d,.]+)/i
+  );
+  // Never book a contract that could not be read as shares of its underlying.
+  const isOptionRow = ending || /^[BS]T[OC]$/.test(code);
+  if (!side || (isOptionRow && !option)) return null;
+  const [, underlying, month, day, year, type, strike] = option || [];
+
+  return {
+    Symbol: option
+      ? buildOccOptionSymbol(underlying.replace('.', ''), `${year}${month.padStart(2, '0')}${day.padStart(2, '0')}`, type, strike)
+      : cleanString(record.Instrument),
+    'Trade Date': record['Activity Date'],
+    Side: side,
+    Quantity: Math.abs(parseQuantity(record.Quantity)),
+    Price: parseNumeric(record.Price, 0),
+    Description: record.Description || '',
+    Broker: 'robinhood',
+    _allow_zero_price: ending
+  };
+}
+
 // These account histories carry dates without times.
-const DATE_ONLY_BROKERS = new Set(['etrade', 'fidelity']);
+const DATE_ONLY_BROKERS = new Set(['etrade', 'fidelity', 'robinhood']);
 
 function positionEffect(row, action) {
-  if (/opening|to open|short sale|sold short/.test(action)) return 'open';
-  if (/closing|to close|cover/.test(action)) return 'close';
+  if (/opening|to open|short sale|sold short|^[bs]to$/.test(action)) return 'open';
+  if (/closing|to close|cover|^(?:[bs]tc|oexp|oasgn|oexcs)$/.test(action)) return 'close';
   return row.Side === 'Buy' ? 'open' : 'close';
 }
 
@@ -235,6 +276,7 @@ function normalizeSupportedBrokerRows(records, broker) {
     etrade: normalizeEtradeRecord,
     fidelity: normalizeFidelityRecord,
     wealthsimple: normalizeWealthsimpleRecord,
+    robinhood: normalizeRobinhoodRecord,
     projectx_orders: normalizeProjectXOrderRecord
   };
   const normalizer = normalizers[broker];
@@ -247,7 +289,7 @@ function normalizeSupportedBrokerRows(records, broker) {
     const row = normalizer(record);
     if (row && row.Symbol && row.Quantity > 0) {
       normalized.push(row);
-      actions.set(row, cleanString(record.Action || record.action || record['Activity Type'] || record['Transaction Type']).toLowerCase());
+      actions.set(row, cleanString(record.Action || record.action || record['Activity Type'] || record['Transaction Type'] || record['Trans Code']).toLowerCase());
     } else {
       const reason = broker === 'projectx_orders'
         ? getIgnoredProjectXOrderReason(record)
@@ -270,11 +312,13 @@ function normalizeSupportedBrokerRows(records, broker) {
 module.exports = {
   buildOccOptionSymbol,
   hasEditedOptionTransactionHeaders,
+  hasRobinhoodHeaders,
   normalizeEditedOptionTransactionRecord,
   normalizeEtradeRecord,
   normalizeFidelityRecord,
   normalizeFidelityRunDate,
   normalizeProjectXOrderRecord,
+  normalizeRobinhoodRecord,
   normalizeSupportedBrokerRows,
   normalizeWealthsimpleRecord
 };

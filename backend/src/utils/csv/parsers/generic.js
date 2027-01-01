@@ -376,6 +376,12 @@ async function parseGenericTransactions(records, existingPositions = {}, customM
 
       console.log(`\n  ${transaction.side.toUpperCase()} ${qty} @ $${transaction.price} | Position: ${currentPosition}`);
 
+      // An expired, assigned or exercised contract can only end a position.
+      if (currentPosition === 0 && transaction.originalRecord._allow_zero_price) {
+        console.log(`  [SKIP] ${symbol} ended without an open position`);
+        continue;
+      }
+
       // Start new trade if going from flat to position
       if (currentPosition === 0) {
         currentTrade = {
