@@ -25,7 +25,7 @@ const { hasTradingViewOrderHistoryHeaders, parseTradingViewTransactions, parseTr
 const { hasTradingViewHistoryHeaders, parseTradingViewHistory } = require('./parsers/tradingviewHistory');
 const { parseTradovatePerformanceReport, parseTradovateTransactions } = require('./parsers/tradovate');
 const { parseWebullTransactions } = require('./parsers/webull');
-const { normalizeSupportedBrokerRows, hasEditedOptionTransactionHeaders, normalizeEditedOptionTransactionRecord } = require('./parsers/normalizedBrokerRows');
+const { normalizeSupportedBrokerRows, hasEditedOptionTransactionHeaders, hasRobinhoodHeaders, normalizeEditedOptionTransactionRecord } = require('./parsers/normalizedBrokerRows');
 const { createCostReader, parseQuantity, parseDate, extractDateFromFilename, parseDateTime, parseSide, normalizeRecord, parseInstrumentData, parseNumeric, isValidTrade, cleanString, parseInteger } = require('./shared');
 const { decodeIBKRFlexReport } = require('../ibkrFlexReport');
 const { normalizeCsvBuffer, stripNullCharacters } = require('./encoding');
@@ -1002,9 +1002,12 @@ async function parseCSVForBroker(fileBuffer, broker = 'generic', context = {}) {
       records = normalizedRecords;
     }
 
-    if (['etrade', 'fidelity', 'wealthsimple', 'projectx_orders'].includes(broker)) {
-      console.log(`Starting normalized ${broker} transaction parsing`);
-      const normalized = normalizeSupportedBrokerRows(records, broker);
+    const rowFormat = broker === 'generic' && !context.customMapping && hasRobinhoodHeaders(Object.keys(records[0] || {}))
+      ? 'robinhood'
+      : broker;
+    if (['etrade', 'fidelity', 'wealthsimple', 'projectx_orders', 'robinhood'].includes(rowFormat)) {
+      console.log(`Starting normalized ${rowFormat} transaction parsing`);
+      const normalized = normalizeSupportedBrokerRows(records, rowFormat);
       diagnostics.skippedRows += normalized.ignored.length;
       diagnostics.expected_skipped_rows += normalized.ignored.length;
       diagnostics.skippedReasons.push(...normalized.ignored);
@@ -1026,7 +1029,7 @@ async function parseCSVForBroker(fileBuffer, broker = 'generic', context = {}) {
         ? applyTradeGrouping(result, tradeGroupingSettings)
         : result;
 
-      console.log(`Finished normalized ${broker} transaction parsing`);
+      console.log(`Finished normalized ${rowFormat} transaction parsing`);
       return wrapResultWithDiagnostics(finalTrades, diagnostics, [], userTimezone);
     }
 

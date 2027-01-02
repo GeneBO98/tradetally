@@ -279,6 +279,56 @@ describe('Sample trades (real database)', () => {
   });
 });
 
+describe('Robinhood option imports', () => {
+  const { robinhood_options: fixture } = require('../../../tests/fixtures/trading-calculation-contracts.json');
+  let user;
+  beforeEach(async () => { user = await createTestUser(); });
+  afterEach(async () => { await db.query('DELETE FROM users WHERE id = $1', [user.id]); });
+
+  async function upload(rows) {
+    const token = generateToken(user);
+    const csv = [fixture.header, ...rows].join('\n');
+    const response = await request(app).post('/api/trades/import')
+      .set('Authorization', `Bearer ${token}`)
+      .attach('file', Buffer.from(csv), 'robinhood.csv').field('broker', 'auto').expect(202);
+    const log = await waitForImport(token, response.body.importId);
+    expect(log).toMatchObject({ status: 'completed', trades_failed: 0 });
+    return (await db.query(
+      `SELECT underlying_symbol, side, quantity::float, entry_price::float, exit_price::float,
+              exit_time IS NOT NULL AS closed, fees::float, pnl::float
+       FROM trades WHERE user_id = $1 ORDER BY underlying_symbol, entry_price`, [user.id]
+    )).rows;
+  }
+
+  test('matches only available contracts and preserves unmatched exits and net fees on reimport', async () => {
+    const trades = await upload(fixture.rows);
+    expect(trades).toMatchObject([
+      { underlying_symbol: 'AAPL', side: 'short', quantity: 2, fees: fixture.fees, pnl: fixture.net_pnl },
+      { underlying_symbol: 'AMD', side: 'long', quantity: 1, exit_price: 0, pnl: -200 },
+      { underlying_symbol: 'SPY', side: 'short', closed: true, entry_price: null, exit_price: 1, pnl: null, fees: 0.04 },
+      { underlying_symbol: 'TSLA', side: 'long', closed: true, entry_price: null, exit_price: 3, pnl: null, fees: 0.05 }
+    ]);
+    expect(await upload(fixture.rows)).toEqual(trades);
+  });
+
+  test('charges both sides when the opening and closing fills arrive in separate files', async () => {
+    const [close, open] = fixture.rows.filter(row => row.includes(',AAPL,'));
+    await upload([open]);
+    expect(await upload([close])).toMatchObject([
+      { side: 'short', quantity: 2, fees: fixture.fees, pnl: fixture.net_pnl, closed: true }
+    ]);
+  });
+
+  test('a same-day reopen keeps its own basis', async () => {
+    const trades = await upload(fixture.same_day_rows);
+    expect(trades).toMatchObject([
+      { entry_price: 2, exit_price: 3, pnl: 100, closed: true },
+      { entry_price: 4, exit_price: null, pnl: null, closed: false }
+    ]);
+    expect(await upload(fixture.same_day_rows)).toEqual(trades);
+  });
+});
+
 describe('CSV import pipeline (TradeStation, real database)', () => {
   let user;
   let token;

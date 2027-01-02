@@ -221,6 +221,60 @@ function normalizeWealthsimpleRecord(record) {
   };
 }
 
+const ROBINHOOD_SIDES = { BUY: 'Buy', BTO: 'Buy', BTC: 'Buy', SELL: 'Sell', STO: 'Sell', STC: 'Sell' };
+// Expired, assigned and exercised contracts leave the account without a price.
+const ROBINHOOD_OPTION_ENDINGS = new Set(['OEXP', 'OASGN', 'OEXCS']);
+
+function hasRobinhoodHeaders(headers = []) {
+  const names = headers.map(header => cleanString(header).toLowerCase());
+  return ['activity date', 'process date', 'settle date', 'instrument', 'description', 'trans code']
+    .every(header => names.includes(header));
+}
+
+// Robinhood account history. Instrument only holds the underlying of an option;
+// the contract is in Description ("AAPL 1/20/2023 Put $130.00"). In expired,
+// assigned and exercised rows "3S" ends a long position and "3" a short one.
+function normalizeRobinhoodRecord(record) {
+  const code = cleanString(record['Trans Code']).toUpperCase();
+  const ending = ROBINHOOD_OPTION_ENDINGS.has(code);
+  const side = ending
+    ? (/s$/i.test(cleanString(record.Quantity)) ? 'Sell' : 'Buy')
+    : ROBINHOOD_SIDES[code];
+  const option = cleanString(record.Description).match(
+    /^(?:Option Expiration for )?([A-Z0-9.]+)\s+(\d{1,2})\/(\d{1,2})\/\d{2}(\d{2})\s+(Call|Put)\s+\$([\d,.]+)/i
+  );
+  // Never book a contract that could not be read as shares of its underlying.
+  const isOptionRow = ending || /^[BS]T[OC]$/.test(code);
+  if (!side || (isOptionRow && !option)) return null;
+  const [, underlying, month, day, year, type, strike] = option || [];
+  const quantity = Math.abs(parseQuantity(record.Quantity));
+  const price = ending ? 0 : parseNumeric(record.Price, 0);
+  // Amount is the signed cash movement after fees. Compare rounded cents
+  // so fractional-share rounding does not become a charge.
+  const amount = parseNumeric(record.Amount, null);
+  const gross_cents = Math.round(price * quantity * (option ? 100 : 1) * 100);
+  let fees = 0;
+  if (price > 0 && amount !== null && (side === 'Buy' ? amount < 0 : amount > 0)) {
+    const net_cents = Math.round(Math.abs(amount) * 100);
+    fees = Math.max(0, side === 'Buy' ? net_cents - gross_cents : gross_cents - net_cents) / 100;
+  }
+
+  return {
+    Symbol: option
+      ? buildOccOptionSymbol(underlying.replace('.', ''), `${year}${month.padStart(2, '0')}${day.padStart(2, '0')}`, type, strike)
+      : cleanString(record.Instrument),
+    'Trade Date': record['Activity Date'],
+    Side: side,
+    Quantity: quantity,
+    Price: price,
+    Fees: fees,
+    Description: record.Description || '',
+    Broker: 'robinhood',
+    _close_only: code === 'BTC' || code === 'STC',
+    _allow_zero_price: ending
+  };
+}
+
 // These account histories carry dates without times.
 const DATE_ONLY_BROKERS = new Set(['etrade', 'fidelity']);
 
@@ -235,6 +289,7 @@ function normalizeSupportedBrokerRows(records, broker) {
     etrade: normalizeEtradeRecord,
     fidelity: normalizeFidelityRecord,
     wealthsimple: normalizeWealthsimpleRecord,
+    robinhood: normalizeRobinhoodRecord,
     projectx_orders: normalizeProjectXOrderRecord
   };
   const normalizer = normalizers[broker];
@@ -256,6 +311,10 @@ function normalizeSupportedBrokerRows(records, broker) {
     }
   });
 
+  // Robinhood lists the latest fill first even when a position opens,
+  // closes and reopens on one date. In that case both end rows say open.
+  if (broker === 'robinhood') return { records: normalized.reverse(), ignored };
+
   if (DATE_ONLY_BROKERS.has(broker) && isNewestFirst(normalized.map(row => ({
     date: parseDate(row['Trade Date']),
     key: `${row.Account || ''}|${row.Symbol}`,
@@ -270,11 +329,13 @@ function normalizeSupportedBrokerRows(records, broker) {
 module.exports = {
   buildOccOptionSymbol,
   hasEditedOptionTransactionHeaders,
+  hasRobinhoodHeaders,
   normalizeEditedOptionTransactionRecord,
   normalizeEtradeRecord,
   normalizeFidelityRecord,
   normalizeFidelityRunDate,
   normalizeProjectXOrderRecord,
+  normalizeRobinhoodRecord,
   normalizeSupportedBrokerRows,
   normalizeWealthsimpleRecord
 };

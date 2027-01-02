@@ -26,6 +26,13 @@ function fillPricesMatch(stored, execution) {
   return Math.abs((stored.price || 0) - (execution.price || 0)) < 0.01;
 }
 
+// Stored fills are already in UTC. A UTC import can leave off the Z, so
+// do not interpret those timestamps in the server's local timezone.
+function storedTimeMs(datetime, context) {
+  const utc = typeof datetime === 'string' && context?.userTimezone;
+  return new Date(utc ? localToUTC(datetime, 'UTC') : datetime).getTime();
+}
+
 /**
  * The fills a stored execution record stands for, each with datetime/price.
  *
@@ -142,7 +149,7 @@ function isReversalSplitDuplicate(execution, keys, context) {
     const legs = stored.flatMap(storedExecutionFills).filter(existing => {
       const existingAction = storedFillDirection(existing);
       if (existingAction && newAction && existingAction !== newAction) return false;
-      const existingTime = new Date(existing.datetime).getTime();
+      const existingTime = storedTimeMs(existing.datetime, context);
       return !isNaN(existingTime)
         && Math.abs(existingTime - newTime) <= 1000
         && fillPricesMatch(existing, execution);
@@ -268,7 +275,7 @@ function createDateOnlyFillMatcher(keys, context) {
     const minute = Math.floor(importTimeMs(execution.datetime, context) / 60000);
     const index = unclaimed.findIndex(stored => {
       const action = storedFillDirection(stored);
-      return Math.floor(new Date(stored.datetime).getTime() / 60000) === minute
+      return Math.floor(storedTimeMs(stored.datetime, context) / 60000) === minute
         && (!action || !execution.action || action === execution.action)
         && quantitiesMatch(stored.quantity, execution.quantity)
         && fillPricesMatch(stored, execution);
@@ -295,12 +302,11 @@ function findStoredFills(fills, stored, context) {
   const entries = [];
   for (const record of stored) {
     const legs = storedExecutionFills(record).map(leg => {
-      const zoneless = typeof leg.datetime === 'string' && context?.userTimezone;
       const action = storedFillDirection(leg);
       return {
         exit: leg.fill_leg === 'exit',
         leg,
-        time: new Date(zoneless ? localToUTC(leg.datetime, 'UTC') : leg.datetime).getTime(),
+        time: storedTimeMs(leg.datetime, context),
         direction: { long: 'buy', short: 'sell' }[action] || action
       };
     });
