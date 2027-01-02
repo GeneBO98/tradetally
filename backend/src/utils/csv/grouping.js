@@ -89,8 +89,9 @@ function applyTradeGrouping(trades, settings) {
         // Check time gap
         const timeSinceLastEntry = (entryTime - lastEntryTime) / (1000 * 60); // minutes
 
-        // Only group if same side and within time gap
-        if (timeSinceLastEntry <= settings.timeGapMinutes && trade.side === currentGroup.side) {
+        // An unmatched exit has no entry to average into another trade.
+        if (timeSinceLastEntry <= settings.timeGapMinutes && trade.side === currentGroup.side &&
+            trade.entryPrice !== null && currentGroup.entryPrice !== null) {
           // Merge into current group
           console.log(`  [GROUPING] Merging trade: ${timeSinceLastEntry.toFixed(1)}min gap (${trade.side} ${trade.quantity}@${trade.entryPrice})`);
 

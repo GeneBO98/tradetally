@@ -27,6 +27,24 @@
     { "quantity": 4, "price": 101, "fees": 1 },
     { "quantity": 8, "price": 102, "fees": 4 }
   ],
+  "robinhood_options": {
+    "header": "Activity Date,Process Date,Settle Date,Instrument,Description,Trans Code,Quantity,Price,Amount",
+    "rows": [
+      "2/20/2026,2/20/2026,2/20/2026,AMD,Option Expiration for AMD 2/20/2026 Put $150.00,OEXP,2S,,",
+      "2/6/2026,2/6/2026,2/9/2026,AAPL,AAPL 2/20/2026 Put $190.00,BTC,2,$1.00,($200.08)",
+      "2/4/2026,2/4/2026,2/5/2026,AAPL,AAPL 2/20/2026 Put $190.00,STO,2,$2.50,$499.91",
+      "2/2/2026,2/2/2026,2/3/2026,AMD,AMD 2/20/2026 Put $150.00,BTO,1,$2.00,($200.00)",
+      "2/2/2026,2/2/2026,2/3/2026,TSLA,TSLA 2/20/2026 Call $400.00,STC,1,$3.00,$299.95",
+      "2/2/2026,2/2/2026,2/3/2026,SPY,SPY 2/20/2026 Put $600.00,BTC,1,$1.00,($100.04)"
+    ],
+    "same_day_rows": [
+      "2/2/2026,2/2/2026,2/3/2026,AAPL,AAPL 2/20/2026 Put $190.00,BTO,1,$4.00,($400.00)",
+      "2/2/2026,2/2/2026,2/3/2026,AAPL,AAPL 2/20/2026 Put $190.00,STC,1,$3.00,$300.00",
+      "2/2/2026,2/2/2026,2/3/2026,AAPL,AAPL 2/20/2026 Put $190.00,BTO,1,$2.00,($200.00)"
+    ],
+    "net_pnl": 299.83,
+    "fees": 0.17
+  },
   "legacy_playbook_spread": {
     "symbol": "AAA",
     "leg_pnls": [300, 600],

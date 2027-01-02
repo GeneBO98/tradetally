@@ -1,5 +1,5 @@
 const { brokerParsers } = require('../brokerParsers');
-const { isExecutionDuplicateMultiKey } = require('../dedup');
+const { isExecutionDuplicateMultiKey, isReversalSplitDuplicate, createDateOnlyFillMatcher, openQuantityFromStoredExecutions } = require('../dedup');
 const { findExistingPosition, positionLookupKeys } = require('../../positionKeys');
 const { readRecordCurrency } = require('../tradeCurrency');
 const { extractAccountFromRecord } = require('../detect');
@@ -336,12 +336,16 @@ async function parseGenericTransactions(records, existingPositions = {}, customM
 
     // Initialize position tracking
     const lookupKeys = positionLookupKeys(symbol, symbolInstrumentData);
+    const robinhood = symbolTransactions[0].broker === 'robinhood';
+    const matches_saved_fill = robinhood ? createDateOnlyFillMatcher(lookupKeys, context) : null;
     let existingPosition = findExistingPosition(existingPositions, symbol, symbolInstrumentData);
     if (accountIdentifier && existingPosition?.account_identifier &&
         String(existingPosition.account_identifier) !== String(accountIdentifier)) {
       existingPosition = null; // the same symbol held in another account
     }
-    const initialQuantity = normalizePositionQuantity(existingPosition?.quantity);
+    const remaining = robinhood && existingPosition
+      ? openQuantityFromStoredExecutions(existingPosition.executions, existingPosition.side) : null;
+    const initialQuantity = remaining ?? normalizePositionQuantity(existingPosition?.quantity);
     let currentPosition = existingPosition?.side === 'short' ? -initialQuantity : initialQuantity;
 
     let currentTrade = existingPosition ? {
@@ -371,15 +375,59 @@ async function parseGenericTransactions(records, existingPositions = {}, customM
 
     // Process each transaction chronologically
     for (const transaction of symbolTransactions) {
-      const qty = transaction.quantity;
+      let qty = transaction.quantity;
       const prevPosition = currentPosition;
 
       console.log(`\n  ${transaction.side.toUpperCase()} ${qty} @ $${transaction.price} | Position: ${currentPosition}`);
 
-      // An expired, assigned or exercised contract can only end a position.
-      if (currentPosition === 0 && transaction.originalRecord._allow_zero_price) {
-        console.log(`  [SKIP] ${symbol} ended without an open position`);
+      const { _close_only, _allow_zero_price } = transaction.originalRecord;
+      const newExecution = {
+        action: transaction.side,
+        quantity: qty,
+        price: transaction.price,
+        datetime: transaction.datetime,
+        commission: transaction.commission,
+        fees: transaction.fees,
+        orderId: transaction.orderId,
+        ...(transaction.split && { split: transaction.split })
+      };
+
+      // Check the original fill before allocating a close to available lots.
+      const existsGlobally = robinhood
+        ? matches_saved_fill(newExecution) || (_close_only && isReversalSplitDuplicate(newExecution, lookupKeys, context))
+        : isExecutionDuplicateMultiKey(newExecution, lookupKeys, context);
+      if (existsGlobally) {
+        if (robinhood && diagnostics) diagnostics.duplicateExecutions = (diagnostics.duplicateExecutions || 0) + 1;
         continue;
+      }
+
+      if (_close_only === true || _allow_zero_price === true) {
+        const available = Math.max(0, transaction.side === 'sell' ? currentPosition : -currentPosition);
+        if (qty > available) {
+          const unmatched = addQuantity(qty, -available);
+          if (_allow_zero_price) {
+            diagnostics?.warnings?.push(`Ignored ${unmatched} unmatched ${symbol} contract${unmatched === 1 ? '' : 's'} at expiration, assignment or exercise.`);
+          } else {
+            // A priced close outside the import window has no known basis.
+            // Keep the exit and its share of the fees without inventing a fill.
+            const side = transaction.side === 'sell' ? 'long' : 'short';
+            const fees = Math.round(transaction.fees * 100 * unmatched / qty) / 100;
+            newExecution.fees = Math.round((transaction.fees - fees) * 100) / 100;
+            const executions = [{
+              side, quantity: unmatched, entry_price: null, exit_price: transaction.price,
+              exit_time: transaction.datetime, fees
+            }];
+            completedTrades.push({
+              ...instrumentTradeFields, symbol, side, quantity: unmatched, broker: transaction.broker,
+              accountIdentifier, tradeDate: transaction.tradeDate, entryTime: null, entryPrice: null,
+              exitTime: transaction.datetime, exitPrice: transaction.price, pnl: null, pnlPercent: null,
+              fees, commission: 0, executions, executionData: executions
+            });
+          }
+          if (!available) continue;
+          qty = available;
+          newExecution.quantity = available;
+        }
       }
 
       // Start new trade if going from flat to position
@@ -404,24 +452,10 @@ async function parseGenericTransactions(records, existingPositions = {}, customM
 
       // Add execution to current trade
       if (currentTrade) {
-        const newExecution = {
-          action: transaction.side,
-          quantity: qty,
-          price: transaction.price,
-          datetime: transaction.datetime,
-          commission: transaction.commission,
-          fees: transaction.fees,
-          orderId: transaction.orderId,
-          ...(transaction.split && { split: transaction.split })
-        };
-
-        // First, check if this execution exists in ANY existing trade (complete or open)
-        const existsGlobally = isExecutionDuplicateMultiKey(newExecution, lookupKeys, context);
-
-        // Then check for duplicate executions in current trade
+        // Check for duplicate executions in the current trade.
         // For fresh imports, we trust each CSV row is a unique execution
         // Only deduplicate if we have unique identifiers
-        const executionExists = existsGlobally || currentTrade.executions.some(exec => {
+        const executionExists = currentTrade.executions.some(exec => {
           // If both have order IDs, use that for comparison
           if (exec.orderId && newExecution.orderId) {
             return exec.orderId === newExecution.orderId;
@@ -429,10 +463,6 @@ async function parseGenericTransactions(records, existingPositions = {}, customM
           // Without unique identifiers, don't deduplicate within the current import
           return false;
         });
-
-        if (existsGlobally) {
-          console.log(`  [SKIP] Execution already exists in a completed or open trade: ${newExecution.action} ${newExecution.quantity} @ $${newExecution.price}`);
-        }
 
         if (!executionExists) {
           currentTrade.executions.push(newExecution);
@@ -445,7 +475,7 @@ async function parseGenericTransactions(records, existingPositions = {}, customM
         }
 
         currentTrade.totalCommission += transaction.commission;
-        currentTrade.totalFees += transaction.fees;
+        currentTrade.totalFees += newExecution.fees;
       }
 
       // Process the transaction and update position
@@ -557,6 +587,8 @@ async function parseGenericTransactions(records, existingPositions = {}, customM
         currentTrade = null;
       }
     }
+
+    if (robinhood && currentTrade?.isExistingPosition && !currentTrade.newExecutionsAdded) continue;
 
     // Handle remaining open position
     if (currentTrade && Math.abs(currentPosition) > 0) {

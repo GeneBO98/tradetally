@@ -247,6 +247,17 @@ function normalizeRobinhoodRecord(record) {
   const isOptionRow = ending || /^[BS]T[OC]$/.test(code);
   if (!side || (isOptionRow && !option)) return null;
   const [, underlying, month, day, year, type, strike] = option || [];
+  const quantity = Math.abs(parseQuantity(record.Quantity));
+  const price = ending ? 0 : parseNumeric(record.Price, 0);
+  // Amount is the signed cash movement after fees. Compare rounded cents
+  // so fractional-share rounding does not become a charge.
+  const amount = parseNumeric(record.Amount, null);
+  const gross_cents = Math.round(price * quantity * (option ? 100 : 1) * 100);
+  let fees = 0;
+  if (price > 0 && amount !== null && (side === 'Buy' ? amount < 0 : amount > 0)) {
+    const net_cents = Math.round(Math.abs(amount) * 100);
+    fees = Math.max(0, side === 'Buy' ? net_cents - gross_cents : gross_cents - net_cents) / 100;
+  }
 
   return {
     Symbol: option
@@ -254,20 +265,22 @@ function normalizeRobinhoodRecord(record) {
       : cleanString(record.Instrument),
     'Trade Date': record['Activity Date'],
     Side: side,
-    Quantity: Math.abs(parseQuantity(record.Quantity)),
-    Price: parseNumeric(record.Price, 0),
+    Quantity: quantity,
+    Price: price,
+    Fees: fees,
     Description: record.Description || '',
     Broker: 'robinhood',
+    _close_only: code === 'BTC' || code === 'STC',
     _allow_zero_price: ending
   };
 }
 
 // These account histories carry dates without times.
-const DATE_ONLY_BROKERS = new Set(['etrade', 'fidelity', 'robinhood']);
+const DATE_ONLY_BROKERS = new Set(['etrade', 'fidelity']);
 
 function positionEffect(row, action) {
-  if (/opening|to open|short sale|sold short|^[bs]to$/.test(action)) return 'open';
-  if (/closing|to close|cover|^(?:[bs]tc|oexp|oasgn|oexcs)$/.test(action)) return 'close';
+  if (/opening|to open|short sale|sold short/.test(action)) return 'open';
+  if (/closing|to close|cover/.test(action)) return 'close';
   return row.Side === 'Buy' ? 'open' : 'close';
 }
 
@@ -289,7 +302,7 @@ function normalizeSupportedBrokerRows(records, broker) {
     const row = normalizer(record);
     if (row && row.Symbol && row.Quantity > 0) {
       normalized.push(row);
-      actions.set(row, cleanString(record.Action || record.action || record['Activity Type'] || record['Transaction Type'] || record['Trans Code']).toLowerCase());
+      actions.set(row, cleanString(record.Action || record.action || record['Activity Type'] || record['Transaction Type']).toLowerCase());
     } else {
       const reason = broker === 'projectx_orders'
         ? getIgnoredProjectXOrderReason(record)
@@ -297,6 +310,10 @@ function normalizeSupportedBrokerRows(records, broker) {
       ignored.push({ row: index + 1, reason });
     }
   });
+
+  // Robinhood lists the latest fill first even when a position opens,
+  // closes and reopens on one date. In that case both end rows say open.
+  if (broker === 'robinhood') return { records: normalized.reverse(), ignored };
 
   if (DATE_ONLY_BROKERS.has(broker) && isNewestFirst(normalized.map(row => ({
     date: parseDate(row['Trade Date']),

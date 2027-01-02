@@ -34,10 +34,10 @@ describe('Robinhood account history', () => {
     expect(trades).toHaveLength(3);
     expect(bySymbol.AAPL).toMatchObject({ side: 'long', quantity: 10, pnl: 100 });
     expect(bySymbol.AAPL260220C01200500).toMatchObject({
-      side: 'long', quantity: 1, pnl: 150, instrumentType: 'option', strikePrice: 1200.5, optionType: 'call', broker: 'robinhood'
+      side: 'long', quantity: 1, pnl: expect.closeTo(149.91), instrumentType: 'option', strikePrice: 1200.5, optionType: 'call', broker: 'robinhood'
     });
     expect(bySymbol.AAPL260220P00190000).toMatchObject({
-      side: 'short', quantity: 2, pnl: 300, instrumentType: 'option', expirationDate: '2026-02-20', optionType: 'put'
+      side: 'short', quantity: 2, pnl: expect.closeTo(299.83), instrumentType: 'option', expirationDate: '2026-02-20', optionType: 'put'
     });
   });
 
@@ -54,10 +54,10 @@ describe('Robinhood account history', () => {
     ]);
 
     expect(Object.fromEntries(trades.map(trade => [trade.symbol, [trade.side, trade.exitPrice, trade.pnl]]))).toEqual({
-      TSLA260220C00400000: ['long', 0, -400],
-      TSLA260220P00410000: ['short', 0, 500],
-      TSLA260220P00300000: ['short', 0, 200],
-      TSLA260220C00500000: ['long', 0, -300]
+      TSLA260220C00400000: ['long', 0, -400.04],
+      TSLA260220P00410000: ['short', 0, 499.95],
+      TSLA260220P00300000: ['short', 0, 199.95],
+      TSLA260220C00500000: ['long', 0, -300.12]
     });
   });
 
@@ -71,7 +71,7 @@ describe('Robinhood account history', () => {
 
     expect(trades.map(trade => [trade.symbol, trade.side, trade.pnl]).sort()).toEqual([
       ['HOOD', 'long', -50],
-      ['SPY260202P00600000', 'short', 100]
+      ['SPY260202P00600000', 'short', 99.91]
     ]);
   });
 
@@ -90,6 +90,39 @@ describe('Robinhood account history', () => {
     });
     expect(trades).toHaveLength(1);
     expect(trades[0]).toMatchObject({ side: 'short', quantity: 2, exitPrice: 0, pnl: 250, existingTradeId: 'open-put' });
+  });
+
+  test('splits an oversized close without reversing and assigns each contract its share of fees', async () => {
+    const { trades } = await parse([
+      '"2/3/2026","2/3/2026","2/4/2026","AMD","AMD 2/20/2026 Put $150.00","STC","2","$3.00","$599.90"',
+      '"2/2/2026","2/2/2026","2/3/2026","AMD","AMD 2/20/2026 Put $150.00","BTO","1","$2.00",""'
+    ]);
+    expect(trades).toHaveLength(2);
+    expect(trades).toEqual(expect.arrayContaining([
+      expect.objectContaining({ side: 'long', quantity: 1, entryPrice: 2, exitPrice: 3, fees: 0.05, pnl: 99.95 }),
+      expect.objectContaining({ side: 'long', quantity: 1, entryPrice: null, exitPrice: 3, fees: 0.05, pnl: null })
+    ]));
+  });
+
+  test('an expiration cannot increase a position or use already closed contracts', async () => {
+    const { trades, diagnostics } = await parse([
+      '"2/20/2026","2/20/2026","2/20/2026","AMD","AMD 2/20/2026 Put $150.00","OEXP","2S","",""',
+      '"2/20/2026","2/20/2026","2/20/2026","AMD","AMD 2/20/2026 Put $150.00","OEXP","1","",""'
+    ], {
+      existingPositions: {
+        'AMD_150_2026-02-20_put': {
+          id: 'existing', side: 'long', quantity: 2, entryPrice: 2, tradeDate: '2026-02-02',
+          entryTime: '2026-02-02T14:30:00Z', instrumentType: 'option',
+          executions: [
+            { action: 'buy', quantity: 2, price: 2, datetime: '2026-02-02T14:30:00Z' },
+            { action: 'sell', quantity: 1, price: 3, datetime: '2026-02-03T14:30:00Z' }
+          ]
+        }
+      }
+    });
+    expect(trades).toHaveLength(1);
+    expect(trades[0].executions.at(-1)).toMatchObject({ action: 'sell', quantity: 1, price: 0 });
+    expect(diagnostics.warnings).toHaveLength(2);
   });
 
   test('counts other activity as skipped and leaves custom mappings alone', async () => {
